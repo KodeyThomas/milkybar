@@ -167,8 +167,9 @@ impl Program {
                 format!("{} = {}", pretty_place(program, place), expr(value))
             }
             Stmt::Call(call) => match events::sent(stmt).zip(self.checked.protocol.as_ref()) {
-                Some(((value, to), protocol)) => {
-                    format!("send {} to {}", expr(value), protocol.roles[to].name)
+                Some((sent, protocol)) => {
+                    let to = sent.members.map(&expr).of(&protocol.roles[sent.role].name);
+                    format!("send {} to {to}", expr(sent.value))
                 }
                 None => expr(call),
             },
@@ -227,7 +228,14 @@ impl Program {
             writeln!(f, "group {name}{curve} at {}", self.locate(line.span))?;
         }
         for (id, role) in protocol.roles.iter().enumerate() {
-            writeln!(f, "role {id} {} at {}", role.name, self.locate(role.span))?;
+            write!(f, "role {id} {}", role.name)?;
+            if let Some(size) = role.size {
+                write!(f, "[{size}]")?;
+            }
+            if let Some(index) = &role.index {
+                write!(f, ", index {index}")?;
+            }
+            writeln!(f, " at {}", self.locate(role.span))?;
         }
         Ok(())
     }
@@ -237,6 +245,25 @@ impl Program {
         let program = &self.checked.program;
         let name = |id: usize| &protocol.roles[id].name;
         for (role, item) in protocol.setup.iter().flatten() {
+            if let SetupItem::Copy {
+                owner,
+                members,
+                value: (value, _),
+                name: bound,
+                ty,
+                extent,
+                ..
+            } = item
+            {
+                writeln!(
+                    f,
+                    "binding {}.{bound}: {} from {}.{value}, setup, knows, at {}",
+                    name(*role),
+                    pretty_type(program, ty),
+                    members.of(name(owner.id)),
+                    self.locate(*extent)
+                )?;
+            }
             let SetupItem::Declare(declaration) = item else {
                 continue;
             };
@@ -293,10 +320,16 @@ impl Program {
                     name: payload,
                     ty,
                     from,
+                    members,
+                    sender,
                     ..
                 } => {
                     let ty = pretty_type(program, ty);
-                    write!(f, "receive {payload}: {ty} from {}", name(from.id))?;
+                    let from = members.of(name(from.id));
+                    write!(f, "receive {payload}: {ty} from {from}")?;
+                    if let Some((sender, _)) = sender {
+                        write!(f, " as {sender}")?;
+                    }
                 }
             }
             writeln!(f, " at {}", self.locate(handler.span))?;

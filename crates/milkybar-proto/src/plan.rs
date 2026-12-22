@@ -99,7 +99,7 @@ impl Program {
         let Some(protocol) = &checked.protocol else {
             return Ok(None);
         };
-        if !protocol.handlers.is_empty() {
+        if protocol.event_driven {
             updates::check_handlers(&checked.program, protocol)
                 .and_then(|()| Events::validate(protocol, &checked.program))
                 .map_err(|error| vec![error])?;
@@ -146,7 +146,7 @@ impl Program {
     /// The entries of a protocol with handlers.
     pub fn events(&self) -> Result<Option<Events<'_>>, Vec<Diagnostic>> {
         (self.checked.protocol.as_ref())
-            .filter(|protocol| !protocol.handlers.is_empty())
+            .filter(|protocol| protocol.event_driven)
             .map(|protocol| Events::new(protocol, &self.checked, &self.sources))
             .transpose()
     }
@@ -279,6 +279,9 @@ impl Plan {
                         };
                         reprs.push(reprs[source].clone());
                         Origin::Knows
+                    }
+                    SetupItem::Copy { extent, .. } => {
+                        return invalid("a role with steps has an import by value", *extent);
                     }
                 };
                 origins.resize(builder.sequence.bindings.len(), origin);

@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use milkybar_lang::events::{NOW, sends, sent};
+use milkybar_lang::events::{NOW, Sent, sends, sent};
 use milkybar_lang::ir::Stmt as Typed;
 use milkybar_lang::preview::{
-    BindingKind, Checked, Curve, Declaration, Handler, Protocol, SetupItem, Trigger, Verify, group,
+    BindingKind, Checked, Curve, Declaration, Handler, Members, Protocol, SetupItem, Trigger,
+    Verify, group,
 };
 use milkybar_lang::{
     Bits, Diagnostic, Label, Severity, SourceMap, Span, ast, codes, contract, draws, ir, secrecy,
@@ -13,7 +14,7 @@ use milkybar_lower::{EntryShape, LowerError, Lowerer};
 use milkybar_vm::Profile;
 
 use super::repr::{Offset, Repr, Source, Target};
-use super::stmt::{Destination, Lowering, Outbox, USED};
+use super::stmt::{Destination, Lowering, OWN, Outbox, USED};
 use super::{
     At, Contract, Executable, FuncDef, GIVEN, GIVEN_LEN, Generics, Items, SUPPLIED, StructDef,
     TAKEN, bytes, field, held_state, invalid, labeled, leaks, load, nested, state_name, take,
@@ -22,7 +23,7 @@ use super::{
 use crate::artifact::Artifacts;
 use crate::encoding::MAX_LEN;
 use crate::events::{
-    self, Entry, Event, Execute, Host, Limits, Machine, ROUTE_LEN, Route, Run, USED_LEN,
+    self, Entry, Event, Execute, Host, INDEX_LEN, Import, Limits, Machine, Route, Run, USED_LEN,
 };
 use crate::plan::walk::{Local, Part, local, root, walk_stmt};
 use crate::plan::{Flow, repr};
@@ -30,9 +31,15 @@ use crate::{Backend, DRAW_LEN, Origin, Role, Var, slots_len};
 
 const TICK: &str = "now";
 const TICK_LEN: usize = 8;
+const INDEX: &str = "index";
+const SENDER: &str = "sender";
 const STATE_ONLY: &[&str] = &["out"];
 const STATE: &[&str] = &["out", "state"];
 const OUTBOX: &[&str] = &["out", "outbox"];
+
+/// For each entry, the index in it and the slots of each draw. Two instances of a template draw at
+/// one place of the source.
+type Draws = HashMap<String, HashMap<Span, (usize, usize)>>;
 
 /// The compiled roles of an event protocol.
 #[derive(Debug)]
@@ -40,7 +47,9 @@ pub struct Events<'p> {
     pub machine: Machine,
     curve: Option<Curve>,
     program: ir::Program,
-    draws: HashMap<Span, (usize, usize)>,
+    /// Where the protocol is named.
+    declared: Span,
+    draws: Draws,
     entries: HashMap<String, Span>,
     unrecorded: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
@@ -90,7 +99,7 @@ impl<'p> Events<'p> {
                     if changed {
                         continue;
                     }
-                    return Err(errors);
+                    return Err(distinct(errors));
                 }
             };
             let bodies: Vec<_> = (protocol.handlers.iter().map(|handler| handler.extent))
@@ -102,7 +111,8 @@ impl<'p> Events<'p> {
                     && (bodies.iter()).any(|at| at.start <= d.span.start && d.span.end <= at.end)
             });
             return Ok(Self {
-                warnings,
+                warnings: distinct(warnings),
+                declared: protocol.span,
                 machine,
                 curve: Curve::of(&protocol.groups),
                 program,
@@ -157,9 +167,9 @@ impl<'p> Events<'p> {
         self.entries.get(symbol).copied()
     }
 
-    /// The index in its entry of the draw at `site`, and the slots it takes.
-    pub fn draw_at(&self, site: Span) -> Option<(usize, usize)> {
-        self.draws.get(&site).copied()
+    /// The index in the entry `symbol` of the draw at `site`, and the slots it takes.
+    pub fn draw_at(&self, symbol: &str, site: Span) -> Option<(usize, usize)> {
+        self.draws.get(symbol)?.get(&site).copied()
     }
 
     pub fn lower(&self, profile: &Profile) -> Result<Artifacts, Vec<LowerError>> {
@@ -175,14 +185,23 @@ impl<'p> Events<'p> {
         Ok(Artifacts::direct(self.sources.clone(), roles, None))
     }
 
-    /// The entries that can send or draw more than the profile allows.
+    /// What needs more instances, sends or draws than the profile allows.
     pub fn over_limit(&self, profile: &Profile) -> Vec<Diagnostic> {
         let Limits {
+            max_role_instances,
             max_entry_sends,
             max_entry_draws,
         } = Limits::of(profile);
         let name = profile.name.as_str();
         let mut found = Vec::new();
+        let instances = self.machine.instance_count() as u64;
+        if instances > max_role_instances {
+            let message = format!(
+                "the protocol has {instances} role instances, but the `{name}` profile allows {max_role_instances}"
+            );
+            found.push(Diagnostic::error(codes::LIMIT, message, self.declared));
+            return found;
+        }
         for entry in self.machine.entries() {
             let counts = [
                 (entry.max_sends, max_entry_sends, "send", "messages"),
@@ -211,7 +230,7 @@ impl<'p> Events<'p> {
     ) -> Result<Run<Span>, String> {
         let mut host = Host {
             execute,
-            wanted: &|_, site| self.draw_at(*site).map(|(_, slots)| slots),
+            wanted: &|symbol, site| self.draw_at(symbol, *site).map(|(_, slots)| slots),
             slots,
         };
         self.machine.replay(events, limit, &mut host)
@@ -237,6 +256,19 @@ impl Machine {
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         (0..self.roles.len()).flat_map(|id| self.entries_of(id))
     }
+}
+
+/// `found` without what two instances of a template share.
+fn distinct(mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut at = 0;
+    while at < found.len() {
+        if found[..at].contains(&found[at]) {
+            found.remove(at);
+        } else {
+            at += 1;
+        }
+    }
+    found
 }
 
 fn unrecorded(protocol: &Protocol) -> Vec<Diagnostic> {
@@ -306,8 +338,11 @@ impl RoleLayout {
                 SetupItem::Declare(Declaration::Value { stmt, .. }) => {
                     return invalid("a role item binds no value", stmt.span());
                 }
+                SetupItem::Copy {
+                    name, ty, extent, ..
+                } => (&BindingKind::Public, &false, name, ty, extent, false),
                 SetupItem::Import { span, .. } => {
-                    return invalid("a role with handlers has an import", *span);
+                    return invalid("a role with handlers has an import without a type", *span);
                 }
             };
             let repr = repr(program, ty, *span)?;
@@ -387,8 +422,10 @@ struct Builder<'a> {
     program: &'a ir::Program,
     protocol: &'a Protocol,
     roles: &'a [RoleLayout],
+    /// The size of each family.
+    sizes: Vec<Option<u64>>,
     items: Items,
-    draws: HashMap<Span, (usize, usize)>,
+    draws: Draws,
     entries: HashMap<String, Span>,
 }
 
@@ -411,6 +448,7 @@ impl<'a> Builder<'a> {
             program,
             protocol,
             roles,
+            sizes: protocol.roles.iter().map(|role| role.size).collect(),
             items: Items::default(),
             draws: HashMap::new(),
             entries: HashMap::new(),
@@ -439,13 +477,15 @@ impl<'a> Builder<'a> {
                         ty,
                         ty_span,
                         from,
+                        members,
                         ..
                     } => {
                         let trigger = events::Trigger::Receive {
                             name: payload.clone(),
                             from: Route {
                                 role: from.id,
-                                ty: type_name(self.program, ty),
+                                members: members.map(Some),
+                                ty: type_name(self.program, ty).into(),
                                 encoding: repr(self.program, ty, *ty_span)?.encoding(),
                             },
                         };
@@ -458,6 +498,8 @@ impl<'a> Builder<'a> {
             }
             roles.push(events::Role {
                 name: name.clone(),
+                size: self.sizes[id],
+                imports: self.imports(id)?,
                 state: (layout.fields().zip(&layout.types))
                     .zip(self.lens(id))
                     .map(|(((var, _, label), ty), len)| events::Field {
@@ -488,11 +530,33 @@ impl<'a> Builder<'a> {
             let entry = self.entry(role.id, symbol, Code::Verify(verify), verify.extent)?;
             verifies.push((role.id, entry));
         }
-        Ok(Machine {
-            protocol: self.protocol.name.clone(),
-            roles,
-            verifies,
-        })
+        Ok(Machine::new(self.protocol.name.clone(), roles, verifies))
+    }
+
+    fn imports(&self, id: usize) -> Result<Vec<Import>, Diagnostic> {
+        (self.protocol.role_items(id).enumerate())
+            .filter_map(|(field, item)| match item {
+                SetupItem::Copy {
+                    owner,
+                    members,
+                    value,
+                    ..
+                } => Some((field, owner.id, *members, value)),
+                SetupItem::Declare(_) | SetupItem::Import { .. } => None,
+            })
+            .map(|(field, from, members, (name, span))| {
+                let source = &self.roles[from].role.state;
+                match source.iter().position(|var| var.name == *name) {
+                    Some(source) => Ok(Import {
+                        field,
+                        from,
+                        members,
+                        source,
+                    }),
+                    None => invalid(format!("`{name}` is not bound by its owner"), *span),
+                }
+            })
+            .collect()
     }
 
     fn lens(&self, id: usize) -> impl Iterator<Item = usize> {
@@ -514,11 +578,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    fn slots(&self, ty: &ir::Type) -> Option<usize> {
-        let len = Repr::of(ty, self.program).ok()?.draw_len()?;
-        Some(slots_len(len) / DRAW_LEN)
-    }
-
     fn entry(
         &mut self,
         id: usize,
@@ -532,27 +591,50 @@ impl<'a> Builder<'a> {
         let mut locals: Vec<Local> = Vec::new();
         let tick = ir::Type::U(Bits::B64);
         let mut payload = None;
+        let mut sender = None;
+        let index =
+            (self.protocol.roles[id].index.as_ref()).filter(|_| !matches!(code, Code::Verify(_)));
+        let bound = |name, ty| Local {
+            name,
+            ty,
+            mutable: false,
+        };
+        locals.extend(index.map(|name| bound(name, &tick)));
         let body: &[Typed] = match code {
             Code::Setup => &[],
             Code::Verify(verify) => &verify.asserts,
             Code::Handler(handler) => {
-                let bound = |name, ty| Local {
-                    name,
-                    ty,
-                    mutable: false,
-                };
                 locals.push(bound(NOW, &tick));
                 if let Trigger::Receive {
-                    name, ty, ty_span, ..
+                    name,
+                    ty,
+                    ty_span,
+                    sender: named,
+                    ..
                 } = &handler.trigger
                 {
                     locals.push(bound(name, ty));
                     payload = Some((name, repr(self.program, ty, *ty_span)?, At(*ty_span)));
+                    sender = named.as_ref().map(|(name, _)| name);
+                    locals.extend(sender.map(|name| bound(name, &tick)));
                 }
                 &handler.body
             }
         };
-        let used = Used::new(body, &locals)?;
+        let used = if matches!(code, Code::Setup) {
+            let values = self.protocol.role_items(id).filter_map(|item| match item {
+                SetupItem::Declare(Declaration::Value { stmt, .. }) => Some(stmt),
+                _ => None,
+            });
+            Used::new(values, &locals)?
+        } else {
+            Used::new(body, &locals)?
+        };
+        let names_index = used.reads(&locals, index);
+        let takes_now = used.reads(&locals, Some(NOW));
+        let takes_sender = used.reads(&locals, sender);
+        let sent_to_member =
+            |sent: &Sent| sent.role == id && matches!(sent.members, Members::One(_));
         let mut drawn = used.drawn;
         if matches!(code, Code::Setup) {
             drawn = (self.protocol.role_items(id))
@@ -567,11 +649,12 @@ impl<'a> Builder<'a> {
                 .collect();
         }
         let mut entry_draws = Vec::with_capacity(drawn.len());
+        let sites = self.draws.entry(symbol.clone()).or_default();
         for (index, draw) in drawn.iter().enumerate() {
-            let Some(slots) = self.slots(draw.ty) else {
+            let Some(slots) = slots(self.program, draw.ty) else {
                 return invalid("a draw has an unsupported type", draw.span);
             };
-            self.draws.insert(draw.span, (index, slots));
+            sites.insert(draw.span, (index, slots));
             entry_draws.push(events::Draw {
                 var: draw.name.to_string(),
                 ty: type_name(self.program, draw.ty),
@@ -579,33 +662,41 @@ impl<'a> Builder<'a> {
             });
         }
         let mut routes: Vec<Destination> = Vec::new();
-        for (value, to) in sends(body) {
-            let ty = ir::expr_type(value);
-            let route = Destination {
-                role: to,
-                repr: repr(self.program, &ty, value.span())?,
-                ty,
-            };
-            if !routes.contains(&route) {
-                routes.push(route);
+        let mut takes_index = names_index;
+        for sent in sends(body) {
+            takes_index |= sent_to_member(&sent);
+            if routes.iter().any(|route| route.is_of(&sent)) {
+                continue;
             }
+            let ty = ir::expr_type(sent.value);
+            routes.push(Destination {
+                role: sent.role,
+                members: Destination::members_of(&sent),
+                repr: repr(self.program, &ty, sent.value.span())?,
+                ty,
+            });
         }
         let max_draws = if matches!(code, Code::Setup) {
             entry_draws.iter().map(|draw| draw.slots as u64).sum()
         } else {
             self.most(body, |stmt| match stmt {
                 Typed::Let { value, .. } => {
-                    draws::drawn(value).map(|ty| self.slots(ty).unwrap_or(0) as u64)
+                    draws::drawn(value).map(|ty| slots(self.program, ty).unwrap_or(0) as u64)
                 }
                 _ => None,
             })?
         };
-        let max_sends = self.most(body, |stmt| sent(stmt).map(|_| 1))?;
+        let max_sends = self.most(body, |stmt| {
+            let sent = sent(stmt)?;
+            Some(match (sent.members, self.sizes[sent.role]) {
+                (Members::Every, Some(size)) => size - u64::from(sent.role == id),
+                _ => 1,
+            })
+        })?;
         let outbox_len = self.most(body, |stmt| {
-            let (value, to) = sent(stmt)?;
-            let ty = ir::expr_type(value);
-            let route = routes.iter().find(|r| r.role == to && r.ty == ty)?;
-            Some((ROUTE_LEN + route.repr.encoding().len()) as u64)
+            let sent = sent(stmt)?;
+            let route = routes.iter().find(|route| route.is_of(&sent))?;
+            Some(route.record_len() as u64)
         })?;
         for (needed, largest, does, what) in [
             (
@@ -631,11 +722,14 @@ impl<'a> Builder<'a> {
         };
         let entry = Entry {
             takes_state: role.state_len > 0 && !matches!(code, Code::Setup),
-            takes_now: used.now,
+            takes_now,
+            takes_index,
+            takes_sender,
             sends: (routes.iter())
                 .map(|route| Route {
                     role: route.role,
-                    ty: type_name(self.program, &route.ty),
+                    members: route.members,
+                    ty: type_name(self.program, &route.ty).into(),
                     encoding: route.repr.encoding(),
                 })
                 .collect(),
@@ -659,6 +753,12 @@ impl<'a> Builder<'a> {
         }
         if entry.takes_now {
             params.push(at.param(TICK, bytes(TICK_LEN)));
+        }
+        if entry.takes_index {
+            params.push(at.param(INDEX, bytes(INDEX_LEN)));
+        }
+        if entry.takes_sender {
+            params.push(at.param(SENDER, bytes(INDEX_LEN)));
         }
         if entry.max_draws > 0 {
             params.push(at.param("rand", secret(entry.rand_len())));
@@ -738,6 +838,20 @@ impl<'a> Builder<'a> {
             stmts.push(declared);
             word.decode(at, given(TICK), &0.into(), to, &mut stmts);
         }
+        if entry.takes_index {
+            stmts.push(at.declare(OWN, at.int(0, Bits::B64)));
+            word.decode(at, given(INDEX), &0.into(), at.place(&[OWN]), &mut stmts);
+        }
+        if let Some(name) = index.filter(|_| names_index) {
+            let (declared, to) = local_value(at, name, &word);
+            stmts.push(declared);
+            stmts.push(at.set(to, at.path(&[OWN])));
+        }
+        if let Some(name) = sender.filter(|_| entry.takes_sender) {
+            let (declared, to) = local_value(at, name, &word);
+            stmts.push(declared);
+            word.decode(at, given(SENDER), &0.into(), to, &mut stmts);
+        }
         if let Some((name, repr, at)) = &payload {
             let (declared, to) = local_value(*at, name, repr);
             stmts.push(declared);
@@ -750,23 +864,25 @@ impl<'a> Builder<'a> {
             outbox: Some(Outbox {
                 path: outbox_path,
                 routes: &routes,
+                role: id,
+                sizes: &self.sizes,
             }),
         };
+        let mut names: Vec<&str> = locals.iter().map(|local| local.name).collect();
         if matches!(code, Code::Setup) {
             for (item, (var, repr, _)) in self.protocol.role_items(id).zip(layout.fields()) {
                 match item {
                     SetupItem::Declare(Declaration::Value { stmt, .. }) => {
-                        stmts.push(lowering.computation(stmt)?);
+                        stmts.push(lowering.computation(stmt, &names)?);
                     }
                     SetupItem::Declare(Declaration::Draw { span, .. }) => {
                         let at = At(*span);
                         take(at, repr, None, at.var_place(&var.name), &mut stmts);
                     }
-                    SetupItem::Import { .. } => {}
+                    SetupItem::Import { .. } | SetupItem::Copy { .. } => {}
                 }
             }
         } else {
-            let mut names = locals.iter().map(|local| local.name).collect();
             stmts.extend(lowering.statements(body, &mut names)?);
         }
         if entry.outbox_len > 0 {
@@ -778,8 +894,12 @@ impl<'a> Builder<'a> {
         }
         if returns_state {
             let is_setup = matches!(code, Code::Setup);
-            let written = |name: &String| is_setup || used.updated.contains(name);
-            for (var, repr, _) in layout.fields().filter(|(var, ..)| written(&var.name)) {
+            let fields = self.protocol.role_items(id).zip(layout.fields());
+            for (item, (var, repr, _)) in fields {
+                let is_import = matches!(item, SetupItem::Copy { .. });
+                if is_import || !(is_setup || used.updated.contains(&var.name)) {
+                    continue;
+                }
                 let (value, to) = (at.var(&var.name), Target::State(state_path));
                 repr.encode(at, value, to, &var.offset.into(), &mut stmts);
             }
@@ -805,6 +925,11 @@ impl<'a> Builder<'a> {
     }
 }
 
+fn slots(program: &ir::Program, ty: &ir::Type) -> Option<usize> {
+    let len = Repr::of(ty, program).ok()?.draw_len()?;
+    Some(slots_len(len) / DRAW_LEN)
+}
+
 fn local_value(at: At, name: &str, repr: &Repr) -> (ast::Stmt, ast::Place) {
     let declared = ast::Stmt::Let {
         name: nested(name),
@@ -822,7 +947,8 @@ fn local_value(at: At, name: &str, repr: &Repr) -> (ast::Stmt, ast::Place) {
 
 /// What the statements of an entry use besides their own locals.
 struct Used<'s> {
-    now: bool,
+    /// Whether each of the names bound before it is read.
+    bound: Vec<bool>,
     /// The fields that are read or updated, and those that are updated.
     fields: Vec<String>,
     updated: Vec<String>,
@@ -830,20 +956,30 @@ struct Used<'s> {
 }
 
 impl<'s> Used<'s> {
-    fn new(body: &'s [Typed], bound: &[Local<'s>]) -> Result<Self, Diagnostic> {
+    fn new(
+        body: impl IntoIterator<Item = &'s Typed>,
+        bound: &[Local<'s>],
+    ) -> Result<Self, Diagnostic> {
         let mut used = Self {
-            now: false,
+            bound: vec![false; bound.len()],
             fields: Vec::new(),
             updated: Vec::new(),
             drawn: Vec::new(),
         };
         let mut locals = bound.to_vec();
         for stmt in body {
+            collect_draws(std::slice::from_ref(stmt), &mut used.drawn);
             walk_stmt(stmt, &mut locals, &mut |part, locals| {
                 match part {
-                    Part::Expr(ir::Expr::Local { name, .. }) if name == NOW => used.now = true,
-                    Part::Expr(ir::Expr::Local { name, .. }) if local(locals, name).is_none() => {
-                        used.fields.push(name.clone());
+                    Part::Expr(ir::Expr::Local { name, .. }) => {
+                        match locals.iter().rposition(|local| local.name == name) {
+                            Some(at) => {
+                                if let Some(read) = used.bound.get_mut(at) {
+                                    *read = true;
+                                }
+                            }
+                            None => used.fields.push(name.clone()),
+                        }
                     }
                     Part::Stmt(Typed::Assign { place, .. })
                         if local(locals, root(place)).is_none() =>
@@ -856,8 +992,14 @@ impl<'s> Used<'s> {
                 Ok(())
             })?;
         }
-        collect_draws(body, &mut used.drawn);
         Ok(used)
+    }
+
+    /// Whether `name`, one of the names `bound` that it was made with, is read.
+    fn reads(&self, bound: &[Local], name: Option<&(impl AsRef<str> + ?Sized)>) -> bool {
+        let name = name.map(AsRef::as_ref);
+        let mut read = bound.iter().zip(&self.bound);
+        read.any(|(local, read)| *read && Some(local.name) == name)
     }
 }
 

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod events;
 pub mod session;
 
 use std::path::{Path, PathBuf};

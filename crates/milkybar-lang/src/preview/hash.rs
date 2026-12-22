@@ -57,7 +57,7 @@ pub struct Suite {
 }
 
 impl Suite {
-    pub fn of<S, T>(protocol: &Protocol<S, T>) -> Self {
+    pub fn of<S, T, I>(protocol: &Protocol<S, T, I>) -> Self {
         Self {
             curve: Curve::of(&protocol.groups),
             declared: !protocol.hashes.is_empty(),
@@ -365,7 +365,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     pub(super) fn declared_hash(
         &mut self,
-        protocol: &Protocol<ast::Stmt, ast::Type>,
+        protocol: &Protocol<ast::Stmt, ast::Type, ast::Expr>,
         scope: &Scope,
     ) -> Option<String> {
         let (name, at) = &protocol.hashes.first()?.name;

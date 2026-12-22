@@ -1,0 +1,87 @@
+const HOLDERS: usize = 5;
+const THRESHOLD: usize = 3;
+
+field F = 17u256;
+
+fn is_some<V>(slot: Option<V>) -> bool {
+    return match slot {
+        Option::Some(v) => true,
+        Option::None => false,
+    };
+}
+
+fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
+    let mut n = 0u64;
+    for i in 0..N {
+        if is_some(slots[i]) {
+            n = n + 1u64;
+        }
+    }
+    return n;
+}
+
+fn share_or_zero(slot: Option<F>) -> F {
+    return match slot {
+        Option::Some(v) => v,
+        Option::None => 0,
+    };
+}
+
+fn point(i: u64) -> F {
+    return F::reduce((i + 1u64) as u256);
+}
+
+fn dealt_share(i: u64) -> F {
+    let x = point(i);
+    return (x + 3) * x + 10;
+}
+
+fn secret_at_zero<const N: usize>(shares: [Option<F>; N]) -> F {
+    let mut total: F = 0;
+    for i in 0..N {
+        if is_some(shares[i]) {
+            let mut num: F = 1;
+            let mut den: F = 1;
+            for j in 0..N {
+                if j != i && is_some(shares[j]) {
+                    num = num * point(j);
+                    den = den * (point(j) - point(i));
+                }
+            }
+            total = total + share_or_zero(shares[i]) * num / den;
+        }
+    }
+    return total;
+}
+
+pub role ShareHolder(index me, peer combiner) {
+    state public share: F = dealt_share(me);
+
+    on timeout {
+        send to_u256(share) to combiner;
+    }
+}
+
+pub role Collector<const N: usize, const T: usize>(peer holders[N])
+    where 1 <= T, T <= N, N <= 16
+{
+    state public shares: [Option<F>; N] = [Option::None; N];
+    state public opened: Option<F> = Option::None;
+
+    on receive(raw: u256) from holders[*] as j {
+        let parsed = F::from_u256(raw);
+        assert parsed.ok;
+        assert !is_some(shares[j]);
+        set shares[j] = Option::Some(parsed.v);
+        if filled(shares) == T {
+            set opened = Option::Some(secret_at_zero(shares));
+        }
+    }
+}
+
+protocol Reconstruct {
+    role Holder[HOLDERS] = ShareHolder(combiner = Combiner);
+    role Combiner = Collector<HOLDERS, THRESHOLD>(holders = Holder);
+
+    verify Combiner { assert is_some(opened); }
+}

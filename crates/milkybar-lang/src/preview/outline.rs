@@ -60,6 +60,7 @@ impl ParsedModule {
         names.extend((module.impls.iter()).map(|i| (Kind::Impl, i.header.as_str(), i.def.span)));
         names.extend((module.properties.iter()).map(|p| (Kind::Property, p.name.as_str(), p.span)));
         names.extend((module.tests.iter()).map(|t| (Kind::Test, t.name.as_str(), t.span)));
+        names.extend((module.templates.iter()).map(|t| (Kind::Role, t.name.as_str(), t.span)));
         names.extend((module.protocol.iter()).map(|p| (Kind::Protocol, p.name.as_str(), p.span)));
         names.sort_unstable_by_key(|(_, _, span)| span.start);
         let items = (names.into_iter().zip(&module.extents)).map(|((kind, name, span), extent)| {

@@ -6,24 +6,13 @@ use crate::preview::{BindingKind, Declaration, Protocol, SetupItem, draw_len};
 use crate::span::{Diagnostic, Span};
 use crate::{ast, codes, draws, ir};
 
-type Source = SetupItem<ast::Stmt, ast::Type>;
-
-fn bound_name(item: &Source) -> Option<&str> {
-    match item {
-        SetupItem::Declare(Declaration::Value {
-            stmt: ast::Stmt::Let { name, .. },
-            ..
-        })
-        | SetupItem::Declare(Declaration::Draw { name, .. })
-        | SetupItem::Import { name, .. } => Some(name),
-        SetupItem::Declare(Declaration::Value { .. }) => None,
-    }
-}
+pub(super) type Source = SetupItem<ast::Stmt, ast::Type, ast::Expr>;
+type Written = Protocol<ast::Stmt, ast::Type, ast::Expr>;
 
 impl<N: Size> Checker<'_, N> {
     pub(super) fn check_setup(
         &mut self,
-        protocol: &Protocol<ast::Stmt, ast::Type>,
+        protocol: &Written,
         scopes: &mut [Scope<N>],
         edges: &mut Vec<Arc<str>>,
     ) -> Vec<Vec<(usize, TypedItem<N>)>> {
@@ -53,7 +42,7 @@ impl<N: Size> Checker<'_, N> {
                         let owner = &scopes[owner.id];
                         owner.lookup(name).is_none() && !owner.failed.contains(name)
                     }
-                    SetupItem::Declare(_) => false,
+                    SetupItem::Declare(_) | SetupItem::Copy { .. } => false,
                 };
                 if blocked[role] {
                     waiting.push((role, item));
@@ -76,9 +65,7 @@ impl<N: Size> Checker<'_, N> {
                     ));
                 }
                 for (role, item) in waiting {
-                    scopes[role]
-                        .failed
-                        .extend(bound_name(item).map(str::to_string));
+                    scopes[role].failed.extend(item.name().cloned());
                 }
                 break;
             }
@@ -88,7 +75,7 @@ impl<N: Size> Checker<'_, N> {
         passes
     }
 
-    fn check_setup_item(
+    pub(super) fn check_setup_item(
         &mut self,
         role: usize,
         item: &Source,
@@ -97,8 +84,16 @@ impl<N: Size> Checker<'_, N> {
     ) -> Option<TypedItem<N>> {
         match item {
             SetupItem::Declare(declaration) => {
+                if let Some(name) = item.name().filter(|name| self.binding(name).is_some()) {
+                    self.errors.push(Diagnostic::error(
+                        codes::DUPLICATE,
+                        format!("`{name}` is already a size of this role"),
+                        declaration.span(),
+                    ));
+                    return None;
+                }
                 if declaration.is_persistent()
-                    && let Some(name) = bound_name(item)
+                    && let Some(name) = item.name()
                 {
                     scopes[role].persistent.insert(name.to_string());
                 }
@@ -123,6 +118,7 @@ impl<N: Size> Checker<'_, N> {
                     extent: *extent,
                 })
             }
+            SetupItem::Copy { .. } => None,
         }
     }
 
@@ -203,7 +199,7 @@ impl<N: Size> Checker<'_, N> {
             (self.errors).push(error.with_help("start it from a literal, as in `Counter = 0`"));
         } else if ty.has_bytes(&self.structs) {
             self.unbounded(ty, "drawn", span);
-        } else if draw_len(ty, &self.structs, &self.fields).is_none() {
+        } else if draw_len(ty, &self.structs, &self.fields).is_none() && !self.leaves_sizes_open() {
             let error = Diagnostic::error(
                 codes::UNSUPPORTED,
                 format!("a draw of type `{}` is not supported", self.type_str(ty)),
@@ -250,7 +246,7 @@ impl<N: Size> Checker<'_, N> {
             mutable: false,
             span,
         };
-        if !scope.declare(name, info) {
+        if self.binding(name).is_some() || !scope.declare(name, info) {
             self.errors.push(Diagnostic::error(
                 codes::DUPLICATE,
                 format!("`{name}` is already defined in this scope"),
@@ -261,7 +257,7 @@ impl<N: Size> Checker<'_, N> {
 }
 
 fn importable(
-    protocol: &Protocol<ast::Stmt, ast::Type>,
+    protocol: &Written,
     items: &[&(usize, Source)],
     role: usize,
     owner: usize,
@@ -273,7 +269,21 @@ fn importable(
     if owner == role {
         return refuse(format!("`{from}` cannot import its own binding `{name}`"));
     }
-    let source = (items.iter()).find(|(r, item)| *r == owner && bound_name(item) == Some(name));
+    let source = (items.iter())
+        .find(|(r, item)| *r == owner && item.name().is_some_and(|bound| bound == name))
+        .map(|(_, item)| item);
+    exported(source, from, name, span, "send its value in a step")
+}
+
+/// Refuses an import of what `source` binds as `name`, unless that is a `public` setup binding.
+pub(super) fn exported(
+    source: Option<&Source>,
+    from: &str,
+    name: &str,
+    span: Span,
+    instead: &str,
+) -> Result<(), Diagnostic> {
+    let refuse = |reason: String| Err(Diagnostic::error(codes::EFFECT, reason, span));
     match source {
         None => Err(Diagnostic::error(
             codes::UNKNOWN_NAME,
@@ -281,22 +291,19 @@ fn importable(
             span,
         )
         .with_help("`knows` imports a binding from the body of the other role")),
-        Some((_, SetupItem::Import { .. })) => refuse(format!(
+        Some(SetupItem::Import { .. } | SetupItem::Copy { .. }) => refuse(format!(
             "`{from}` imports `{name}` itself; import it from the role that declares it"
         )),
-        Some((_, SetupItem::Declare(declaration))) if declaration.is_persistent() => {
+        Some(SetupItem::Declare(declaration)) if declaration.is_persistent() => {
             Err(Diagnostic::error(
                 codes::BAD_STATE,
-                format!(
-                    "`{name}` is a persistent field of `{from}`, which changes between sessions"
-                ),
+                format!("`{name}` is a persistent field of `{from}`, which can change"),
                 span,
             )
-            .with_help("send its value in a step"))
+            .with_help(instead.to_string()))
         }
-        Some((
-            _,
-            SetupItem::Declare(Declaration::Value { kind, .. } | Declaration::Draw { kind, .. }),
+        Some(SetupItem::Declare(
+            Declaration::Value { kind, .. } | Declaration::Draw { kind, .. },
         )) if *kind != BindingKind::Public => {
             refuse(format!("`{name}` is not a `public` binding of `{from}`"))
         }

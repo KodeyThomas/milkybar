@@ -180,30 +180,35 @@ impl Runnable<'_> {
                 slots => writeln!(out, ", {slots} draw slot(s)"),
             };
             for message in &run.messages[dispatch.sent.clone()] {
-                let (from, to) = (&machine.roles[message.from], &machine.roles[message.to]);
+                let (from, to) = (machine.name(message.from), machine.name(message.to));
                 let (ty, payload) = (&message.ty, hex(&message.payload));
-                let _ = writeln!(out, "       {} -> {} {ty}: {payload}", from.name, to.name);
+                let _ = writeln!(out, "       {from} -> {to} {ty}: {payload}");
             }
         }
-        for (role, state) in machine.roles.iter().zip(&run.states) {
+        for (instance, state) in run.states.iter().enumerate() {
             let Some(state) = state else { continue };
-            for field in role.state.iter().filter(|field| field.persistent) {
+            let (name, role) = (machine.name(instance), machine.instance(instance).role);
+            for field in machine.roles[role]
+                .state
+                .iter()
+                .filter(|field| field.persistent)
+            {
                 let value = if field.secret {
                     "(secret)".to_string()
                 } else {
                     hex(&state[field.offset..field.offset + field.len])
                 };
-                let _ = writeln!(out, "  state {}.{}: {value}", role.name, field.name);
+                let _ = writeln!(out, "  state {name}.{}: {value}", field.name);
             }
         }
-        for (role, verdict) in machine.roles.iter().zip(&run.verdicts) {
+        for (instance, verdict) in run.verdicts.iter().enumerate() {
             let verdict = match verdict {
                 Verdict::NoClaim => continue,
                 Verdict::Undecided => "UNDECIDED",
                 Verdict::Accepts => "ACCEPTS",
                 Verdict::Rejects(_) => "REJECTS",
             };
-            let _ = writeln!(out, "  verify {}: {verdict}", role.name);
+            let _ = writeln!(out, "  verify {}: {verdict}", machine.name(instance));
         }
         out.push_str(match &run.end {
             End::Complete if run.is_accepting() => "  run: complete, accepting\n",
@@ -244,16 +249,17 @@ impl Runnable<'_> {
             }
             End::Stopped { at, cause } => {
                 let place = match at {
-                    Place::Setup(role) => format!("setup of `{}`", self.machine.roles[role].name),
+                    Place::Setup(instance) => {
+                        format!("setup of `{}`", self.machine.name(instance))
+                    }
                     Place::Dispatch(at) => format!("dispatch {}", at + 1),
-                    Place::Verify(at) => {
-                        let role = self.machine.verifies[at].0;
-                        format!("verification of `{}`", self.machine.roles[role].name)
+                    Place::Verify { instance, .. } => {
+                        format!("verification of `{}`", self.machine.name(instance))
                     }
                 };
                 let event = match at {
                     Place::Dispatch(at) => describe(&supply.events[run.dispatches[at].event]),
-                    Place::Setup(_) | Place::Verify(_) => String::new(),
+                    Place::Setup(_) | Place::Verify { .. } => String::new(),
                 };
                 Some(match cause {
                     events::Cause::Unmatched => {
@@ -266,10 +272,12 @@ impl Runnable<'_> {
                         );
                         let receiver = match at {
                             Place::Dispatch(at) => run.dispatches[at].handler,
-                            Place::Setup(_) | Place::Verify(_) => None,
+                            Place::Setup(_) | Place::Verify { .. } => None,
                         };
-                        let handler =
-                            receiver.map(|(role, at)| &self.machine.roles[role].handlers[at]);
+                        let handler = receiver.map(|(instance, at)| {
+                            let role = self.machine.instance(instance).role;
+                            &self.machine.roles[role].handlers[at]
+                        });
                         Trouble {
                             receiver: handler.map(|handler| handler.entry.symbol.clone()),
                             ..trouble(Status::Failed, codes::ENTRY_REJECTED, message)
@@ -287,14 +295,13 @@ impl Runnable<'_> {
                 })
             }
         };
-        let rejected =
-            (self.machine.roles.iter().zip(run.verdicts)).filter_map(|(role, verdict)| {
-                let Verdict::Rejects(cause) = verdict else {
-                    return None;
-                };
-                let place = format!("verification of `{}`", role.name);
-                Some(failed(&place, cause, self.backend, profile))
-            });
+        let rejected = (run.verdicts.into_iter().enumerate()).filter_map(|(instance, verdict)| {
+            let Verdict::Rejects(cause) = verdict else {
+                return None;
+            };
+            let place = format!("verification of `{}`", self.machine.name(instance));
+            Some(failed(&place, cause, self.backend, profile))
+        });
         stopped.into_iter().chain(rejected).collect()
     }
 }

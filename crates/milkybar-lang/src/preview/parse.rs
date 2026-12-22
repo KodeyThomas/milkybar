@@ -1,5 +1,6 @@
 mod builtin;
 mod event;
+mod family;
 mod field;
 mod goal;
 mod group;
@@ -23,11 +24,13 @@ use crate::ast::{
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::preview::counter;
+use crate::preview::family::Template;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
 use crate::{codes, constant, lexer, parser, token};
 
+use family::steps_and_family;
 pub(super) use traits::Impl;
 
 const RESERVED: &[&str] = &[
@@ -56,7 +59,8 @@ pub(super) struct Module {
     pub impls: Vec<Impl>,
     pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
-    pub protocol: Option<Protocol<Stmt, Type>>,
+    pub templates: Vec<Template>,
+    pub protocol: Option<Protocol<Stmt, Type, Expr>>,
     /// Where each item is, in source order.
     pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
@@ -108,6 +112,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             impls: Vec::new(),
             properties: Vec::new(),
             tests: Vec::new(),
+            templates: Vec::new(),
             protocol: None,
             extents: Vec::new(),
             unsupported: Vec::new(),
@@ -793,10 +798,12 @@ impl Parser<'_> {
                 self.field(public)?;
             } else if self.word("const") || self.word("table") {
                 self.constant(public)?;
+            } else if self.word("role") {
+                self.template(public)?;
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function, a type, a struct, an enum, a trait, a field or a constant can be `pub`",
+                    "only a function, a type, a struct, an enum, a trait, a field, a role or a constant can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -1308,6 +1315,7 @@ impl Parser<'_> {
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
         let mut handlers = Vec::new();
+        let mut instances = Vec::new();
         while self.word("role") {
             let start = self.previous();
             let (name, span) = self.name("a role name")?;
@@ -1318,11 +1326,17 @@ impl Parser<'_> {
                     span,
                 ));
             }
-            self.role_body(roles.len(), &mut items, &mut handlers)?;
+            if self.begins_instance(self.pos - 1) {
+                instances.push(self.instance(roles.len(), start)?);
+            } else {
+                self.role_body(roles.len(), &mut items, &mut handlers)?;
+            }
             roles.push(Role {
                 name,
                 span,
                 extent: start.merge(self.previous()),
+                size: None,
+                index: None,
             });
         }
         if roles.is_empty() {
@@ -1334,9 +1348,15 @@ impl Parser<'_> {
         let handlers = (handlers.into_iter())
             .map(|handler| handler.resolve(&roles))
             .collect::<Result<Vec<_>, _>>()?;
+        let instances = (instances.into_iter())
+            .map(|instance| instance.resolve(&roles))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut steps: Vec<Step<Stmt, Type>> = Vec::new();
         while self.word("step") {
             let start = self.previous();
+            if let Some(instance) = instances.first() {
+                return Err(steps_and_family(&roles[instance.role], start));
+            }
             if let Some(handler) = handlers.first() {
                 return Err(steps_and_handlers(start, handler.span));
             }
@@ -1390,8 +1410,8 @@ impl Parser<'_> {
         }
         let (threat, goals) = self.threat_and_goals()?;
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
-        self.module.counters |= (self.tokens[first..self.pos].iter())
-            .any(|token| [counter::NAME, counter::BYTES].contains(&token.text));
+        self.finds_counters(first);
+        let event_driven = self.event_driven;
         self.in_protocol = false;
         self.event_driven = false;
         self.module.protocol = Some(Protocol {
@@ -1400,8 +1420,10 @@ impl Parser<'_> {
             groups,
             hashes,
             roles,
+            instances,
             setup: vec![setup],
             steps,
+            event_driven,
             handlers,
             verifies,
             threat,
@@ -1409,6 +1431,11 @@ impl Parser<'_> {
             extent: start.merge(self.previous()),
         });
         Ok(())
+    }
+
+    fn finds_counters(&mut self, first: usize) {
+        self.module.counters |= (self.tokens[first..self.pos].iter())
+            .any(|token| [counter::NAME, counter::BYTES].contains(&token.text));
     }
 
     fn role(&mut self, roles: &[Role]) -> Result<RoleRef, Diagnostic> {

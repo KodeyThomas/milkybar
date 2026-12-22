@@ -1,0 +1,99 @@
+import "std/sha256.mb" as sha;
+
+const PARTIES: usize = 3;
+
+type Commitment = distinct [u8; 32];
+struct Opening { value: u8, blind: [u8; 32] }
+
+fn is_some<V>(slot: Option<V>) -> bool {
+    return match slot {
+        Option::Some(v) => true,
+        Option::None => false,
+    };
+}
+
+fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
+    let mut n = 0u64;
+    for i in 0..N {
+        if is_some(slots[i]) {
+            n = n + 1u64;
+        }
+    }
+    return n;
+}
+
+fn commit_to(owner: u64, value: u8, blind: [u8; 32]) -> Commitment {
+    let label: [u8; 32] = b"milkybar/example/commit-reveal/1";
+    let mut head: [u8; 32] = [0u8; 32];
+    head[0] = owner as u8;
+    head[1] = value;
+    let mut s = sha::sha256_init();
+    s = sha::sha256_update_arr32(s, label);
+    s = sha::sha256_update_arr32(s, head);
+    s = sha::sha256_update_arr32(s, blind);
+    return Commitment(sha::sha256_final(s));
+}
+
+fn holds(slot: Option<Commitment>, candidate: Commitment) -> bool {
+    return match slot {
+        Option::Some(c) => c == candidate,
+        Option::None => false,
+    };
+}
+
+fn open_value(value: u8) -> u8 {
+    return declassify(value, "every commitment is fixed");
+}
+
+fn opening(value: u8, blind: [u8; 32]) -> Opening {
+    return Opening {
+        value: open_value(value),
+        blind: declassify(blind, "every commitment is fixed"),
+    };
+}
+
+pub role Member<const N: usize>(index me, peer group[N])
+    where 2 <= N, N <= 256
+{
+    state secret mine: u8 = 0u8;
+    state secret mask: [u8; 32] = [0u8; 32];
+    state public commits: [Option<Commitment>; N] = [Option::None; N];
+    state public values: [Option<u8>; N] = [Option::None; N];
+
+    on timeout {
+        assert !is_some(commits[me]);
+        let v = random(u8);
+        let r = random([u8; 32]);
+        let own = declassify(commit_to(me, v, r), "hiding commitment");
+        set mine = v;
+        set mask = r;
+        set commits[me] = Option::Some(own);
+        send own to group[*];
+        if filled(commits) == N {
+            set values[me] = Option::Some(open_value(v));
+            send opening(v, r) to group[*];
+        }
+    }
+
+    on receive(c: Commitment) from group[*] as j {
+        assert !is_some(commits[j]);
+        set commits[j] = Option::Some(c);
+        if filled(commits) == N {
+            set values[me] = Option::Some(open_value(mine));
+            send opening(mine, mask) to group[*];
+        }
+    }
+
+    on receive(o: Opening) from group[*] as j {
+        assert filled(commits) == N;
+        assert !is_some(values[j]);
+        assert holds(commits[j], commit_to(j, o.value, o.blind));
+        set values[j] = Option::Some(o.value);
+    }
+}
+
+protocol CommitReveal {
+    role Party[PARTIES] = Member<PARTIES>(group = Party);
+
+    verify Party { assert filled(values) == PARTIES; }
+}
