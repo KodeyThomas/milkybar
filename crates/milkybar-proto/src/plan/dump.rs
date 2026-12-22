@@ -3,7 +3,7 @@ use std::fmt::{self, Write};
 use milkybar_lang::ir::{self, Block, ByteOrder, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
-use milkybar_lang::{Span, Type, pretty_const, pretty_expr, pretty_place, pretty_type};
+use milkybar_lang::{Label, Span, Type, pretty_const, pretty_expr, pretty_place, pretty_type};
 
 use super::{Action, Lifetime, Plan, Program};
 use crate::{NOGROUP, Origin};
@@ -24,7 +24,7 @@ impl fmt::Display for Program {
                 f,
                 "struct {} {{ {} }}",
                 def.name,
-                named(program, &def.fields)
+                named(program, &def.fields, &def.labels)
             )?;
         }
         for constant in &program.consts {
@@ -42,8 +42,8 @@ impl fmt::Display for Program {
                 "function {id} {}{}({}) -> {} at {}",
                 if function.public { "pub " } else { "" },
                 typed.name,
-                named(program, &typed.params),
-                pretty_type(program, &typed.ret),
+                named(program, &typed.params, &typed.labels.params),
+                labelled(program, &typed.ret, typed.labels.ret),
                 self.locate(function.span)
             )?;
             self.block(f, &typed.body, 1)?;
@@ -74,7 +74,7 @@ impl fmt::Display for Program {
                 f,
                 "property {}({}) at {at}",
                 property.name,
-                named(program, &property.params)
+                named(program, &property.params, &property.labels.params)
             )?;
             self.block(f, &property.body, 1)?;
         }
@@ -85,9 +85,19 @@ impl fmt::Display for Program {
     }
 }
 
-fn named(program: &ir::Program, typed: &[(String, Type)]) -> String {
-    let typed: Vec<_> = (typed.iter())
-        .map(|(name, ty)| format!("{name}: {}", pretty_type(program, ty)))
+fn labelled(program: &ir::Program, ty: &Type, label: Option<Label>) -> String {
+    let ty = pretty_type(program, ty);
+    if let Some(label) = label {
+        format!("{label} {ty}")
+    } else {
+        ty
+    }
+}
+
+fn named(program: &ir::Program, typed: &[(String, Type)], labels: &[Option<Label>]) -> String {
+    let labels = labels.iter().copied().chain(std::iter::repeat(None));
+    let typed: Vec<_> = (typed.iter().zip(labels))
+        .map(|((name, ty), label)| format!("{name}: {}", labelled(program, ty, label)))
         .collect();
     typed.join(", ")
 }
@@ -112,12 +122,13 @@ impl Program {
                 name,
                 mutable,
                 ty,
+                label,
                 value,
                 ..
             } => format!(
                 "let {}{name}: {} = {}",
                 if *mutable { "mut " } else { "" },
-                pretty_type(program, ty),
+                labelled(program, ty, *label),
                 expr(value)
             ),
             Stmt::Assign { place, value, .. } => {

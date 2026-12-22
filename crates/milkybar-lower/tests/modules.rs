@@ -327,3 +327,73 @@ fn unified_and_legacy_frontends_agree_on_modules_of_types_and_statements() {
         }
     }
 }
+
+fn assert_vm_agrees(source: &str) {
+    let program = preview::check("main.mb", |_| Some(source.to_string()));
+    let program = program.checked.unwrap_or_else(|e| panic!("{e:?}")).program;
+    for profile in [Profile::default_profile(), profile()] {
+        let report = run_tests_differential(&program, &profile, &InterpOptions::default());
+        assert_eq!(report.agree_count(), program.tests.len(), "{report:?}");
+        for test in &report.tests {
+            let outcome = format!("{:?}", test.interpreter);
+            let trap = test.name.strip_prefix("traps: ");
+            let expected = trap.map_or("Ok", |rest| rest.split(' ').next().unwrap());
+            assert!(outcome.contains(expected), "{}: {outcome}", test.name);
+        }
+    }
+}
+
+#[test]
+fn unified_built_ins_agree_with_the_vm() {
+    assert_vm_agrees(
+        "field F = 17u256;
+field Q = 3329u256;
+fn ratio(z: u64) -> u64 { return select(true, 1u64, 1u64 / z); }
+fn zero_inverse(x: F) -> F { return inv(x); }
+fn count(z: u64) -> u64 { return len([1u64 / z, 2]); }
+test \"built-in results\" {
+    let sum = checked_add(255u8, 1);
+    assert(!sum.ok && sum.v == 0);
+    assert(checked_sub(0u16, 1).v == 65535);
+    assert(saturating_add(250u8, 10) == 255);
+    assert(saturating_sub(3u8, 10) == 0);
+    assert(select(false, 7u8, 9) == 9);
+    assert(len([1u8, 2, 3]) == 3);
+}
+test \"more results\" {
+    let product = checked_mul(1u256 << 128u8, 1u256 << 128u8);
+    assert !product.ok && product.v == 0;
+    assert !checked_mul(16u8, 17u8).ok && checked_mul(16u8, 17u8).v == 16;
+    assert saturating_mul(1u128 << 127u8, 3) == ~0u128;
+    assert select(true, false, true) == false && count(1) == 2 && target_isa() == 2;
+    let one: F = 1;
+    assert select(false, one, 3) == 3 && ratio(1) == 1;
+}
+test \"traps: DivisionByZero\" { let x = ratio(0); assert true; }
+test \"traps: DivisionByZero in the operand of len\" { let x = count(0); assert true; }
+test \"traps: DivisionByZero in inv\" { let x = zero_inverse(0); assert true; }
+test \"field functions\" {
+    let two: F = 2;
+    let three: F = 3;
+    let root = sqrt(two);
+    assert root.ok && root.v == 6;
+    let none = sqrt(three);
+    assert !none.ok && none.v == 0;
+    let zero: F = 0;
+    let undefined = try_inv(zero);
+    assert !undefined.ok && undefined.v == 0;
+    let large = F::from_u256(17u256);
+    assert !large.ok && large.v == 0 && F::from_u256(16).v == 16;
+    assert inv(two) == 9 && try_inv(two).v == 9 && pow(three, 0) == 1 && pow(three, 16) == 1;
+    assert to_u256(three) == 3 && F::reduce(35) == 1 && F::reduce_wide(1, 1) == 2;
+}
+test \"field bytes\" {
+    let q = Q::reduce(258);
+    assert to_be_bytes(q) == [1u8, 2] && to_le_bytes(q) == [2u8, 1];
+    assert Q::from_be_bytes([1, 2]).v == q && Q::from_le_bytes([2, 1]).v == q;
+    assert !Q::from_be_bytes([13, 1]).ok && Q::from_be_bytes([13, 1]).v == 0;
+    assert Q::reduce_be_bytes([0, 0, 13, 2]) == 1 && Q::reduce_le_bytes([2, 13, 0, 0]) == 1;
+}
+",
+    );
+}
