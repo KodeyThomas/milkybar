@@ -1,4 +1,5 @@
 mod parse;
+mod protocol;
 mod setup;
 
 use std::borrow::Cow;
@@ -10,11 +11,14 @@ use crate::ast::{
     Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Length, Place, Program, Stmt, StructDef,
     Type,
 };
-use crate::ir::FieldFn;
+use crate::ir::Builtin;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
 
+pub use protocol::{
+    Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
+};
 pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
@@ -47,53 +51,6 @@ pub struct CallEdge {
     pub span: Span,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Role {
-    pub name: String,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone)]
-pub enum Action<S = ir::Stmt, T = ir::Type> {
-    Local {
-        role: usize,
-        stmt: S,
-    },
-    Declare {
-        role: usize,
-        declaration: Declaration<S, T>,
-    },
-    Send {
-        from: usize,
-        to: usize,
-        name: String,
-        span: Span,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct Step<S = ir::Stmt, T = ir::Type> {
-    pub name: String,
-    pub actions: Vec<Action<S, T>>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Verify<S> {
-    pub role: usize,
-    pub asserts: Vec<S>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Protocol<S = ir::Stmt, T = ir::Type> {
-    pub name: String,
-    pub span: Span,
-    pub roles: Vec<Role>,
-    /// The role items in the order they run, with a new pass where a role waited for another.
-    pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,
-    pub steps: Vec<Step<S, T>>,
-    pub verifies: Vec<Verify<S>>,
-}
-
 #[derive(Debug)]
 pub struct Checked {
     pub functions: Vec<Function>,
@@ -101,6 +58,8 @@ pub struct Checked {
     pub protocol: Option<Protocol>,
     pub program: ir::Program,
     pub properties: Vec<ir::FuncDef>,
+    imported_tests: Vec<ir::TestDef>,
+    imported_properties: Vec<ir::FuncDef>,
     fields: Vec<FieldDecl>,
     structs: Vec<StructDef>,
     consts: Vec<ConstDef>,
@@ -113,6 +72,17 @@ impl Checked {
         let mut program = Cow::Borrowed(&self.program);
         if !self.properties.is_empty() {
             (program.to_mut().funcs).extend_from_slice(&self.properties);
+        }
+        program
+    }
+
+    /// The program with the tests and properties of every module, for checks that run nothing.
+    pub fn audited(&self) -> Cow<'_, ir::Program> {
+        let mut program = self.with_properties();
+        if !self.imported_properties.is_empty() || !self.imported_tests.is_empty() {
+            let all = program.to_mut();
+            all.funcs.extend_from_slice(&self.imported_properties);
+            all.tests.extend_from_slice(&self.imported_tests);
         }
         program
     }
@@ -154,6 +124,7 @@ impl Loaded {
         }
         match diagnostic.code {
             codes::DUPLICATE
+            | codes::BUILTIN_REDEFINED
             | codes::UNKNOWN_NAME
             | codes::RECURSION
             | codes::IMPORT_NOT_FOUND
@@ -290,6 +261,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         };
         self.unsupported.extend(parsed.unsupported);
+        self.errors.extend(parsed.redefined);
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
@@ -419,21 +391,25 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
                 match action {
-                    Action::Local { role, stmt } => {
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                        self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
+                    Action::Block(block) => {
+                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
+                        for local in &mut block.body {
+                            match local {
+                                Local::Declare(declaration) => {
+                                    self.link_declaration(declaration, scope, caller.as_ref());
+                                }
+                                Local::Compute(stmt) => {
+                                    self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+                                }
+                            }
+                        }
+                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
                     }
-                    Action::Declare { role, declaration } => {
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                        self.link_declaration(declaration, scope, caller.as_ref());
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                    }
-                    Action::Send { to, name, .. } => bindings[*to].push(name.clone()),
+                    Action::Send(send) => bindings[send.to.id].push(send.name.clone()),
                 }
             }
             for verify in &mut protocol.verifies {
-                scope.locals.clone_from(&bindings[verify.role]);
+                scope.locals.clone_from(&bindings[verify.role.id]);
                 for stmt in &mut verify.asserts {
                     self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
                 }
@@ -466,13 +442,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Declaration::Value { stmt, .. } => self.link(stmt, scope, caller, &mut Vec::new()),
             Declaration::Draw {
                 name,
-                declared,
+                annotation,
                 ty,
                 ty_span,
                 span,
                 ..
             } => {
-                if let Some(declared) = declared {
+                if let Some((declared, _)) = annotation {
                     self.link_type(declared, *span, scope, false);
                 }
                 self.link_type(ty, *ty_span, scope, false);
@@ -520,7 +496,18 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_place(place, scope, caller, ops);
                 self.link_expr(value, scope, caller, ops);
             }
-            Stmt::Expr(value) => self.link_expr(value, scope, caller, ops),
+            Stmt::Expr(value) => {
+                if let Expr::Call { name, span, .. } = value
+                    && name == crate::TARGET_ISA
+                {
+                    self.errors.push(Diagnostic::error(
+                        codes::NO_EFFECT,
+                        "a call to a built-in has no effect as a statement",
+                        *span,
+                    ));
+                }
+                self.link_expr(value, scope, caller, ops);
+            }
             Stmt::Block(block) => self.link_block(block, scope, caller, ops),
             Stmt::If {
                 cond, then, els, ..
@@ -599,14 +586,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     self.link_expr(part, scope, caller, ops);
                 }
             }
-            Expr::Len { target, span } if scope.names.functions.contains_key("len") => {
-                *expr = Expr::Call {
-                    name: "len".into(),
-                    args: vec![std::mem::replace(&mut **target, Expr::Unit { span: *span })],
-                    span: *span,
-                };
-                self.link_expr(expr, scope, caller, ops);
-            }
             Expr::Len { target, .. } => self.link_expr(target, scope, caller, ops),
             Expr::Binary { lhs, rhs, .. }
             | Expr::Index {
@@ -628,11 +607,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
                 self.link_name(name, *span, scope);
             }
-            Expr::Call { name, args, span }
-                if name == "len"
-                    && args.len() == 1
-                    && !scope.names.functions.contains_key(name) =>
-            {
+            Expr::Call { name, args, span } if name == crate::LEN && args.len() == 1 => {
                 let mut target = args.remove(0);
                 self.link_expr(&mut target, scope, caller, ops);
                 *expr = Expr::Len {
@@ -641,10 +616,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 };
             }
             Expr::Call { name, args, span } => {
+                if name == crate::LEN {
+                    self.errors.push(Diagnostic::error(
+                        codes::ARITY,
+                        format!("`{name}` expects 1 argument(s), found {}", args.len()),
+                        *span,
+                    ));
+                }
                 for arg in args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if self.link_field_function(name, scope, *span) {
+                if Builtin::is_item(name) || self.link_field_function(name, scope, *span) {
                     return;
                 }
                 let Some(target) = self.target(name, scope, *span) else {
@@ -704,8 +686,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     fn link_field_function(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
         let Some((ty, function)) = name.rsplit_once("::") else {
-            return !scope.names.functions.contains_key(name)
-                && FieldFn::FREE.iter().any(|f| f.name() == name);
+            return false;
         };
         let Lookup::Found(id) = self.lookup(ty, scope, |n| &n.types) else {
             return false;
@@ -861,9 +842,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         errors.splice(0..0, self.unsupported);
         let checked = match typed {
             Some((mut program, mut protocols)) if errors.is_empty() => {
-                program.tests.drain(..program.tests.len() - self.root_tests);
+                let imported = program.tests.len() - self.root_tests;
+                let imported_tests = program.tests.drain(..imported).collect();
                 let mut properties = program.funcs.split_off(functions);
-                properties.drain(..properties.len() - self.root_properties);
+                let imported = properties.len() - self.root_properties;
+                let imported_properties = properties.drain(..imported).collect();
                 self.program.funcs.truncate(functions);
                 let mut summaries = vec![None; self.functions.len()];
                 for function in &mut self.functions {
@@ -875,6 +858,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
                     properties,
+                    imported_tests,
+                    imported_properties,
                     fields: self.program.fields,
                     structs: self.program.structs,
                     consts: self.program.consts,

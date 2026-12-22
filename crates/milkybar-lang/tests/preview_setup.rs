@@ -31,7 +31,7 @@ fn order(source: &str) -> Vec<Vec<String>> {
                 other => panic!("{other:?}"),
             },
             SetupItem::Import { owner, name, .. } => {
-                format!("{role}<{}.{name}", protocol.roles[*owner].name)
+                format!("{role}<{}.{name}", protocol.roles[owner.id].name)
             }
         }
     };

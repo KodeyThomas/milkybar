@@ -20,15 +20,15 @@ A family is one or two reviewable changes. They are listed in the recommended or
 
 ### Modules
 
-The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements has landed.
+The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements, Labels and Builtins have landed.
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
 | Types | Integers, arrays, structures and fields. This is P11. | — | See P11 | T1–T4, X1–X6, R6 |
 | Statements | `const`, `table`, `let mut`, assignment, `if`, `for`, functions without a result | Types | Early `return` and scoping differ from the current single-`return` body | G3, X4–X6, E1 |
 | Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]` | T2, L3, L4, X2, X10–X12 |
-| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak | E3, E9–E12 |
-| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one | X7–X9, M22 |
+| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak. A role cannot write a label in a type or a `declassify`. It can bind, but not send, a value with a label from a function or a structure. | E3, E9–E12 |
+| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. `F::new` and `F::value` are refused until a later family needs them. | X7–X9, M22 |
 
 ### Protocols
 
@@ -150,9 +150,13 @@ While the old parser exists, the first part has an exact test. A converted root 
 | `fn` inside the protocol, ending in an expression | Module function with `return` |
 | Any declaration order | Roles, steps, verification, then threat and goals |
 
+[`milkybar-convert`](../../crates/milkybar-convert/README.md) prints a legacy file in the converted form, with its comments, and lists the choices this table leaves open. Its tests read the output back with the legacy parser and compare the syntax trees.
+
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
+No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. Until then, `unified_roots.rs` in `milkybar-cli` converts every root in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. For an accepted root the test compares entries, deliveries and draws, and the [engine input](#scan) once that exists.
+
+The first change that converts a root in place adds the full check, as a test in `milkybar-cli`:
 
 1. Replace the example in place, and keep the old text under `crates/milkybar-cli/tests/conversion/` with the same relative path. The test pairs the two files and fails if either is missing.
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.

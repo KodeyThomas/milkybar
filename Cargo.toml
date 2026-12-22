@@ -14,6 +14,7 @@ members = [
     "crates/milkybar-record",
     "crates/milkybar-precompile-oracle",
     "crates/milkybar-symvm",
+    "crates/milkybar-convert",
 ]
 
 [workspace.package]
