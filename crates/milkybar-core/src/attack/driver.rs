@@ -57,6 +57,17 @@ impl GoalTiming {
     }
 }
 
+fn never_holds(role: &Ident, var: &Ident) -> Diagnostic {
+    Diagnostic::error(
+        codes::UNKNOWN_NAME,
+        format!(
+            "role `{}` never holds a value named `{}`",
+            role.name, var.name
+        ),
+        var.span,
+    )
+}
+
 fn after_step(proto: &Protocol, step: &Ident) -> Result<usize, Diagnostic> {
     timed::step_index(proto, &step.name).ok_or_else(|| {
         Diagnostic::error(
@@ -333,28 +344,11 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         };
         for g in &proto.goals {
             match &g.kind {
-                GoalKind::Secrecy { owner, var, .. } | GoalKind::ZeroKnowledge { owner, var } => {
+                GoalKind::Secrecy { owner, var, .. }
+                | GoalKind::ZeroKnowledge { owner, var }
+                | GoalKind::Soundness { owner, var, .. } => {
                     if targets(&base, &owner.name, &var.name).is_empty() {
-                        return Err(Diagnostic::error(
-                            codes::UNKNOWN_NAME,
-                            format!(
-                                "role `{}` never holds a value named `{}`",
-                                owner.name, var.name
-                            ),
-                            var.span,
-                        ));
-                    }
-                }
-                GoalKind::Soundness { owner, var, .. } => {
-                    if targets(&base, &owner.name, &var.name).is_empty() {
-                        return Err(Diagnostic::error(
-                            codes::UNKNOWN_NAME,
-                            format!(
-                                "role `{}` never holds a value named `{}`",
-                                owner.name, var.name
-                            ),
-                            var.span,
-                        ));
+                        return Err(never_holds(owner, var));
                     }
                 }
                 GoalKind::Agreement {
@@ -370,14 +364,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                                 .and_then(|e| e.get(&v.name))
                                 .is_none()
                             {
-                                return Err(Diagnostic::error(
-                                    codes::UNKNOWN_NAME,
-                                    format!(
-                                        "role `{}` never holds a value named `{}`",
-                                        r.name, v.name
-                                    ),
-                                    v.span,
-                                ));
+                                return Err(never_holds(r, v));
                             }
                         }
                     }
