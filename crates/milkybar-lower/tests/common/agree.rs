@@ -3,7 +3,7 @@ use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, TrapKind, call_function};
 use milkybar_lower::{Lowered, source_trap};
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
-use milkybar_vm::{Outcome as VmOutcome, Profile, TraceDigest};
+use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 const OPTIONS: InterpOptions = InterpOptions {
     fuel: 1_000_000_000,
@@ -42,17 +42,4 @@ pub fn agree(program: &Program, lowered: &Lowered, args: &[Value], profile: &Pro
         "{entry} {args:?}"
     );
     interpreted
-}
-
-/// The gas and the digest of the instructions and addresses of a run.
-pub fn trace(lowered: &Lowered, args: &[Value], profile: &Profile) -> (u64, String) {
-    let words = lowered.manifest.encode_args(args).unwrap();
-    let mut digest = TraceDigest::new();
-    let run = (lowered.artifact)
-        .execute_observed(lowered.entry, &words, profile, &mut digest)
-        .unwrap();
-    let VmOutcome::Success { gas_used, .. } = run else {
-        panic!("{run:?}");
-    };
-    (gas_used, format!("{:?}", digest.finish()))
 }

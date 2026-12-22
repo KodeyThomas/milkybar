@@ -1,10 +1,12 @@
 #[path = "common/agree.rs"]
 mod agree;
 mod common;
+#[path = "common/trace.rs"]
+mod trace;
 
 use std::collections::BTreeSet;
 
-use agree::{agree, trace};
+use agree::agree;
 use common::compile_ok;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::value::Value;
@@ -12,6 +14,7 @@ use milkybar_lang::wide::{Wide, WideInt};
 use milkybar_lang::{IntType, InterpOptions, TrapKind, Type, secrecy};
 use milkybar_lower::{DifferentialVerdict, EncodeError, lower_program, run_tests_differential};
 use milkybar_vm::Profile;
+use trace::trace;
 
 const WIDE: [&str; 4] = ["UInt<512>", "Int<512>", "UInt<768>", "Int<768>"];
 

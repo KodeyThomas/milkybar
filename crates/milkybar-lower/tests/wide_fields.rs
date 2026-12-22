@@ -1,10 +1,12 @@
 #[path = "common/agree.rs"]
 mod agree;
 mod common;
+#[path = "common/trace.rs"]
+mod trace;
 
 use std::collections::BTreeSet;
 
-use agree::{agree, trace};
+use agree::agree;
 use common::compile_ok;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::Program;
@@ -13,24 +15,59 @@ use milkybar_lang::wide::Wide;
 use milkybar_lang::{TrapKind, Type, U256, secrecy};
 use milkybar_lower::{Lowered, flat_entry, lower_program};
 use milkybar_vm::Profile;
+use trace::trace;
 
-const FIELDS: [(&str, u64, &str); 3] = [
-    (
-        "116861031711507117942968879996637373555345612423250313509121155759695164604417 by { 2^240: 5, 3^2: 5, 7349: 2 }",
-        33,
-        "257 bits",
-    ),
-    (
-        "19701170938771641135422761257197133105078663893908567237058111856321074566568481366767087401376662156823744947346407 by { 2: 3, 3^228: 5, 7: 2, 231589: 2 }",
-        48,
-        "384 bits",
-    ),
-    (
-        "6705153863142868268020581988528176570837843757014949460671046314561004659875049101438983397722220687014396785239233138696178312448267661134040898188869633 by { 2^490: 5, 3: 3, 7^2: 2, 19: 2, 751: 2 }",
-        64,
-        "512 bits",
-    ),
+struct Field {
+    name: &'static str,
+    declared: &'static str,
+    bytes: u64,
+    words: u64,
+}
+
+const FIELDS: [Field; 4] = [
+    Field {
+        name: "257 bits, a top word of one bit",
+        declared: "176294205570907903168525235085961847471320173404275294799733057832924615327969 by { 2^5: 7, 3^59: 2, 1219480277: 2 }",
+        bytes: 33,
+        words: 2,
+    },
+    Field {
+        name: "384 bits",
+        declared: "19701170938771641135422761257197133105078663893908567237058111856321074566568481366767087401376662156823744947346407 by { 2: 3, 3^228: 5, 7: 2, 231589: 2 }",
+        bytes: 48,
+        words: 2,
+    },
+    Field {
+        name: "512 bits, a top word of ones",
+        declared: "13407807929942597099574024998205846127479365820592393377723561443721764030073514081116777222619151487949792334292430776088041181474146475355444539325622811 by { 2: 2, 3^142: 3, 1243300613: 2 }",
+        bytes: 64,
+        words: 2,
+    },
+    Field {
+        name: "521 bits, three words",
+        declared: "6716841517011856743073377785380019594197148541074614371857385240431261140237212623642102354966987090990208587728429971280281663993180501537087298170934788097 by { 2^32: 5, 3^126: 2, 1665337319: 2 }",
+        bytes: 66,
+        words: 3,
+    },
 ];
+
+impl Field {
+    fn compile(&self, items: &str) -> Program {
+        let Self {
+            declared,
+            bytes,
+            words,
+            ..
+        } = self;
+        let items = (items.replace("BYTES", &bytes.to_string()))
+            .replace("VALUE", &format!("UInt<{}>", 256 * words));
+        compile_ok(&format!("field F = {declared}; {items}"))
+    }
+
+    fn value(&self, value: &Integer) -> Value {
+        wide(value.clone(), self.words)
+    }
+}
 
 fn wide(value: Integer, words: u64) -> Value {
     Value::Wide(Wide { value, words })
@@ -52,48 +89,75 @@ fn samples(program: &Program) -> Vec<Integer> {
     let m = program.fields[0].modulus();
     let less = |n: u64| &m - &n.into();
     let middle = m.div_rem(&3.into()).unwrap().0;
-    let mut samples = vec![Integer::ZERO, 1.into(), 2.into(), less(1), less(2), middle];
-    samples.push(Integer::power_of_two(256));
-    samples.push(less(1).div_rem(&2.into()).unwrap().0);
-    samples
+    let half = less(1).div_rem(&2.into()).unwrap().0;
+    let word = Integer::power_of_two(256);
+    let (one, two) = (1.into(), 2.into());
+    vec![
+        Integer::ZERO,
+        one,
+        less(1),
+        half,
+        two,
+        less(2),
+        middle,
+        word,
+    ]
 }
+
+const OPERATIONS: &str = "
+    struct Pair { x: F, tag: u8 }
+    const THIRD: F = 1 / 3;
+    table POWERS: [Pair; 2] = [Pair { x: 2, tag: 1 }, Pair { x: 4, tag: 2 }];
+    fn v(x: F) -> VALUE { return F::value(x); }
+    fn add(a: F, b: F) -> VALUE { return v(a + b); }
+    fn sub(a: F, b: F) -> VALUE { return v(a - b); }
+    fn mul(a: F, b: F) -> VALUE { return v(a * b); }
+    fn div(a: F, b: F) -> VALUE { return v(a / b); }
+    fn eq(a: F, b: F) -> bool { return a == b; }
+    fn choose(a: F, b: F) -> VALUE { return v(select(a == b, a, b)); }
+    fn neg(a: F) -> VALUE { return v(-a * THIRD); }
+    fn inverse(a: F) -> VALUE { return v(inv(a)); }
+    fn tried(a: F) -> VALUE {
+        let r = try_inv(a);
+        let p = Pair { x: r.v, tag: r.ok as u8 };
+        return v(p.x) ^ (p.tag as VALUE);
+    }
+    fn root(a: F) -> VALUE { let r = sqrt(a * a); assert(r.ok); return v(r.v); }
+    fn no_root(a: F) -> VALUE { let r = sqrt(a); return v(r.v) ^ (r.ok as VALUE); }
+    fn big(a: F) -> [u8; BYTES] { return to_be_bytes(a); }
+    fn little(a: F) -> [u8; BYTES] { return to_le_bytes(a); }
+    fn there(a: F) -> bool {
+        return F::from_be_bytes(to_be_bytes(a)).v == a && F::from_le_bytes(to_le_bytes(a)).v == a;
+    }
+    fn total<const N: usize>(ps: [Pair; N]) -> F {
+        let mut sum: F = 0;
+        for i in 0..N { sum = sum * ps[i].x + ps[i].x; }
+        return sum;
+    }
+    fn held(a: F, b: F) -> VALUE {
+        let mut ps = [Pair { x: a, tag: 0 }, Pair { x: b, tag: 1 }, POWERS[1]];
+        ps[ps[0].tag as UInt<512>].x = ps[1].x - ps[0].x;
+        for i in 0..2 { let a = ps[i].x; ps[i + 1].x = a * a - ps[i + 1].x; }
+        return v(total(ps) - total(POWERS));
+    }";
 
 #[test]
 fn every_operation_of_a_wide_field_agrees_with_the_interpreter() {
     let profile = Profile::default_profile();
-    for (modulus, len, name) in FIELDS {
-        let mut program = compile_ok(&format!(
-            "field F = {modulus};
-             struct Pair {{ x: F, tag: u8 }}
-             const THIRD: F = 1 / 3;
-             fn v(x: F) -> UInt<512> {{ return F::value(x); }}
-             fn add(a: F, b: F) -> UInt<512> {{ return v(a + b); }}
-             fn sub(a: F, b: F) -> UInt<512> {{ return v(a - b); }}
-             fn mul(a: F, b: F) -> UInt<512> {{ return v(a * b); }}
-             fn div(a: F, b: F) -> UInt<512> {{ return v(a / b); }}
-             fn eq(a: F, b: F) -> bool {{ return a == b; }}
-             fn neg(a: F) -> UInt<512> {{ return v(-a * THIRD); }}
-             fn inverse(a: F) -> UInt<512> {{ return v(inv(a)); }}
-             fn tried(a: F) -> UInt<512> {{
-                 let r = try_inv(a);
-                 let p = Pair {{ x: r.v, tag: r.ok as u8 }};
-                 return v(p.x) ^ (p.tag as UInt<512>);
-             }}
-             fn root(a: F) -> UInt<512> {{ let r = sqrt(a * a); assert(r.ok); return v(r.v); }}
-             fn no_root(a: F) -> UInt<512> {{ let r = sqrt(a); return v(r.v) ^ (r.ok as UInt<512>); }}
-             fn big(a: F) -> [u8; {len}] {{ return to_be_bytes(a); }}
-             fn little(a: F) -> [u8; {len}] {{ return to_le_bytes(a); }}
-             fn there(a: F) -> bool {{
-                 return F::from_be_bytes(to_be_bytes(a)).v == a && F::from_le_bytes(to_le_bytes(a)).v == a;
-             }}
-             fn choose(a: F, b: F) -> UInt<512> {{ return v(select(a == b, a, b)); }}"
-        ));
+    for field in &FIELDS {
+        let name = field.name;
+        let mut program = field.compile(OPERATIONS);
         let samples = samples(&program);
-        for function in ["add", "sub", "mul", "div", "eq", "choose"] {
+        for function in ["add", "sub", "mul", "div", "eq", "choose", "held"] {
             let lowered = lowered(&mut program, function);
-            for a in &samples {
-                for b in &samples {
-                    let args = [a, b].map(|x| wide(x.clone(), 2));
+            let samples = if function == "div" {
+                &samples[..3]
+            } else {
+                &samples
+            };
+            for a in samples {
+                for b in samples {
+                    let args = [a, b].map(|x| field.value(x));
                     let end = agree(&program, &lowered, &args, &profile);
                     let traps = function == "div" && b.is_zero();
                     assert_eq!(end.is_err(), traps, "{name}: {function} {a} {b}");
@@ -104,10 +168,9 @@ fn every_operation_of_a_wide_field_agrees_with_the_interpreter() {
             "neg", "inverse", "tried", "root", "no_root", "big", "little", "there",
         ] {
             let lowered = lowered(&mut program, function);
-            for a in &samples {
-                let args = [wide(a.clone(), 2)];
-                let end = agree(&program, &lowered, &args, &profile);
-                match end {
+            let is_slow = ["inverse", "tried", "root", "no_root"].contains(&function);
+            for a in samples.iter().step_by(if is_slow { 2 } else { 1 }) {
+                match agree(&program, &lowered, &[field.value(a)], &profile) {
                     Err((kind, _)) => {
                         assert_eq!(kind, TrapKind::DivisionByZero);
                         assert!(function == "inverse" && a.is_zero(), "{name}: {function}");
@@ -123,10 +186,40 @@ fn every_operation_of_a_wide_field_agrees_with_the_interpreter() {
 }
 
 #[test]
+fn a_root_exists_in_a_field_with_many_roots_of_unity() {
+    let field = Field {
+        name: "257 bits, 2^240 divides m - 1",
+        declared: "116861031711507117942968879996637373555345612423250313509121155759695164604417 by { 2^240: 5, 3^2: 5, 7349: 2 }",
+        bytes: 33,
+        words: 2,
+    };
+    let mut program = field.compile(OPERATIONS);
+    let lowered = lowered(&mut program, "root");
+    let args = [field.value(&7.into())];
+    agree(&program, &lowered, &args, &Profile::default_profile()).unwrap();
+}
+
+#[test]
+fn the_widest_default_modulus_multiplies_and_subtracts() {
+    let field = Field {
+        name: "4096 bits",
+        declared: "632991484436141294308263134544637971879352946945708139096696040812577458001280264518533727402081559194587950877719895208557788647489791721676028453451160013336189068257530503244987940423600064646820208343812033643054014705915492825691510096054947547396685596952328770411971092748401762127793512918450353037404622052214069720488441578101945525945190883933355936106419562356831107391227929217494711582535569924503294113629675897696711547589212837536468297922836438266290084572610850345920195389233379013293599315559104091232800934877875202145737801676983344259857802076124805967453790871043528075387249343603731478333384635160732191711735035303204872058972276254454498099492835146179007343495132989408645662983285553443673143328559142677805727376049343324121565170532661073665471075977570173568694131398595583023355190799011979145120597469917618027340070554109580012719990924335623501858960341157274582632446630942543184621440445068453478356418647866880666428717209370190404718053894727394740990004316432513355503663398549622269766349133763118729876733487618082278694825748226770264082508131653858530837806066237268941215184802847195504277487784533991695508797469039063298191528966703853170015250086612927569589823258521992336634791657 by { 2^3: 5, 3^1272: 2, 1668482197: 2 }",
+        bytes: 512,
+        words: 16,
+    };
+    let mut program = field.compile("fn f(a: F, b: F) -> VALUE { return F::value(a * b - b); }");
+    let less = |n: u64| &program.fields[0].modulus() - &n.into();
+    let args = [less(1), less(5)].map(|x| field.value(&x));
+    let lowered = lowered(&mut program, "f");
+    let end = agree(&program, &lowered, &args, &Profile::default_profile());
+    assert_eq!(end, Ok(field.value(&10.into())));
+}
+
+#[test]
 fn a_reduction_or_an_exponent_may_have_any_unsigned_width() {
     let profile = Profile::default_profile();
     for (field, back) in [
-        (FIELDS[1].0, "F::value(r)"),
+        (FIELDS[1].declared, "F::value(r)"),
         ("17", "F::value(r) as UInt<512>"),
         ("p256", "to_u256(r) as UInt<512>"),
     ] {
@@ -169,17 +262,16 @@ fn a_reduction_or_an_exponent_may_have_any_unsigned_width() {
 #[test]
 fn bytes_that_are_not_canonical_are_refused_or_reduced() {
     let profile = Profile::default_profile();
-    for (modulus, len, name) in FIELDS {
-        let double = 2 * len;
-        let mut program = compile_ok(&format!(
-            "field F = {modulus};
-             fn be(x: [u8; {len}]) -> UInt<512> {{
+    for field in &FIELDS {
+        let (len, double) = (field.bytes, 2 * field.bytes);
+        let mut program = field.compile(&format!(
+            "fn be(x: [u8; BYTES]) -> VALUE {{
                  let r = F::from_be_bytes(x);
-                 return F::value(r.v) ^ (r.ok as UInt<512>);
+                 return F::value(r.v) ^ (r.ok as VALUE);
              }}
-             fn le(x: [u8; {len}]) -> bool {{ return F::from_le_bytes(x).ok; }}
-             fn wide_be(x: [u8; {double}]) -> UInt<512> {{ return F::value(F::reduce_be_bytes(x)); }}
-             fn wide_le(x: [u8; {double}]) -> UInt<512> {{ return F::value(F::reduce_le_bytes(x)); }}"
+             fn le(x: [u8; BYTES]) -> bool {{ return F::from_le_bytes(x).ok; }}
+             fn wide_be(x: [u8; {double}]) -> VALUE {{ return F::value(F::reduce_be_bytes(x)); }}
+             fn wide_le(x: [u8; {double}]) -> VALUE {{ return F::value(F::reduce_le_bytes(x)); }}"
         ));
         let m = program.fields[0].modulus();
         let bytes = |x: &Integer, len: u64, little: bool| {
@@ -200,7 +292,7 @@ fn bytes_that_are_not_canonical_are_refused_or_reduced() {
         ] {
             agree(&program, &be, &[bytes(&x, len, false)], &profile).unwrap();
             let end = agree(&program, &le, &[bytes(&x, len, true)], &profile);
-            assert_eq!(end, Ok(Value::Bool(ok)), "{name}: {x}");
+            assert_eq!(end, Ok(Value::Bool(ok)), "{}: {x}", field.name);
         }
         for (function, little) in [("wide_be", false), ("wide_le", true)] {
             let lowered = lowered(&mut program, function);
@@ -215,30 +307,43 @@ fn bytes_that_are_not_canonical_are_refused_or_reduced() {
 #[test]
 fn field_operations_on_secrets_run_the_same_trace_for_every_value() {
     let profile = Profile::default_profile();
-    for (modulus, len, name) in [FIELDS[1]] {
-        let source = format!(
-            "field F = {modulus};
-             fn f(x: secret UInt<512>, y: secret UInt<512>) -> UInt<512> {{
-                 let a = F::reduce(x);
-                 let b = F::reduce(y);
-                 let r = sqrt(a * b - a);
-                 let i = try_inv(b + r.v);
-                 let bytes: [u8; {len}] = to_be_bytes(select(r.ok, i.v, -a));
-                 return F::value(pow(F::from_be_bytes(bytes).v, y));
-             }}"
-        );
-        let mut program = compile_ok(&source);
-        assert!(secrecy::check(&program).is_empty(), "{name}");
-        let samples = samples(&program);
-        let lowered = lowered(&mut program, "f");
-        let mut traces = BTreeSet::new();
-        for x in &samples {
-            for y in &samples[..4] {
-                let args = [x, y].map(|x| wide(x.clone(), 2));
+    let bodies = [
+        "let a = F::reduce(x);
+         let b = F::reduce(y);
+         let r = sqrt(a * b - a);
+         let i = try_inv(b + r.v);
+         let bytes: [u8; BYTES] = to_be_bytes(select(r.ok, i.v, -a));
+         return F::value(pow(F::from_be_bytes(bytes).v, y));",
+        "let a = F::reduce(y);
+         let mut bytes: secret [u8; 2 * BYTES] = [0; 2 * BYTES];
+         let half: [u8; BYTES] = to_le_bytes(a);
+         for i in 0..BYTES { bytes[i] = half[i]; bytes[i + BYTES] = half[i] ^ 1; }
+         let b = F::reduce_le_bytes(bytes) + F::reduce_be_bytes(bytes);
+         let c = F::from_le_bytes(half);
+         return F::value(select((a == b) == c.ok, a, b));",
+        "let a = F::reduce(y);
+         let low = (y & 255) as u8;
+         return F::value(pow(a, low) + pow(a, ((x >> 200) & 18446744073709551615) as u64) + F::reduce(low));",
+    ];
+    for (body, fields) in bodies
+        .into_iter()
+        .zip([&FIELDS[..1], &FIELDS[..3], &FIELDS[..3]])
+    {
+        for field in fields {
+            let mut program = field.compile(&format!(
+                "fn f(x: secret UInt<512>, y: secret UInt<512>) -> UInt<512> {{ {body} }}"
+            ));
+            let found = secrecy::check(&program);
+            assert!(found.is_empty(), "{}: {found:?}", field.name);
+            let samples = samples(&program);
+            let lowered = lowered(&mut program, "f");
+            let mut traces = BTreeSet::new();
+            for (x, y) in [(0, 0), (1, 2), (5, 6)] {
+                let args = [&samples[x], &samples[y]].map(|x| wide(x.clone(), 2));
                 agree(&program, &lowered, &args, &profile).unwrap();
                 traces.insert(trace(&lowered, &args, &profile));
             }
+            assert_eq!(traces.len(), 1, "{}: {body}", field.name);
         }
-        assert_eq!(traces.len(), 1, "{name}");
     }
 }

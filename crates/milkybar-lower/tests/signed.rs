@@ -1,15 +1,18 @@
 #[path = "common/agree.rs"]
 mod agree;
 mod common;
+#[path = "common/trace.rs"]
+mod trace;
 
 use std::collections::BTreeSet;
 
-use agree::{agree, trace};
+use agree::agree;
 use common::compile_ok;
 use milkybar_lang::value::Value;
 use milkybar_lang::{IntType, InterpOptions, TrapKind, U256};
 use milkybar_lower::{DifferentialVerdict, EncodeError, lower_program, run_tests_differential};
 use milkybar_vm::Profile;
+use trace::trace;
 
 const SIGNED: [&str; 6] = ["i8", "i16", "i32", "i64", "i128", "i256"];
 const UNSIGNED: [&str; 6] = ["u8", "u16", "u32", "u64", "u128", "u256"];
