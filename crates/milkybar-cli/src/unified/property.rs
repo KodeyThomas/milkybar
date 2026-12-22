@@ -84,6 +84,7 @@ pub fn evaluate(
     program: &ir::Program,
     property: &ir::FuncDef,
     cases: &Cases,
+    contracts: bool,
     run: &mut dyn FnMut(&[Value]) -> Result<Case, Finding>,
 ) -> Result<(), Finding> {
     let params = &property.params;
@@ -114,6 +115,7 @@ pub fn evaluate(
         attempted: 0,
         excluded: 0,
         completed: 0,
+        contracts,
         reason: None,
     };
     let Coverage {

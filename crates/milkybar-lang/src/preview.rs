@@ -8,13 +8,13 @@ use std::collections::{HashMap, HashSet};
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    AliasDef, Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length, Place,
-    Program, Stmt, StructDef, Type,
+    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length,
+    Place, Program, Stmt, StructDef, Type,
 };
 use crate::ir::Builtin;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
-use crate::{USIZE, check as checker, codes, constant, ir};
+use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
@@ -170,6 +170,8 @@ struct Scope<'a> {
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
     locals: Vec<String>,
+    /// Why the clause being linked cannot name `result`, if it cannot.
+    no_result: Option<&'static str>,
     roles: Vec<String>,
     global: bool,
 }
@@ -373,6 +375,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             names: &names,
             aliases: &aliases,
             locals: Vec::new(),
+            no_result: None,
             roles: Vec::new(),
             global: false,
         };
@@ -421,6 +424,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.link_type(&mut f.ret, f.span, scope, exported);
             let mut ops = Vec::new();
             (scope.locals).extend(f.params.iter().map(|p| p.name.clone()));
+            self.link_contract(&mut f, scope, &caller);
             self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
             scope.locals.clear();
             self.ops.push(ops);
@@ -506,6 +510,34 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         for predicate in &mut generics.predicates {
             self.link_constant(&mut predicate.lhs, scope);
             self.link_constant(&mut predicate.rhs, scope);
+        }
+    }
+
+    fn link_contract(&mut self, f: &mut FuncDef, scope: &mut Scope, caller: &Caller) {
+        scope.no_result = Some("only an `ensures` clause can name `result`");
+        self.link_clauses(&mut f.contract.requires, scope, caller);
+        scope.no_result = None;
+        if f.contract.ensures.is_empty() {
+            return;
+        }
+        let constants = f.generics.params.iter().map(|p| (&p.name, p.span));
+        let mut params = constants.chain(f.params.iter().map(|p| (&p.name, p.span)));
+        if let Some((_, at)) = params.find(|(name, _)| *name == RESULT) {
+            let message = "a parameter `result` hides the result that `ensures` names";
+            (self.errors).push(Diagnostic::error(codes::DUPLICATE, message, at));
+        }
+        if f.ret == Type::Unit {
+            scope.no_result = Some("a function that returns nothing has no `result`");
+        }
+        scope.locals.push(RESULT.to_string());
+        self.link_clauses(&mut f.contract.ensures, scope, caller);
+        scope.locals.pop();
+        scope.no_result = None;
+    }
+
+    fn link_clauses(&mut self, clauses: &mut [Clause], scope: &Scope, caller: &Caller) {
+        for clause in clauses {
+            self.link_expr(&mut clause.cond, scope, Some(caller), &mut Vec::new());
         }
     }
 
@@ -818,6 +850,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 
     fn link_value(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        if name == RESULT
+            && let Some(reason) = scope.no_result
+        {
+            (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, reason, at));
+            return;
+        }
         if scope.locals.contains(name) {
             return;
         }

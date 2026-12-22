@@ -4,12 +4,12 @@ mod stmt;
 use std::collections::HashSet;
 
 use milkybar_lang::ast::{
-    BinOp, Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
+    BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
 };
 use milkybar_lang::ir::Builtin;
 use milkybar_lang::preview::Checked;
 use milkybar_lang::{
-    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, U256, codes, ir, secrecy,
+    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, U256, codes, contract, ir, secrecy,
 };
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
 use milkybar_vm::Profile;
@@ -87,6 +87,14 @@ impl<'p> Direct<'p> {
             receives: plan.sequence.messages.iter().map(|m| m.span).collect(),
             sources,
         })
+    }
+
+    /// The same protocol with the contracts of the functions that its entries call evaluated.
+    pub fn with_contracts(self) -> Self {
+        Self {
+            program: contract::enforce(self.program),
+            ..self
+        }
     }
 
     pub fn program(&self) -> &ir::Program {
@@ -366,6 +374,7 @@ impl Layout {
             generics: Generics::default(),
             params,
             ret: Type::Unit,
+            contract: Contract::default(),
             body: Block { stmts, span: at.0 },
             span: at.0,
         })
@@ -559,6 +568,7 @@ impl EntryItem<'_> {
             generics: Generics::default(),
             params,
             ret,
+            contract: Contract::default(),
             body: Block { stmts, span: at.0 },
             span: at.0,
         });

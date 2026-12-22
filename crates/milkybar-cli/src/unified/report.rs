@@ -108,6 +108,7 @@ pub struct PropertyResult<'a> {
     pub attempted: u64,
     pub excluded: u64,
     pub completed: u64,
+    pub contracts: bool,
     pub reason: Option<&'a str>,
 }
 
@@ -233,6 +234,7 @@ impl Report {
             attempted,
             excluded,
             completed,
+            contracts,
             reason,
         } = result;
         if self.json {
@@ -267,7 +269,7 @@ impl Report {
                 ("attempted", attempted.to_string().into()),
                 ("excluded", excluded.to_string().into()),
                 ("completed", completed.to_string().into()),
-                ("contracts", Json::Bool(false)),
+                ("contracts", Json::Bool(contracts)),
                 ("reason", reason.map_or(Json::Null, Json::from)),
             ];
             let fields = fields.into_iter().chain(failure);

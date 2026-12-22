@@ -1841,7 +1841,12 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn annotate_bounds(&mut self, params: &[(String, Type<N>)], body: &mut ir::Block<N>) {
-        for span in crate::bounds::annotate(&self.consts, params, body) {
+        let wraps = crate::bounds::annotate(&self.consts, params, body);
+        self.warn_needless_wraps(wraps);
+    }
+
+    fn warn_needless_wraps(&mut self, wraps: Vec<Span>) {
+        for span in wraps {
             self.warnings.push(
                 Diagnostic::warning(
                     codes::NEEDLESS_WRAP,
@@ -1887,6 +1892,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let mut edges = Vec::new();
         let errors = self.errors.len();
+        let mut contract = self.check_contract(&f.contract, &ret, &mut scope, &mut edges);
         let mut body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
         self.drop_repeated_unknown_names(errors);
         if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
@@ -1906,15 +1912,54 @@ impl<'a, N: Size> Checker<'a, N> {
             .zip(param_types)
             .map(|(p, t)| (p.name.clone(), t))
             .collect();
+        if !contract.is_empty() {
+            let wraps = crate::bounds::annotate_contract(&self.consts, &params, &mut contract);
+            self.warn_needless_wraps(wraps);
+        }
         self.annotate_bounds(&params, &mut body);
         ir::FuncDef {
             labels: self.fn_labels.remove(&name).unwrap_or_default(),
             name,
             params,
             ret,
+            contract,
             body,
             span: f.span,
         }
+    }
+
+    fn check_contract(
+        &mut self,
+        contract: &ast::Contract,
+        ret: &Type<N>,
+        scope: &mut Scope<N>,
+        edges: &mut Vec<String>,
+    ) -> ir::Contract<N> {
+        let requires = self.check_clauses(&contract.requires, scope, edges);
+        scope.push();
+        let result = LocalInfo {
+            ty: ret.clone(),
+            mutable: false,
+        };
+        scope.declare(crate::RESULT, result);
+        let ensures = self.check_clauses(&contract.ensures, scope, edges);
+        scope.pop();
+        ir::Contract { requires, ensures }
+    }
+
+    fn check_clauses(
+        &mut self,
+        clauses: &[ast::Clause],
+        scope: &Scope<N>,
+        edges: &mut Vec<String>,
+    ) -> Vec<ir::Clause<N>> {
+        (clauses.iter())
+            .filter_map(|clause| {
+                let cond = self.check_expr(&clause.cond, Some(Type::Bool), scope, edges)?;
+                let span = clause.span;
+                Some(ir::Clause { cond, span })
+            })
+            .collect()
     }
 
     fn drop_repeated_unknown_names(&mut self, from: usize) {
@@ -2257,7 +2302,11 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             ast::Stmt::Assert { cond, span } => {
                 let cond = self.check_expr(cond, Some(Type::Bool), scope, edges)?;
-                Some(ir::Stmt::Assert { cond, span: *span })
+                Some(ir::Stmt::Assert {
+                    cond,
+                    blame: None,
+                    span: *span,
+                })
             }
         }
     }
@@ -3380,7 +3429,7 @@ fn is_field_op(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
 }
 
-fn block_returns<N>(b: &ir::Block<N>) -> bool {
+pub(crate) fn block_returns<N>(b: &ir::Block<N>) -> bool {
     b.stmts.iter().any(stmt_returns)
 }
 
