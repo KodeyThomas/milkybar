@@ -1,4 +1,4 @@
-// Ground truth: agreement B accepts with A on {m} ATTACK.
+// Ground truth: agreement B accepts with A on {m} VIOLATED.
 // Attack: unauthenticated DH then a keyed hash tag. The attacker delivers Ap' = z*G (not the identity,
 // so B's step assert passes), picks m' and sends t' = hash("mac", z*Bp, m'), which equals B's b*Ap'.
 protocol P { group G = Ristretto255; role A { secret a = random(Scalar); } role B { secret b = random(Scalar); }

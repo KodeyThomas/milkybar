@@ -4,13 +4,13 @@
 //     exposes no scalar equation without solving DLP.
 //   soundness Verifier accepts => knows Prover.x: HOLDS. Rewinding extracts x from
 //     s1 - s2 = (c1 - c2)*x; the DLEQ statement is that X = x*G and Y = x*H share x.
-//   agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}: ATTACK. The response
+//   agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}: VIOLATED. The response
 //     is malleable: (R1 + G, R2 + H, s + 1) still satisfies both verification equations,
 //     so the verifier accepts a transcript no prover session produced.
 // Engine-limit note: Milkybar maps both declared group generators G and H to the same
 //   Ristretto255 basepoint (see RESULTS.md), so concrete runs have X == Y and R1 == R2;
 //   the algebraic protocol and its malleability attack are still exercised.
-// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement ATTACK.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement VIOLATED.
 protocol ChaumPedersen {
     group G = Ristretto255;
     group H = Ristretto255;

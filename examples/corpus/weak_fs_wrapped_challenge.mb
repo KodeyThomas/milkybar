@@ -2,10 +2,10 @@
 //   The Fiat-Shamir challenge is `hash_scalar("fs-wrapped", X) + 1`: it hashes only the
 //   public statement X, never the commitment R, and it is dressed up in arithmetic so a
 //   gate that only recognises a bare `hash_scalar(...)` call cannot see it.
-//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. The
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. The
 //     challenge is predictable before the commitment, so a forger picks R' = -c*X with
 //     s' = 0 and the verifier's equation holds with no witness.
-//   Expected engine: check accepts; soundness ATTACK. Reporting HOLDS here is a false
+//   Expected engine: check accepts; soundness VIOLATED. Reporting HOLDS here is a false
 //     HOLDS: the challenge is not sound, and the gate may not assume it is.
 protocol WeakFsWrappedChallenge {
     group G = Ristretto255;

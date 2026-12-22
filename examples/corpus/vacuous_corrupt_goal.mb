@@ -2,7 +2,7 @@
 //   The threat model declares corrupt Prover, so Prover's secret x is known to the
 //   attacker by assumption and any agreement claim involving Prover has no meaningful
 //   peer authentication. Security goals over corrupted roles are vacuous/inexpressible,
-//   not HOLDS or ATTACK. Milkybar reports VACUOUS for both goals; expected engine output
+//   not HOLDS or VIOLATED. Milkybar reports VACUOUS for both goals; expected engine output
 //   VACUOUS is the correct diagnostic, not a wrong verdict.
 //   Protocol bindings: s = k + x with fresh nonce k; verifier checks s*G == R + X holds
 //   because R = k*G and X = x*G.

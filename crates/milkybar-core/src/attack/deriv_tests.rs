@@ -30,7 +30,7 @@ fn only(r: &AttackReport) -> &Verdict {
 }
 
 fn is_attack(v: &Verdict) -> bool {
-    matches!(v, Verdict::Attack { .. })
+    matches!(v, Verdict::Violated { .. })
 }
 
 fn is_holds(v: &Verdict) -> bool {
@@ -39,7 +39,9 @@ fn is_holds(v: &Verdict) -> bool {
 
 fn derivation(v: &Verdict) -> Option<String> {
     match v {
-        Verdict::Attack { derivation, .. } if !derivation.is_empty() => Some(derivation.join(", ")),
+        Verdict::Violated { derivation, .. } if !derivation.is_empty() => {
+            Some(derivation.join(", "))
+        }
         _ => None,
     }
 }
@@ -246,7 +248,7 @@ fn b6_rejected_derivation_is_not_reported_as_confirmed() {
             goal agreement Verifier accepts with Prover on { tag };
         }"#,
     );
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(
             derivation.is_empty(),
             "a derivation the target session rejects must never be reported as confirmed: {derivation:?}"
@@ -353,7 +355,7 @@ fn b10_a_public_value_survives_a_later_wire_with_the_same_name() {
         }",
     );
     match only(&r) {
-        Verdict::Attack { derivation, .. } => {
+        Verdict::Violated { derivation, .. } => {
             assert!(
                 derivation.iter().any(|d| d.contains("Prover.X")),
                 "the forged R must use the public X, not just scale R: {derivation:?}"
@@ -394,7 +396,7 @@ fn b11b_secrecy_does_not_claim_a_derivation_search() {
         }",
     );
     match only(&r) {
-        Verdict::Attack { derivation, .. } => {
+        Verdict::Violated { derivation, .. } => {
             assert!(
                 derivation.iter().any(|d| d.contains("c' = 2")),
                 "expected c' = 2: {derivation:?}"
@@ -690,7 +692,7 @@ fn assert_no_complete_claim(r: &AttackReport) {
 
 fn assert_oracle_attack(v: &Verdict) {
     match v {
-        Verdict::Attack { trace, .. } => {
+        Verdict::Violated { trace, .. } => {
             assert!(trace.iter().any(|l| l.contains("DERIVED")), "{trace:?}");
         }
         other => panic!("expected the oracle search's attack: {other:?}"),
@@ -808,7 +810,7 @@ fn r2_b3_on_vars_are_matched_by_identity_not_bare_name() {
         }",
     );
     match only(&r) {
-        Verdict::Attack { derivation, .. } => {
+        Verdict::Violated { derivation, .. } => {
             assert!(!derivation.is_empty(), "expected a derivation");
         }
         other => panic!("expected the forgery to change the verifier's tag: {other:?}"),
@@ -829,7 +831,7 @@ fn r2_b3_on_vars_are_matched_by_identity_not_bare_name() {
         }",
     );
     match only(&r) {
-        Verdict::Attack { derivation, .. } => {
+        Verdict::Violated { derivation, .. } => {
             assert!(!derivation.is_empty(), "expected a derivation");
         }
         other => panic!("expected the forgery to change the overwritten tag: {other:?}"),
@@ -874,7 +876,7 @@ fn r2_b5_large_coefficients_render_exactly() {
             goal agreement Verifier accepts with Prover on { R, s };
         }",
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected attack")
     };
     let joined = derivation.join(", ");
@@ -897,7 +899,7 @@ fn r2_b5_large_coefficients_render_exactly() {
             goal secrecy Alice.x;
         }",
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected attack")
     };
     assert!(
@@ -934,7 +936,7 @@ fn r2_b6_solution_score_never_underflows() {
             goal agreement Verifier accepts with Prover on { a, b, c, d };
         }",
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected attack")
     };
     assert!(
@@ -1022,7 +1024,7 @@ fn r2_b8_zero_delivery_is_kept() {
             goal agreement Verifier accepts with Prover on { z, R, s };
         }",
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected attack: {:?}", only(&r))
     };
     let joined = derivation.join(", ");
@@ -1079,7 +1081,7 @@ fn r3_b1_inhomogeneous_disagreement_finds_forgery() {
         "expected the inhomogeneous forgery: {:?}",
         only(&r)
     );
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(
             derivation.iter().any(|d| d.contains("R' = R")),
             "{derivation:?}"
@@ -1114,7 +1116,7 @@ fn r3_b1_inhomogeneous_disagreement_finds_forgery() {
         "expected the inhomogeneous forgery: {:?}",
         only(&r)
     );
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(
             derivation.iter().any(|d| d.contains("R' = R")),
             "{derivation:?}"
@@ -1145,7 +1147,7 @@ fn r3_b2_nullspace_multiples_find_forgery_and_no_complete_claim() {
         "2*n must be tried, not only n: {:?}",
         only(&r)
     );
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(!derivation.is_empty(), "expected a confirmed derivation");
     }
     assert_no_complete_claim(&r);
@@ -1174,7 +1176,7 @@ fn r3_b2_nullspace_multiples_find_forgery_and_no_complete_claim() {
         "expected the inhomogeneous forgery: {:?}",
         only(&r)
     );
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(!derivation.is_empty(), "expected a confirmed derivation");
     }
     assert_no_complete_claim(&r);
@@ -1284,7 +1286,7 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
     );
     let r = attack_report(src);
     assert!(is_attack(only(&r)));
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(
             !derivation.iter().any(|d| d == "m' = m + 1"),
             "the repairing derivation must never be reported: {derivation:?}"
@@ -1451,7 +1453,7 @@ fn r3_relay_valid_agreement_works() {
         }",
     );
     assert!(is_attack(only(&r)), "{:?}", only(&r));
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(
             derivation.iter().any(|d| d.contains("R' = R")),
             "{derivation:?}"
@@ -1471,7 +1473,7 @@ fn r3_big_denominator_and_u64_max_render_exactly() {
             goal agreement Verifier accepts with Prover on { R };
         }",
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected attack: {:?}", only(&r))
     };
     assert!(!derivation.is_empty(), "expected derivation");
@@ -1502,7 +1504,7 @@ fn r3_big_denominator_and_u64_max_render_exactly() {
             goal agreement Verifier accepts with Prover on { R };
         }",
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected attack: {:?}", only(&r))
     };
     assert!(
@@ -1609,7 +1611,7 @@ fn r3_asymmetric_sessions_advisory() {
     );
     assert_eq!(r.sessions, 2, "the counts collapse to their max");
     assert!(
-        matches!(only(&r), Verdict::Attack { .. }),
+        matches!(only(&r), Verdict::Violated { .. }),
         "{:?}",
         r.results
     );
@@ -1685,7 +1687,7 @@ fn r4_b1_injective_target_confirmation_branches() {
 
     let r = attack_report(src);
     assert!(is_attack(only(&r)));
-    if let Verdict::Attack { derivation, .. } = only(&r) {
+    if let Verdict::Violated { derivation, .. } = only(&r) {
         assert!(
             !derivation.iter().any(|d| d == "c' = c + 1"),
             "c' = c + 1 is not a target-confirmed forgery on session 0: {derivation:?}"
@@ -1858,7 +1860,7 @@ fn r4_aborted_sender_still_delivers_attacker_values() {
 //   response rB = H("auth", cA, K_b).
 //   secrecy Alice.a / Bob.b / Alice.K_a: HOLDS; static secrets and shared key stay
 //     unrecoverable from points and hashes.
-//   agreement Bob accepts with Alice on {cA, rA}: ground truth ATTACK. In a Dolev-Yao
+//   agreement Bob accepts with Alice on {cA, rA}: ground truth VIOLATED. In a Dolev-Yao
 //     attacker model an attacker can run a session with Bob as Alice: send challenge cA,
 //     receive Bob's own rB = H("auth", cA, K), and reflect rB back as rA; Bob accepts
 //     without Alice participating and without knowing K. The symmetric tag fails to bind
@@ -1875,7 +1877,7 @@ fn r4_aborted_sender_still_delivers_attacker_values() {
 //     `if aborted.contains(&sd.from.name) { continue; }` BEFORE applying delivery, so it
 //     drops the replayed rA_0 delivery because nominal sender Alice aborted: an engine
 //     bug in attack.rs, not a model limit (agy verified in a temp copy that allowing
-//     delivery reports ATTACK).
+//     delivery reports VIOLATED).
 //     (2) Single-session cross-slot reflection (same gap as blinding_inv.mb): deliver
 //     cA' != cA (e.g. 0 or cA + 1) to Bob; Bob outputs rB = H("auth", cA', K_b); Alice
 //     aborts because her own cA differs, and the attacker reflects Bob's already-sent rB
@@ -1884,7 +1886,7 @@ fn r4_aborted_sender_still_delivers_attacker_values() {
 //     the abort check at attack.rs:811 also skips delivering rA once nominal sender Alice
 //     aborts.
 // Expected milkybar on current main: check accepts (2 warnings); secrecy HOLDS (x3),
-//   agreement HOLDS (mismatch with ground truth ATTACK, classified (a) in RESULTS.md).
+//   agreement HOLDS (mismatch with ground truth VIOLATED, classified (a) in RESULTS.md).
 protocol ReflectionSymmetric {
     group G = Ristretto255;
 
@@ -1947,8 +1949,8 @@ protocol ReflectionSymmetric {
         .find(|res| res.goal.starts_with("agreement Bob"))
         .expect("agreement goal");
     assert!(
-        matches!(goal.verdict, Verdict::Attack { .. }),
-        "reflection_symmetric must report ATTACK once aborted-sender deliveries work: {:?}",
+        matches!(goal.verdict, Verdict::Violated { .. }),
+        "reflection_symmetric must report VIOLATED once aborted-sender deliveries work: {:?}",
         goal.verdict
     );
 }
@@ -1986,7 +1988,7 @@ fn r4_advisory_receipt_uses_declared_generator_name() {
             goal agreement Verifier accepts with Prover on { R };
         }",
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected attack: {:?}", only(&r))
     };
     let joined = derivation.join(", ");
@@ -2082,7 +2084,7 @@ fn r5_b1_multi_generator_protocols_split_or_stop() {
 
     let chaum = include_str!("../../../../examples/corpus/chaum_pedersen.mb");
     let r = attack_report(chaum);
-    let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else {
+    let Verdict::Violated { derivation, .. } = verdict(&r, "agreement") else {
         panic!("chaum_pedersen menu attack should stand: {:?}", r.results);
     };
     assert!(
@@ -2250,7 +2252,7 @@ fn r6_b1_multi_generator_secrecy_paths_are_disabled() {
         goal secrecy Alice.key;
     }";
     let r = attack_report(point_src);
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("multi-generator point secrecy is an attack: {:?}", only(&r))
     };
     assert_eq!(derivation, &["P' = 2*H"]);
@@ -2355,7 +2357,7 @@ fn r7_b1_secrecy_extra_stops_when_resolved() {
         &mut OsRng,
     )
     .expect("attack");
-    let Verdict::Attack { derivation, .. } = only(&r) else {
+    let Verdict::Violated { derivation, .. } = only(&r) else {
         panic!("expected c' = 2 to resolve secrecy: {:?}", only(&r));
     };
     assert!(
@@ -2649,7 +2651,7 @@ fn kod33_challenge_omitting_statement_forges() {
         is_attack(v),
         "a challenge that omits an untrusted statement must be forgeable, not HOLDS: {v:?}"
     );
-    let Verdict::Attack { summary, .. } = v else {
+    let Verdict::Violated { summary, .. } = v else {
         unreachable!()
     };
     assert!(
@@ -3250,7 +3252,7 @@ fn kod52_quotient_target_is_attack() {
     let src = include_str!("../../../../examples/corpus/ratio_composite_divisor.mb");
     let r = attack_report(src);
     assert!(
-        matches!(only(&r), Verdict::Attack { summary, .. } if summary.contains("(r2)/(r1)")),
+        matches!(only(&r), Verdict::Violated { summary, .. } if summary.contains("(r2)/(r1)")),
         "{:?}",
         only(&r)
     );

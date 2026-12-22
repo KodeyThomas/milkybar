@@ -4,12 +4,12 @@
 //   c = Hscalar("auth-fs-login-corpus", X, R), s = k + c*x, transcript (R, s).
 //   secrecy Prover.x: HOLDS. One response masked by fresh k; x not determined.
 //   soundness Verifier accepts => knows Prover.x: HOLDS. Rewinding extracts x.
-//   agreement Verifier accepts with Prover on {X, R, s}: ATTACK with sessions=2. An active
+//   agreement Verifier accepts with Prover on {X, R, s}: VIOLATED with sessions=2. An active
 //     attacker replays the accepted transcript (R, s) from session 0 into session 1; both
 //     verifier sessions accept the same values from session 0 while session 1's prover ran
 //     with fresh (R1, s1), so injective agreement (two verifier accepts, one matching peer
 //     session) fails. Fiat-Shamir proofs are publicly replayable without freshness.
-// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement ATTACK.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement VIOLATED.
 protocol ReplayFiatShamir {
     group G = Ristretto255;
 

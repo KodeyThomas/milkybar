@@ -4,7 +4,7 @@
 //   c2 = enc(k, n, "a", m2) with m2 secret. ChaCha20 under one (k, n) uses
 //   one keystream, so c1 XOR c2 = frame(m1) XOR frame(m2) on the bodies, and
 //   m1 gives m2.
-//   secrecy Client.m2: ATTACK (keystream reuse).
+//   secrecy Client.m2: VIOLATED (keystream reuse).
 //   secrecy Client.k: HOLDS. Nonce reuse forges Poly1305 tags; it does not
 //     reveal the ChaCha20 key.
 // The symbolic AEAD theory knows nothing of keystream reuse, so a reused

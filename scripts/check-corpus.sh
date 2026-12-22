@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Compare check/run/scan on examples/corpus with expected-ground-truth.txt.
-# Prints every mismatch and exits 1 if any; ATTACK->HOLDS is labelled P0-FALSE-HOLDS.
-# With --soundness-only (CI), exits 1 only on a false HOLDS, a false ATTACK or an ATTACK the VM
+# Prints every mismatch and exits 1 if any; VIOLATED->HOLDS is labelled P0-FALSE-HOLDS.
+# With --soundness-only (CI), exits 1 only on a false HOLDS, a false VIOLATED or a VIOLATED the VM
 # does not reproduce (exit 4), and prints every other mismatch (UNKNOWN where truth is known,
-# check/run drift, an ATTACK whose VM replay is UNKNOWN or skipped) as ADVISORY.
+# check/run drift, a VIOLATED whose VM replay is UNKNOWN or skipped) as ADVISORY.
 set -euo pipefail
 
 soundness_only=0
@@ -94,19 +94,19 @@ while IFS= read -r file; do
     attack_rc=$?
     set -e
     if [ "$attack_rc" -eq 4 ]; then
-        echo "VM-NOT-REPRODUCED $file: an ATTACK does not reproduce on the VM" >>"$tmp/report"
+        echo "VM-NOT-REPRODUCED $file: a VIOLATED does not reproduce on the VM" >>"$tmp/report"
         continue
     fi
     if [ "$attack_rc" -eq 1 ] || [ "$attack_rc" -gt 3 ]; then
         echo "MISMATCH $file: scan exited $attack_rc" >>"$tmp/report"
         continue
     fi
-    attacks=$(grep -cE '^ +line [0-9]+: .*  ATTACK$' "$tmp/attack.out" || true)
+    attacks=$(grep -cE '^ +line [0-9]+: .*  VIOLATED$' "$tmp/attack.out" || true)
     confirmed=$(grep -c '^      vm: confirmed on ' "$tmp/attack.out" || true)
     if [ "$attacks" -ne "$confirmed" ]; then
-        echo "MISMATCH $file: $confirmed of $attacks ATTACK(s) confirmed on the VM" >>"$tmp/report"
+        echo "MISMATCH $file: $confirmed of $attacks VIOLATED goal(s) confirmed on the VM" >>"$tmp/report"
     fi
-    sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
+    sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|VIOLATED|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
         "$tmp/attack.out" | while IFS='|' read -r goal verdict; do
         goal=${goal%"${goal##*[![:space:]]}"}
         printf '%s|attack|%s|%s\n' "$file" "$goal" "$verdict"
@@ -124,10 +124,10 @@ while IFS='|' read -r file kind goal want; do
         if [ -z "$got" ]; then
             echo "MISMATCH $file attack \"$goal\": ground truth $want, engine reported no such goal" >>"$tmp/report"
         elif [ "$got" != "$want" ]; then
-            if [ "$want" = "ATTACK" ] && [ "$got" = "HOLDS" ]; then
-                echo "P0-FALSE-HOLDS $file attack \"$goal\": ground truth ATTACK, engine HOLDS" >>"$tmp/report"
-            elif [ "$want" = "HOLDS" ] && [ "$got" = "ATTACK" ]; then
-                echo "FALSE-ATTACK $file attack \"$goal\": ground truth HOLDS, engine ATTACK" >>"$tmp/report"
+            if [ "$want" = "VIOLATED" ] && [ "$got" = "HOLDS" ]; then
+                echo "P0-FALSE-HOLDS $file attack \"$goal\": ground truth VIOLATED, engine HOLDS" >>"$tmp/report"
+            elif [ "$want" = "HOLDS" ] && [ "$got" = "VIOLATED" ]; then
+                echo "FALSE-VIOLATED $file attack \"$goal\": ground truth HOLDS, engine VIOLATED" >>"$tmp/report"
             else
                 echo "MISMATCH $file attack \"$goal\": ground truth $want, engine $got" >>"$tmp/report"
             fi
@@ -150,21 +150,21 @@ done >>"$tmp/report"
 if [ "$soundness_only" -eq 1 ]; then
     sed 's/^MISMATCH /ADVISORY /' "$tmp/report"
     p0=$(grep -c '^P0-FALSE-HOLDS ' "$tmp/report" || true)
-    fa=$(grep -c '^FALSE-ATTACK ' "$tmp/report" || true)
+    fa=$(grep -c '^FALSE-VIOLATED ' "$tmp/report" || true)
     vm=$(grep -c '^VM-NOT-REPRODUCED ' "$tmp/report" || true)
     advisory=$(grep -c '^MISMATCH ' "$tmp/report" || true)
-    echo "corpus soundness: P0 false-HOLDS: $p0, false-ATTACK: $fa, VM not reproduced: $vm ($advisory advisory mismatch(es))"
+    echo "corpus soundness: P0 false-HOLDS: $p0, false-VIOLATED: $fa, VM not reproduced: $vm ($advisory advisory mismatch(es))"
     [ $((p0 + fa + vm)) -eq 0 ]
     exit
 fi
 
 cat "$tmp/report"
-count=$(grep -cE '^(MISMATCH|P0-FALSE-HOLDS|FALSE-ATTACK|VM-NOT-REPRODUCED) ' "$tmp/report" || true)
+count=$(grep -cE '^(MISMATCH|P0-FALSE-HOLDS|FALSE-VIOLATED|VM-NOT-REPRODUCED) ' "$tmp/report" || true)
 if [ "$count" -eq 0 ]; then
     echo "corpus matches ground truth ($(wc -l <"$tmp/files" | tr -d ' ') files, $(wc -l <"$tmp/expected" | tr -d ' ') expectations)"
     exit 0
 fi
 p0=$(grep -c '^P0-FALSE-HOLDS ' "$tmp/report" || true)
-fa=$(grep -c '^FALSE-ATTACK ' "$tmp/report" || true)
-echo "$count mismatch(es) against examples/corpus/expected-ground-truth.txt (P0 false-HOLDS: $p0, false-ATTACK: $fa)"
+fa=$(grep -c '^FALSE-VIOLATED ' "$tmp/report" || true)
+echo "$count mismatch(es) against examples/corpus/expected-ground-truth.txt (P0 false-HOLDS: $p0, false-VIOLATED: $fa)"
 exit 1

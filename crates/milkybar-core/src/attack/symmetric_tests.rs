@@ -235,7 +235,7 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     assert!(r.replay_required);
     for goal in ["secrecy Client.m", "secrecy Client.k"] {
         assert!(
-            matches!(verdict(&r, goal), Verdict::Attack { .. }),
+            matches!(verdict(&r, goal), Verdict::Violated { .. }),
             "{goal}"
         );
     }
@@ -244,7 +244,7 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     assert!(is_holds(verdict(&r, "secrecy Client.ek")));
     assert!(matches!(
         verdict(&r, "secrecy Client.mk"),
-        Verdict::Attack { .. }
+        Verdict::Violated { .. }
     ));
     let r = run("psk_channel");
     assert!(is_holds(verdict(&r, "secrecy Client.m")));
@@ -252,7 +252,7 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
         let r = run(path);
         assert!(r.replay_required);
         assert!(
-            matches!(verdict(&r, "secrecy Client.k"), Verdict::Attack { .. }),
+            matches!(verdict(&r, "secrecy Client.k"), Verdict::Violated { .. }),
             "{path}"
         );
     }
@@ -262,7 +262,7 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     ] {
         let r = run(path);
         assert!(
-            matches!(verdict(&r, goal), Verdict::Attack { .. }),
+            matches!(verdict(&r, goal), Verdict::Violated { .. }),
             "{path}"
         );
     }

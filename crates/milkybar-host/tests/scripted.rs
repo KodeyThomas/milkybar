@@ -44,7 +44,7 @@ fn replay(path: &std::path::Path, map: fn(&str) -> String) -> usize {
         .results
         .iter()
         .filter_map(|r| match &r.verdict {
-            Verdict::Attack { attack_trace, .. } => Some((&r.goal, attack_trace)),
+            Verdict::Violated { attack_trace, .. } => Some((&r.goal, attack_trace)),
             _ => None,
         })
         .collect();

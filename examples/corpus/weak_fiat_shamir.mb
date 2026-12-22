@@ -3,7 +3,7 @@
 //   (Prover sends X, R, s) and computes c = Hscalar("weak-fs", R), which omits X.
 //   secrecy Prover.x: HOLDS. A single response s = k + c*x with fresh nonce k masks x;
 //     c is public/recomputable and X = x*G is only a DLP image.
-//   soundness Verifier accepts => knows Prover.x: ATTACK / BROKEN. An attacker with no
+//   soundness Verifier accepts => knows Prover.x: VIOLATED / BROKEN. An attacker with no
 //     witness chooses R of unknown discrete log (e.g. R = Prover.X or an obliviously
 //     sampled point), picks scalar s, computes c = H(R), sets X' = (s*G - R)/c, and sends
 //     (X', R, s). The verifier accepts a proof for the attacker-selected statement X'
@@ -13,9 +13,9 @@
 //   Milkybar limit: the soundness checker only rewinds the given honest Prover role with
 //     a programmed oracle and extracts x from two honest transcripts; it does not model
 //     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS
-//     (mismatch with ground truth ATTACK; classified (a) in RESULTS.md).
+//     (mismatch with ground truth VIOLATED; classified (a) in RESULTS.md).
 // Expected milkybar on current main: check accepts; secrecy HOLDS, soundness HOLDS
-//   (ground truth ATTACK).
+//   (ground truth VIOLATED).
 protocol WeakFiatShamir {
     group G = Ristretto255;
 

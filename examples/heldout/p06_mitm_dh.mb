@@ -1,4 +1,4 @@
-// Ground truth: secrecy Bob.Kb ATTACK, secrecy Alice.Ka ATTACK, agreement Bob/Alice on {A, B} ATTACK.
+// Ground truth: secrecy Bob.Kb VIOLATED, secrecy Alice.Ka VIOLATED, agreement Bob/Alice on {A, B} VIOLATED.
 // Attack: unauthenticated DH. The attacker delivers A' = z*G to Bob (Kb = hash_scalar("k", z*B)) and
 // B' = w*G to Alice (Ka = hash_scalar("k", w*A)), and recomputes Bob's confirmation tag under Kb.
 protocol P { group G = Ristretto255;

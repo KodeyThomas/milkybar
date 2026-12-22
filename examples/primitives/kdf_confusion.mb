@@ -2,16 +2,16 @@
 //   As kdf_labels.mb, but both keys are expanded with the label "mac":
 //     ek = expand(prk, "mac") as an E.Key and mk = expand(prk, "mac") as an
 //     M.Key are the same 32 bytes. The threat leaks Server's mk.
-//   secrecy Client.m: ATTACK. mk is ek, so the attacker decrypts
+//   secrecy Client.m: VIOLATED. mk is ek, so the attacker decrypts
 //     c = enc(ek, n, "data", m) with n and "data" from the wire.
-//   secrecy Client.ek: ATTACK, it is the leaked mk.
-//   secrecy Client.mk: ATTACK, Server's copy leaks.
-//   agreement Server accepts with Client on {c}: ATTACK. With ek and mk the
+//   secrecy Client.ek: VIOLATED, it is the leaked mk.
+//   secrecy Client.mk: VIOLATED, Server's copy leaks.
+//   agreement Server accepts with Client on {c}: VIOLATED. With ek and mk the
 //     attacker builds and tags its own ciphertext, which Server accepts.
 // The secrecy attacks replay on the VM (lib/lang's HKDF and ChaCha20-
 // Poly1305). Agreement is not decided for symmetric primitives yet: the
 // per-slot menu never builds a ciphertext, so milkybar reports UNKNOWN.
-// Expected milkybar: ATTACK, ATTACK, ATTACK, UNKNOWN.
+// Expected milkybar: VIOLATED, VIOLATED, VIOLATED, UNKNOWN.
 protocol KdfConfusion {
     group G = Ristretto255;
     mac M = hmac_sha256;

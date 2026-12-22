@@ -4,11 +4,11 @@
 //   reveals the blind only.
 //   secrecy Alice.choice: HOLDS. The attacker sees c and blind; inverting
 //     SHA-256 on the remaining 32 random bytes is the only way to choice.
-//   secrecy Alice.blind: ATTACK. It is revealed in the clear.
+//   secrecy Alice.blind: VIOLATED. It is revealed in the clear.
 // The twin of hash_commit.mb, with `group G = Ristretto255;`; the two must
 // give the same verdicts. This one hashes in the legacy `milkybar-v1`
 // domain.
-// Expected milkybar: HOLDS, ATTACK.
+// Expected milkybar: HOLDS, VIOLATED.
 protocol HashCommitGroup {
     group G = Ristretto255;
     hash H = sha256;

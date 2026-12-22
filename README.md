@@ -35,7 +35,7 @@ that compile to one deterministic, gas-metered stack VM.
 
 ## Why Milkybar
 
-- **Attacks you can replay.** Every `ATTACK` comes with concrete values and is re-executed on the VM before it is reported.
+- **Attacks you can replay.** Every `VIOLATED` goal comes with concrete values and is re-executed on the VM before it is reported.
 - **Honest verdicts.** `HOLDS` always prints the bounds or proof rule behind it. Anything else is `UNKNOWN`, never a silent pass.
 - **One language, two layers.** Protocol files state roles, messages, and goals. Implementation files write the crypto itself in a 256-bit language with secret-flow auditing.
 - **A real standard library.** SHA-256, SHA-512, Keccak, HKDF, HMAC, X25519, Ed25519, secp256k1 ECDSA and ECDH, BIP-340, ChaCha20-Poly1305, all written in Milkybar and checked against NIST, Wycheproof, and XKCP vectors.
@@ -96,7 +96,7 @@ Read every verdict together with its printed model, bounds, and reason.
 
 | Verdict | Meaning |
 |---|---|
-| `ATTACK` | A breaking run was found and confirmed on concrete values (replayed on the VM by default). |
+| `VIOLATED` | A breaking run was found and confirmed on concrete values (replayed on the VM by default). |
 | `HOLDS` | No attack within the printed bounds, or a proof rule such as special soundness applied. Not a general proof. |
 | `UNKNOWN` | Search stopped early or does not cover the goal. No assurance. |
 | `VACUOUS` | The threat model corrupts a role the goal depends on. No assurance. |

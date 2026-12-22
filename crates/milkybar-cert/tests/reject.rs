@@ -28,12 +28,14 @@ fn attack_certificate_version_is_rejected() {
 
 #[test]
 fn unknown_fields_and_attack_fields_are_rejected() {
-    let cert = mutated(|c| {
-        if let Value::Object(map) = c {
-            map.insert("claim".to_string(), Value::string("ATTACK"));
-        }
-    });
-    expect_code(&cert, ErrorCode::FieldUnknown);
+    for claim in ["ATTACK", "VIOLATED"] {
+        let cert = mutated(|c| {
+            if let Value::Object(map) = c {
+                map.insert("claim".to_string(), Value::string(claim));
+            }
+        });
+        expect_code(&cert, ErrorCode::FieldUnknown);
+    }
     let cert = mutated(|c| set(c, &["check", "trace"], Value::array([])));
     expect_code(&cert, ErrorCode::FieldUnknown);
     let cert = mutated(|c| {
@@ -227,8 +229,10 @@ fn goal_grammar_rejects_verdict_words_and_control_escapes() {
     let original = fs::read(input_root().join("examples/checks/paired_echo.mb")).unwrap();
     for (tag, text) in [
         ("no-dot-attack", "goal secrecy ATTACK;"),
+        ("no-dot-violated", "goal secrecy VIOLATED;"),
         ("no-dot-holds", "goal secrecy HOLDS;"),
         ("reserved-attack", "goal secrecy ATTACK.x;"),
+        ("reserved-violated", "goal secrecy VIOLATED.x;"),
         ("reserved-holds", "goal secrecy x.HOLDS;"),
         ("ansi-control", "goal secrecy \u{1b}[2JFAKE HOLDS;"),
         ("forward-keyword", "goal secrecy Initiator.n forward;"),
@@ -246,17 +250,16 @@ fn goal_grammar_rejects_verdict_words_and_control_escapes() {
         assert_eq!(err.code, ErrorCode::GoalShape, "{tag}: {err}");
         assert!(!err.message.contains("HOLDS"));
         assert!(!err.message.contains("ATTACK"));
+        assert!(!err.message.contains("VIOLATED"));
     }
 }
 
 #[test]
 fn printed_paths_reject_control_and_verdict_tokens() {
-    let cert = mutated(|c| {
-        set_str(c, &["check", "goal", "declaration", "path"], "HOLDS.mb");
-        set_str(c, &["inputs", "protocol_sources", "0", "path"], "HOLDS.mb");
-    });
-    expect_code(&cert, ErrorCode::Path);
     for bad in [
+        "HOLDS.mb",
+        "ATTACK.mb",
+        "VIOLATED.mb",
         "bad\u{1b}.mb",
         "examples/checks/bad\u{009b}.mb",
         "examples/checks/bad\u{0080}.mb",

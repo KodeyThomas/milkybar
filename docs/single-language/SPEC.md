@@ -20,6 +20,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
 | Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
+| Threat models, goals and timed compromise | [Threats and goals](#threats-and-goals) | C115–C129 |
 | Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
 
 ## Status
@@ -926,8 +927,8 @@ An empty or tautological block is legal, and it must stay visible. Never add, re
 
 | Verification of the accepting role | Verdict today |
 |---|---|
-| `verify Bob {}`, agreement on a value Alice sends | `ATTACK` |
-| `assert true;`, `assert R + G == R + G;` or `assert R + s * G == s * G + R;`, soundness of a Schnorr proof | `ATTACK` |
+| `verify Bob {}`, agreement on a value Alice sends | `VIOLATED` |
+| `assert true;`, `assert R + G == R + G;` or `assert R + s * G == s * G + R;`, soundness of a Schnorr proof | `VIOLATED` |
 | The correct Schnorr equation followed by `assert R == R;` | `UNKNOWN`, although the equation alone gives `HOLDS` |
 | Any block, if the threat model corrupts a role the agreement names | `VACUOUS` |
 
@@ -953,6 +954,269 @@ An empty or tautological block is legal, and it must stay visible. Never add, re
 | Resource exhaustion | Discard | Retained | Stop and record the exhausted limit |
 
 For an entry that starts with count 4, stages 5, stages a message and then fails an assertion, the observable count is 4 and the outbox is empty. Move the failing assertion into a later verification entry and the observable count becomes 5. The already delivered message remains delivered. This difference is part of the language contract.
+
+## Threats and goals
+
+A `threat` block states what the attacker can do. A `goal` states a claim about the protocol under that attacker. Only `scan` decides goals. These rules apply to sequential protocols. In an event protocol, check the declarations as below and report every goal as `UNSUPPORTED`.
+
+### Declaring a threat and a goal
+
+**J1. Target.** A protocol may have one `threat` block and any number of goals, after its verification blocks. This extends the `protocol` production of R9.
+
+```ebnf
+protocol = "protocol", id, "{", role, { role }, { step }, { verify },
+           [ threat ], { goal }, "}" ;
+threat   = "threat", "{", { setting, ";" }, "}" ;
+setting  = "sessions", id, "=", count, { ",", id, "=", count }
+         | "network", ( "active" | "passive" )
+         | "corrupt", id, { ",", id }, [ after ]
+         | "leak", id, ".", id, [ after ]
+         | "interleave"
+         | "rom", "programmable" ;
+after    = "after", "step", id ;
+goal     = "goal", claim, ";" ;
+claim    = "secrecy", id, ".", id, [ "forward", [ after ] | "healing", after ]
+         | "agreement", id, "accepts", "with", id,
+           "on", "{", id, { ",", id }, "}", [ "non_injective" ]
+         | "soundness", id, "accepts", "=>", "knows", id, ".", id
+         | "zero_knowledge", id, ".", id
+         | "never", "{", expr, "}" ;
+```
+
+A `count` is an unsuffixed decimal literal from 1 to 8. The words that this grammar adds are contextual and remain usable as names. `corrupt` and `leak` settings add up, and repeating one changes nothing. Report the following in the `parse` stage.
+
+| Mistake | Code | Site |
+|---|---|---|
+| A second `threat` block | M0104 | The second block |
+| An unknown setting, network mode or `rom` mode, or a count outside the range | M0105 | That word or count |
+| A second `network`, `interleave` or `rom`, or a second session count for one role | M0105 | The second setting or role name |
+| An unknown kind of goal | M0106 | The word after `goal` |
+| `healing` without `after step`, or `after step` without `forward` or `healing` in a goal | M0101 | The first token that does not fit |
+
+### What the attacker can do
+
+**J2. Target.** The attacker knows the program, the generators and every `public` binding, sent or not. It reads every message, with or without `reveal`. A `let` draw is public under E3, but the attacker learns it only when it is sent. The threat block sets the rest. Without a block, or for a setting that it omits, the default applies.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `sessions A = 2, B = 2;` | 1 for every role | How often each role runs the steps. Role-level bindings are drawn once and shared by all sessions. If the block gives any count, a role it does not list has the largest one. |
+| `network active;` | `active` | The attacker chooses what each send delivers. This is any value of the declared type that it can compute at that moment, including one copied from another session. |
+| `network passive;` | | Every send delivers the value that was sent |
+| `corrupt R;` | None | The attacker knows the role-level bindings of R from the start, with every `psk` that R shares. It learns each value that R binds or receives, in every session. |
+| `leak R.x;` | None | The same for this one value |
+| `interleave;` | Off | Sessions overlap, so a delivery may also copy a value from a later session. Without it a session starts only after the previous one has ended. No effect with one session or a passive network. |
+| `rom programmable;` | Off | The analysis may choose hash outputs. No attacker can do this, so no goal is `HOLDS` under it. |
+
+A corrupted role still follows the program. `corrupt` gives the attacker knowledge, and only `network active` lets it change a message. A `knows` import is no message and cannot be changed.
+
+If the declared counts differ, report the warning M0801 at the block. The verdict is about the declared counts, even if an engine runs every role for the largest one. An attack that needs an extra session is then `UNKNOWN`. An agreement whose peer has fewer sessions than another role is not `HOLDS`.
+
+E3 and K1 use the same count. With `threat { sessions V = 2; }` a role P that is not listed has two sessions as well, so M0502 applies to a nonce that P declares at role level.
+
+### Names in threats and goals
+
+**J3. Target.** Resolve each role, value and step before any analysis. `Role.x` is a value that the role holds in the sense of R8, or a `psk` that it shares. In an agreement, resolve each listed name in both roles. Report the following in the `resolve` stage, and M0401 in the `type` stage. Then `check` finds every mistake without a scan.
+
+| Mistake | Code | Site |
+|---|---|---|
+| Unknown role or step, or a value that the role never holds | M0304 | That name |
+| Agreement or soundness about a role without its own `verify` block. An empty block counts, a global one does not (R7, R9). | M0802 | Accepting role |
+| Agreement of a role with itself, or soundness where the accepting role owns the value | M0802 | The second use of the role |
+| A `healing` goal for a value already bound when its step ends | M0802 | Value name |
+| A listed name with different types in the two roles | M0401 | That name |
+| Warning: a secrecy goal for a value declared `public`, directly or through `knows` | M0803 | Value name |
+
+A goal about a role with itself would compare a session with itself and could never fail.
+
+### Secrecy, agreement and soundness
+
+**J4. Target.** `goal secrecy R.x;` claims that the attacker cannot compute the value of x that R holds in any session. Judge it with everything the attacker has learned when the last session ends. A message read early may therefore be opened by a key learned later.
+
+The claim covers the complete value only. It does not exclude that the attacker learns a part of x, tests a guess for it or tells it from a random value. If x is a persistent field, the claim covers every value it takes.
+
+**J5. Target.** V **accepts** in a session if all its entries succeed and every assertion in its `verify V` blocks is true. `goal agreement V accepts with P on { a, b };` claims two things.
+
+- For each session in which V accepts, some session of P holds the same values under all listed names.
+- Different accepting sessions of V have different sessions of P. The suffix `non_injective` drops this part.
+
+P must have bound every listed name in that session, but it need not accept or finish. A persistent field counts with its value at the end of the session. The order of the names does not matter. The goal compares the listed values and nothing else. To claim that P meant to talk to V, list a value that identifies V.
+
+```milkybar
+protocol Notice {
+    mac M = hmac_sha256;
+    psk key: M.Key shared Sender, Reader;
+
+    role Sender {}
+    role Reader {}
+
+    step notify {
+        Sender {
+            let note = random(Bytes<32>);
+            let tag = M.mac(key, note);
+        }
+        Sender -> Reader: note;
+        Sender -> Reader: tag;
+    }
+
+    verify Reader { assert tag == M.mac(key, note); }
+
+    threat { sessions Sender = 2, Reader = 2; network active; }
+
+    goal agreement Reader accepts with Sender on { note };
+}
+```
+
+The verdict is `VIOLATED`. The attacker delivers one note in both sessions of Reader, so one session of Sender has to match two of Reader. This replay does not violate the goal with `non_injective`.
+
+**J6. Target.** `goal soundness V accepts => knows P.x;` claims that whoever makes V accept knows x. It is a claim about the proof that V checks. Two accepting runs with the same commitments and different challenges must determine x. `HOLDS` needs a proof rule that shows this, because no number of sessions does. The goal is violated if the attacker makes V accept without x, or if two such runs do not determine x.
+
+`goal zero_knowledge P.x;` claims that a run reveals nothing about x beyond the statement proved. `goal never { e };` claims that e is false at the end of every run. Its expression follows the rules for an assertion in a global `verify` block (R8, K1). No analysis exists for these two goals. Check them, keep them and report `UNSUPPORTED`.
+
+### Verdicts
+
+**J7. Target.** `scan` reports one verdict per goal, in source order. A goal is never dropped or merged with another.
+
+| Verdict | Condition |
+|---|---|
+| `VIOLATED` | A concrete counterexample to the claim was found and confirmed |
+| `HOLDS` | A search that covers the goal found none, or a proof rule applies. State the bounds or the rule, and the assumption about random draws. |
+| `VACUOUS` | The threat model gives away what the goal claims, as listed below |
+| `UNSUPPORTED` | No analysis exists for this kind of goal or for a construct in the protocol (J6, K2) |
+| `UNKNOWN` | Everything else, including a search that was sampled, reached a limit or does not cover the goal |
+
+| Goal | `VACUOUS` if the threat block has |
+|---|---|
+| Secrecy of `R.x` | `corrupt R;` |
+| Agreement of V with P | `corrupt` for V or P, with or without `after step` |
+| Soundness for V | `corrupt` for V, with or without `after step` |
+
+Nothing else makes a goal `VACUOUS`. A `leak` of the value itself gives `VIOLATED`. A protocol without goals gets no verdict, and `scan` does not report success for it.
+
+Threats and goals change no value, delivery or draw. `check` reports J1, J3 and M0801 and gives no verdict (O2). The session counts can still stop `check`, `build` and `run` through M0502. A build records every setting and every goal. If its nested format cannot record one, report that declaration as unsupported in `build` (O9) and publish nothing.
+
+```milkybar
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+```
+
+The agreement fails because the attacker can add `r * G` to R and r to s. Verifier then accepts values that no session of Prover holds. The table shows the verdicts of the current engine. A better analysis may decide an `UNKNOWN`, but every other entry is fixed.
+
+| Change to Login | Secrecy | Soundness | Agreement |
+|---|---|---|---|
+| None, or remove the `threat` block | `HOLDS` | `HOLDS` | `VIOLATED` |
+| `network passive;` | `HOLDS` | `HOLDS` | `HOLDS` |
+| Replace the verification by `verify Verifier {}` | `HOLDS` | `VIOLATED` | `VIOLATED` |
+| `Verifier = 1`, with M0801 | `HOLDS` | `HOLDS` | `UNKNOWN` |
+| Add `corrupt Prover;` | `VACUOUS` | `UNKNOWN` | `VACUOUS` |
+| Add `corrupt Verifier;` | `UNKNOWN` | `VACUOUS` | `VACUOUS` |
+| Add `leak Prover.x;` | `VIOLATED` | `UNKNOWN` | `VIOLATED` |
+| Add `interleave;` | `UNKNOWN` | `HOLDS` | `VIOLATED` |
+| Add `rom programmable;` | `UNKNOWN` | `UNKNOWN` | `VIOLATED` |
+
+### Compromise after a step
+
+**J8. Target.** `after step s` sets the moment at which step s of the first session has ended, including its deliveries. From then on the attacker may use what it learned in every delivery it chooses.
+
+| Setting | What the attacker learns at that moment |
+|---|---|
+| `corrupt R after step s;` | What R holds then. These are its role-level bindings, every `psk` it shares, the current values of its persistent fields, and what it bound or received so far in the first session. Nothing that R binds later is included. |
+| `leak R.x after step s;` | The value x of every session. A value bound later is learned when it is bound. |
+
+A timed corruption therefore leaves claims about later values of R meaningful, and a secrecy goal for R is not `VACUOUS`. All verification runs after the last step. A corrupted participant is thus compromised before anyone accepts, which is why J7 makes agreement and soundness `VACUOUS`. If a block also has `corrupt R;`, that setting decides.
+
+**J9. Target.** A suffix on a secrecy goal adds a compromise for this goal only, on top of the threat block.
+
+| Goal | Added compromise |
+|---|---|
+| `secrecy R.x forward` | After the last session, the role-level bindings of every role are revealed |
+| `secrecy R.x forward after step s` | The same bindings are revealed at the moment of J8 |
+| `secrecy R.x healing after step s` | R is corrupted as by `corrupt R after step s;`. Every later delivery, in all sessions, carries the value that was sent. |
+
+`forward` reveals no binding of a step. A value declared in a role can therefore never satisfy it. `healing` asks whether R recovers through honest messages after a compromise. The attacker may still change the messages before it. The value must be bound only after step s, since the corruption reveals any other (M0802).
+
+**J10. Target.** Report `UNKNOWN` instead of `HOLDS` for a secrecy goal in these cases.
+
+- The attacker chooses a delivery after a corruption by the threat block or after `forward after step s`, unless the analysis also tries values built from what was revealed. A passive network has no such delivery, and neither has a `healing` goal whose step comes no later than the compromise.
+- `interleave` is in effect together with any `after step`. The moment is only defined for sessions that run one after another. A `healing` goal is then `UNKNOWN` in any case.
+- The analysis cannot tell exactly what the corrupted role held at that moment.
+
+A `VIOLATED` stands in the first and the last case, because it uses only what the attacker has.
+
+```milkybar
+protocol Rekey {
+    group G = Ristretto255;
+
+    role Alice { knows Bob.B; }
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+    }
+
+    step first {
+        Bob { secret y = random(Scalar); let Y = y * G; }
+        Bob -> Alice: Y;
+        Alice { secret x1 = random(Scalar); let X1 = x1 * G; }
+        Alice -> Bob: X1;
+    }
+    step second {
+        Alice {
+            secret x2 = random(Scalar);
+            let X2 = x2 * G;
+            let old = hash("old", x1 * Y);
+            let new = hash("new", x2 * Y);
+            let fixed = hash("fixed", x2 * B);
+        }
+        Alice -> Bob: X2;
+    }
+
+    threat { network passive; }
+
+    goal secrecy Alice.new;
+    goal secrecy Alice.new forward;
+    goal secrecy Alice.fixed forward;
+    goal secrecy Alice.new forward after step first;
+    goal secrecy Alice.new healing after step first;
+    goal secrecy Alice.old healing after step first;
+}
+```
+
+| Goal | Verdict | Reason |
+|---|---|---|
+| `Alice.new` | `HOLDS` | Neither x2 nor y is sent |
+| `Alice.new forward`, also `after step first` | `HOLDS` | Only b is revealed, and `new` does not use it |
+| `Alice.fixed forward` | `VIOLATED` | `fixed` is computable from b and X2 |
+| `Alice.new healing after step first` | `HOLDS` | x2 is drawn after the corruption |
+| `Alice.old healing after step first` | `VIOLATED` | The corruption reveals x1 |
+
+With `network active;` every goal is `VIOLATED`, because the attacker replaces Y before the compromise. With `corrupt Bob after step first;` every goal is `VIOLATED`, because y and b are revealed. With `corrupt Alice;` every goal is `VACUOUS`.
 
 ## Algebra
 
@@ -3086,8 +3350,30 @@ Each code in C101–C107 is expected at the site given in K1 and with no other d
 |---|---|---|---|
 | C111 | Target · R7 | Run DiffieHellman, then with `!=` in the global block, then with a failing assertion in Bob's `derive` block. Separately let a role fail that the block does not name. | Passes. Fails at the global assertion. Global assertion not run. Global assertion passes and the run fails. |
 | C112 | Target · R7, R8 | In DiffieHellman use a bare `left` in the global block, `Alice.missing`, `Alice.a` in Bob's `derive` block, and `Alice.left` in `verify Alice`. Separately add `goal agreement Alice accepts with Bob on { B };`. | Unknown name twice, `Role.name` not allowed twice, then no acceptance condition for Alice (M0802) |
-| C113 | Target · R9 | Convert `generator_basis_sum_leak`, `corrupt_goal` and `unsupported_goals`, which have no steps. Check, run and scan them. | Accepted. The runs succeed without a message. `ATTACK`, `VACUOUS`, and two times `UNSUPPORTED`. |
-| C114 | Target · R9 | Convert `vacuous_empty_verify`, `vacuous_verify_tautology`, `vacuous_verify_commuted_tautology`, `vacuous_verify` and `vacuous_corrupt_goal`. Then remove the empty block from the first. | Four times `ATTACK`, then `VACUOUS` for both goals. Without the block, M0802. |
+| C113 | Target · R9 | Convert `generator_basis_sum_leak`, `corrupt_goal` and `unsupported_goals`, which have no steps. Check, run and scan them. | Accepted. The runs succeed without a message. `VIOLATED`, `VACUOUS`, and two times `UNSUPPORTED`. |
+| C114 | Target · R9 | Convert `vacuous_empty_verify`, `vacuous_verify_tautology`, `vacuous_verify_commuted_tautology`, `vacuous_verify` and `vacuous_corrupt_goal`. Then remove the empty block from the first. | Four times `VIOLATED`, then `VACUOUS` for both goals. Without the block, M0802. |
+
+### Protocol goals
+
+Verdicts are those of `scan`. Where a case expects `UNKNOWN`, a better analysis may decide the goal unless J2 or J10 requires `UNKNOWN`.
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C115 | Target · J1 | In Login write `goal privacy Prover.x;`, `goal secrecy Prover.x healing;`, `goal secrecy Prover.x after step commit;`, a setting `quantum;`, and a second `threat` block. Put a goal before a step. Name a role value `goal`. | M0106, M0101 twice, M0105, M0104, a syntax error. The name is accepted. |
+| C116 | Target · J1 | Give Prover 0, then 9 sessions. Give it a count twice. Write `network active; network passive;`. Repeat `corrupt Verifier;`. | M0105 four times, at the count, the count, the second name and the second setting. The repetition is accepted. |
+| C117 | Target · J3 | Name an unknown role, an unknown step and a value that the role never holds, once in the threat block and once in a goal. Use the generator as `Prover.G`. | M0304 at each name, from `check` |
+| C118 | Target · J3 | In Login remove the `verify` block. Separately write `goal agreement Verifier accepts with Verifier on { X };` and `goal soundness Verifier accepts => knows Verifier.c;`. Let both roles hold a `w`, a `Scalar` in one and a `Point` in the other, and list it. | M0802 for both goals at Verifier, M0802 at the second Verifier twice, M0401 at `w`, all from `check` |
+| C119 | Target · J2, J4–J7 | Login and its nine changes | The verdicts in J7 |
+| C120 | Target · J2, J4 | In a step of a role draw `public p` and `let q`, and send neither. State secrecy of p, of q, and of a role-level secret with `forward`. | `VIOLATED` with the warning M0803, `HOLDS`, `VIOLATED` |
+| C121 | Target · J5 | Notice, then with `non_injective`. Let V accept twice where P has one session and every role two in the engine. | `VIOLATED` by replay, then no `VIOLATED`. No `HOLDS` for the last. |
+| C122 | Target · J6 | `goal zero_knowledge Prover.x;` and `goal never { Prover.x == Verifier.c };` in Login. Then use a bare `x`, `random(Scalar)` and a value that is not a `bool` in `never`. | `UNSUPPORTED` twice, and the other goals keep their verdicts. Then three errors from `check`. |
+| C123 | Target · J2, K1 | Send `k + x` for a nonce k declared in role P, under `threat { sessions V = 2; }`, then without the block | M0502 at the sent name, then no diagnostic |
+| C124 | Target · J7, O2 | Run Login with the all-zero seed, then without its threat block and goals. Scan the second program. | Identical runs. No verdict and no success from `scan`. |
+| C125 | Target · J8 | Convert `timed/corrupt_after`. In a protocol with two sessions and a passive network let B draw z in the step after s, then use `corrupt B after step s;` and `leak B.z after step s;` separately. | `VIOLATED`, `HOLDS`, `HOLDS`, `VACUOUS`. Secrecy of z is `HOLDS`, then `VIOLATED`. |
+| C126 | Target · J8, J9 | Rekey and its three changes. Convert `timed/forward_secrecy` and `timed/healing`. | The verdicts in J10. Then `HOLDS`, `HOLDS`, `VIOLATED` and `HOLDS`, `VIOLATED`. |
+| C127 | Target · J3, J9 | In Rekey write `healing after step second` for `Alice.new`, and `healing after step first` for `Alice.x1` | M0802 at the value each time, from `check` |
+| C128 | Target · J10 | On an active network A sends one draw in s0 and one in s1, and draws an unsent t in s0. State secrecy of t with `forward`, `forward after step s0` and `forward after step s1`. Repeat the second goal with a passive network. | `HOLDS`, `UNKNOWN`, `HOLDS`, then `HOLDS` |
+| C129 | Target · J10, J7, O9 | Scan Rekey with two interleaved sessions on an active network. Build Rekey with a nested format that has no field for a timed goal. | Both `healing` goals are `UNKNOWN`. The build is unsupported at the first timed goal and publishes nothing. |
 
 ## Draft 0.3 decisions
 

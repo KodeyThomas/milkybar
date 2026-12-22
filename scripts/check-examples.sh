@@ -6,7 +6,7 @@
 # KEMs, M15.9: a sig/kem example checks; `run` runs Ed25519, BIP-340 and DHKEM, WS20 part a M5, and
 # refuses ML-KEM, which stays symbolic, and ECDSA, which has no fixed-length signature). examples/bytes/expected.txt holds
 # the byte-string examples and examples/state/expected.txt the persistent-state ones (WS20 part b).
-# Every ATTACK must be confirmed by its VM replay.
+# Every VIOLATED must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
 
@@ -80,10 +80,10 @@ for dir in examples/goals examples/concurrent examples/timed examples/primitives
             echo "FAIL $file: a concurrent example reported HOLDS without the guard lifting"
             failures=$((failures + 1))
         fi
-        attacks=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  ATTACK$' || true)
+        attacks=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  VIOLATED$' || true)
         confirmed=$(printf '%s\n' "$report" | grep -c '^      vm: confirmed on ' || true)
         if [ "$attacks" -ne "$confirmed" ]; then
-            echo "FAIL $file: $confirmed of $attacks ATTACK(s) confirmed on the VM"
+            echo "FAIL $file: $confirmed of $attacks VIOLATED goal(s) confirmed on the VM"
             failures=$((failures + 1))
         fi
         if [ -z "$rows" ]; then

@@ -3,7 +3,7 @@
 //   Bob sends a fresh challenge c; Alice answers with two independent confirmations
 //   (n1, t1 = H("ic-tag", c, n1, K)) and (n2, t2 = H("ic-tag", c, n2, K)) using fresh
 //   random scalars n1, n2. Bob accepts only if both tags verify against his c.
-//   Expected verdict — agreement Bob accepts with Alice on { c, n1, t1, n2, t2 }: ATTACK
+//   Expected verdict — agreement Bob accepts with Alice on { c, n1, t1, n2, t2 }: VIOLATED
 //     by splicing two concurrent Alice sessions that both answer the same Bob challenge c0.
 //     In a real interleaved execution the attacker starts Bob session 0 and two Alice
 //     sessions; Bob0's challenge c0 is delivered to Alice0 and to Alice1 (instead of Bob1's
@@ -17,7 +17,7 @@
 //     Alice1's future values, so the splice into Bob0 is not representable; with
 //     sessions=2 and 5 slots there are 4^5*5^5 = 3,200,000 configurations > 20000 budget,
 //     so the sampled search is non-exhaustive and expected to return UNKNOWN.
-// Expected engine: check accepts; agreement UNKNOWN (ground truth ATTACK; class (a)
+// Expected engine: check accepts; agreement UNKNOWN (ground truth VIOLATED; class (a)
 //   expressiveness/sequential-session limit, not a false HOLDS).
 protocol InterleavingDualConfirmation {
     group G = Ristretto255;

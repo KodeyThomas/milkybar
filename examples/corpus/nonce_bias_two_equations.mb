@@ -4,10 +4,10 @@
 //   s1 = k + c*x, s2 = 2*k + 1 + c*x.
 //   check: REJECT. s2 uses nonce k with coefficient 2, so it is not an affine-masked value
 //     (and secret-tainted without reveal); nonce hygiene fails.
-//   secrecy Prover.x: ATTACK. Eliminate k linearly: 2*s1 - s2 + 1 = c*x, so
+//   secrecy Prover.x: VIOLATED. Eliminate k linearly: 2*s1 - s2 + 1 = c*x, so
 //     x = (2*s1 - s2 + 1)/c using observed c, s1, s2. (A biased/related nonce turns two
 //     linear equations into a solvable system for x.)
-// Expected milkybar: check rejects; attack secrecy ATTACK (confirmed against concrete values).
+// Expected milkybar: check rejects; attack secrecy VIOLATED (confirmed against concrete values).
 protocol NonceBiasTwoEquations {
     group G = Ristretto255;
 

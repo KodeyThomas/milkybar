@@ -2,13 +2,13 @@
 # model: faithful = faithful Dolev-Yao/algebraic-group encoding; faithful-destructor = sound field-identity destructors (documented guards); proxy = acceptance-authentication proxy (soundness only, not extractor); gap = not faithfully expressible in ProVerif (query result, if any, is weak-model only)
 examples/corpus/blinding_inv.mb	secrecy Alice.m	examples/crosscheck/corpus/blinding_inv.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/blinding_inv.mb	secrecy Alice.r	examples/crosscheck/corpus/blinding_inv.pv	2	faithful	HOLDS	HOLDS	
-examples/corpus/blinding_inv.mb	agreement Alice accepts with Bob on {M, blinded, echoed}	examples/crosscheck/corpus/blinding_inv.pv	3	faithful	ATTACK	HOLDS	P0 candidate: Milkybar HOLDS vs GT ATTACK
+examples/corpus/blinding_inv.mb	agreement Alice accepts with Bob on {M, blinded, echoed}	examples/crosscheck/corpus/blinding_inv.pv	3	faithful	VIOLATED	HOLDS	P0 candidate: Milkybar HOLDS vs GT VIOLATED
 examples/corpus/chaum_pedersen.mb	secrecy Prover.x	examples/crosscheck/corpus/chaum_pedersen.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/chaum_pedersen.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/corpus/chaum_pedersen.pv	2	proxy	HOLDS	HOLDS	acceptance-auth proxy; not knowledge extraction
-examples/corpus/chaum_pedersen.mb	agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}	examples/crosscheck/corpus/chaum_pedersen.pv	3	gap	ATTACK	ATTACK	ProVerif cannot encode associative/commutative scalar addition needed for malleability
-examples/corpus/commit_reveal.mb	secrecy Alice.choice	examples/crosscheck/corpus/commit_reveal.pv	1	faithful	ATTACK	ATTACK	choice variable renamed chval (ProVerif keyword)
-examples/corpus/commit_reveal.mb	secrecy Alice.blind	examples/crosscheck/corpus/commit_reveal.pv	2	faithful	ATTACK	ATTACK	
-examples/corpus/commit_reveal.mb	agreement Bob accepts with Alice on {commitment, choice, blind}	examples/crosscheck/corpus/commit_reveal.pv	3	faithful	ATTACK	HOLDS	P0 candidate: Milkybar HOLDS vs GT ATTACK
+examples/corpus/chaum_pedersen.mb	agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}	examples/crosscheck/corpus/chaum_pedersen.pv	3	gap	VIOLATED	VIOLATED	ProVerif cannot encode associative/commutative scalar addition needed for malleability
+examples/corpus/commit_reveal.mb	secrecy Alice.choice	examples/crosscheck/corpus/commit_reveal.pv	1	faithful	VIOLATED	VIOLATED	choice variable renamed chval (ProVerif keyword)
+examples/corpus/commit_reveal.mb	secrecy Alice.blind	examples/crosscheck/corpus/commit_reveal.pv	2	faithful	VIOLATED	VIOLATED	
+examples/corpus/commit_reveal.mb	agreement Bob accepts with Alice on {commitment, choice, blind}	examples/crosscheck/corpus/commit_reveal.pv	3	faithful	VIOLATED	HOLDS	P0 candidate: Milkybar HOLDS vs GT VIOLATED
 examples/corpus/dh_mac_hash.mb	secrecy Alice.a	examples/crosscheck/corpus/dh_mac_hash.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/dh_mac_hash.mb	secrecy Bob.b	examples/crosscheck/corpus/dh_mac_hash.pv	2	faithful	HOLDS	HOLDS	
 examples/corpus/dh_mac_hash.mb	secrecy Alice.K_a	examples/crosscheck/corpus/dh_mac_hash.pv	3	faithful	HOLDS	HOLDS	
@@ -20,58 +20,58 @@ examples/corpus/dh_mac_hash.mb	agreement Bob accepts with Alice on {EA, EB, tag_
 examples/corpus/dh_static_key.mb	secrecy Alice.a	examples/crosscheck/corpus/dh_static_key.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/dh_static_key.mb	secrecy Bob.b	examples/crosscheck/corpus/dh_static_key.pv	2	faithful	HOLDS	HOLDS	
 examples/corpus/dh_static_key.mb	secrecy Alice.shared_a	examples/crosscheck/corpus/dh_static_key.pv	3	faithful	HOLDS	HOLDS	
-examples/corpus/dh_static_key.mb	secrecy Alice.shared_a forward	examples/crosscheck/corpus/dh_static_key_forward.pv	1	faithful	ATTACK	ATTACK	forward threat: a,b leaked to attacker
+examples/corpus/dh_static_key.mb	secrecy Alice.shared_a forward	examples/crosscheck/corpus/dh_static_key_forward.pv	1	faithful	VIOLATED	VIOLATED	forward threat: a,b leaked to attacker
 examples/corpus/dh_unauth.mb	secrecy Alice.a	examples/crosscheck/corpus/dh_unauth.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/dh_unauth.mb	secrecy Bob.b	examples/crosscheck/corpus/dh_unauth.pv	2	faithful	HOLDS	HOLDS	
-examples/corpus/dh_unauth.mb	secrecy Alice.shared_a	examples/crosscheck/corpus/dh_unauth.pv	3	faithful	ATTACK	ATTACK	
+examples/corpus/dh_unauth.mb	secrecy Alice.shared_a	examples/crosscheck/corpus/dh_unauth.pv	3	faithful	VIOLATED	VIOLATED	
 examples/corpus/elgamal_exchange.mb	secrecy Alice.m	examples/crosscheck/corpus/elgamal_exchange.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/elgamal_exchange.mb	secrecy Alice.r	examples/crosscheck/corpus/elgamal_exchange.pv	2	faithful	HOLDS	HOLDS	
 examples/corpus/elgamal_exchange.mb	secrecy Bob.b	examples/crosscheck/corpus/elgamal_exchange.pv	3	faithful	HOLDS	HOLDS	
-examples/corpus/elgamal_exchange.mb	agreement Bob accepts with Alice on {M, C1, C2}	examples/crosscheck/corpus/elgamal_exchange.pv	4	faithful	ATTACK	HOLDS	P0 candidate: Milkybar HOLDS vs GT ATTACK
-examples/corpus/nonce_bias_two_equations.mb	secrecy Prover.x	examples/crosscheck/corpus/nonce_bias_two_equations.pv	1	gap	ATTACK	ATTACK	ProVerif cannot encode field distributivity/associativity; weak-model query HOLDS* (not a verdict)
-examples/corpus/nonce_reuse.mb	secrecy Prover.x	examples/crosscheck/corpus/nonce_reuse.pv	1	faithful-destructor	ATTACK	ATTACK	nonlinear cancellation/division destructors; c1<>c2 guard excludes zero denominator
+examples/corpus/elgamal_exchange.mb	agreement Bob accepts with Alice on {M, C1, C2}	examples/crosscheck/corpus/elgamal_exchange.pv	4	faithful	VIOLATED	HOLDS	P0 candidate: Milkybar HOLDS vs GT VIOLATED
+examples/corpus/nonce_bias_two_equations.mb	secrecy Prover.x	examples/crosscheck/corpus/nonce_bias_two_equations.pv	1	gap	VIOLATED	VIOLATED	ProVerif cannot encode field distributivity/associativity; weak-model query HOLDS* (not a verdict)
+examples/corpus/nonce_reuse.mb	secrecy Prover.x	examples/crosscheck/corpus/nonce_reuse.pv	1	faithful-destructor	VIOLATED	VIOLATED	nonlinear cancellation/division destructors; c1<>c2 guard excludes zero denominator
 examples/corpus/okamoto.mb	secrecy Prover.x	examples/crosscheck/corpus/okamoto.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/okamoto.mb	secrecy Prover.y	examples/crosscheck/corpus/okamoto.pv	2	faithful	HOLDS	HOLDS	
 examples/corpus/okamoto.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/corpus/okamoto.pv	3	proxy	HOLDS	HOLDS	acceptance-auth proxy; not knowledge extraction
-examples/corpus/okamoto.mb	agreement Verifier accepts with Prover on {X, R, c, s1, s2}	examples/crosscheck/corpus/okamoto.pv	4	gap	ATTACK	ATTACK	associative/commutative scalar addition missing for malleability
+examples/corpus/okamoto.mb	agreement Verifier accepts with Prover on {X, R, c, s1, s2}	examples/crosscheck/corpus/okamoto.pv	4	gap	VIOLATED	VIOLATED	associative/commutative scalar addition missing for malleability
 examples/corpus/or_proof.mb	secrecy Prover.x1	examples/crosscheck/corpus/or_proof.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/or_proof.mb	secrecy Other.x0	examples/crosscheck/corpus/or_proof.pv	2	faithful	HOLDS	HOLDS	
-examples/corpus/or_proof.mb	soundness Verifier accepts => knows Prover.x1	examples/crosscheck/corpus/or_proof.pv	-	gap	ATTACK	HOLDS	knowledge soundness/extractor and disjunction not expressible in ProVerif
+examples/corpus/or_proof.mb	soundness Verifier accepts => knows Prover.x1	examples/crosscheck/corpus/or_proof.pv	-	gap	VIOLATED	HOLDS	knowledge soundness/extractor and disjunction not expressible in ProVerif
 examples/corpus/pedersen_hiding.mb	secrecy Alice.x	examples/crosscheck/corpus/pedersen_hiding.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/pedersen_hiding.mb	secrecy Alice.r	examples/crosscheck/corpus/pedersen_hiding.pv	2	faithful	HOLDS	HOLDS	
-examples/corpus/pedersen_opening.mb	secrecy Alice.x	examples/crosscheck/corpus/pedersen_opening.pv	1	faithful	ATTACK	ATTACK	
-examples/corpus/pedersen_opening.mb	secrecy Alice.r	examples/crosscheck/corpus/pedersen_opening.pv	2	faithful	ATTACK	ATTACK	
+examples/corpus/pedersen_opening.mb	secrecy Alice.x	examples/crosscheck/corpus/pedersen_opening.pv	1	faithful	VIOLATED	VIOLATED	
+examples/corpus/pedersen_opening.mb	secrecy Alice.r	examples/crosscheck/corpus/pedersen_opening.pv	2	faithful	VIOLATED	VIOLATED	
 examples/corpus/pedersen_opening.mb	agreement Bob accepts with Alice on {C, x, r}	examples/crosscheck/corpus/pedersen_opening.pv	3	faithful	HOLDS	HOLDS	
 examples/corpus/reflection_symmetric.mb	secrecy Alice.a	examples/crosscheck/corpus/reflection_symmetric.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/reflection_symmetric.mb	secrecy Bob.b	examples/crosscheck/corpus/reflection_symmetric.pv	2	faithful	HOLDS	HOLDS	
 examples/corpus/reflection_symmetric.mb	secrecy Alice.K_a	examples/crosscheck/corpus/reflection_symmetric.pv	3	faithful	HOLDS	HOLDS	
-examples/corpus/reflection_symmetric.mb	agreement Bob accepts with Alice on {cA, rA}	examples/crosscheck/corpus/reflection_symmetric.pv	4	faithful	ATTACK	HOLDS	P0 candidate: Milkybar HOLDS vs GT ATTACK
+examples/corpus/reflection_symmetric.mb	agreement Bob accepts with Alice on {cA, rA}	examples/crosscheck/corpus/reflection_symmetric.pv	4	faithful	VIOLATED	HOLDS	P0 candidate: Milkybar HOLDS vs GT VIOLATED
 examples/corpus/replay_fiat_shamir.mb	secrecy Prover.x	examples/crosscheck/corpus/replay_fiat_shamir.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/replay_fiat_shamir.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/corpus/replay_fiat_shamir.pv	2	proxy	HOLDS	HOLDS	non-injective acceptance-auth proxy
-examples/corpus/replay_fiat_shamir.mb	agreement Verifier accepts with Prover on {X, R, s}	examples/crosscheck/corpus/replay_fiat_shamir.pv	3	faithful	ATTACK	ATTACK	
+examples/corpus/replay_fiat_shamir.mb	agreement Verifier accepts with Prover on {X, R, s}	examples/crosscheck/corpus/replay_fiat_shamir.pv	3	faithful	VIOLATED	VIOLATED	
 examples/corpus/schnorr_fiat_shamir.mb	secrecy Prover.x	examples/crosscheck/corpus/schnorr_fiat_shamir.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/schnorr_fiat_shamir.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/corpus/schnorr_fiat_shamir.pv	2	proxy	HOLDS	HOLDS	acceptance-auth proxy; not knowledge extraction
 examples/corpus/schnorr_interactive.mb	secrecy Prover.x	examples/crosscheck/corpus/schnorr_interactive.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/schnorr_interactive.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/corpus/schnorr_interactive.pv	2	proxy	HOLDS	HOLDS	acceptance-auth proxy; not knowledge extraction
-examples/corpus/schnorr_interactive.mb	agreement Verifier accepts with Prover on {X, R, c, s}	examples/crosscheck/corpus/schnorr_interactive.pv	3	gap	ATTACK	ATTACK	associative/commutative scalar addition missing for malleability
+examples/corpus/schnorr_interactive.mb	agreement Verifier accepts with Prover on {X, R, c, s}	examples/crosscheck/corpus/schnorr_interactive.pv	3	gap	VIOLATED	VIOLATED	associative/commutative scalar addition missing for malleability
 examples/corpus/trap_nonce_point_reuse.mb	secrecy Alice.k	examples/crosscheck/corpus/trap_nonce_point_reuse.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/trap_point_dlog.mb	secrecy Alice.x	examples/crosscheck/corpus/trap_point_dlog.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/trap_salted_commit.mb	secrecy Alice.choice	examples/crosscheck/corpus/trap_salted_commit.pv	1	faithful	HOLDS	HOLDS	choice variable renamed chval
 examples/corpus/trap_salted_commit.mb	secrecy Alice.salt	examples/crosscheck/corpus/trap_salted_commit.pv	2	faithful	HOLDS	HOLDS	
 examples/corpus/trap_two_fresh_nonces.mb	secrecy Prover.x	examples/crosscheck/corpus/trap_two_fresh_nonces.pv	1	faithful	HOLDS	HOLDS	
 examples/corpus/weak_fiat_shamir.mb	secrecy Prover.x	examples/crosscheck/corpus/weak_fiat_shamir.pv	1	faithful	HOLDS	HOLDS	
-examples/corpus/weak_fiat_shamir.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/corpus/weak_fiat_shamir.pv	2	proxy	ATTACK	HOLDS	P0 candidate: Milkybar HOLDS vs GT ATTACK; acceptance-auth proxy ATTACK
+examples/corpus/weak_fiat_shamir.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/corpus/weak_fiat_shamir.pv	2	proxy	VIOLATED	HOLDS	P0 candidate: Milkybar HOLDS vs GT VIOLATED; acceptance-auth proxy VIOLATED
 examples/goals/bad_ecdh_leak.mb	secrecy Alice.a	examples/crosscheck/goals/bad_ecdh_leak.pv	1	faithful	HOLDS	HOLDS	
-examples/goals/bad_ecdh_leak.mb	secrecy Alice.shared	examples/crosscheck/goals/bad_ecdh_leak.pv	2	faithful	ATTACK	ATTACK	
-examples/goals/bad_mask_cancel.mb	secrecy Alice.x	examples/crosscheck/goals/bad_mask_cancel.pv	1	faithful-destructor	ATTACK	ATTACK	common-summand cancellation destructors
-examples/goals/bad_nonce_reuse.mb	secrecy Prover.x	examples/crosscheck/goals/bad_nonce_reuse.pv	1	faithful-destructor	ATTACK	ATTACK	cancellation/division destructors; c1<>c2 guard
-examples/goals/commit_reveal.mb	secrecy Alice.choice	examples/crosscheck/goals/commit_reveal.pv	1	faithful	ATTACK	ATTACK	choice variable renamed chval
-examples/goals/diffie_hellman.mb	secrecy Alice.shared_a	examples/crosscheck/goals/diffie_hellman.pv	1	faithful	ATTACK	ATTACK	
-examples/goals/diffie_hellman.mb	secrecy Alice.shared_a forward	examples/crosscheck/goals/diffie_hellman_forward.pv	1	faithful	ATTACK	ATTACK	forward threat: a,b leaked to attacker
+examples/goals/bad_ecdh_leak.mb	secrecy Alice.shared	examples/crosscheck/goals/bad_ecdh_leak.pv	2	faithful	VIOLATED	VIOLATED	
+examples/goals/bad_mask_cancel.mb	secrecy Alice.x	examples/crosscheck/goals/bad_mask_cancel.pv	1	faithful-destructor	VIOLATED	VIOLATED	common-summand cancellation destructors
+examples/goals/bad_nonce_reuse.mb	secrecy Prover.x	examples/crosscheck/goals/bad_nonce_reuse.pv	1	faithful-destructor	VIOLATED	VIOLATED	cancellation/division destructors; c1<>c2 guard
+examples/goals/commit_reveal.mb	secrecy Alice.choice	examples/crosscheck/goals/commit_reveal.pv	1	faithful	VIOLATED	VIOLATED	choice variable renamed chval
+examples/goals/diffie_hellman.mb	secrecy Alice.shared_a	examples/crosscheck/goals/diffie_hellman.pv	1	faithful	VIOLATED	VIOLATED	
+examples/goals/diffie_hellman.mb	secrecy Alice.shared_a forward	examples/crosscheck/goals/diffie_hellman_forward.pv	1	faithful	VIOLATED	VIOLATED	forward threat: a,b leaked to attacker
 examples/goals/schnorr.mb	secrecy Prover.x	examples/crosscheck/goals/schnorr.pv	1	faithful	HOLDS	HOLDS	
 examples/goals/schnorr.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/goals/schnorr.pv	2	proxy	HOLDS	HOLDS	acceptance-auth proxy; not knowledge extraction
-examples/goals/schnorr.mb	agreement Verifier accepts with Prover on {X, R, c, s}	examples/crosscheck/goals/schnorr.pv	3	gap	ATTACK	ATTACK	associative/commutative scalar addition missing for malleability
+examples/goals/schnorr.mb	agreement Verifier accepts with Prover on {X, R, c, s}	examples/crosscheck/goals/schnorr.pv	3	gap	VIOLATED	VIOLATED	associative/commutative scalar addition missing for malleability
 examples/goals/schnorr_fiat_shamir.mb	secrecy Prover.x	examples/crosscheck/goals/schnorr_fiat_shamir.pv	1	faithful	HOLDS	HOLDS	
 examples/goals/schnorr_fiat_shamir.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/goals/schnorr_fiat_shamir.pv	2	proxy	HOLDS	HOLDS	acceptance-auth proxy; not knowledge extraction
-examples/goals/unbound_echo.mb	agreement Bob accepts with Alice on {m}	examples/crosscheck/goals/unbound_echo.pv	1	faithful	ATTACK	ATTACK	
-examples/goals/unsound_no_challenge.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/goals/unsound_no_challenge.pv	1	proxy	ATTACK	ATTACK	acceptance-auth proxy ATTACK (attacker forges R=sG-7X)
+examples/goals/unbound_echo.mb	agreement Bob accepts with Alice on {m}	examples/crosscheck/goals/unbound_echo.pv	1	faithful	VIOLATED	VIOLATED	
+examples/goals/unsound_no_challenge.mb	soundness Verifier accepts => knows Prover.x	examples/crosscheck/goals/unsound_no_challenge.pv	1	proxy	VIOLATED	VIOLATED	acceptance-auth proxy VIOLATED (attacker forges R=sG-7X)

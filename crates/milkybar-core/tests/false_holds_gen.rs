@@ -1103,7 +1103,7 @@ fn verdict(src: &str, seed: [u8; 32]) -> &'static str {
     assert_eq!(report.results.len(), 1, "one goal per protocol\n{src}");
     match report.results[0].verdict {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Attack { .. } => "ATTACK",
+        Verdict::Violated { .. } => "VIOLATED",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",
@@ -1155,7 +1155,7 @@ fn derivable_targets_never_hold() {
         let src = case.proto.render(&[]);
         let v = verdict(&src, case_seed);
         *tally.entry((case.shape, v)).or_default() += 1;
-        if !matches!(v, "ATTACK" | "UNKNOWN") {
+        if !matches!(v, "VIOLATED" | "UNKNOWN") {
             failures.push(format!(
                 "case {i} ({}), case seed {}: {v}\nwhy the target is derivable: {}\n{}",
                 case.shape,
@@ -1171,7 +1171,7 @@ fn derivable_targets_never_hold() {
     }
     assert!(
         failures.is_empty(),
-        "seed {}: {} of {cases} derivable targets not ATTACK/UNKNOWN\n\n{}",
+        "seed {}: {} of {cases} derivable targets not VIOLATED/UNKNOWN\n\n{}",
         hex(&seed),
         failures.len(),
         failures.join("\n\n")

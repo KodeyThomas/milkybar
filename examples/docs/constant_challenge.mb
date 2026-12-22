@@ -1,6 +1,6 @@
 // Soundness: c = hash_scalar("const", 1) is a constant challenge that binds
 // neither R nor X, so a forger chooses s = 0 and sets R = -c*X, and is
-// accepted without knowing x. The engine reports ATTACK for soundness.
+// accepted without knowing x. The engine reports VIOLATED for soundness.
 //
 // (Two blank comment lines below keep the line numbers stable for docs.)
 protocol ConstantChallenge {

@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.K ATTACK.
+// Ground truth: secrecy A.K VIOLATED.
 // Attack: K = hash_scalar("kdf", n) and n is sent in the clear, so the attacker recomputes K.
 protocol P { group G = Ristretto255;
   role A { secret s = random(Scalar); }
