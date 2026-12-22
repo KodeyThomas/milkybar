@@ -501,6 +501,14 @@ impl Repr {
         }
     }
 
+    /// As `storage`, for the bytes in a message, which differ if a module encodes a part.
+    pub(super) fn sent(&self) -> Ty {
+        match self {
+            Self::Counter => Ty::Counter,
+            _ => self.encoding().storage(),
+        }
+    }
+
     pub fn name(&self) -> Cow<'_, str> {
         match self {
             Self::Bool

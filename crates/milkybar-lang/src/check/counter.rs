@@ -13,8 +13,16 @@ const OPERATORS: &str =
     "a `Counter` has `c + 1`, and `==`, `!=`, `<`, `<=`, `>` and `>=` with another `Counter`";
 
 impl<N: Size> Checker<'_, N> {
-    pub(super) fn enter_counter(&mut self) {
+    pub(super) fn find_counter(&mut self) {
         self.counter = self.struct_ids.get(counter::TYPE).copied();
+    }
+
+    /// Whether code at `span` uses the fields of a `Counter`, which only its module can.
+    pub(super) fn opens_counter(&self, ty: &Type<N>, span: Span) -> bool {
+        let home = self.counter.and_then(|id| self.struct_declaration(id));
+        self.is_counter(ty)
+            && !self.trusted
+            && home.is_none_or(|def| self.module_of(def.span) != self.module_of(span))
     }
 
     pub(super) fn is_counter(&self, ty: &Type<N>) -> bool {

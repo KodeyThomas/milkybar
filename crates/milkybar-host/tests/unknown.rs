@@ -9,7 +9,7 @@ fn unknown(src: &str, profile: Profile) -> (milkybar_host::Unknown, Option<&str>
     let u = Host::new(&g, &artifacts, profile)
         .run(&mut RngDraws(&mut SplitMix64(1)), &mut HonestNetwork)
         .unwrap_err();
-    let span = u.line.and_then(|line| g.span_at(line));
+    let span = u.generated_line().and_then(|line| g.span_at(line));
     (u, span.map(|s| &src[s.start..s.end]))
 }
 
@@ -24,7 +24,7 @@ fn a_trap_is_unknown_at_its_line() {
         "{u}"
     );
     assert!(u.reason.starts_with("Trap"), "{u}");
-    assert!(u.line.is_some(), "{u}");
+    assert!(u.generated_line().is_some(), "{u}");
 }
 
 #[test]

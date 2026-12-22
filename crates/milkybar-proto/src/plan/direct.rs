@@ -428,9 +428,7 @@ impl Layout {
             role.state_len += backend.state_len(ty);
             role.labels.push(label);
         }
-        let wire: Vec<_> = (plan.reprs.iter().map(Repr::encoding))
-            .map(|encoding| encoding.storage())
-            .collect();
+        let wire: Vec<_> = plan.reprs.iter().map(Repr::sent).collect();
         let mut wires = 0..;
         let messages = (s.messages.iter())
             .map(|m| {
@@ -715,7 +713,7 @@ fn conversion_name(role: &Role, var: &Var) -> String {
 fn conversion(name: String, repr: &Repr, span: Span) -> FuncDef {
     const STATE: &str = "state";
     let at = At(span);
-    let (stored, sent) = (repr.storage(), repr.encoding().storage());
+    let (stored, sent) = (repr.storage(), repr.sent());
     let len = |ty| NOGROUP.wire_len(ty);
     let mut stmts = vec![
         at.declare("v", repr.zero(at)),
