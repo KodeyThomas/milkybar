@@ -200,17 +200,24 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn refuse_coordinates(&mut self, ty: &Type<N>, span: Span) -> Option<()> {
-        if self.trusted || !self.is_point(ty) {
+        if self.trusted {
             return Some(());
         }
         let Type::Struct(id) = ty else {
+            return Some(());
+        };
+        let name = if self.is_counter(ty) {
+            "Counter"
+        } else if self.is_point(ty) {
+            "Point"
+        } else {
             return Some(());
         };
         let home = self.struct_declaration(*id).map(|def| def.span);
         if home.is_none_or(|home| self.module_of(home) != self.module_of(span)) {
             self.errors.push(Diagnostic::error(
                 codes::PRIVATE_ITEM,
-                "the fields of a `Point` are private",
+                format!("the fields of a `{name}` are private"),
                 span,
             ));
             return None;

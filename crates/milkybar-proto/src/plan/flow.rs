@@ -8,7 +8,7 @@ use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
 use super::walk::{Bound, operands, operands_mut};
-use super::{Action, Global, Sequence, bindings_and_result, invalid};
+use super::{Action, Global, Lifetime, Sequence, bindings_and_result, invalid};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -255,7 +255,7 @@ impl Tracker<'_> {
                 match *action {
                     Action::Draw(id) => {
                         if let Some(binding) = sequence.draws[id].binding() {
-                            self.uniform[binding] = true;
+                            self.uniform[binding] = !self.is_persistent(binding);
                         }
                     }
                     Action::Compute(id) => self.compute(t.role, id)?,
@@ -338,6 +338,10 @@ impl Tracker<'_> {
             secret.insert(Root::Declared);
         }
         Ok(secret)
+    }
+
+    fn is_persistent(&self, binding: usize) -> bool {
+        self.sequence.bindings[binding].lifetime == Lifetime::Persistent
     }
 
     fn is_scalar(&self, ty: &Type) -> bool {
@@ -458,7 +462,9 @@ impl Tracker<'_> {
                 self.store(*span, *span, &secret);
             }
             self.secret[binding].extend(secret);
-            self.uniform[binding] = !mutable && self.is_uniform(Some(role), value, &locals);
+            self.uniform[binding] = !mutable
+                && !self.is_persistent(binding)
+                && self.is_uniform(Some(role), value, &locals);
             return Ok(());
         }
         loop {

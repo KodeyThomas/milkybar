@@ -1087,6 +1087,30 @@ impl<'a> Ctx<'a> {
         } else if self.bindings[id].kind == BindingKind::Public && !flow.is_public() {
             let msg = format!("`{name}` is `state public`, so `set` takes only a public value");
             self.error(codes::BAD_SET, msg, st.value.span);
+        } else if let Some(&nonce) = flow.all_nonce_deps().first()
+            && !self.is_hashed(role_idx, &st.value)
+        {
+            let msg = format!(
+                "`set {name}` keeps nonce `{}` for later sessions, where it can mask or open another value (key-recovery risk); draw a fresh one there, or keep a hash of it",
+                self.nonce_binding_name(nonce)
+            );
+            self.discipline(codes::NONCE_REUSE, msg, st.value.span);
+        }
+    }
+
+    fn is_hashed(&self, role_idx: usize, value: &Expr) -> bool {
+        match &value.kind {
+            ExprKind::Call { callee, .. } => callee
+                .name
+                .rsplit('.')
+                .next()
+                .is_some_and(|name| ["hash", "hash_scalar"].contains(&name)),
+            ExprKind::Ident(name) => (self.roles[role_idx].scope.get(name))
+                .map(|&id| &self.bindings[id])
+                .filter(|binding| binding.kind != BindingKind::Nonce)
+                .and_then(|binding| binding.source.as_ref())
+                .is_some_and(|source| !source.state && self.is_hashed(role_idx, &source.value)),
+            _ => false,
         }
     }
 

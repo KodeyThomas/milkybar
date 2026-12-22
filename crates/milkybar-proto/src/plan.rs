@@ -5,6 +5,7 @@ mod engine;
 mod flow;
 pub mod legacy;
 mod sequence;
+mod updates;
 mod walk;
 
 use milkybar_core::ast;
@@ -230,7 +231,15 @@ impl Plan {
                                     declare(program, &mut builder, &mut reprs, role, declaration)?
                                 }
                                 preview::Local::Compute(stmt) => {
-                                    compute(program, &mut builder, &mut reprs, role, stmt)?;
+                                    let lifetime = builder.lifetime();
+                                    compute(
+                                        program,
+                                        &mut builder,
+                                        &mut reprs,
+                                        role,
+                                        stmt,
+                                        lifetime,
+                                    )?;
                                     Origin::Let
                                 }
                             };
@@ -262,7 +271,8 @@ impl Plan {
                 builder.entry(role.id, verify.extent);
             }
             for stmt in &verify.asserts {
-                compute(program, &mut builder, &mut reprs, role.id, stmt)?;
+                let lifetime = builder.lifetime();
+                compute(program, &mut builder, &mut reprs, role.id, stmt, lifetime)?;
             }
         }
         let mut sequence = builder.finish();
@@ -284,6 +294,7 @@ impl Plan {
         let whole = global.iter().flat_map(|global| &global.asserts);
         let computations = sequence.computations.iter().chain(whole);
         refuse_operand_of_another_group(program, Suite::of(protocol), computations)?;
+        updates::check(program, &sequence)?;
         let on_demand = (sequence.transitions.iter())
             .map(|t| on_demand(program, &sequence, &reprs, t))
             .collect::<Result<Vec<_>, _>>()?;
@@ -312,7 +323,9 @@ impl Plan {
             root,
             checked,
             bound: vec![false; s.bindings.len()],
-            mutable: vec![false; s.bindings.len()],
+            mutable: (s.bindings.iter())
+                .map(|binding| binding.lifetime == Lifetime::Persistent)
+                .collect(),
             sent: vec![false; s.messages.len()],
             received: vec![false; s.messages.len()],
             drawn: vec![false; s.draws.len()],
@@ -427,6 +440,7 @@ fn compute(
     reprs: &mut Vec<Repr>,
     role: usize,
     stmt: &Stmt,
+    lifetime: Lifetime,
 ) -> Result<(), Diagnostic> {
     let span = stmt.span();
     let entry = builder.entry(role, span);
@@ -457,7 +471,7 @@ fn compute(
     })?;
     if let Stmt::Let { name, ty, .. } = stmt {
         reprs.push(repr(program, ty, span)?);
-        builder.bind(entry, name, builder.lifetime(), span);
+        builder.bind(entry, name, lifetime, span);
     }
     builder.compute(entry, stmt.clone());
     Ok(())
@@ -490,9 +504,14 @@ fn declare(
     role: usize,
     declaration: &Declaration,
 ) -> Result<Origin, Diagnostic> {
+    let lifetime = if declaration.is_persistent() {
+        Lifetime::Persistent
+    } else {
+        builder.lifetime()
+    };
     let kind = match declaration {
         Declaration::Value { kind, stmt, .. } => {
-            compute(program, builder, reprs, role, stmt)?;
+            compute(program, builder, reprs, role, stmt, lifetime)?;
             kind
         }
         Declaration::Draw {
@@ -504,7 +523,7 @@ fn declare(
         } => {
             reprs.push(repr(program, ty, *span)?);
             let entry = builder.entry(role, *span);
-            let binding = builder.bind(entry, name, builder.lifetime(), *span);
+            let binding = builder.bind(entry, name, lifetime, *span);
             builder.draw(entry, binding);
             kind
         }
@@ -704,7 +723,7 @@ impl Check<'_> {
         if self.plan.reprs[binding] != bound || self.plan.types[binding] != bound.storage() {
             return invalid(format!("`{name}` changes type"), *span);
         }
-        self.mutable[binding] = *mutable;
+        self.mutable[binding] |= *mutable;
         self.write(t, binding, writes)
     }
 

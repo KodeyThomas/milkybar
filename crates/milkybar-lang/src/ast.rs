@@ -408,6 +408,8 @@ pub enum Stmt {
         span: Span,
     },
     Assign {
+        /// Whether it is a `set`, which stores in a persistent field of a role.
+        set: bool,
         place: Place,
         value: Expr,
         span: Span,
@@ -453,6 +455,16 @@ pub enum Place {
         field: String,
         span: Span,
     },
+}
+
+impl Place {
+    /// The variable that an assignment to this place changes, and where it is written.
+    pub fn root(&self) -> (&str, Span) {
+        match self {
+            Self::Local { name, span } => (name, *span),
+            Self::Index { base, .. } | Self::Field { base, .. } => base.root(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

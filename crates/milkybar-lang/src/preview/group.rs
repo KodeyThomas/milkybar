@@ -131,11 +131,12 @@ pub fn member(name: &str) -> Option<&str> {
 }
 
 pub fn without_module(text: &str) -> String {
+    let text = text.replace(&format!("{}::", super::counter::MODULE), "");
     let modules = Curve::ALL.map(|curve| curve.item(""));
     if modules.iter().all(|module| text.contains(module)) {
-        return text.to_string();
+        return text;
     }
-    (modules.iter()).fold(text.to_string(), |text, module| text.replace(module, ""))
+    (modules.iter()).fold(text, |text, module| text.replace(module, ""))
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {
