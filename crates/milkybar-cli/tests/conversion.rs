@@ -144,12 +144,21 @@ fn a_converted_example_keeps_its_verdicts() {
 
 /// The exit of a scan, and each goal with its verdict. The reasons of the VM engine quote the
 /// program that it reads.
-fn decided(report: &Report) -> Result<(Option<i32>, Vec<[Option<Json>; 2]>), String> {
+#[derive(Debug, PartialEq)]
+struct Decided {
+    exit: Option<i32>,
+    goals: Vec<[Option<Json>; 2]>,
+}
+
+fn decided(report: &Report) -> Result<Decided, String> {
     let goals = report.goals.lines().map(|goal| match Json::parse(goal)? {
         Json::Obj(mut goal) => Ok(["goal", "verdict"].map(|field| goal.remove(field))),
         other => Err(format!("{other} is not a goal")),
     });
-    Ok((report.exit, goals.collect::<Result<_, String>>()?))
+    Ok(Decided {
+        exit: report.exit,
+        goals: goals.collect::<Result<_, String>>()?,
+    })
 }
 
 #[test]
@@ -175,7 +184,7 @@ fn declared_primitives_keep_their_verdicts_on_every_engine() {
             let new = format!("examples/primitives/{name}.mb");
             let old = scan(&old, &["--engine", engine]).and_then(|old| decided(&old));
             let new = scan(&new, &["--unified", "--engine", engine]).and_then(|new| decided(&new));
-            let (_, goals) = old.as_ref().expect("a scan");
+            let goals = &old.as_ref().expect("a scan").goals;
             assert!(!goals.is_empty(), "{name}: {engine}");
             assert!(
                 goals.iter().flatten().all(Option::is_some),
