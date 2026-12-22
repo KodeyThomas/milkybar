@@ -1,5 +1,3 @@
-use std::process;
-
 use milkybar_core::{codes, span};
 use milkybar_lang::codes::is_secrecy;
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
@@ -7,8 +5,8 @@ use milkybar_lang::{Severity, SourceMap};
 use milkybar_proto::plan::{Plan, Program, as_written};
 use milkybar_source::Stage;
 
-use super::report::{Finding, Report, Status};
-use super::{ANALYSIS, Findings, analyse, role_entries, settle_analysis, unread};
+use super::report::{Finding, Status};
+use super::{Findings, analyse, refuse, role_entries, unread};
 use crate::confirm_vm::NotCompiled;
 use crate::flags::Args;
 use crate::scan::{Request, Subject};
@@ -16,11 +14,8 @@ use crate::scan::{Request, Subject};
 pub fn main(args: &Args) -> ! {
     let request = Request::from_flags(args);
     let (root, loaded) = super::load(&args.operands[0], None, DEFAULT_INTEGER_BITS);
-    let refuse = |findings: Findings, sources: &SourceMap| -> ! {
-        let mut report = Report::begin("scan", &root, ANALYSIS.to_vec(), false);
-        settle_analysis(&mut report, findings, sources);
-        process::exit(report.finish())
-    };
+    let refuse =
+        |findings: Findings, sources: &SourceMap| -> ! { refuse("scan", &root, findings, sources) };
     let analysed = match loaded {
         Ok(mut loaded) => {
             if let Some(checked) = loaded.with_misplaced_draws.take() {

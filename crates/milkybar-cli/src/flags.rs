@@ -376,6 +376,10 @@ const COMMANDS: &[Command] = &[
             opt("--seed", "HEX", "seed"),
             opt("--replay", "SCRIPT", "replay a saved script"),
             switch("--unchecked", "fuzz despite static errors"),
+            switch(
+                "--unified",
+                "read the file as the unified language (preview)",
+            ),
         ],
         shared: &[],
         notes: "Fuzz one role's lowered implementation on the VM. Exits 1 on an error, 2 on a finding,\n3 when the protocol cannot be fuzzed.",

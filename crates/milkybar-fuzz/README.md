@@ -14,6 +14,13 @@ As `milkybar vm-run`, it refuses a protocol with static errors unless
 `--unchecked`; `--profile researcher --gas N` sets the gas limit. The seed is
 hex and defaults to 0.
 
+With `--unified` it reads a root of the unified language and fuzzes the roles as direct lowering
+gives them. The cases, scripts, oracles and exit codes are the same, and a line is one of the
+root, not of generated text. `--unchecked` allows a root whose messages leak, but no other error.
+The reference runtime reads the [engine input](../milkybar-proto/README.md), so a protocol with
+a construct that this input does not hold, such as an operator on `u64`, exits 3 with the
+construct and its line. The fuzzer never runs without its reference.
+
 Exit codes follow the CLI's: 0 no finding, 1 a usage, parse or static error
 (or a malformed script), 2 findings (or a replayed case shows one), 3 the
 protocol cannot be fuzzed (lowering fails, an honest session does not accept
@@ -75,7 +82,7 @@ Each case is one `Trial`; each oracle is its own finding class.
 
 - **Crash on attacker input:** a run that is UNKNOWN other than by
   exhaustion (a trap, or a `REVERT` without a protocol `assert`) where a
-  `REVERT` was due, with the role, entry and generated line.
+  `REVERT` was due, with the role, entry and line.
 - **Resource exhaustion:** out of gas or a profile-limit trap, or an entry
   using more than `k` (`Config::gas_factor`, 4) times its largest honest gas.
 - **Malleability:** the role accepts and ends with the honest session's state

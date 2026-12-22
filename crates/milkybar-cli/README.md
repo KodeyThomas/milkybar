@@ -653,6 +653,9 @@ it, not the decoder. The first component that has another value changes:
 The legacy `run` changes its types in the same way. A fault that would change nothing is an error
 at `execute`, not a passing run: a name that no step sends, or a type with a single value.
 
+[`fuzz --unified`](../milkybar-fuzz/README.md) delivers many such values, malformed ones included,
+to one role and compares its decisions with those of the reference runtime.
+
 `--trace` also prints the value of each binding at the end of its role, secrets included, in the
 bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not
 reached is zero. A build does not record the types of the bindings, so `--trace` needs the source.
