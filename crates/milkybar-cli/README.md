@@ -365,7 +365,8 @@ A sampled property is `sampled` if at least one input completed and none failed,
 samples happen to cover the domain. Excluded samples count towards `N` and are not replaced;
 if the filter excludes all of them, the property is `incomplete` with the reason
 `no_admissible_sample`. A `bytes`, `Checked<T>` or `distinct` input, or one of more than 65536
-values, cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
+words, cannot be sampled and is `unsupported`. A value of at most 256 bits counts as one word.
+The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
 A function can state what it needs and what it returns. Every `requires` clause goes before
@@ -396,11 +397,13 @@ line of the clause. `check --all --contracts` lowers and verifies the program th
 without running it.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
-`[T; N]`, `struct` and `enum` items and the types of `field` items. An integer is sent as exactly its
-width, big-endian and in two's complement if it is signed, an array as its elements, and a struct as its fields in declaration order. A value of `field F = M;` is
-sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
-ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
+`u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, the
+[wider integers](#integers-above-256-bits) `UInt<B>` and `Int<B>`, arrays
+`[T; N]`, `struct` and `enum` items and the types of `field` items. An integer is sent as
+exactly its width, big-endian and in two's complement if it is signed, an array as its
+elements, and a struct as its fields in declaration order. A value of `field F = M;` is sent as the
+shortest whole number of bytes that holds `M - 1`, big-endian unless the item ends in
+`encoding little_endian`. The build manifest records it as `field-0xM-be` or
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
@@ -476,10 +479,10 @@ a `bytes`, a struct parameter and an array of anything but `u8` do not.
 The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
-integer or 1 to 64 bytes. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or
-a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws prints a
-seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
-imports.
+integer of at most 512 bits, a value of a `field`, 1 to 64 bytes or a distinct type of one of
+these. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
+printed to stderr as `seed: 0x...`. A protocol without draws prints a seed only if `--seed` gives
+one. The transcript lists the sends of the steps, not the imports.
 
 A protocol that starts with `group G = Ristretto255;` has the types `Scalar` and `Point` and the
 generator `G`:
@@ -548,6 +551,26 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### Integers above 256 bits
+
+`UInt<B>` and `Int<B>` take every multiple of 256 as B, up to the `max_integer_bits` of the
+profile. The same limit holds for the modulus of a `field`.
+
+| Profile | `max_integer_bits` |
+|---|---:|
+| `default` | 4,096 |
+| `researcher` | 65,536 |
+
+A command without `--profile` uses the limit of `default`, and so does the `custom` profile of
+`lower`. A program over the limit is rejected at the declaration with `L0214`, which gives the
+bits it needs and the limit, and the stage is `limited`. A width that no profile has, such as
+257, is an error (`L0205`). `build.json` records the limit of the profile of the build.
+
+Results, the failing input of a property and the arguments that `lower ct` shows are decimal
+above 256 bits. `lower run` and `lower exec` read an integer argument as decimal or `0x`
+hexadecimal and refuse a value that does not fit its type. In a unified file a constant above 256
+bits is written in decimal, because a hexadecimal literal needs a suffix and none exists there.
 
 ### Project files
 
@@ -713,9 +736,10 @@ selected build of another root or entry.
 
 `run` accepts `DIR/Approval` or one build directory. Before executing anything it
 checks the format, language, ISA and gas schedule versions, the profile, every
-digest, that no path is a symlink or leaves the directory, that both manifests agree
-and that each artifact passes the VM verifier. An unknown version is `unsupported`,
-never read as an older format. The nested manifests are those of `compile`
+digest, that no path is a symlink or leaves the directory, that both manifests agree,
+that each entry takes and returns as many bytes as the protocol manifest gives its state,
+messages and draws, and that each artifact passes the VM verifier. An unknown version is
+`unsupported`, never read as an older format. The nested manifests are those of `compile`
 (`milkybar-lower-manifest-3` for an entry of a protocol, with one
 `milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
 a build. A function build has one entry, which keeps its line table in its

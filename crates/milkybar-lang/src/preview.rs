@@ -20,6 +20,7 @@ use crate::ast::{
 use crate::ir::Builtin;
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use group::GroupLine;
@@ -29,7 +30,7 @@ pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
 pub use role::TokenRole;
-pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
+pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
 const GROUP_TYPES: [&str; 2] = ["Scalar", "Point"];
@@ -81,6 +82,7 @@ pub struct Checked {
     consts: Vec<ConstDef>,
     funcs: Vec<FuncDef>,
     instances: Vec<checker::NamedInstance>,
+    max_integer_bits: u64,
 }
 
 impl Checked {
@@ -134,7 +136,12 @@ impl Checked {
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
         };
-        checker::check_again(&program, &self.instances)
+        checker::check_again(
+            &program,
+            &self.instances,
+            &self.program.fields,
+            self.max_integer_bits,
+        )
     }
 }
 
@@ -283,6 +290,7 @@ struct Item {
 
 struct Loader<R> {
     root: String,
+    max_integer_bits: u64,
     resolve: R,
     sources: SourceMap,
     modules: Vec<Names>,
@@ -321,8 +329,18 @@ pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
 }
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
+    check_within(root, DEFAULT_INTEGER_BITS, source)
+}
+
+/// Checks a module under a profile that allows integers of `max_integer_bits`.
+pub fn check_within(
+    root: &str,
+    max_integer_bits: u64,
+    source: impl FnMut(&str) -> Option<String>,
+) -> Loaded {
     let mut loader = Loader {
         root: root.to_string(),
+        max_integer_bits,
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
@@ -1227,7 +1245,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let named = &self.types[id];
         if ty.contains("::") && !named.public {
             self.errors.push(private(&named.name, named.span, at));
-        } else if matches!(function, "new" | "value") {
+        } else if function == "new" {
             self.errors.push(Diagnostic::error(
                 codes::UNSUPPORTED,
                 format!("`{function}` of a field is not supported in the Preview subset"),
@@ -1417,6 +1435,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_type(elem, at, scope, exported);
                 self.link_length(length, scope);
             }
+            Type::Sized { bits, .. } => self.link_length(bits, scope),
             Type::Checked(inner) | Type::Qualified(_, inner) => {
                 self.link_type(inner, at, scope, exported);
             }
@@ -1465,7 +1484,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let checked_first = declared + self.properties.len();
         self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
-            match checker::check_mixed(&self.program, &self.protocols) {
+            match checker::check_mixed(&self.program, &self.protocols, self.max_integer_bits) {
                 Ok(checked) => typed = Some(checked),
                 Err(found) => errors = found,
             }
@@ -1524,6 +1543,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     consts: self.program.consts,
                     funcs: self.program.funcs,
                     instances,
+                    max_integer_bits: self.max_integer_bits,
                 })
             }
             _ => {

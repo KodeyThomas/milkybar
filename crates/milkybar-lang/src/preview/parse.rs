@@ -17,10 +17,10 @@ use crate::ast::{
     Type, TypeArg, UnOp,
 };
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
-use crate::u256::U256;
 use crate::{codes, constant, lexer, parser, token};
 
 const RESERVED: &[&str] = &[
@@ -143,7 +143,12 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
 
 fn supported(ty: &Type) -> bool {
     match ty {
-        Type::Bool | Type::U(_) | Type::I(_) | Type::Bytes | Type::Named(_) => true,
+        Type::Bool
+        | Type::U(_)
+        | Type::I(_)
+        | Type::Sized { .. }
+        | Type::Bytes
+        | Type::Named(_) => true,
         Type::Instance(_, args) => args.iter().all(|arg| match arg {
             TypeArg::Type(ty, _) => supported(ty),
             TypeArg::Const(_) => true,
@@ -250,7 +255,7 @@ fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
+fn integer(token: &Token<'_>) -> Result<(Integer, Option<IntType>), Diagnostic> {
     let (value, suffix) = lexer::integer(token.text).map_err(|errors| {
         let mut error = errors.into_iter().next().expect("a literal has an error");
         let start = token.span.start;
@@ -261,6 +266,14 @@ fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
         && let TokenKind::Hex { digits } = &token.kind
     {
         let digits = digits.to_ascii_lowercase();
+        let integer = if value.bit_len() > 256 {
+            "an integer of this size in decimal".to_string()
+        } else {
+            format!(
+                "`{}u64` for an integer, with the suffix of its type",
+                token.text
+            )
+        };
         let padded = format!("{}{digits}", "0".repeat(digits.len() % 2));
         let bytes: String = (padded.as_bytes().chunks(2))
             .map(|pair| format!("\\x{}", String::from_utf8_lossy(pair)))
@@ -270,10 +283,7 @@ fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
             format!("`{}` could be an integer or bytes", token.text),
             span(token.span),
         )
-        .with_help(format!(
-            "write `{}u64` for an integer, with the suffix of its type, or `b\"{bytes}\"` for bytes",
-            token.text
-        )));
+        .with_help(format!("write {integer}, or `b\"{bytes}\"` for bytes")));
     }
     Ok((value, suffix))
 }
@@ -573,9 +583,13 @@ impl Parser<'_> {
             },
             ExprKind::ArrayRepeat { element, count } => Expr::ArrayRepeat {
                 element: boxed(element)?,
-                count: match self.expression(*count)? {
-                    Expr::Int { value, .. } if value.fits_u64() => value.as_u64().into(),
-                    count => Length::Expr(Box::new(count)),
+                count: {
+                    let count = self.expression(*count)?;
+                    let literal = match &count {
+                        Expr::Int { value, .. } => value.to_u64(),
+                        _ => None,
+                    };
+                    literal.map_or_else(|| Length::Expr(Box::new(count)), Length::from)
                 },
                 span: at,
             },

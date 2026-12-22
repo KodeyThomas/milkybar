@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::length::{Item, Order, names_in_arg};
 use super::shape::Shape;
-use super::{Checker, Scope, Signature, is_untyped_int_literal};
+use super::{Checker, Scope, Signature, is_untyped_int_literal, literal};
 use crate::ast::{self, ConstKind, Expr, FuncDef, Generics, Length, ParamKind, StructDef, TypeArg};
 use crate::codes;
 use crate::constant::{NormalForm, Size};
@@ -14,7 +14,6 @@ use crate::types::{Bits, Type};
 
 const MAX_INSTANCES: usize = 4096;
 const MAX_NESTING: usize = 64;
-const MAX_NAT_BITS: u64 = 4096;
 const MAX_TYPE_LEN: usize = 1 << 14;
 
 #[derive(Debug, Clone)]
@@ -198,9 +197,9 @@ impl<'a, N: Size> Checker<'a, N> {
             return None;
         };
         let int = match kind {
-            ConstKind::Usize => crate::IntType::unsigned(Bits::B64),
+            ConstKind::Usize => Type::U(Bits::B64),
             ConstKind::Nat => {
-                let Some(int) = expected.and_then(Type::int) else {
+                let Some(int) = expected.filter(|ty| ty.is_int()).cloned() else {
                     self.errors.push(
                         Diagnostic::error(
                             codes::CANNOT_INFER,
@@ -217,23 +216,19 @@ impl<'a, N: Size> Checker<'a, N> {
         let Some(number) = value.number() else {
             return Some(ir::Expr::Const {
                 name: format!("<{name}>"),
-                ty: int.into(),
+                ty: int,
                 span,
             });
         };
-        let value = (number.to_u256()).and_then(|word| int.literal(false, word));
-        if value.is_none() {
+        let literal = literal(&int, &number, span);
+        if literal.is_none() {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
                 format!("`{name}` is {number}, which does not fit `{int}`"),
                 span,
             ));
         }
-        Some(ir::Expr::Int {
-            value: value?,
-            ty: int.into(),
-            span,
-        })
+        literal
     }
 
     pub(super) fn define(&mut self, generics: &Generics, run: impl FnOnce(&mut Self)) {
@@ -353,12 +348,13 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
                 None
             }
-            ConstKind::Nat if n.bit_len() > MAX_NAT_BITS => {
+            ConstKind::Nat if n.bit_len() > self.max_integer_bits => {
                 self.errors.push(Diagnostic::error(
                     codes::LIMIT,
                     format!(
-                        "a constant argument of {} bits is over the limit of {MAX_NAT_BITS} bits",
-                        n.bit_len()
+                        "a constant argument of {} bits is over the limit of {} bits",
+                        n.bit_len(),
+                        self.max_integer_bits
                     ),
                     span,
                 ));
@@ -494,6 +490,19 @@ impl<'a, N: Size> Checker<'a, N> {
                     }
                 }
             }
+            (
+                ast::Type::Sized {
+                    signed,
+                    bits: Length::Expr(e),
+                },
+                actual,
+            ) if actual.is_int() && actual.is_signed() == *signed => match (actual, actual.int()) {
+                (Type::Wide(int), _) => fix_const(generics, e, &int.bits.form(), found),
+                (_, Some(int)) => {
+                    fix_const(generics, e, &u64::from(int.width()).into(), found);
+                }
+                _ => {}
+            },
             (ast::Type::Qualified(_, pattern), _) => {
                 self.match_type(generics, pattern, actual, found);
             }
@@ -939,6 +948,10 @@ impl<'a, N: Size> Checker<'a, N> {
         Some(match ty {
             Type::U(bits) => ast::Type::U(*bits),
             Type::I(bits) => ast::Type::I(*bits),
+            Type::Wide(int) => ast::Type::Sized {
+                signed: int.signed,
+                bits: int.bits.known()?.into(),
+            },
             Type::Bool => ast::Type::Bool,
             Type::Bytes => ast::Type::Bytes,
             Type::Unit => ast::Type::Unit,

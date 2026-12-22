@@ -193,6 +193,7 @@ fn erase_expr(e: &mut ir::Expr) {
     }
     match e {
         Expr::Int { .. }
+        | Expr::Wide { .. }
         | Expr::Bool { .. }
         | Expr::Bytes { .. }
         | Expr::Unit { .. }

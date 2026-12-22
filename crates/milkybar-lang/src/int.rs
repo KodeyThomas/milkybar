@@ -85,12 +85,11 @@ impl IntType {
         self.wrap(word) == word
     }
 
-    pub fn literal(self, negative: bool, magnitude: U256) -> Option<U256> {
-        if negative {
-            (magnitude <= self.min().wrapping_neg()).then(|| magnitude.wrapping_neg())
-        } else {
-            (magnitude <= self.max()).then_some(magnitude)
-        }
+    /// The word that holds `value`, or none if it is out of range.
+    pub fn word(self, value: &Integer) -> Option<U256> {
+        let limbs = value.to_limbs(4).try_into().ok()?;
+        let word = U256 { limbs };
+        (self.contains(word) && self.value(word) == *value).then_some(word)
     }
 
     pub fn cast(self, word: U256, to: Self) -> Option<U256> {
@@ -107,14 +106,6 @@ impl IntType {
         } else {
             word.into()
         }
-    }
-
-    pub(crate) fn has_operator(self, op: BinOp) -> bool {
-        !self.signed
-            || !matches!(
-                op,
-                BinOp::Shl | BinOp::Shr | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor
-            )
     }
 
     #[inline]
@@ -262,8 +253,9 @@ mod tests {
             assert_eq!(unsigned.cast(signed.max(), signed), Some(signed.max()));
             let above = signed.max().wrapping_add(U256::ONE);
             assert_eq!(unsigned.cast(above, signed), None);
-            assert_eq!(signed.literal(true, above), Some(signed.min()));
-            assert_eq!(signed.literal(false, above), None);
+            assert_eq!(signed.word(&-Integer::from(above)), Some(signed.min()));
+            assert_eq!(signed.word(&above.into()), None);
+            assert_eq!(unsigned.word(&-Integer::from(1)), None);
             assert_eq!(signed.value(signed.min()), -Integer::from(above));
         }
         assert_eq!(IntType::from_name("i512"), None);

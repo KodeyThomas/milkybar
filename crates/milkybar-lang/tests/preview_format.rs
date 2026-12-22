@@ -200,6 +200,14 @@ fn d7_1_every_token_keeps_its_spelling() {
         ("return a - -1 ;", "return a - -1;"),
         ("return a- - - b;", "return a - --b;"),
         ("return a>>1;", "return a >> 1;"),
+        (
+            "return x as UInt<2*B> >>1<y as Int<(N+1)*256>;",
+            "return x as UInt<2 * B> >> 1 < y as Int<(N + 1) * 256>;",
+        ),
+        (
+            "let x:UInt<512> =1000000000000000000000000000000000000000000000000000000000000000000000000000007;",
+            "let x: UInt<512> = 1000000000000000000000000000000000000000000000000000000000000000000000000000007;",
+        ),
         ("let x:[ [u8;2] ;2 ]=y;", "let x: [[u8; 2]; 2] = y;"),
         ("let x = g ::< N+1 > (x);", "let x = g::<N + 1>(x);"),
         ("return 0x0Au8+1_000 ;", "return 0x0Au8 + 1_000;"),

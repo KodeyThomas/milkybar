@@ -6,6 +6,7 @@ use milkybar_core::group::{Elem, GroupId};
 use milkybar_core::parser::parse_str;
 use milkybar_core::term::Value;
 use milkybar_host::oracle::{self, RunOptions};
+use milkybar_lang::integer::Integer;
 use milkybar_lang::module::std_file;
 use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::{self, Vm};
@@ -769,4 +770,48 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
     assert_eq!(new, old);
     assert_eq!(new.len(), 2);
     assert!(new[0].contains(r#""len": 128"#), "{}", new[0]);
+}
+
+#[test]
+fn m21_a_scalar_keeps_its_draw_beside_wide_values() {
+    let modulus = "116861031711507117942968879996637373555345612423250313509121155759695164604417";
+    let source = format!(
+        "field F = {modulus} by {{ 2^240: 5, 3^2: 5, 7349: 2 }};
+         struct Note {{ f: F, n: Int<512> }}
+         protocol P {{ group G = Ristretto255;
+           role A {{ secret x = random(Scalar); public f = random(F); secret w = random(UInt<512>);
+             public X = x * G; }}
+           role B {{ knows A.f; knows A.X; }}
+           step s {{ A {{ let note = Note {{ f: 258, n: -7 }}; }} A -> B: note;
+             B {{ let sum = note.f + f; let twice = note.n * 2; }} B -> A: twice; }}
+           verify A {{ assert twice == -14; assert X == x * G; }}
+           verify B {{ assert sum - f == 258 && X != G; }} }}"
+    );
+    let program = program(&source);
+    let direct = program.direct().unwrap().unwrap();
+    let lens: Vec<_> = direct.draws.iter().map(|d| d.len).collect();
+    assert_eq!(lens, [64, 49, 64]);
+    let run = run(&direct, None, &[]);
+    let taken = run.taken.clone();
+    let session = run.session();
+    assert_eq!(session.accepted, [true, true]);
+
+    let order = "7237005577332262213973186563042994240857116359379907606001950938285454250989";
+    let reduced = |bytes: &[u8], modulus: &str, len: usize| {
+        let modulus = Integer::parse(modulus, 10).unwrap();
+        let (_, rest) = Integer::from_be_bytes(bytes).div_rem(&modulus).unwrap();
+        rest.to_be_bytes(len)
+    };
+    let mut wide = taken[0].clone();
+    wide.reverse();
+    let mut x = reduced(&wide, order, 32);
+    x.reverse();
+    let f = reduced(&taken[1], modulus, 33);
+    let state = session.states[0].as_ref().unwrap();
+    assert_eq!(state[..129], [&x[..], &f, &taken[2]].concat());
+
+    let profile = Profile::default_profile();
+    let artifacts = direct.lower(&profile).unwrap();
+    let json = manifest::direct_to_json(&direct, &artifacts, &profile).unwrap();
+    assert!(json.contains("\"var\": \"x\", \"step\": null, \"type\": \"Scalar\" }"));
 }

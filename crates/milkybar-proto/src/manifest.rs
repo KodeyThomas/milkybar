@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
 use crate::generate::declared_curve;
-use crate::plan::Direct;
-use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty};
+use crate::plan::{Direct, Repr};
+use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty, slots_len};
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
@@ -286,6 +286,7 @@ fn render(
             EntryKind::Step { step, index } => ("step", Some(step.as_str()), *index),
             EntryKind::Verify => ("verify", None, 0),
         };
+        let rand_len: usize = e.draws.iter().map(|&d| slots_len(g.draws[d].len)).sum();
         let mut fields = vec![
             ("symbol", e.symbol.as_str().into()),
             ("kind", kind.into()),
@@ -296,7 +297,7 @@ fn render(
             ("inbox", J::Arr(e.inbox.iter().map(slot).collect())),
             ("outbox_len", e.outbox_len.into()),
             ("outbox", J::Arr(e.outbox.iter().map(slot).collect())),
-            ("rand_len", (DRAW_LEN * e.draws.len()).into()),
+            ("rand_len", rand_len.into()),
             ("draws", J::Arr(e.draws.iter().map(|&d| d.into()).collect())),
         ];
         fields.extend(lowered(&e.symbol));
@@ -361,12 +362,19 @@ fn render(
             Some(direct) => J::from(direct.drawn[id].name().as_ref()),
             None => ty(d.ty),
         };
-        J::Obj(vec![
+        let mut fields = vec![
             ("role", d.role.as_str().into()),
             ("var", d.var.as_str().into()),
             ("step", d.step.as_deref().into()),
             ("type", drawn),
-        ])
+        ];
+        if let Some(field) = direct.map(|direct| &direct.drawn[id])
+            && matches!(field, Repr::Field { .. })
+        {
+            fields.push(("encoding", J::Str(field.encoding().to_string())));
+            fields.push(("len", d.len.into()));
+        }
+        J::Obj(fields)
     });
     let schedule = g
         .schedule

@@ -1,12 +1,18 @@
 use std::collections::HashMap;
 
+use crate::constant::Size;
 use crate::ir::{
-    BinOp, Block, Bound, ConstDef, Contract, Expr, Place, Stmt, Type, const_int, expr_type,
+    BinOp, Block, Bound, ConstDef, ConstValue, Contract, Expr, Place, Stmt, Type, const_int,
+    expr_type,
 };
 use crate::span::Span;
 use crate::u256::U256;
+use crate::wide::{MAX_INTEGER_BITS, Wide};
 
-pub fn annotate<N: Clone>(
+const UNKNOWN_WIDTH: u32 = u32::MAX;
+const EXACT_PASSES: u32 = 256;
+
+pub fn annotate<N: Size>(
     consts: &[ConstDef<N>],
     params: &[(String, Type<N>)],
     body: &mut Block<N>,
@@ -14,13 +20,14 @@ pub fn annotate<N: Clone>(
     let mut analysis = Analysis::new(consts, params);
     while analysis.changed {
         analysis.changed = false;
+        analysis.passes += 1;
         analysis.needless_wraps.clear();
         analysis.block(body);
     }
     analysis.needless_wraps
 }
 
-pub fn annotate_contract<N: Clone>(
+pub fn annotate_contract<N: Size>(
     consts: &[ConstDef<N>],
     params: &[(String, Type<N>)],
     contract: &mut Contract<N>,
@@ -32,11 +39,14 @@ pub fn annotate_contract<N: Clone>(
     analysis.needless_wraps
 }
 
-pub fn binary<N>(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type<N>) -> Bound {
-    let Type::U(bits) = ty else {
-        return Bound::UNKNOWN;
-    };
-    let n = bits.width();
+pub fn binary<N: Size>(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type<N>) -> Bound {
+    let n = width(ty);
+    if !ty.is_unsigned() || n == UNKNOWN_WIDTH {
+        return Bound {
+            bits: n.max(Bound::UNKNOWN.bits),
+            fits: false,
+        };
+    }
     let exact = match op {
         BinOp::Add | BinOp::WrapAdd => Some(a.max(b) + 1),
         BinOp::Mul | BinOp::WrapMul => Some(a + b),
@@ -59,36 +69,58 @@ pub fn binary<N>(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type<N>) -> Bou
     )
 }
 
-pub fn cast<N>(x: u32, from: &Type<N>, to: &Type<N>) -> Bound {
-    let m = match to {
-        Type::I(bits) => bits.width() - 1,
-        _ => width(to),
+pub fn cast<N: Size>(x: u32, from: &Type<N>, to: &Type<N>) -> Bound {
+    let Some(n) = declared_width(to) else {
+        return Bound {
+            bits: UNKNOWN_WIDTH,
+            fits: false,
+        };
     };
-    let widens = matches!((from, to), (Type::I(a), Type::I(b)) if a.width() <= b.width());
+    let m = n - u32::from(to.is_signed());
     let keeps_sign = from.is_signed() && to.is_signed();
-    let may_be_negative = from.is_signed() && x == 256;
+    let widens = keeps_sign && declared_width(from).is_some_and(|from| from <= n);
+    let may_be_negative = from.is_signed() && x == width(from);
+    let bits = match (keeps_sign, may_be_negative) {
+        (true, true) => width(to),
+        (true, false) => x,
+        (false, _) => x.min(m),
+    };
     Bound {
-        bits: if keeps_sign { x } else { x.min(m) },
+        bits,
         fits: widens || !may_be_negative && x <= m,
     }
 }
 
-fn width<N>(ty: &Type<N>) -> u32 {
+fn declared_width<N: Size>(ty: &Type<N>) -> Option<u32> {
     match ty {
-        Type::Bool => 1,
-        Type::U(bits) => bits.width(),
+        Type::Bool => Some(1),
+        Type::U(bits) | Type::I(bits) => Some(bits.width()),
+        Type::Wide(int) => int.bits.known().map(|bits| bits as u32),
+        _ => None,
+    }
+}
+
+fn width<N: Size>(ty: &Type<N>) -> u32 {
+    match ty {
+        Type::Bool | Type::U(_) | Type::Wide(_) => declared_width(ty).unwrap_or(UNKNOWN_WIDTH),
         _ => 256,
     }
+}
+
+fn shift_amount(amount: U256) -> u32 {
+    let widest = 2 * MAX_INTEGER_BITS;
+    amount.to_u64().map_or(widest, |n| n.min(widest)) as u32
 }
 
 struct Analysis<'a, N> {
     consts: &'a [ConstDef<N>],
     locals: HashMap<String, u32>,
     changed: bool,
+    passes: u32,
     needless_wraps: Vec<Span>,
 }
 
-impl<'a, N: Clone> Analysis<'a, N> {
+impl<'a, N: Size> Analysis<'a, N> {
     fn new(consts: &'a [ConstDef<N>], params: &[(String, Type<N>)]) -> Self {
         Self {
             consts,
@@ -97,16 +129,34 @@ impl<'a, N: Clone> Analysis<'a, N> {
                 .map(|(name, ty)| (name.clone(), width(ty)))
                 .collect(),
             changed: true,
+            passes: 0,
             needless_wraps: Vec::new(),
         }
     }
 
-    fn join(&mut self, name: &str, bits: u32) {
+    fn join(&mut self, name: &str, ty: &Type<N>, bits: u32) {
+        let grows_slowly = matches!(ty, Type::Wide(_)) && self.passes > EXACT_PASSES;
+        let bits = if grows_slowly { UNKNOWN_WIDTH } else { bits };
         let b = self.locals.entry(name.to_owned()).or_insert(0);
         if bits > *b {
             *b = bits;
             self.changed = true;
         }
+    }
+
+    fn constant(&self, e: &Expr<N>) -> Option<u32> {
+        let value = match e {
+            Expr::Wide { value, .. } => value,
+            Expr::Const { name, .. } => {
+                match &self.consts.iter().find(|c| &c.name == name)?.value {
+                    ConstValue::Int(value, _) => return Some(value.bit_len()),
+                    ConstValue::Wide(Wide { value, .. }, _) => value,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        (!value.is_negative()).then(|| value.bit_len() as u32)
     }
 
     fn block(&mut self, block: &mut Block<N>) {
@@ -117,14 +167,16 @@ impl<'a, N: Clone> Analysis<'a, N> {
 
     fn stmt(&mut self, s: &mut Stmt<N>) {
         match s {
-            Stmt::Let { name, value, .. } => {
+            Stmt::Let {
+                name, ty, value, ..
+            } => {
                 let bits = self.expr(value);
-                self.join(name, bits);
+                self.join(name, ty, bits);
             }
             Stmt::Assign { place, value, .. } => {
                 let bits = self.expr(value);
                 match place {
-                    Place::Local { name } => self.join(name, bits),
+                    Place::Local { name } => self.join(name, &expr_type(value), bits),
                     _ => self.place(place),
                 }
             }
@@ -154,6 +206,7 @@ impl<'a, N: Clone> Analysis<'a, N> {
                 let bits = self.expr(end);
                 self.join(
                     var,
+                    ty,
                     if ty.is_signed() {
                         bits.max(first)
                     } else {
@@ -178,9 +231,9 @@ impl<'a, N: Clone> Analysis<'a, N> {
 
     fn expr(&mut self, e: &mut Expr<N>) -> u32 {
         let w = width(&expr_type(e));
-        let constant = const_int(self.consts, e);
         let bits = match e {
-            Expr::Int { .. } | Expr::Const { .. } => constant.map_or(w, U256::bit_len),
+            Expr::Int { value, .. } => value.bit_len(),
+            Expr::Wide { .. } | Expr::Const { .. } => self.constant(e).unwrap_or(w),
             Expr::Local { name, .. } => self.locals.get(name).copied().unwrap_or(w),
             Expr::Binary {
                 op,
@@ -191,7 +244,7 @@ impl<'a, N: Clone> Analysis<'a, N> {
                 span,
             } => {
                 let (a, b) = (self.expr(lhs), self.expr(rhs));
-                let k = const_int(self.consts, rhs).map(U256::shift_amount);
+                let k = const_int(self.consts, rhs).map(shift_amount);
                 *bound = binary(*op, a, b, k, ty);
                 if bound.fits && matches!(op, BinOp::WrapAdd | BinOp::WrapMul) {
                     self.needless_wraps.push(*span);
@@ -242,7 +295,7 @@ impl<'a, N: Clone> Analysis<'a, N> {
                 self.expr(subject);
                 (arms.iter_mut()).fold(0, |bits, arm| {
                     for (name, ty) in &arm.bindings {
-                        self.join(name, width(ty));
+                        self.join(name, ty, width(ty));
                     }
                     bits.max(self.expr(&mut arm.value))
                 })

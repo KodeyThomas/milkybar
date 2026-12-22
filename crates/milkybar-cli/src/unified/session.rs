@@ -9,7 +9,7 @@ use milkybar_lang::ir::Blame;
 use milkybar_lang::value::Value;
 use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
-use milkybar_proto::{Channel, DRAW_LEN, EntryKind};
+use milkybar_proto::{Channel, EntryKind, slots_len};
 use milkybar_vm::outcome::TrapKind;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 use rand_core::RngCore;
@@ -110,9 +110,9 @@ impl Runnable<'_> {
         let mut draws = |draw: usize| {
             let missing = || format!("draw {draw} is not declared");
             let len = *self.draw_lens.get(draw).ok_or_else(missing)?;
-            let mut slot = [0; DRAW_LEN];
-            (stream.as_mut().ok_or_else(missing)?).fill_bytes(&mut slot[..len]);
-            Ok(slot)
+            let mut slots = vec![0; slots_len(len)];
+            (stream.as_mut().ok_or_else(missing)?).fill_bytes(&mut slots[..len]);
+            Ok(slots)
         };
         let mut stopped = None;
         let mut call = |symbol: &str, args: &[&[u8]]| {
