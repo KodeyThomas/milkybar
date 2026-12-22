@@ -2351,6 +2351,14 @@ receiver's scope; a second binding under the same name is an error.
 order; `milkybar_proto::plan` turns it into entries. `Checked::with_items` checks
 those entries, given as `ast` nodes, together with the module's functions.
 
+Role bodies. `Protocol::setup` holds the items of all role bodies in the order they run.
+They are taken in declaration order. A `knows` whose owner has not yet bound the name
+holds back the rest of its role until the next pass, as in the legacy language. A
+pass without progress is a circular setup. `secret`, `public`, `nonce` and `knows` are
+words only before a name in a role; elsewhere they are ordinary names. `random(T)` is
+parsed as a draw where it is the complete initializer of a binding and is `L0464`
+anywhere else, unless the module declares a function `random`.
+
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
 a branch of `&&` or `||` would skip it. Integer operations can also trap, which

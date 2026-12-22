@@ -1,4 +1,5 @@
 mod parse;
+mod setup;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -10,6 +11,10 @@ use crate::ir::FieldFn;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
+
+pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
+
+const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FunctionId(pub usize);
@@ -46,10 +51,14 @@ pub struct Role {
 }
 
 #[derive(Debug, Clone)]
-pub enum Action<S> {
+pub enum Action<S = ir::Stmt, T = ir::Type> {
     Local {
         role: usize,
         stmt: S,
+    },
+    Declare {
+        role: usize,
+        declaration: Declaration<S, T>,
     },
     Send {
         from: usize,
@@ -60,9 +69,9 @@ pub enum Action<S> {
 }
 
 #[derive(Debug, Clone)]
-pub struct Step<S> {
+pub struct Step<S = ir::Stmt, T = ir::Type> {
     pub name: String,
-    pub actions: Vec<Action<S>>,
+    pub actions: Vec<Action<S, T>>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,11 +81,13 @@ pub struct Verify<S> {
 }
 
 #[derive(Debug, Clone)]
-pub struct Protocol<S = ir::Stmt> {
+pub struct Protocol<S = ir::Stmt, T = ir::Type> {
     pub name: String,
     pub span: Span,
     pub roles: Vec<Role>,
-    pub steps: Vec<Step<S>>,
+    /// The role items in the order they run, with a new pass where a role waited for another.
+    pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,
+    pub steps: Vec<Step<S, T>>,
     pub verifies: Vec<Verify<S>>,
 }
 
@@ -196,7 +207,7 @@ struct Loader<R> {
     program: Program,
     field_slots: Vec<usize>,
     properties: Vec<FuncDef>,
-    protocols: Vec<Protocol<Stmt>>,
+    protocols: Vec<Protocol<Stmt, Type>>,
     root_tests: usize,
     root_properties: usize,
     root_protocol: bool,
@@ -374,12 +385,23 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if let Some(mut protocol) = parsed.protocol {
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
-            let steps = protocol.steps.iter_mut().flat_map(|s| &mut s.actions);
-            let local = steps.filter_map(|action| match action {
-                Action::Local { stmt, .. } => Some(stmt),
-                Action::Send { .. } => None,
-            });
-            for stmt in local.chain(protocol.verifies.iter_mut().flat_map(|v| &mut v.asserts)) {
+            for (_, item) in protocol.setup.iter_mut().flatten() {
+                if let SetupItem::Declare(declaration) = item {
+                    self.link_declaration(declaration, scope, caller.as_ref());
+                }
+            }
+            for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
+                match action {
+                    Action::Local { stmt, .. } => {
+                        self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+                    }
+                    Action::Declare { declaration, .. } => {
+                        self.link_declaration(declaration, scope, caller.as_ref());
+                    }
+                    Action::Send { .. } => {}
+                }
+            }
+            for stmt in protocol.verifies.iter_mut().flat_map(|v| &mut v.asserts) {
                 self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
             }
             self.root_protocol = is_root;
@@ -397,6 +419,29 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.link_expr(&mut factor.prime, scope, None, &mut Vec::new());
             self.link_expr(&mut factor.witness, scope, None, &mut Vec::new());
             self.link_certificate(&mut factor.cert, scope);
+        }
+    }
+
+    fn link_declaration(
+        &mut self,
+        declaration: &mut Declaration<Stmt, Type>,
+        scope: &Scope,
+        caller: Option<&Caller>,
+    ) {
+        match declaration {
+            Declaration::Value { stmt, .. } => self.link(stmt, scope, caller, &mut Vec::new()),
+            Declaration::Draw {
+                declared,
+                ty,
+                ty_span,
+                span,
+                ..
+            } => {
+                if let Some(declared) = declared {
+                    self.link_type(declared, *span, scope, false);
+                }
+                self.link_type(ty, *ty_span, scope, false);
+            }
         }
     }
 
@@ -559,6 +604,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 
     fn target(&mut self, name: &str, scope: &Scope, at: Span) -> Option<FunctionId> {
+        if name == "random" && !scope.names.functions.contains_key(name) {
+            self.errors.push(
+                Diagnostic::error(codes::EFFECT, "`random` cannot draw here", at).with_help(
+                    "a draw is the complete initializer of a binding in a role or in its part of a step",
+                ),
+            );
+            return None;
+        }
         let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;
         let function = &self.functions[id.0];
         if name.contains("::") && !function.public {
@@ -569,6 +622,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 
     fn link_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        if LEGACY_TYPES.contains(&name.as_str()) && !scope.names.types.contains_key(name) {
+            self.errors.push(Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!("type `{name}` is not supported in the Preview subset"),
+                at,
+            ));
+            return;
+        }
         let Some(id) = self.find(name, scope, |n| &n.types, "unknown type", at) else {
             return;
         };

@@ -438,6 +438,123 @@ fn integers_pass_through_all_four_commands() {
     }
 }
 
+const RAFFLE: &str = "protocol Raffle
+  [enter] Player -> Host send fits: 01
+  verify Host: PASS
+  verify Player: PASS
+";
+
+#[test]
+fn a_seed_fixes_the_draws_of_a_run_and_of_its_build() {
+    let ws = Workspace::new("setup");
+    ws.write("raffle.mb", &example("raffle.mb"));
+    let checked = ws.passes("check raffle.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    ws.passes("test raffle.mb --unified");
+    ws.passes("build raffle.mb --unified --out o");
+    let digits = "5a".repeat(32);
+    for root in ["raffle.mb", "o/Raffle"] {
+        let out = ws.run(&format!("run {root} --unified --seed 0x{digits}"));
+        assert_eq!(text(&out), format!("{RAFFLE}seed: 0x{digits}\n"));
+        let seeds = [0, 1].map(|_| {
+            let out = ws.run(&format!("run {root} --unified"));
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), RAFFLE);
+            String::from_utf8(out.stderr).unwrap()
+        });
+        assert!(seeds[0].starts_with("seed: 0x") && seeds[0].len() == 73);
+        assert_ne!(seeds[0], seeds[1]);
+        let error = ws.fails(&format!("run {root} --unified --seed 7"), 1);
+        assert!(error.contains("--seed needs 0x plus 64 lowercase hex digits"));
+    }
+    let out = ws.run("run approval.mb --unified");
+    assert!(out.stderr.is_empty(), "{}", text(&out));
+
+    ws.write(
+        "odd.mb",
+        "protocol Odd { role A { let x = random(u64); } step s { A { let on = true; } }
+         verify A { assert x % 2 == 0; } }",
+    );
+    ws.passes("build odd.mb --unified --out o");
+    let ends: Vec<_> = (0..16)
+        .map(|n| {
+            let seed = format!("--unified --seed 0x{n:064x}");
+            let [file, build] =
+                ["odd.mb", "o/Odd"].map(|root| ws.run(&format!("run {root} {seed}")).status.code());
+            assert_eq!(file, build, "{n}");
+            file
+        })
+        .collect();
+    assert!(
+        ends.contains(&Some(0)) && ends.contains(&Some(1)),
+        "{ends:?}"
+    );
+}
+
+#[test]
+fn a_build_with_altered_draws_never_runs() {
+    let ws = Workspace::new("draws");
+    ws.write("raffle.mb", &example("raffle.mb"));
+    ws.passes("build raffle.mb --unified --out o");
+    ws.copy_selected("o/Raffle", "copy");
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/Raffle.manifest.json")).unwrap();
+    for (from, to, status) in [
+        ("\"rand_len\": 128", "\"rand_len\": 64", "failed"),
+        (
+            "\"step\": null, \"type\": \"[u8; 4]\"",
+            "\"step\": null, \"type\": \"[u8; 65]\"",
+            "unsupported",
+        ),
+        (
+            "\"step\": null, \"type\": \"[u8; 4]\"",
+            "\"step\": null, \"type\": \"[u16; 4]\"",
+            "unsupported",
+        ),
+        (
+            "\"channel\": \"knows\"",
+            "\"channel\": \"other\"",
+            "unsupported",
+        ),
+        ("\"kind\": \"setup\"", "\"kind\": \"prepare\"", "failed"),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}\n{nested}");
+        ws.write("copy/Raffle.manifest.json", &changed);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
+fn a_draw_or_a_secret_never_leaves_its_role() {
+    let ws = Workspace::new("flows");
+    let source = example("raffle.mb");
+    ws.write(
+        "sent.mb",
+        &source.replace(
+            "Player -> Host: fits;",
+            "Player -> Host: sealed; Player -> Host: fits;",
+        ),
+    );
+    for command in ["check sent.mb --unified", "run sent.mb --unified"] {
+        let stream = ws.stream(command);
+        assert_eq!(stream.sites(), [("type", "L0460", 21, 25)], "{command}");
+        let message = &stream.diagnostics[0].message;
+        assert!(
+            message.starts_with("sending `sealed`, which depends on a secret,"),
+            "{message}"
+        );
+    }
+    ws.write("public.mb", &source.replace("let sealed", "public sealed"));
+    let stream = ws.stream("check public.mb --unified");
+    assert_eq!(stream.sites(), [("secrecy", "L0409", 16, 25)]);
+}
+
 const CHECKOUT: &str = "protocol Checkout
   [buy] Customer -> Shop send order: 000001f4000000fa0000007d010201
   [buy] Shop -> Customer send stamped: 010301

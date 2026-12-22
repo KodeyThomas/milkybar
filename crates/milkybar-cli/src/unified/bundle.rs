@@ -8,7 +8,7 @@ use milkybar_lang::module::relative;
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::plan::Repr;
-use milkybar_proto::{Call, Channel, Entry, EntryKind, Message, NOGROUP, Role, Slot};
+use milkybar_proto::{Call, Channel, DRAW_LEN, Entry, EntryKind, Message, NOGROUP, Role, Slot};
 use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
 
@@ -288,6 +288,7 @@ pub struct Bundle {
     roles: Vec<Role>,
     messages: Vec<Message>,
     calls: Vec<Call>,
+    draws: Vec<usize>,
     parts: HashMap<String, (VerifiedArtifact, Sidecar)>,
 }
 
@@ -307,6 +308,7 @@ impl Bundle {
                     (symbol.as_str(), (artifact, &sidecar.manifest))
                 })
                 .collect(),
+            draw_lens: self.draws.clone(),
         }
     }
 
@@ -505,6 +507,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         roles: Vec::new(),
         messages: Vec::new(),
         calls: Vec::new(),
+        draws: Vec::new(),
         parts: HashMap::new(),
     };
     let path = text(&json, "manifest")?;
@@ -614,7 +617,7 @@ impl Bundle {
                 _ => true,
             })
         };
-        for key in ["draws", "global_verify", "goals", "threat"] {
+        for key in ["global_verify", "goals", "threat"] {
             if needs(key)? {
                 return Err(unsupported(format!(
                     "`{key}` is not supported in a unified build"
@@ -625,15 +628,29 @@ impl Bundle {
     }
 
     fn add_protocol(&mut self, nested: &Json, files: &Files) -> Result<(), Invalid> {
-        for (wire, m) in nested.get("messages")?.arr()?.iter().enumerate() {
+        let mut wires = 0;
+        for m in nested.get("messages")?.arr()? {
             let (ty, channel) = (m.get("type")?.str()?, m.get("channel")?.str()?);
             let (encoding, len) = (m.get("encoding")?.str()?, index(m, "len")?);
-            let stored = Repr::recorded(ty, encoding, len).filter(|_| channel == "wire");
-            let stored = stored.ok_or_else(|| {
+            let unknown = || {
                 unsupported(format!(
                     "a `{channel}` message of type `{ty}` is not supported in a unified build"
                 ))
-            })?;
+            };
+            let stored = Repr::recorded(ty, encoding, len).ok_or_else(unknown)?;
+            let channel = match channel {
+                "wire" => {
+                    let wire = wires;
+                    wires += 1;
+                    Channel::Wire {
+                        step: text(m, "step")?.to_string(),
+                        reveal: flag(m, "reveal")?,
+                        wire,
+                    }
+                }
+                "knows" => Channel::Known,
+                _ => return Err(unknown()),
+            };
             if NOGROUP.wire_len(stored) != len {
                 return Err(format!("a message of type `{ty}` does not take {len} bytes").into());
             }
@@ -642,12 +659,16 @@ impl Bundle {
                 to: text(m, "to")?.to_string(),
                 var: text(m, "var")?.to_string(),
                 ty: stored,
-                channel: Channel::Wire {
-                    step: text(m, "step")?.to_string(),
-                    reveal: flag(m, "reveal")?,
-                    wire,
-                },
+                channel,
             });
+        }
+        for d in nested.get("draws")?.arr()? {
+            let ty = text(d, "type")?;
+            self.draws.push(Repr::recorded_draw(ty).ok_or_else(|| {
+                unsupported(format!(
+                    "a draw of type `{ty}` is not supported in a unified build"
+                ))
+            })?);
         }
         for r in nested.get("roles")?.arr()? {
             let name = text(r, "name")?;
@@ -686,6 +707,12 @@ impl Bundle {
         if scheduled.len() != self.calls.len() || self.calls.len() != self.parts.len() {
             return Err("the schedule does not run every entry once".into());
         }
+        let entries = self.roles.iter().flat_map(|r| &r.entries);
+        let mut taken: Vec<_> = entries.flat_map(|e| e.draws.iter().copied()).collect();
+        taken.sort_unstable();
+        if !taken.into_iter().eq(0..self.draws.len()) {
+            return Err("the entries do not take every draw once".into());
+        }
         Ok(())
     }
 
@@ -713,7 +740,14 @@ impl Bundle {
         };
         let (inbox, inbox_len) = slots("inbox", "inbox_len", |m| &m.to)?;
         let (outbox, outbox_len) = slots("outbox", "outbox_len", |m| &m.from)?;
+        let draws = (e.get("draws")?.arr()?.iter())
+            .map(|draw| usize::try_from(draw.num()?).map_err(|e| e.to_string()))
+            .collect::<Result<Vec<_>, String>>()?;
+        if index(e, "rand_len")? != DRAW_LEN * draws.len() || !draws.is_sorted() {
+            return Err(format!("`{symbol}` has bad `draws`"));
+        }
         let kind = match e.get("kind")?.str()? {
+            "setup" => EntryKind::Setup(index(e, "index")?),
             "step" => EntryKind::Step {
                 step: text(e, "step")?.to_string(),
                 index: index(e, "index")?,
@@ -732,7 +766,7 @@ impl Bundle {
             inbox_len,
             outbox,
             outbox_len,
-            draws: Vec::new(),
+            draws,
         })
     }
 }

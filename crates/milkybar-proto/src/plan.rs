@@ -1,15 +1,17 @@
 mod direct;
 mod dump;
+mod flow;
 pub mod legacy;
 mod sequence;
 
 use milkybar_lang::field::byte_len;
 use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Stmt, UnOp, expr_type};
-use milkybar_lang::preview::{self, Checked, Protocol};
+use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem};
 use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes, pretty_type};
 
-use crate::{EntryKind, Ty};
+use crate::{EntryKind, Origin, Ty};
 pub use direct::{Direct, Repr, Site};
+pub use flow::Flow;
 pub use sequence::{Action, Binding, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
 
@@ -18,6 +20,7 @@ pub struct Plan {
     pub sequence: Sequence<Stmt>,
     pub types: Vec<Ty>,
     pub reprs: Vec<Repr>,
+    pub flow: Flow,
 }
 
 #[derive(Debug)]
@@ -54,7 +57,7 @@ impl Program {
             .transpose();
         let plan = plan.and_then(|plan| {
             if let Some(plan) = &plan {
-                plan.validate(root, &checked)?;
+                (plan.validate(root, &checked)).map_err(|error| vec![error])?;
             }
             Ok(plan)
         });
@@ -64,9 +67,9 @@ impl Program {
                 checked,
                 plan,
             }),
-            Err(error) => Err(Rejected {
+            Err(diagnostics) => Err(Rejected {
                 sources,
-                diagnostics: vec![error],
+                diagnostics,
             }),
         }
     }
@@ -106,6 +109,8 @@ fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic
         )
     })
 }
+
+type Arranged = (Sequence<Stmt>, Vec<Repr>, Vec<Origin>);
 
 fn walk(
     e: &Expr,
@@ -147,16 +152,53 @@ fn walk(
 }
 
 impl Plan {
-    fn new(protocol: &Protocol, program: &ir::Program) -> Result<Self, Diagnostic> {
+    fn new(protocol: &Protocol, program: &ir::Program) -> Result<Self, Vec<Diagnostic>> {
+        let (sequence, reprs, origins) =
+            Self::arrange(protocol, program).map_err(|error| vec![error])?;
+        let flow = flow::track(&sequence, &origins)?;
+        Ok(Self {
+            types: reprs.iter().map(Repr::storage).collect(),
+            sequence,
+            reprs,
+            flow,
+        })
+    }
+
+    fn arrange(protocol: &Protocol, program: &ir::Program) -> Result<Arranged, Diagnostic> {
         let roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
         let mut builder = Builder::new(roles);
         let mut reprs = Vec::new();
+        let mut origins = Vec::new();
+        for pass in &protocol.setup {
+            builder.begin(Phase::Setup);
+            for (role, item) in pass {
+                let origin = match item {
+                    SetupItem::Declare(declaration) => {
+                        declare(program, &mut builder, &mut reprs, *role, declaration)?
+                    }
+                    SetupItem::Import { owner, name, span } => {
+                        let source = builder.sequence.binding(*owner, name);
+                        let Some(source) = source.filter(|&s| builder.import(s, *role, *span))
+                        else {
+                            return invalid(format!("`{name}` is not bound by its owner"), *span);
+                        };
+                        reprs.push(reprs[source].clone());
+                        Origin::Knows
+                    }
+                };
+                origins.resize(builder.sequence.bindings.len(), origin);
+            }
+        }
         for step in &protocol.steps {
             builder.begin(Phase::Step(&step.name));
             for action in &step.actions {
-                match action {
+                let origin = match action {
                     preview::Action::Local { role, stmt } => {
                         compute(program, &mut builder, &mut reprs, *role, stmt)?;
+                        Origin::Let
+                    }
+                    preview::Action::Declare { role, declaration } => {
+                        declare(program, &mut builder, &mut reprs, *role, declaration)?
                     }
                     preview::Action::Send {
                         from,
@@ -169,8 +211,10 @@ impl Plan {
                         };
                         builder.send(source, *to, false, *span);
                         reprs.push(reprs[source].clone());
+                        Origin::Received
                     }
-                }
+                };
+                origins.resize(builder.sequence.bindings.len(), origin);
             }
         }
         builder.begin(Phase::Verify);
@@ -179,11 +223,7 @@ impl Plan {
                 compute(program, &mut builder, &mut reprs, verify.role, stmt)?;
             }
         }
-        Ok(Self {
-            sequence: builder.finish(),
-            types: reprs.iter().map(Repr::storage).collect(),
-            reprs,
-        })
+        Ok((builder.finish(), reprs, origins))
     }
 
     pub fn validate(&self, root: &str, checked: &Checked) -> Result<(), Diagnostic> {
@@ -195,10 +235,16 @@ impl Plan {
             bound: vec![false; s.bindings.len()],
             sent: vec![false; s.messages.len()],
             received: vec![false; s.messages.len()],
+            drawn: vec![false; s.draws.len()],
             computed: vec![false; s.computations.len()],
         };
         let start = Span::new(0, 0);
-        if [self.types.len(), self.reprs.len()] != [s.bindings.len(); 2] || !s.draws.is_empty() {
+        let ordered = s.draws.is_sorted() && s.transitions.iter().all(|t| t.draws.is_sorted());
+        if !ordered {
+            return invalid("the draws are out of order", start);
+        }
+        let layouts = [self.types.len(), self.reprs.len(), self.flow.labels.len()];
+        if layouts != [s.bindings.len(); 3] {
             return invalid("the layout does not match the bindings", start);
         }
         let mut last = vec![None; s.roles.len()];
@@ -214,14 +260,21 @@ impl Plan {
             }
             check.transition(transition)?;
         }
-        let complete = |seen: &[bool]| seen.iter().all(|&s| s);
-        if [&check.bound, &check.sent, &check.received, &check.computed]
-            .iter()
-            .all(|seen| complete(seen))
-        {
-            Ok(())
-        } else {
-            invalid("an action of the protocol is missing", start)
+        let actions = [
+            &check.bound,
+            &check.sent,
+            &check.received,
+            &check.drawn,
+            &check.computed,
+        ];
+        if actions.into_iter().flatten().any(|&seen| !seen) {
+            return invalid("an action of the protocol is missing", start);
+        }
+        let origins: Vec<_> = self.flow.labels.iter().map(|l| l.origin).collect();
+        match flow::track(s, &origins) {
+            Ok(flow) if flow == self.flow => Ok(()),
+            Ok(_) => invalid("the labels do not match the bindings", start),
+            Err(mut refused) => Err(refused.remove(0)),
         }
     }
 }
@@ -251,10 +304,44 @@ fn compute(
     })?;
     if let Stmt::Let { name, ty, .. } = stmt {
         reprs.push(repr(program, ty, span)?);
-        builder.bind(entry, name, Lifetime::Session, span);
+        builder.bind(entry, name, builder.lifetime(), span);
     }
     builder.compute(entry, stmt.clone());
     Ok(())
+}
+
+fn declare(
+    program: &ir::Program,
+    builder: &mut Builder<Stmt>,
+    reprs: &mut Vec<Repr>,
+    role: usize,
+    declaration: &Declaration,
+) -> Result<Origin, Diagnostic> {
+    let kind = match declaration {
+        Declaration::Value { kind, stmt } => {
+            compute(program, builder, reprs, role, stmt)?;
+            kind
+        }
+        Declaration::Draw {
+            kind,
+            name,
+            ty,
+            span,
+            ..
+        } => {
+            reprs.push(repr(program, ty, *span)?);
+            let entry = builder.entry(role, *span);
+            let binding = builder.bind(entry, name, builder.lifetime(), *span);
+            builder.draw(entry, binding);
+            kind
+        }
+    };
+    Ok(match kind {
+        BindingKind::Let => Origin::Let,
+        BindingKind::Secret => Origin::Secret,
+        BindingKind::Nonce => Origin::Nonce,
+        BindingKind::Public => Origin::Public,
+    })
 }
 
 struct Check<'a> {
@@ -264,6 +351,7 @@ struct Check<'a> {
     bound: Vec<bool>,
     sent: Vec<bool>,
     received: Vec<bool>,
+    drawn: Vec<bool>,
     computed: Vec<bool>,
 }
 
@@ -290,6 +378,14 @@ impl Check<'_> {
             }
             self.write(t, s.messages[id].target, &mut writes)?;
         }
+        for &id in &t.draws {
+            once(&mut self.drawn, id, "draw", t.span)?;
+            let binding = s.draws[id];
+            self.write(t, binding, &mut writes)?;
+            if self.plan.reprs[binding].draw_len().is_none() {
+                return invalid("a draw has an unsupported type", s.bindings[binding].span);
+            }
+        }
         for action in &t.body {
             match *action {
                 Action::Compute(id) => {
@@ -312,7 +408,10 @@ impl Check<'_> {
         if t.kind == EntryKind::Verify && !(writes.is_empty() && t.receives.is_empty()) {
             return invalid("verification changes role state", t.span);
         }
-        if !t.draws.is_empty() || reads != t.reads || writes != t.writes {
+        let mut declared = t.writes.clone();
+        declared.sort_unstable();
+        writes.sort_unstable();
+        if reads != t.reads || writes != declared {
             return invalid("a transition uses state it does not declare", t.span);
         }
         Ok(())

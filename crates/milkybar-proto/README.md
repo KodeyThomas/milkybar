@@ -246,8 +246,17 @@ each named by its index:
   the next one.
 
 Entry boundaries are those of "Entries" above: in a step, a receive after a
-computation or a send starts another entry. A Preview role has an empty
-body, so its protocol has no setup entries and no draws.
+computation, a draw or a send starts another entry. The items of role bodies become
+setup entries, one for each pass of `Protocol::setup` in which the role acts, and draws
+are numbered in the order those items and then the steps run them.
+
+`plan::Flow` holds the label of each binding, computed by following every variable a
+computation reads. It refuses a `public` binding of a secret (`L0409`), and, until the
+secrecy of messages is checked, a step send of anything that depends on a draw or a secret
+(`L0460`). It also refuses the later sends of a role once an assertion, or a trap that a
+draw can cause, has made its progress depend on one. State fields that hold a secret are
+`secret` in the generated entries, so the secrecy check of the lowered code is a second,
+separate barrier.
 
 `Plan::validate` checks a plan against its program without trusting the builder:
 indices, owners, initialisation order, one send and one delivery per message,
@@ -279,6 +288,11 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 - `Direct::lower(profile)` gives the `Artifacts` that `artifact::Vm` runs, one
   per acting role. `Artifacts::source` is empty: spans index `Artifacts::sources`,
   the user's files.
+- `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
+  for a draw when an entry that takes it or a later one starts, so the order is that of the
+  source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts
+  and a rejection returns none of them (SPEC E7). E7 also skips a draw that follows the
+  failed assertion in the same entry; that draw is consumed here.
 - `Direct::run(exec, network)` drives one session through the scheduler that
   `drive::run` uses. `exec` is `drive::interpret` or `Vm::execute`. A rejection is
   a `Site`: the failed `assert`, in the function that holds it, or the sent name

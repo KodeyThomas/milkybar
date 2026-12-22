@@ -1,0 +1,215 @@
+use super::{Checker, LocalInfo, Scope};
+use crate::preview::{BindingKind, Declaration, Protocol, SetupItem, draw_len};
+use crate::span::{Diagnostic, Span};
+use crate::{ast, codes, ir};
+
+type Source = SetupItem<ast::Stmt, ast::Type>;
+
+fn bound_name(item: &Source) -> Option<&str> {
+    match item {
+        SetupItem::Declare(Declaration::Value {
+            stmt: ast::Stmt::Let { name, .. },
+            ..
+        })
+        | SetupItem::Declare(Declaration::Draw { name, .. })
+        | SetupItem::Import { name, .. } => Some(name),
+        SetupItem::Declare(Declaration::Value { .. }) => None,
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn check_setup(
+        &mut self,
+        protocol: &Protocol<ast::Stmt, ast::Type>,
+        scopes: &mut [Scope],
+        edges: &mut Vec<String>,
+    ) -> Vec<Vec<(usize, SetupItem)>> {
+        let items: Vec<_> = protocol.setup.iter().flatten().collect();
+        let mut pending = Vec::new();
+        for &(role, item) in &items {
+            if let SetupItem::Import { owner, name, span } = item
+                && let Err(error) = importable(protocol, &items, *role, *owner, name, *span)
+            {
+                self.errors.push(error);
+                scopes[*role].failed.insert(name.clone());
+            } else {
+                pending.push((*role, item));
+            }
+        }
+        let mut passes = Vec::new();
+        while !pending.is_empty() {
+            let before = pending.len();
+            let mut blocked = vec![false; scopes.len()];
+            let mut waiting = Vec::new();
+            let mut pass = Vec::new();
+            for (role, item) in pending {
+                blocked[role] |= match item {
+                    SetupItem::Import { owner, name, .. } => {
+                        let owner = &scopes[*owner];
+                        owner.lookup(name).is_none() && !owner.failed.contains(name)
+                    }
+                    SetupItem::Declare(_) => false,
+                };
+                if blocked[role] {
+                    waiting.push((role, item));
+                } else if let Some(item) = self.check_setup_item(role, item, scopes, edges) {
+                    pass.push((role, item));
+                }
+            }
+            if waiting.len() == before {
+                if let SetupItem::Import { owner, name, span } = waiting[0].1 {
+                    self.errors.push(Diagnostic::error(
+                        codes::RECURSION,
+                        format!(
+                            "circular setup: `{}` declares `{name}` only after an import that waits for this role",
+                            protocol.roles[*owner].name
+                        ),
+                        *span,
+                    ));
+                }
+                for (role, item) in waiting {
+                    scopes[role]
+                        .failed
+                        .extend(bound_name(item).map(str::to_string));
+                }
+                break;
+            }
+            passes.push(pass);
+            pending = waiting;
+        }
+        passes
+    }
+
+    fn check_setup_item(
+        &mut self,
+        role: usize,
+        item: &Source,
+        scopes: &mut [Scope],
+        edges: &mut Vec<String>,
+    ) -> Option<SetupItem> {
+        match item {
+            SetupItem::Declare(declaration) => self
+                .check_declaration(declaration, &mut scopes[role], edges)
+                .map(SetupItem::Declare),
+            SetupItem::Import { owner, name, span } => {
+                let Some(info) = scopes[*owner].lookup(name).cloned() else {
+                    scopes[role].failed.insert(name.clone());
+                    return None;
+                };
+                self.declare_once(&mut scopes[role], name, info.ty, *span);
+                Some(SetupItem::Import {
+                    owner: *owner,
+                    name: name.clone(),
+                    span: *span,
+                })
+            }
+        }
+    }
+
+    pub(super) fn check_declaration(
+        &mut self,
+        declaration: &Declaration<ast::Stmt, ast::Type>,
+        scope: &mut Scope,
+        edges: &mut Vec<String>,
+    ) -> Option<Declaration> {
+        match declaration {
+            Declaration::Value { kind, stmt } => {
+                let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges)?;
+                Some(Declaration::Value { kind: *kind, stmt })
+            }
+            Declaration::Draw {
+                kind,
+                name,
+                declared,
+                ty,
+                ty_span,
+                span,
+            } => {
+                let drawn = self.resolve_declared(ty, *ty_span);
+                let wanted = declared
+                    .as_ref()
+                    .map(|declared| self.resolve_declared(declared, *span));
+                let (Some((ty, _)), None | Some(Some(_))) = (drawn, &wanted) else {
+                    scope.failed.insert(name.clone());
+                    return None;
+                };
+                if let Some(Some((wanted, _))) = wanted
+                    && wanted != ty
+                {
+                    self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!(
+                            "expected `{}`, found a draw of `{}`",
+                            self.type_str(&wanted),
+                            self.type_str(&ty)
+                        ),
+                        *ty_span,
+                    ));
+                }
+                if draw_len(&ty).is_none() {
+                    let error = Diagnostic::error(
+                        codes::UNSUPPORTED,
+                        format!("a draw of type `{}` is not supported", self.type_str(&ty)),
+                        *ty_span,
+                    );
+                    self.errors.push(error.with_help(
+                        "draw a `bool`, an integer or 1 to 64 bytes; draw the components of any other type separately",
+                    ));
+                }
+                self.declare_once(scope, name, ty.clone(), *span);
+                Some(Declaration::Draw {
+                    kind: *kind,
+                    name: name.clone(),
+                    declared: None,
+                    ty,
+                    ty_span: *ty_span,
+                    span: *span,
+                })
+            }
+        }
+    }
+
+    fn declare_once(&mut self, scope: &mut Scope, name: &str, ty: ir::Type, span: Span) {
+        if !scope.declare(name, LocalInfo { ty, mutable: false }) {
+            self.errors.push(Diagnostic::error(
+                codes::DUPLICATE,
+                format!("`{name}` is already defined in this scope"),
+                span,
+            ));
+        }
+    }
+}
+
+fn importable(
+    protocol: &Protocol<ast::Stmt, ast::Type>,
+    items: &[&(usize, Source)],
+    role: usize,
+    owner: usize,
+    name: &str,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    let from = &protocol.roles[owner].name;
+    let refuse = |reason: String| Err(Diagnostic::error(codes::EFFECT, reason, span));
+    if owner == role {
+        return refuse(format!("`{from}` cannot import its own binding `{name}`"));
+    }
+    let source = (items.iter()).find(|(r, item)| *r == owner && bound_name(item) == Some(name));
+    match source {
+        None => Err(Diagnostic::error(
+            codes::UNKNOWN_NAME,
+            format!("role `{from}` does not declare `{name}`"),
+            span,
+        )
+        .with_help("`knows` imports a binding from the body of the other role")),
+        Some((_, SetupItem::Import { .. })) => refuse(format!(
+            "`{from}` imports `{name}` itself; import it from the role that declares it"
+        )),
+        Some((
+            _,
+            SetupItem::Declare(Declaration::Value { kind, .. } | Declaration::Draw { kind, .. }),
+        )) if *kind != BindingKind::Public => {
+            refuse(format!("`{name}` is not a `public` binding of `{from}`"))
+        }
+        Some(_) => Ok(()),
+    }
+}
