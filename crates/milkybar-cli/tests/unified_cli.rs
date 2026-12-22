@@ -114,6 +114,38 @@ impl Workspace {
         }
         copy
     }
+
+    fn change_payload(&self, build: &str, file: &str, from: &str, to: &str) {
+        let path = format!("{build}/{file}");
+        let before = fs::read_to_string(self.0.join(&path)).unwrap();
+        self.change(&path, from, to);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        let recorded = digest(&before);
+        let changed = digest(&before.replace(from, to));
+        for path in self.files(build).into_keys() {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.ends_with(".json") && fs::read_to_string(&path).unwrap().contains(&recorded) {
+                self.change_payload(build, name, &recorded, &changed);
+            }
+        }
+    }
+
+    fn assert_unsupported_build(&self, build: &str, reason: &str) {
+        let command = format!("run {build} --unified");
+        let out = self.run(&command);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(out.stdout.is_empty(), "nothing ran");
+        assert!(err.starts_with("error[V0004]: "), "{err}");
+        assert!(err.contains(reason), "{err}");
+        assert!(err.ends_with("\nverify unsupported\n"), "{err}");
+
+        let stream = self.stream(&command);
+        assert_eq!(statuses(&stream), ["unsupported", "skipped"], "{stream:?}");
+        assert_eq!(stream.diagnostics.len(), 1, "{stream:?}");
+        assert_eq!(stream.diagnostics[0].code, "V0004");
+        assert!(stream.diagnostics[0].message.contains(reason), "{stream:?}");
+    }
 }
 
 fn statuses(stream: &Stream) -> Vec<&str> {
@@ -4325,6 +4357,54 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
         let stream = ws.stream("run copy --unified");
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
     }
+}
+
+#[test]
+fn d5_5_an_unknown_entry_manifest_format_is_unsupported() {
+    let ws = Workspace::new("entry-format");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "protocol");
+    assert_eq!(ws.passes("run protocol --unified"), TRANSCRIPT);
+    ws.change_payload(
+        "protocol",
+        "Server.mbvm.Server_verify.manifest.json",
+        "milkybar-lower-manifest-3",
+        "milkybar-lower-manifest-5",
+    );
+    let reason = "unsupported manifest format `milkybar-lower-manifest-5`";
+    ws.assert_unsupported_build("protocol", reason);
+
+    ws.write("inc.mb", "pub fn inc(x: u64) -> u64 { return x + 1u64; }\n");
+    ws.passes("build inc.mb --unified --entry inc --out o");
+    ws.copy_selected("o/inc", "function");
+    ws.assert_unsupported_build("function", "is a function build");
+    ws.change_payload(
+        "function",
+        "inc.mbvm.manifest.json",
+        "milkybar-lower-manifest-2",
+        "milkybar-lower-manifest-5",
+    );
+    ws.assert_unsupported_build("function", reason);
+}
+
+#[test]
+fn d5_5_an_unknown_source_map_format_is_unsupported() {
+    let ws = Workspace::new("map-format");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "copy");
+    assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
+    let map = "Server.mbvm.map.json";
+    let formats = ["milkybar-lower-map-1", "milkybar-lower-map-3"];
+    ws.change(&format!("copy/{map}"), formats[0], formats[1]);
+    let stream = ws.stream("run copy --unified");
+    assert_eq!(statuses(&stream), ["failed", "skipped"], "{stream:?}");
+
+    ws.copy_selected("o/Approval", "copy");
+    ws.change_payload("copy", map, formats[0], formats[1]);
+    ws.assert_unsupported_build(
+        "copy",
+        "unsupported source map format `milkybar-lower-map-3`",
+    );
 }
 
 #[test]
