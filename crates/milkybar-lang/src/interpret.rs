@@ -250,6 +250,17 @@ fn checked(int: IntType, op: BinOp, a: U256, b: U256, e: &ir::Expr) -> Result<Va
     }
 }
 
+/// The field of a `Vec` that holds its elements.
+const ITEMS: usize = 1;
+
+/// The elements of a `Vec` up to its length.
+fn elements(fields: &[Value]) -> Option<&[Value]> {
+    let [Value::Int(length), Value::Array(items)] = fields else {
+        return None;
+    };
+    items.get(..usize::try_from(length.to_u64()?).ok()?)
+}
+
 fn copied_words(v: &Value) -> Option<u64> {
     v.is_aggregate().then(|| v.words())
 }
@@ -389,6 +400,12 @@ impl<'p> Machine<'p> {
             Value::Array(items) => {
                 let i = self.index_of(ix, items.len(), span)?;
                 (i, copied_words(&items[i]))
+            }
+            Value::Struct(fields) => {
+                let items = elements(fields).ok_or_else(trap)?;
+                let i = self.index_of(ix, items.len(), span)?;
+                self.charge_copy(copied_words(&items[i]), span)?;
+                return Ok(Read::Path(base.step(ITEMS).step(i)));
             }
             Value::Bytes(b) => return Ok(Read::Byte(b[self.index_of(ix, b.len(), span)?])),
             _ => return Err(trap()),
@@ -612,6 +629,13 @@ impl<'p> Machine<'p> {
                         let i = self.index_of(ix, items.len(), index.span())?;
                         items[i] = v;
                     }
+                    Value::Struct(fields) => {
+                        let len = elements(fields).map_or(0, <[_]>::len);
+                        let i = self.index_of(ix, len, index.span())?;
+                        if let Value::Array(items) = &mut fields[ITEMS] {
+                            items[i] = v;
+                        }
+                    }
                     Value::Bytes(b) => {
                         let i = self.index_of(ix, b.len(), index.span())?;
                         let Value::Int(x) = v else {
@@ -768,6 +792,12 @@ impl<'p> Machine<'p> {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), e.span())?;
                         let v = items.into_iter().nth(i).expect("index checked");
+                        self.charge_copy(copied_words(&v), e.span())?;
+                        Ok(v)
+                    }
+                    Value::Struct(fields) => {
+                        let items = elements(&fields).unwrap_or_default();
+                        let v = items[self.index_of(ix, items.len(), e.span())?].clone();
                         self.charge_copy(copied_words(&v), e.span())?;
                         Ok(v)
                     }

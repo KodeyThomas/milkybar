@@ -320,6 +320,13 @@ fn check_stmt(
     }
 }
 
+fn vector_elem<'a>(cx: &'a Cx, ty: &Type) -> Option<&'a Type> {
+    let Type::Struct(id) = ty else {
+        return None;
+    };
+    cx.program.structs[*id].vector().map(|(elem, _)| elem)
+}
+
 fn check_place(
     cx: &Cx,
     scopes: &mut Scopes,
@@ -344,12 +351,15 @@ fn check_place(
             let dest = match check_place(cx, scopes, base, fallback, calls, errors) {
                 Some(Type::Array(elem, _)) => Some(*elem),
                 Some(Type::Bytes) => Some(Type::U(Bits::B8)),
-                Some(_) => {
-                    errors.push(LowerError {
-                        span: index.span(),
-                        kind: LowerErrorKind::UnsupportedPlace("indexed base"),
-                    });
-                    None
+                Some(ty) => {
+                    let elem = vector_elem(cx, &ty).cloned();
+                    if elem.is_none() {
+                        errors.push(LowerError {
+                            span: index.span(),
+                            kind: LowerErrorKind::UnsupportedPlace("indexed base"),
+                        });
+                    }
+                    elem
                 }
                 None => None,
             };
@@ -587,7 +597,7 @@ fn check_expr(
             span,
         } => {
             let base_ty = ir::expr_type(base);
-            if matches!(base_ty, Type::Array(..)) {
+            if matches!(base_ty, Type::Array(..)) || vector_elem(cx, &base_ty).is_some() {
                 if mode_of(cx, ty) != Some(mode) {
                     errors.push(LowerError {
                         span: *span,

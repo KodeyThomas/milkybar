@@ -56,6 +56,10 @@ pub(crate) const VALUE: &str = "value";
 
 pub(crate) const VARIANT: &str = "<variant>";
 
+pub(crate) const LENGTH: &str = "<length>";
+
+pub(crate) const ITEMS: &str = "<items>";
+
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {
         module::SOURCE => Some(source.to_string()),

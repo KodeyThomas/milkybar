@@ -86,6 +86,14 @@ impl Checked {
         self.functions.iter().find(|f| f.ir_name == name)
     }
 
+    /// Whether `function` is an instance of a library function, which no module declares.
+    pub fn is_library(&self, function: &ir::FuncDef) -> bool {
+        let name = function.declared_name();
+        let name = name.strip_prefix("std::").unwrap_or(name);
+        self.declaration(function).is_none()
+            && library::Function::ALL.iter().any(|f| f.name() == name)
+    }
+
     /// The names of the generic items, which the typed program has only as instances.
     pub fn generic_items(&self) -> impl Iterator<Item = &str> {
         let structs = self.structs.iter().map(|s| (&s.name, &s.generics));
@@ -265,6 +273,8 @@ enum ItemKind {
     Field,
     Struct,
     Enum,
+    /// The library type `Vec`, whose one constructor is `Vec::empty()`.
+    Vector,
     Distinct,
     Alias(Option<Target>),
 }
@@ -286,6 +296,8 @@ struct Loader<R> {
     consts: Vec<Item>,
     functions: Vec<Function>,
     library_used: [bool; library::ITEMS.len()],
+    /// The name of each library function in the typed program, once a call uses it.
+    library_calls: [(String, bool); library::Function::ALL.len()],
     generics: HashMap<String, Rc<[ParamKind]>>,
     mentions: HashMap<usize, Vec<usize>>,
     ops: Vec<Vec<Op>>,
@@ -315,6 +327,7 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         consts: Vec::new(),
         functions: Vec::new(),
         library_used: [false; library::ITEMS.len()],
+        library_calls: library::Function::ALL.map(|f| (f.name().to_string(), false)),
         generics: HashMap::new(),
         mentions: HashMap::new(),
         ops: Vec::new(),
@@ -907,7 +920,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     type_args, args, ..
                 } => {
                     if !type_args.is_empty() {
-                        let item = format!("variant `{variant}`");
+                        let item = format!("`{variant}`");
                         (self.errors).push(checker::no_arguments(&item, type_args, span));
                     }
                     Some(std::mem::take(args))
@@ -997,6 +1010,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     );
                     let help = format!("construct it from a variant, as in `{name}::Variant(..)`");
                     self.errors.push(error.with_help(help));
+                } else if matches!(self.kind(name, scope), Some(ItemKind::Vector)) {
+                    let error = Diagnostic::error(
+                        codes::UNKNOWN_NAME,
+                        format!("`{name}` is a bounded collection, not a struct"),
+                        *span,
+                    );
+                    let help = format!("start from `{name}::empty()` and add values with `push`");
+                    self.errors.push(error.with_help(help));
                 }
                 self.link_name(name, *span, scope);
             }
@@ -1048,9 +1069,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 args,
                 span,
             } => {
+                let library = self.library_function(name, scope);
                 let item = match self.lookup(name, scope, |n| &n.functions) {
                     Lookup::Found(id) => self.functions[id.0].ir_name.clone(),
-                    _ => name.clone(),
+                    _ => library.clone().unwrap_or_else(|| name.clone()),
                 };
                 self.link_type_args(&item, type_args, scope, false);
                 if name == crate::LEN && type_args.is_empty() {
@@ -1067,6 +1089,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     || starts_with_param(&scope.type_params, name)
                     || self.link_field_function(name, scope, *span)
                 {
+                    return;
+                }
+                if let Some(library) = library {
+                    *name = library;
                     return;
                 }
                 let Some(target) = self.target(name, scope, *span) else {
@@ -1090,11 +1116,36 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    /// Splits a name that starts with an enum into the linked type and the variant.
+    /// The name in the typed program of the library function `name`, unless the module has its own.
+    fn library_function(&mut self, name: &str, scope: &Scope) -> Option<String> {
+        let at = (library::Function::ALL.iter()).position(|f| f.name() == name)?;
+        if scope.names.functions.contains_key(name) {
+            return None;
+        }
+        for &item in library::Function::ALL[at].uses() {
+            self.library_used[item] = true;
+        }
+        let (ir_name, used) = &mut self.library_calls[at];
+        *used = true;
+        Some(ir_name.clone())
+    }
+
+    /// Splits a name that starts with an enum or `Vec` into the linked type and what follows it.
     fn variant(&mut self, name: &str, at: Span, scope: &Scope) -> Option<(String, String)> {
         let (ty, variant) = name.rsplit_once("::")?;
-        if !matches!(self.kind(ty, scope), Some(ItemKind::Enum)) {
-            return None;
+        match self.kind(ty, scope)? {
+            ItemKind::Enum => {}
+            ItemKind::Vector if variant == checker::EMPTY => {}
+            ItemKind::Vector => {
+                let error = Diagnostic::error(
+                    codes::UNKNOWN_NAME,
+                    format!("`{ty}` has no function `{variant}`"),
+                    at,
+                );
+                let help = format!("`{ty}::empty()` makes one, and `push` and `get` take one");
+                self.errors.push(error.with_help(help));
+            }
+            _ => return None,
         }
         let mut ty = ty.to_string();
         self.link_name(&mut ty, at, scope);
@@ -1417,7 +1468,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    /// Names the library enums in the typed program, apart from what the root declares.
+    /// Names the library items in the typed program, apart from what the root declares.
     fn name_library(&mut self, root: &parse::Module) {
         let taken = |name: &str| {
             root.fields.iter().any(|f| f.name == name)
@@ -1432,6 +1483,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             (self.generics).insert(named.ir_name.clone(), item.kinds().collect());
         }
+        for (function, (ir_name, _)) in
+            (library::Function::ALL.into_iter()).zip(&mut self.library_calls)
+        {
+            if taken(function.name()) {
+                *ir_name = format!("std::{}", function.name());
+            }
+            (self.generics).insert(ir_name.clone(), function.kinds().collect());
+        }
     }
 
     fn finish(mut self) -> Loaded {
@@ -1439,6 +1498,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         for ((item, named), _) in library.zip(self.library_used).filter(|(_, used)| *used) {
             let declaration = item.declaration(named.ir_name.clone());
             self.program.structs.push(declaration);
+        }
+        let calls = library::Function::ALL.into_iter().zip(self.library_calls);
+        for (function, (ir_name, _)) in calls.filter(|(_, (_, used))| *used) {
+            let declaration = function.declaration(ir_name, |id| &self.types[id].ir_name);
+            self.program.funcs.push(declaration);
         }
         let mut errors = self.errors;
         let names_resolved = self.unparsed.is_empty()
@@ -1534,7 +1598,11 @@ fn library_type(item: library::Item) -> Item {
         name: item.name.to_string(),
         ir_name: item.name.to_string(),
         public: true,
-        kind: ItemKind::Enum,
+        kind: if item.is_vector() {
+            ItemKind::Vector
+        } else {
+            ItemKind::Enum
+        },
         span: Span::new(0, 0),
     }
 }

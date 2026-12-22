@@ -10,6 +10,9 @@ use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type, Variant};
 use crate::u256::U256;
 
+/// The function that makes a `Vec` without elements.
+pub(crate) const EMPTY: &str = "empty";
+
 /// The most parts, counting each array element type once, that the payloads of an enum may have.
 const MAX_PARTS: usize = 1 << 12;
 
@@ -51,6 +54,15 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<usize> {
         if let Some(&decl) = self.generic_structs.get(ty) {
             let def = &self.ast.structs[decl];
+            if def.is_vector() {
+                return if self.has_type_cycle {
+                    None
+                } else if let Some(id) = self.expected_instance(decl, expected) {
+                    Some(id)
+                } else {
+                    self.inferred_struct(decl, &[], scope, span)
+                };
+            }
             let Some(found) = def.variants.iter().find(|v| v.name == variant) else {
                 let at = (def.span.start < def.span.end).then_some(def.span);
                 self.unknown_variant(ty, variant, at, span);
@@ -70,7 +82,8 @@ impl<'a, N: Size> Checker<'a, N> {
         let id = self
             .named_struct(ty, span)
             .filter(|_| !self.has_type_cycle)?;
-        if self.structs[id].variants.iter().any(|v| v.name == variant) {
+        let def = &self.structs[id];
+        if def.vector().is_some() || def.variants.iter().any(|v| v.name == variant) {
             return Some(id);
         }
         self.unknown_variant(ty, variant, self.declared_at(id), span);
@@ -109,6 +122,20 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
+    fn check_empty(&mut self, id: usize, args: Option<&[ast::Expr]>, span: Span) -> Option<()> {
+        if args.is_some_and(<[_]>::is_empty) {
+            return Some(());
+        }
+        let message = format!(
+            "`{EMPTY}` of `{}` is a function without arguments",
+            self.structs[id].name
+        );
+        let error = Diagnostic::error(codes::ARITY, message, span);
+        self.errors
+            .push(error.with_help(format!("write `{EMPTY}()`")));
+        None
+    }
+
     fn variant_index(&self, id: usize, variant: &str) -> Option<usize> {
         self.structs[id]
             .variants
@@ -134,6 +161,11 @@ impl<'a, N: Size> Checker<'a, N> {
         };
         let values = args.as_deref().unwrap_or_default();
         let id = self.variant_type(ty, variant, values, expected, scope, *span)?;
+        if self.structs[id].vector().is_some() {
+            self.check_empty(id, args.as_deref(), *span)?;
+            let empty = self.zero(&Type::Struct(id), *span, &mut { MAX_PARTS });
+            return empty.or_else(|| self.too_many_parts(id, *span));
+        }
         let at = self.variant_index(id, variant)?;
         self.check_payload(id, at, args.as_ref().map(Vec::len), *span)?;
         let mut checked = Vec::with_capacity(values.len());
@@ -180,7 +212,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.errors.push(Diagnostic::error(
             codes::LIMIT,
             format!(
-                "enum `{}` has more than {MAX_PARTS} parts, the most a variant can have",
+                "`{}` has more than {MAX_PARTS} parts, the most a value can have here",
                 self.structs[id].name
             ),
             span,
@@ -240,6 +272,15 @@ impl<'a, N: Size> Checker<'a, N> {
         };
         let values = args.as_deref().unwrap_or_default();
         let id = self.variant_type(ty, variant, values, expected, &Scope::new(), *span)?;
+        if self.structs[id].vector().is_some() {
+            self.check_empty(id, args.as_deref(), *span)?;
+            let ty = Type::Struct(id);
+            let Some(words) = self.zero_words(&ty, &mut { MAX_PARTS }) else {
+                return self.too_many_parts(id, *span);
+            };
+            self.charge_const_size(words, *span)?;
+            return self.const_zero(&ty);
+        }
         let at = self.variant_index(id, variant)?;
         self.check_payload(id, at, args.as_ref().map(Vec::len), *span)?;
         let held = self.structs[id].variants[at].fields.clone();

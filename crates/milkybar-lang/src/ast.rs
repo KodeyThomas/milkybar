@@ -177,6 +177,13 @@ pub struct StructDef {
     pub span: Span,
 }
 
+impl StructDef {
+    /// Whether this declares the library type `Vec`.
+    pub(crate) fn is_vector(&self) -> bool {
+        (self.fields.first()).is_some_and(|(name, ..)| name == crate::LENGTH)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
     pub name: String,
