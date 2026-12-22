@@ -196,11 +196,11 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/bad_nonce_reuse.mb",
         check: CheckExpect::Rejected {
-            errors: &[("M0502", 32, 33)],
+            errors: &[("M0502", 34, 29)],
             warnings: &[],
         },
-        compile: CompileExpect::Rejected(("M0502", 32, 33)),
-        run: RunExpect::Rejected(("M0502", 32, 33)),
+        compile: CompileExpect::Rejected(("M0502", 34, 29)),
+        run: RunExpect::Rejected(("M0502", 34, 29)),
     },
     ProtocolExpect {
         path: "examples/bad_secret_leak.mb",
