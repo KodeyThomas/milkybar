@@ -280,7 +280,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 `check`, `run`, `test`, `build`, `audit` and `inspect` read a root of the
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
-`check` and `run` without it are unchanged, and the other four need it.
+`check` and `run` without it are unchanged, and the other four need it, as does
+[`fmt`](#milkybar-fmt).
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
@@ -510,6 +511,29 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### `milkybar fmt`
+
+```sh
+milkybar fmt src/*.mb --unified                   # rewrite the files
+milkybar fmt src/*.mb --check --unified           # list the files that would change
+milkybar fmt - --unified < approval.mb            # standard input to standard output
+```
+
+`fmt` gives source the [one layout](../../docs/single-language/11b-formatter.md#layout) of the
+unified language. It has no options and wraps no long line. Tokens and comments stay as they
+are, so a formatted program has the same bytecode, gas and outcomes. A build gets another name,
+because `build.json` records the digest of the source.
+
+A file only has to parse. Its imports are not read, and a type error does not matter. A file that
+does not parse stays unchanged and is reported on stderr as `check` reports it, followed by
+`FILE: parse failed`, or `FILE: parse unsupported` for a form that is not available yet. The
+other files are still formatted.
+
+A changed file is replaced as a whole through a temporary file in its directory. A symlink keeps
+pointing to its target, permissions stay, a read-only file is refused, and an unchanged file is not
+written. The exit code is 0 if every file was formatted, and 1 otherwise. `--check` writes nothing,
+prints the path of each file that would change and exits 1 if there is one. There is no `--json`.
 
 ### Builds
 

@@ -577,6 +577,22 @@ const COMMANDS: &[Command] = &[
         notes: "Make every check of `check --unified`, then print the result.",
     },
     Command {
+        group: Group::Unified,
+        path: &["fmt"],
+        summary: "Lay out source without changing its tokens",
+        operands_syntax: "<file.mb>...",
+        operands: (1, usize::MAX),
+        flags: &[
+            UNIFIED_FLAG,
+            switch(
+                "--check",
+                "write nothing, and print the path of each file that would change",
+            ),
+        ],
+        shared: &[],
+        notes: "Rewrite each file in the one layout of the unified language, which has no options and wraps\nno long line. Tokens and comments stay as they are. `-` reads standard input and writes\nthe result to standard output. A file only has to parse: its imports are not read, and no\nother check is made. A file that does not parse is reported and stays unchanged, and the\nothers are still formatted. Exits 1 if a file could not be formatted, or if --check finds\none that would change.",
+    },
+    Command {
         group: Group::VmTools,
         path: &["lower", "compile"],
         summary: "Lower an entry to a verified artifact and manifest",

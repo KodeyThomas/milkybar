@@ -18,6 +18,7 @@ During preview, expose the new behaviour behind an explicit `--unified` option. 
 | `milkybar run FILE` | Run the sole protocol, require selection if ambiguous | `run` |
 | `milkybar audit FILE` | Show flow diagnostics and explicit releases | `lang audit` |
 | `milkybar inspect FILE --ir` | Display typed definitions and the protocol plan | `lang ir` |
+| `milkybar fmt FILE...` | [Lay out source](11b-formatter.md) without changing a token, or list the files that would change with `--check` | New capability |
 
 ## Implementation
 

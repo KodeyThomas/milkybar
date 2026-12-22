@@ -16,6 +16,7 @@ mod diag;
 mod engine;
 mod exec;
 mod flags;
+mod fmt;
 mod fuzz;
 mod json;
 mod lang_audit;
@@ -33,6 +34,9 @@ fn main() {
     let (cmd, args) = flags::parse_cli(&argv);
     let path = &args.operands[0];
 
+    if cmd == "fmt" {
+        fmt::main(&args);
+    }
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
