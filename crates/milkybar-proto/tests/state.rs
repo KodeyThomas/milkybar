@@ -167,14 +167,14 @@ fn c145_a_forged_ciphertext_leaves_the_counter_for_a_genuine_one() {
     let program = program(source);
     let forged = |session: usize, message: usize, sent: &[u8]| {
         let mut bytes = sent.to_vec();
-        if session == 0 && message == 1 {
+        if session == 0 && message == 2 {
             bytes[0] ^= 1;
         }
         bytes
     };
     let ran = sessions(&program, 2, &forged);
     assert_eq!(field(&program, &ran[0], "Receiver", "seen"), [0; 8]);
-    assert_eq!(ran[0].sent[2], None);
+    assert_eq!(ran[0].sent[3], None);
     let Some(Abort::Rejected(site)) = &ran[0].aborted[1] else {
         panic!("{:?}", ran[0])
     };
@@ -182,7 +182,7 @@ fn c145_a_forged_ciphertext_leaves_the_counter_for_a_genuine_one() {
     assert_eq!(text(source, site.span), r#"E.dec(key, n, "msg", ct)"#);
     let one = 1u64.to_be_bytes();
     assert_eq!(field(&program, &ran[1], "Receiver", "seen"), one);
-    assert_eq!(ran[1].sent[2].as_deref(), Some(&one[..]));
+    assert_eq!(ran[1].sent[3].as_deref(), Some(&one[..]));
 }
 
 #[test]

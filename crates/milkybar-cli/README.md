@@ -661,7 +661,8 @@ channel. An error in the line is `M0205`.
 | `E.enc(key, nonce, ad, m)` | `E.Ct`, 17 bytes longer than `m` |
 | `let m: Bytes<32> = E.dec(key, nonce, ad, c);` | The type of the binding |
 
-`info` and `ad` are one value or a string. `"a"` and `b"a"` differ. If decryption fails, the role is
+`info` and `ad` are one value or a string. `"a"` and `b"a"` differ. A declared primitive takes no
+`Counter`, so pass `be_bytes(c)`. If decryption fails, the role is
 rejected at `E.dec`, as at a failed assertion: nothing is bound, and the role takes no further part.
 Two `expand` calls with the same `info` give the same bytes, so use another `info` for each key. A
 nonce comes from `random(E.Nonce)`, and one that encrypts twice in a block is the warning `M0502`.

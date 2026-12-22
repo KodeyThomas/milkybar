@@ -268,24 +268,6 @@ fn c132_a_declared_value_is_hashed_as_its_bytes() {
     assert_eq!(run.sent(0), run.sent(1));
 }
 
-#[test]
-fn y12_a_counter_is_an_item_other_than_its_bytes() {
-    let source = r#"protocol P { mac M = hmac_sha256; aead E = chacha20_poly1305;
-        psk j: M.Key shared A, B; psk k: E.Key shared A, B;
-        role A { state public count: Counter = 0; } role B {}
-        step s { A { set count = count + 1; nonce n = random(E.Nonce); secret m = random(Bytes<32>);
-                let t = M.mac(j, count); let u = M.mac(j, be_bytes(count));
-                let c = E.enc(k, n, count, m); }
-            A -> B: count; A -> B: t; A -> B: u; A -> B: n; A -> B: c;
-            B { assert t == M.mac(j, count); let got: Bytes<32> = E.dec(k, n, count, c); } } }"#;
-    let program = program(source);
-    let run = on_both(&program, &[]);
-    assert_ne!(run.sent(1), run.sent(2));
-    assert!(run.session().aborted.iter().all(Option::is_none));
-    let other = on_both(&program, &[(0, &[0, 0, 0, 0, 0, 0, 0, 2])]);
-    assert!(other.session().aborted[1].is_some());
-}
-
 fn verdicts(source: &str) -> Vec<&'static str> {
     let input = program(source).plan().unwrap().engine_input.clone();
     let mut rng = Sha256CtrDrbg::new([0x5a; 32]);
