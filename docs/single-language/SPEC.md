@@ -1387,6 +1387,8 @@ test "evaluate a quadratic" {
 
 This is 2 + 3x + x². Evaluate from the highest coefficient down with `acc = acc * x + coefficient`, starting at zero. Evaluate the multiplication before the addition, preserving checked arithmetic. A product accumulates each output coefficient in ascending left-index order. Evaluation and multiplication require `Semiring`. Equality compares all coefficients of equally typed values.
 
+The module `std/polynomial.mb` declares `Polynomial<T, N>` with the public field `coeffs` and the functions `from_coeffs`, `degree`, `evaluate` and `mul`. `degree` returns an `Option<u64>` and requires `Additive` and `Equal`. Addition, negation and scaling are the interfaces of M16. The capacity of a product of two polynomials differs from theirs, so `Polynomial` has no `*` on two polynomials.
+
 **M10. Target.** `usize` in these interfaces denotes a checked, target-independent compile-time size in the range 0 through 2⁶⁴ − 1. Compute shape expressions exactly before checking this range. Treat a size used as a runtime loop bound as `u64`. Validate element count, byte size and target capacity independently. A profile may limit storage without changing source-level arithmetic.
 
 ### How a library type participates

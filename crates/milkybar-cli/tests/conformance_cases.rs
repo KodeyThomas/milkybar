@@ -11,7 +11,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 16] = [
+const REFUSED: [(&str, &str, &str, &str); 15] = [
     (
         "Properties over a field",
         "field F = 17u256; ",
@@ -26,7 +26,6 @@ const REFUSED: [(&str, &str, &str, &str); 16] = [
         "x: Matrix<u64, 2, 3>",
         ") {}",
     ),
-    ("Polynomials", "fn f(", "x: Polynomial<u64, 3>", ") {}"),
     (
         "Quotient rings and binary fields",
         "",
