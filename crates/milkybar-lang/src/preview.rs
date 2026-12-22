@@ -1983,12 +1983,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         for error in &mut errors {
             group::name_as_written(error);
-            if matches!(error.code, codes::TYPE_MISMATCH | codes::ARITY)
-                && let Some(call) = self
-                    .calls
-                    .iter()
-                    .filter(|c| c.span.start <= error.span.start && error.span.end <= c.span.end)
-                    .min_by_key(|c| c.span.end - c.span.start)
+            if matches!(
+                error.code,
+                codes::TYPE_MISMATCH | codes::FIELD_MISMATCH | codes::ARITY
+            ) && let Some(call) = self
+                .calls
+                .iter()
+                .filter(|c| c.span.start <= error.span.start && error.span.end <= c.span.end)
+                .min_by_key(|c| c.span.end - c.span.start)
             {
                 let function = &self.functions[call.target.0];
                 error.notes.push((

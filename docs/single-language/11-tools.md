@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Commands](09d-cli.md) / [Outcomes](SPEC.md#outcomes)
 
-**Owner** — CLI and frontend. **Depends on** — the [preview commands](09d-cli.md) (P9, P10). **Status** — D6 to D9 are implemented. D4 and D5 are partly delivered, and the rest of both is proposed.
+**Owner** — CLI and frontend. **Depends on** — the [preview commands](09d-cli.md) (P9, P10). **Status** — D4 and D6 to D9 are implemented. D5 is partly delivered, and the rest of it is proposed.
 
 At first every unified command took one file. An author with several roots repeated their options by hand, kept the layout by eye and left the editor to see an error. D6 to D9 cover that gap. D4 and D5 complete what the commands report when a program fails, from source and from a build.
 
@@ -19,11 +19,11 @@ D6, D7 and D9 can proceed in any order. In the decision tables of the designs, �
 
 ### Delivered before the design
 
-D4 and D5 had no design until most of their work was done by other stages. Each page lists the commits and tests for its part. In short:
+D4 and D5 had no design until most of their work was done by other stages. Each page lists the commits and tests for its part. D4 then added the calls that led to a failure and the declarations of mismatched types. In short:
 
 | Stage | Delivered | By | Open |
 |---|---|---|---|
-| D4 | Source sites, the JSONL v2 stream, registered codes, limits, property failures | P3, P9, C6, C7, A11 | Calls that led to a failure, and the declarations of mismatched types |
+| D4 | Source sites, the JSONL v2 stream, registered codes, limits, property failures | P3, P9, C6, C7, A11 | Nothing in D4. Other stages own [the rest](11e-diagnostics.md#what-is-open). |
 | D5 | `build.json`, its validation and publication, shared source maps, contract mode, goals, the library manifest, `unsupported` for an unknown entry manifest or map | P9, R4, C3, R1 Goals, D1, D5 | Sites of failures in a build |
 
 ## What all of them share
@@ -38,10 +38,11 @@ D4 and D5 had no design until most of their work was done by other stages. Each 
 
 ## Approved choices
 
-D4 and D5 are not in this table. Their open choices are on their own pages, for [diagnostics](11e-diagnostics.md#choice-to-approve) and [manifests](11f-manifests.md#choices-to-approve).
+D5 is not in this table. Its open choices are on [its own page](11f-manifests.md#choices-to-approve).
 
 | Stage | Question | Decision | Rejected alternative |
 |---|---|---|---|
+| D4 | Which open calls are related? | All. Recursion is rejected (N4), so the list is no longer than the deepest chain of functions. | Only the last call in the root module. This hides which of two calls inside a library stopped. |
 | D6 | Does a command look for a project file by itself? | No, only `--project` selects one | Search the parent directories. A command then depends on files that it does not name. |
 | D6 | Which syntax does the file use? | JSON, like the build manifest | TOML allows comments, but needs a parser or a dependency |
 | D7 | Does the formatter wrap long lines? | No, the author chooses line breaks inside a statement | Wrap at a fixed width. This needs a break rule for every construct and rewrites the tables of the library. |
@@ -51,7 +52,7 @@ D4 and D5 are not in this table. Their open choices are on their own pages, for 
 
 ## When a stage lands
 
-These designs add no rule to the specification. The project file is an interchange format like the build manifest, so the change that implemented D6 added its rules to [Outcomes](SPEC.md#outcomes). D4 needs no new rule. D5 changes the formats that [O9](SPEC.md#persistent-artifact-compatibility) names, so its change updates that rule. A stage that adds rules or cases gives the cases the next free C numbers and lists them with their tests on the [conformance page](10a-conformance.md). Until then, names such as D6-1 are local to these documents.
+These designs add no rule to the specification. The project file is an interchange format like the build manifest, so the change that implemented D6 added its rules to [Outcomes](SPEC.md#outcomes). D4 needed no new rule and added C170 and C171. D5 changes the formats that [O9](SPEC.md#persistent-artifact-compatibility) names, so its change updates that rule. A stage that adds rules or cases gives the cases the next free C numbers and lists them with their tests on the [conformance page](10a-conformance.md). Until then, names such as D6-1 are local to these documents.
 
 ## Line breaks
 

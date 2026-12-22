@@ -27,6 +27,7 @@ use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn, Modulus};
 use crate::pretty::binop_str;
+use crate::preview::group::member;
 use crate::preview::{
     Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify,
     linked_hash,
@@ -896,15 +897,10 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
         let has_point = self.is_point(expected) || self.is_point(actual);
-        let distinct: Vec<_> = [expected, actual]
+        let has_distinct = [expected, actual]
             .into_iter()
-            .filter_map(|ty| match ty {
-                Type::Struct(id) if self.structs[*id].distinct => Some(self.struct_decls[*id]),
-                _ => None,
-            })
-            .collect();
-        let is_plain = distinct.is_empty() && !has_point;
-        if is_plain && (expected.is_field() || actual.is_field()) {
+            .any(|ty| matches!(ty, Type::Struct(id) if self.structs[*id].distinct));
+        if !has_distinct && !has_point && (expected.is_field() || actual.is_field()) {
             return self.field_mismatch(expected, actual, span);
         }
         let mut error = Diagnostic::error(
@@ -916,15 +912,57 @@ impl<'a, N: Size> Checker<'a, N> {
             ),
             span,
         );
-        if !distinct.is_empty() {
+        if has_distinct {
             error = error.with_help(
                 "`T(x)` constructs a value of a distinct type `T`, and `x.value` reads what is inside",
             );
         }
-        for decl in distinct {
-            error = error.with_note(format!("`{}` is declared here", decl.name), Some(decl.span));
+        self.errors
+            .push(self.with_declarations(error, &[expected, actual]));
+    }
+
+    /// `error` with the declaration of every type of `named`, or of a part of one, that has one.
+    fn with_declarations(&self, mut error: Diagnostic, named: &[&Type<N>]) -> Diagnostic {
+        if !self.is_mixed() {
+            return error;
         }
-        self.errors.push(error);
+        let mut found = Vec::new();
+        for ty in named {
+            self.list_declarations(ty, &mut found);
+        }
+        for (name, span) in found {
+            error = error.with_note(format!("`{name}` is declared here"), Some(span));
+        }
+        error
+    }
+
+    fn list_declarations(&self, ty: &Type<N>, found: &mut Vec<(&'a str, Span)>) {
+        let declared = match ty {
+            Type::Array(elem, _) => return self.list_declarations(elem, found),
+            Type::Field(id) => {
+                let name = &self.fields[*id].name;
+                let decl = self.ast.fields.iter().find(|f| f.name == *name);
+                decl.map(|f| (f.name.as_str(), f.span))
+            }
+            Type::Struct(id) => {
+                let decl = self.struct_declaration(*id);
+                decl.map(|s| (s.name.as_str(), s.span))
+            }
+            _ => None,
+        };
+        let is_built_in =
+            |(name, span): (&str, Span)| span.start == span.end || member(name).is_some();
+        if let Some(declared) = declared
+            && !is_built_in(declared)
+            && !found.contains(&declared)
+        {
+            found.push(declared);
+        }
+        if let Type::Struct(id) = ty {
+            for ty in self.type_arguments(*id) {
+                self.list_declarations(ty, found);
+            }
+        }
     }
 
     fn field_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
@@ -938,14 +976,13 @@ impl<'a, N: Size> Checker<'a, N> {
             ),
             _ => "convert a field value with `to_u256(..)`".to_string(),
         };
-        self.errors.push(
-            Diagnostic::error(
-                codes::FIELD_MISMATCH,
-                format!("mismatched types: `{e}` and `{a}`"),
-                span,
-            )
-            .with_help(help),
+        let error = Diagnostic::error(
+            codes::FIELD_MISMATCH,
+            format!("mismatched types: `{e}` and `{a}`"),
+            span,
         );
+        self.errors
+            .push(self.with_declarations(error.with_help(help), &[expected, actual]));
     }
 
     fn field_operator(&mut self, what: &str, span: Span) {
@@ -1570,14 +1607,15 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn const_mismatch(&mut self, name: &str, ty: &Type<N>, span: Span) {
-        self.errors.push(Diagnostic::error(
+        let error = Diagnostic::error(
             codes::TYPE_MISMATCH,
             format!(
                 "constant `{name}` does not match its declared type `{}`",
                 self.type_str(ty)
             ),
             span,
-        ));
+        );
+        self.errors.push(self.with_declarations(error, &[ty]));
     }
 
     fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type<N>>) -> Option<ConstValue> {
@@ -3626,19 +3664,18 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 }
                 if rt != lt {
-                    self.errors.push(
-                        Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            format!(
-                                "type mismatch: `{}` operands are `{}` and `{}`",
-                                binop_str(op),
-                                self.type_str(&lt),
-                                self.type_str(&rt)
-                            ),
-                            span,
-                        )
-                        .with_help("convert one operand with `as`"),
-                    );
+                    let error = Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!(
+                            "type mismatch: `{}` operands are `{}` and `{}`",
+                            binop_str(op),
+                            self.type_str(&lt),
+                            self.type_str(&rt)
+                        ),
+                        span,
+                    )
+                    .with_help("convert one operand with `as`");
+                    self.errors.push(self.with_declarations(error, &[&lt, &rt]));
                     return None;
                 }
                 Some(ir::Expr::Binary {
