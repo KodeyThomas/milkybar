@@ -7,14 +7,11 @@ use milkybar_lang::preview::group;
 use milkybar_lang::{Bits, IntType, REINTERPRET, U256, ast, ir};
 
 use super::At;
-use crate::encoding::Encoding;
+use crate::encoding::{Encoding, MAX_LEN, MAX_PARTS};
 use crate::{DRAW_LEN, Ty};
 
-const MAX_LEN: usize = u32::MAX as usize;
-const MAX_PARTS: usize = 1 << 12;
 const RAW: &str = "raw";
 const KEPT: &str = "kept";
-const FIELD_ENCODING: &str = "field-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -261,20 +258,6 @@ impl Repr {
             _ => return None,
         };
         (repr.name() == name).then(|| repr.draw_len())?
-    }
-
-    /// The storage of a message that a manifest describes.
-    pub fn recorded(name: &str, encoding: &str, len: usize) -> Option<Ty> {
-        let is_named = encoding.starts_with(['[', '{']) || encoding.starts_with(FIELD_ENCODING);
-        match (name, IntType::from_name(name)) {
-            _ if is_named => Some(Ty::Bytes(len)),
-            ("Bool", _) => Some(Self::Bool.storage()),
-            ("Scalar" | "Point", _) => ([Self::Scalar, Self::Point].into_iter())
-                .find(|repr| repr.name() == name && repr.encoding().to_string() == encoding)
-                .map(|repr| repr.storage()),
-            (_, Some(int)) => Some(Self::from(int).storage()),
-            _ => None,
-        }
     }
 
     pub fn storage(&self) -> Ty {

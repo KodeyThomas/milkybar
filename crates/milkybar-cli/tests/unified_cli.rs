@@ -533,6 +533,54 @@ fn c111_diffie_hellman_passes_fails_and_does_not_run() {
 }
 
 #[test]
+fn a_build_reads_a_group_value_only_with_its_own_encoding() {
+    let ws = Workspace::new("group-encoding");
+    let source = "struct Pair<T> { a: T, b: T }
+protocol P { group G = Ristretto255; role A {} role B {}
+ step s { A { let x: Scalar = 5; let X = 3 * G; let p = Pair { a: x, b: 7 }; }
+  A -> B: x; A -> B: X; A -> B: p; B { let sum = p.a + p.b; } }
+ verify B { assert X == 3 * G && sum == x + 7; }
+}
+";
+    ws.write("main.mb", source);
+    ws.passes("build main.mb --unified --out o");
+    let honest = ws.passes("run main.mb --unified");
+    ws.copy_selected("o/P", "copy");
+    assert_eq!(ws.passes("run copy --unified"), honest);
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/P.manifest.json")).unwrap();
+    let scalar = "\"type\": \"Scalar\", \"encoding\": \"scalar-le32\"";
+    for (from, to, status) in [
+        ("\"scalar-le32\"", "\"point-ristretto255\"", "unsupported"),
+        ("\"scalar-le32\"", "\"scalar-be32\"", "unsupported"),
+        ("\"point-ristretto255\"", "\"scalar-le32\"", "unsupported"),
+        (
+            scalar,
+            "\"type\": \"Scalar\", \"encoding\": \"bool-u8\"",
+            "unsupported",
+        ),
+        ("{a: scalar-le32,", "{a: scalar,", "unsupported"),
+        ("{a: scalar-le32,", "{a: u8,", "failed"),
+        (
+            "\"point-ristretto255\", \"len\": 32",
+            "\"point-ristretto255\", \"len\": 128",
+            "failed",
+        ),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}");
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write("copy/P.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
 fn the_inverse_of_a_received_zero_traps_at_the_call() {
     let ws = Workspace::new("inverse");
     let source = "protocol Inverse {
@@ -2823,6 +2871,11 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
         (
             "\"type\": \"Bool\", \"encoding\"",
             "\"type\": \"Scalar\", \"encoding\"",
+            "unsupported",
+        ),
+        (
+            "\"encoding\": \"bool-u8\"",
+            "\"encoding\": \"{on: bool-u8\"",
             "unsupported",
         ),
         (
