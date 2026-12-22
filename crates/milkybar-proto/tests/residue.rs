@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 use common::session::{blocked_or_rejected, load, on_both, program, text};
 use milkybar_lang::integer::Integer;
+use milkybar_lang::preview::Element;
 use milkybar_lang::{Diagnostic, InterpOptions, codes, secrecy};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
 use milkybar_proto::AssertKind;
@@ -363,8 +364,8 @@ fn c74_c77_a_residue_has_one_encoding() {
     let direct = program.direct().unwrap().unwrap();
     let malformed = direct.malformed(3, &[0, 0, 1, 1, 1]).unwrap();
     assert_eq!(malformed.component, "r.all[1]");
-    let modulus = 257.into();
-    assert_eq!(malformed.defect, Defect::Residue { modulus });
+    let residue = Element::parse("residue-0x101").unwrap();
+    assert_eq!(malformed.defect, Defect::Element(residue));
 }
 
 #[test]
