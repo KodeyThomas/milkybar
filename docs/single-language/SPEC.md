@@ -16,6 +16,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
+| Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
 | Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
 
 ## Status
@@ -1068,7 +1069,7 @@ For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, 
 | `group G = Ristretto255;` | The same with `encoding ristretto255 hash sha256` |
 | A later `group` line with another name | A further generator, derived from its line index and name exactly as today. Its curve, encoding and hash must match. |
 | `group C encoding E hash H;` | The two types, with no generator name |
-| `hash H` | The function behind `hash` and `hash_scalar`. It is a property of the protocol and no part of the group type. |
+| `hash H` | The function behind `hash` and `hash_scalar` (Y1–Y4). It is a property of the protocol and no part of the group type. |
 | No `group` line | The existing legacy rules |
 
 | Pair | Library module | `Scalar` on the wire | `Point` on the wire |
@@ -1480,6 +1481,198 @@ property bilinear(a: Zr, b: Zr) {
 ```
 
 The points are hash = (14, 36), key = (23, 8) and signature = (4, 38). The final exponent is (43² − 1)/11 = 168. It removes the vertical lines, which take values in GF(43), so `line` returns one for them. Both sides of the equation are 26 + 23i. The property completes all 121 cases.
+
+## Primitives
+
+These rules fix the bytes behind `hash`, the declared primitives and `be_bytes`. They hold in sequential and event protocols. In this section LE32(x) is x as four little-endian bytes, `||` joins byte strings and w is the wire length of a value.
+
+### Hashes
+
+**Y1. Target.** A protocol has one hash suite. It fixes the function and a domain prefix that starts every digest input. The function is SHA-256 (FIPS 180-4), the only scheme of this draft. The declaration `hash H = sha256;` names it. Omitting that line changes no digest except as the table shows. Reject a second `hash` line, an unknown scheme such as `sha3_256`, and a scheme that differs from the `hash` clause of the `group` line.
+
+| Protocol | Domain prefix |
+|---|---|
+| `group` line for `Ristretto255`, `ristretto255` | The 11 ASCII bytes `milkybar-v1` |
+| `group` line for `Secp256k1`, `sec1_compressed` | `milkybar-v2` \|\| id(`Secp256k1`) \|\| id(`sec1_compressed`) \|\| id(`sha256`) |
+| No `group` line, at least one `hash`, `mac`, `kdf`, `aead`, `sig`, `kem` or `psk` declaration | `milkybar-v2` \|\| id(`none`) \|\| id(`none`) \|\| id(`sha256`) |
+| None of these declarations | As for `Ristretto255`, by the legacy default in M21 |
+
+Here id(s) = LE32(length of s) || s in ASCII. The prefix does not contain the protocol, role or declaration name. Adding the first declaration to a protocol of the last row changes its digests. Write the `group` line to prevent that.
+
+**Y2. Target.** `hash(tag, x1, ..., xn)` returns `Bytes<32>`, and `hash_scalar(tag, x1, ..., xn)` returns `Scalar`. The tag is a nonempty string literal, and n is at least 1. `H.hash(...)` is the same call as `hash(...)` when `H` is the declared hash. There is no `H.hash_scalar`. A result is secret when any operand is secret. The names `hash`, `hash_scalar` and `be_bytes` are reserved in a protocol. A module that declares a protocol cannot define functions with these names.
+
+| Operand type | Type tag | Encoded bytes |
+|---|---|---|
+| `Scalar` | 1 | Its wire form in M21 |
+| `Point` | 2 | Its wire form in M21 |
+| `Bytes<N>` of any supported N, including a byte literal, a slice and a `++` result | 3 | The N bytes |
+| A type of a declared primitive (Y5) | 3 | Its bytes |
+| `Counter` | 6 | Eight bytes, big-endian |
+
+Every other type is a type error at the operand. This covers `bool`, integers, `[u8; N]`, `bytes`, structures, group types from outside the `group` line, and strings after the tag. Nothing is converted implicitly. In a protocol with a group, an unsuffixed decimal literal has expected type `Scalar` here. Without a group it is an error, as is `hash_scalar`. The Secp256k1 identity has no encoding, so evaluating it as an operand rejects the entry at that operand.
+
+Both calls are legal in a role body and in a verification block. A module function called from a role may call `hash`, which uses the suite of the calling protocol. A test, property or contract has no suite. Reject one that reaches such a function, at the call. `hash_scalar` in a function body is an error.
+
+**Y3. Target.** The digest input is
+
+```text
+prefix || counter || LE32(length of tag) || tag || item(x1) || ... || item(xn)
+item(x) = type tag || LE32(length of encoded bytes) || encoded bytes
+```
+
+The counter and the type tag are one byte each. `hash` uses counter 0 and returns the 32-byte SHA-256 digest. The tag contributes its UTF-8 bytes after escapes are resolved. Items keep their argument order. The length prefixes make `hash(t, a, b)` differ from `hash(t, a ++ b)`. A declared value and a `Bytes<N>` with equal bytes give equal digests, so separate them with the tag.
+
+For `hash("vector-v1", b"abc", b"\x01\x02")` under a Ristretto255 `group` line the input is these 40 bytes.
+
+```text
+6d696c6b796261722d7631 00 09000000 766563746f722d7631
+03 03000000 616263  03 02000000 0102
+```
+
+| Call with tag `"vector-v1"` | Suite | Result |
+|---|---|---|
+| `hash` of `b"abc"`, `b"\x01\x02"` | Ristretto255 | `c05dc9b09165352e578d3a78f5962768320570dc9cd580e61739d51db2903313` |
+| The same | Secp256k1 | `923bed9bc98f2c9b669818d3a56ce77528ca44b380117dd3cf74b82cfc331fc1` |
+| The same | `hash H = sha256;`, no group | `277712cfbdba79f37a4964b0fff4e0d82dbcc46dd2c9b8765a79071c8b07c8e3` |
+| `hash` of `b"abc" ++ b"\x01\x02"` | Ristretto255 | `3274a14e3f8265355290b054c79ff96fd37a4058c3a92cadda2799b10ea6e688` |
+| `hash` of the scalar 1 and the generator | Ristretto255 | `890fb3814d346826ae4b66840c42d474d89a3f42b599a4e0a71963ce1e381771` |
+
+**Y4. Target.** `hash_scalar` computes two digests of the Y3 input, with counters 1 and 2, and joins them in that order. For Ristretto255 all 64 bytes are read as a little-endian integer. For Secp256k1 the first 48 bytes are read as a big-endian integer. The result is that integer modulo the group order. It can be zero, although no input is known that gives zero. For the scalar 1 and the generator with tag `"vector-v1"` the wire bytes are as follows.
+
+| Suite | `hash_scalar("vector-v1", 1, G)` |
+|---|---|
+| Ristretto255 | `c3cd7ee9ead1d0b0e1a3add649ff2eed91f80be57edf471b74710d534a0a5403` |
+| Secp256k1 | `39657f2bd5b2cf8f3369288f2ed07e58aca3fd7811bcd9e6efee69dc0f5b8cb8` |
+
+### Declared primitives
+
+**Y5. Target.** `KIND NAME = SCHEME;` in a protocol declares a primitive. Its operations are `NAME.op(...)` and its types are `NAME.Type`. A name must differ from every role, generator, helper and other declaration, and from the built-in names. An unknown scheme is an error at the scheme.
+
+| Kind | Schemes | Types with their widths in bytes | Operations |
+|---|---|---|---|
+| `mac` | `hmac_sha256` | `Key` 32, `Tag` 32 | `mac` |
+| `kdf` | `hkdf_sha256` | `Prk` 32 | `extract`, `expand` |
+| `aead` | `chacha20_poly1305` | `Key` 32, `Nonce` 12, `Ct` w + 17 | `enc`, `dec` |
+| `sig` | `ed25519`, `bip340`, `ecdsa_secp256k1` (Y11) | `Sk` 32, `Pk` 32, `Sig` 64 | `pk`, `sign`, `verify` |
+| `kem` | `dhkem_x25519_hkdf_sha256`, and `ml_kem_512`, `ml_kem_768`, `ml_kem_1024` (Y11) | `Sk`, `Pk`, `Coins`, `Ct`, `Key`, 32 each | `pk`, `encaps`, `key`, `decaps` |
+
+Every declared type is distinct from `Bytes<N>` and from the types of every other declaration, even one with the same scheme (T2). There is no conversion in either direction. Such a value supports `==` and `!=` against its own type, delivery, storage, and use as an operand below. It cannot be sliced or joined. In particular `Bytes<12>` is not a nonce. `random(T)` accepts `Key`, `Nonce`, `Prk`, `Sk` and `Coins` and takes the same bytes as `random(Bytes<w>)`. The other types cannot be drawn. The wire form is the raw bytes. A delivery of another length rejects under R2.
+
+An **item** is an operand that is authenticated or signed. It is encoded as item(x) in Y3, with no prefix, tag or counter before it. An item is a `Scalar`, a `Point`, a `Bytes<N>` or a declared value. Convert a `Counter` with `be_bytes`. A string literal is an item only where a rule below says so. It then has type tag 5 and its UTF-8 bytes, so `"a"` and `b"a"` differ. An unsuffixed decimal literal and a value without an encoding behave as in Y2. Every other operand type is a type error.
+
+| Result | Secret when |
+|---|---|
+| `mac`, `enc` | The key is public and any other operand is secret |
+| `pk`, `encaps`, `verify` | Never |
+| `sign` | Any item is secret |
+| `extract`, `expand`, `dec`, `key`, `decaps` | Any operand is secret |
+
+These operations are legal in a role body and in a role verification block. A module function cannot call them. In a verification block over all roles they are unsupported.
+
+**Y6. Target.** `psk NAME: TYPE shared R1, R2;` gives two or more distinct roles one secret value. `TYPE` is the `Key` type of a declared `mac`, `aead` or `kem`. Every listed role must exist and must not bind `NAME` itself. Setup draws the value once, before all role draws and in the declaration order of the `psk` lines. It keeps that value in all sessions. The binding is secret in each sharing role and invisible to the others. The declaration sends nothing, and a delivery cannot overwrite the value.
+
+**Y7. Target.** HMAC-SHA256 follows RFC 2104 and HKDF follows RFC 5869. A MAC is checked by computing it again and comparing with `==`.
+
+| Operation | Result |
+|---|---|
+| `M.mac(k, x1, ..., xn)`, n ≥ 1 | `M.Tag`, HMAC(k, item(x1) \|\| ... \|\| item(xn)). `k` is an `M.Key`. String literals are not items here. |
+| `K.extract(salt, x1, ..., xn)`, n ≥ 1 | `K.Prk`, HMAC(salt, item(x1) \|\| ... \|\| item(xn)). The salt is a string literal, a `Bytes<N>` or a declared value and is used raw, without framing. String literals are not items here. |
+| `K.expand(prk, info)` | HKDF-Expand(prk, item(info), L). `info` is one item or a string literal. |
+
+`expand` is the complete initializer of a binding with a type annotation, and the annotation fixes L. It is a declared `Key`, `Nonce`, `Prk`, `Sk` or `Coins`, with L its width, or `Bytes<N>` with L = N and 1 ≤ N ≤ 8160. An implementation limited to `Bytes<32>` reports another N as unsupported at the annotation. Every other annotation is an error. L is not part of the HKDF input, so the same `prk` and `info` give a nonce that is a prefix of the key. Use a different `info` for each output.
+
+```milkybar
+protocol Channel {
+    mac M = hmac_sha256;
+    kdf K = hkdf_sha256;
+    aead E = chacha20_poly1305;
+
+    role A {}
+    role B {}
+
+    step derive {
+        A {
+            let prk = K.extract("salt", b"input key");
+            let key: E.Key = K.expand(prk, "enc");
+            let nonce_value: E.Nonce = K.expand(prk, "nonce");
+            let mac_key: M.Key = K.expand(prk, "mac");
+            let ct = E.enc(key, nonce_value, "data", b"0123456789abcdef0123456789abcdef");
+            let tag = M.mac(mac_key, nonce_value, ct);
+            let plain: Bytes<32> = E.dec(key, nonce_value, "data", ct);
+        }
+    }
+}
+```
+
+| Binding | Bytes |
+|---|---|
+| `prk` | `69dab5b25d988b2769f9c3e6b64f6576137c74da491d3d8ae524f071fb266edf` |
+| `key` | `1168a57f49e04ba7d9ff6eff379a470a493d77273e54b48c00ec7b84022b7139` |
+| `nonce_value` | `91d9184e67b6fbb0d67fff04` |
+| `mac_key` | `c688ea79c83c1d81bae24b195c3d40233fb912e9b2349dfcac422c72050019a7` |
+| `ct` | `6982ff60a5fe667e36dfbd06c57ca72b0877dca15193f63849cdcb37a6352c70f8d5fcc368bb495e743a46dbb415b264ca` |
+| `tag` | `ae0f48437697bf4556b41bda357c824db18ebea94964f3c2e6cb6562fa9d6504` |
+
+**Y8. Target.** `E.enc(k, n, ad, m)` returns an `E.Ct` under ChaCha20-Poly1305 (RFC 8439). The associated data is item(ad), where `ad` is one item or a string literal. The plaintext is one sort byte followed by the wire form of `m`. The sort byte is 1 for `Scalar`, 2 for `Point`, and 3 for `Bytes<N>` or a declared value. The 16-byte tag follows the ciphertext, which gives w + 17 bytes. `m` is an item and not a string literal.
+
+`E.dec(k, n, ad, c)` is the complete initializer of a binding annotated with a type that `m` may have. An annotation whose width the ciphertext cannot hold is an error before execution. An implementation limited to `Bytes<32>` reports another `Bytes<N>` as unsupported at the annotation. The annotations `bool`, `Counter` and `E.Ct` are errors. An `E.Ct` carries its length, as `Bytes<N>` does, and comparing two of different lengths is an error.
+
+Decryption fails if the tag is wrong, if the sort byte does not match the annotation, or if the bytes are no canonical encoding of the annotated type. **A failed decryption rejects the entry at the `dec` site**, exactly as a failed assertion under V1. The role takes no further part in the session. Nothing is bound, and there is no error value to test. The cause of the failure is not visible to the program. Two declared types share sort byte 3, so decrypting a `Bytes<32>` as an `M.Key` succeeds. Put the purpose in `ad`.
+
+The program supplies the nonce and the compiler never invents, stores or increments one. A nonce comes from `random(E.Nonce)`, `expand`, `dec` or a delivery. Using one nonce binding for two `enc` calls in a block gives the warning M0502. A secrecy goal cannot be `HOLDS` unless each nonce is a fresh draw of its own block used once. Report `UNKNOWN` for it.
+
+**Y9. Target.** `S.pk(sk)` returns the `S.Pk` of an `S.Sk`. `S.sign(sk, x1, ..., xn)` returns an `S.Sig`, and `S.verify(pk, x1, ..., xn, sig)` returns `bool`, both with n ≥ 1. The message is item(x1) || ... || item(xn), and string literals are items. Write the same literal forms on both sides, since `"dh"` and `b"dh"` are different messages.
+
+| Scheme | Definition |
+|---|---|
+| `ed25519` | RFC 8032 Ed25519 with the 32-byte seed as `Sk`. Verification also rejects noncanonical encodings and a key or R that is the identity or outside the prime-order subgroup. |
+| `bip340` | BIP 340 with 32 zero bytes of auxiliary randomness and the x-only `Pk`. An `Sk` that is zero or not below the group order has the all-zero `Pk`, for which nothing verifies. |
+
+Both signatures are deterministic and consume no draw. `verify` returns false for a bad signature or key and never rejects by itself. Write `assert S.verify(...)` to reject the entry. The scheme is independent of the `group` line. With `prk` from Y7, let `sk` be `K.expand(prk, "sig")`. Signing the items `"dh"`, `b"abc"` gives these results.
+
+| Scheme | `Pk` | `Sig` |
+|---|---|---|
+| `ed25519` | `a496af007e2882774eafe407e5e662e85724e63e621dd0fc5526dc158cda931e` | `9871c53fcf42d37f926b50f2d1bc8d42e62b889f34159574eae827a63ee346bce92fdfdc94f7d797b49ce52b418ddd7133d2b8edab413ffea2cba70e8b42450b` |
+| `bip340` | `d18a60bca94237f2760ca4cae7836629e45468d21ebe0e2ac2e641779a397fe4` | `ca1bca61c2822ec998d84ede0ce9c7ffc947341fe222d1964ef26ad65c67af3094528c4a3bcc079f9324438e55b6b087dfe20742d4a000143707a33c4b2aef66` |
+
+**Y10. Target.** A `kem` splits encapsulation in two pure operations over explicit coins. `Q.pk(sk)` returns `Q.Pk`. `Q.encaps(pk, r)` returns the ciphertext `Q.Ct`, and `Q.key(pk, r)` returns the matching `Q.Key`. `Q.decaps(sk, c)` returns the `Q.Key` of the receiver. All operands have the declared types, so no item framing applies. `key` and `decaps` are each the complete initializer of a binding.
+
+`dhkem_x25519_hkdf_sha256` is DHKEM(X25519, HKDF-SHA256) of RFC 9180, KEM identifier `0x0020`. The coins are the ephemeral secret key, used directly without DeriveKeyPair. `encaps` depends only on the coins. If the X25519 output is all zero, `key` and `decaps` reject the entry as a failed decryption does. A changed ciphertext otherwise yields another key and no failure, so confirm the key with a `mac` or an `aead`.
+
+With `prk` from Y7, `sk` from the info `"kem"` and `r` from the info `"coins"`, the ciphertext is `dd4a5157d571aa71c239145eb063329a7f22a2d1c9eb91e60bb3127fbf9b4541` and both keys are `460712b327cc85d663f5a097a8c80d54d0474a7e381760c51741ccb027cf970c`.
+
+**Y11. Target.** `ecdsa_secp256k1`, `ml_kem_512`, `ml_kem_768` and `ml_kem_1024` are valid schemes without an executable implementation. A program that declares one is a valid program with an unavailable backend (O1). It never fails as a source error, and it is never run with a substitute.
+
+| Command | Result |
+|---|---|
+| `check` | Every check applies as for the other schemes and can pass |
+| `check --all`, `build`, `run` and VM tests of the protocol | Diagnostic M1001 at the scheme in the declaration, even if no operation uses it. Stage `lower` is `unsupported`, later stages are `skipped`, `ok` is false. Nothing is published or executed. |
+| `scan` | The symbolic theory applies. An attack that cannot be replayed on the VM is `UNKNOWN`. No goal that depends on ECDSA is `HOLDS`, because its signatures can be altered. No goal that depends on an ML-KEM decapsulation failure is `HOLDS`. |
+
+The widths in Y5 do not apply to these schemes.
+
+### Counters
+
+**Y12. Target.** `Counter` holds an integer from 0 through 2⁶⁴ − 1 and needs no `group` line. It is distinct from `u64` (T3). An unsuffixed decimal literal takes this type beside a `Counter`, in a binding annotated `Counter` and in a `set` of a `Counter` field. The operations are `c + 1`, with the literal 1 on the right, and `==`, `!=`, `<`, `<=`, `>` and `>=` between two counters. Every other arithmetic is a type error, and a `Counter` cannot be drawn. At the maximum, `c + 1` rejects the entry as a failed assertion does. This differs from the trap of `u64` under X3. In a verification block over all roles `c + 1` is unsupported.
+
+`be_bytes(c)` takes one `Counter` and returns its eight big-endian bytes as `Bytes<8>`, with the secrecy label of `c`. It accepts no integer, literal or `Bytes<N>`. It is legal in a role body and in every verification block, and a module function cannot call it. The wire form of a `Counter` is the same eight bytes. The type tags still differ, so `hash(t, c)` and `hash(t, be_bytes(c))` are different digests. For c = 258 under Ristretto255 with tag `"vector-v1"` they begin `f34ed09e` and `f25868c2`.
+
+A persistent field of any type here follows R4, E5 and E6. A rejected entry commits nothing (V1). This includes an entry rejected by a failed decryption, an all-zero X25519 output, an operand without an encoding or a counter at its maximum. Fields staged earlier in that entry keep their committed values and its sends are not delivered. Draws stay consumed under E7.
+
+```milkybar
+role Receiver {
+    state public seen: Counter = 0;
+}
+
+step open {
+    Receiver {
+        set seen = seen + 1;
+        let text: Bytes<32> = E.dec(key, n, "msg", ct);
+    }
+}
+```
+
+A forged `ct` rejects the entry, and `seen` keeps its old value although `set` comes first.
 
 ## Events
 
@@ -2395,6 +2588,27 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C77 | Target · M25 | Encode every value in the M25 table and deliver every rejected payload | Exact bytes. Each rejected payload rejects before the receiving computation. |
 | C78 | Target · M25 | Deliver `05`, `17` and `1f` as R in the Schnorr program. Then make `Element::decode` call `member(P::reduce(wire[0]))` and deliver `1f` again. Separately send the identity of `curve::Point`. | All three reject. `1f` still rejects, since 31 reduces to 8 and re-encodes as `08`. The send rejects its entry. |
 | C79 | Target · M18, M25, M26 | Run the ring-LWE test and send the ciphertext | Bits recovered, eight bytes `40 46 49 31 10 30 07 59` |
+
+### Primitives
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C130 | Target · Y1, Y3 | Run `hash("vector-v1", b"abc", b"\x01\x02")` under the first three suites of Y1. Add `hash H = sha256;` beside each `group` line and call `H.hash`. | The three digests in Y3. The added line changes nothing. |
+| C131 | Target · Y1, Y2 | Separately call `hash` with an empty tag, without an operand, with `true`, with a second string, and with a `[u8; 2]`. Declare `hash H = sha3_256;`, then two `hash` lines. | Seven errors, each at the argument, call or declaration at fault |
+| C132 | Target · Y2, Y3 | Join the two operands of C130 with `++`. Separately hash an `M.Key` and a `Bytes<32>` with the same bytes. | `3274a14e…a6e688` under Ristretto255. Then equal digests. |
+| C133 | Target · Y4 | Run `hash_scalar("vector-v1", 1, G)` under both groups | The two scalars in Y4 |
+| C134 | Target · Y2 | Call `hash_scalar` without a `group` line, call `H.hash_scalar`, call `hash_scalar` in a function, and reach `hash` from a root test through a function | Four errors, no digest |
+| C135 | Target · Y5 | Declare two `mac` lines `M` and `N`. Pass an `M.Key` to `N.mac`, bind an `M.Key` as `Bytes<32>`, slice it, use `b"0123456789ab"` as an `E.Nonce`, and draw an `M.Tag`. | Five type errors at the use |
+| C136 | Target · Y6 | Encrypt from client to server under a `psk` of type `E.Key`. Then list one role, an unknown role, the type `K.Prk`, and a role that already binds the name. | The server decrypts and the key is on no channel. Then four errors at the declaration or binding. |
+| C137 | Target · Y7, Y8 | Run Channel | The six values in Y7 and `plain` equal to the message |
+| C138 | Target · Y7 | Expand into `Scalar`, into `M.Tag`, without an annotation, and into `Bytes<16>`. Pass a `Scalar` as the salt. | Three errors. Then the first 16 bytes of the `Bytes<32>` output, or unsupported at the annotation. Then an error at the salt. |
+| C139 | Target · Y8 | Encrypt twice with one nonce binding in a block and scan a secrecy goal for the plaintext | Warning M0502 at the second nonce, `UNKNOWN` |
+| C140 | Target · Y8, V1 | In Channel change the `ad` of `dec`. In the exchange of C136 flip one bit of the delivered ciphertext. Separately encrypt the scalar 1 and decrypt it as `Bytes<32>` in a protocol with a group | The role rejects at `dec` each time. The result is not bound, nothing later in that role runs and the run fails. |
+| C141 | Target · Y9 | Sign and verify the Y9 message under both schemes, then verify with `b"dh"` in place of `"dh"`, without `assert` | The four values in Y9 and true. Then false with no rejection. |
+| C142 | Target · Y10 | Run the Y10 exchange, then deliver 32 zero bytes as the ciphertext | The values in Y10 and equal keys. Then `decaps` rejects the entry. |
+| C143 | Target · Y11, O1, O2 | `check`, `run` and `scan` a protocol with `ml_kem_768`, then one with `ecdsa_secp256k1`, then one that declares ECDSA without using it | `check` passes. `run` reports M1001 at the scheme, `lower` unsupported, later stages skipped and a nonzero exit. No ECDSA goal is `HOLDS`. |
+| C144 | Target · Y12 | With `n` = 258, evaluate `be_bytes(n)`, `hash("vector-v1", n)` and `hash("vector-v1", be_bytes(n))`. Separately write `n + 2`, `1 + n`, `be_bytes(5)` and a `u64` bound to `n`. Declare a `Counter` in a protocol without a group. | `0000000000000102`, then the two digests in Y12. Four type errors. The declaration is valid. |
+| C145 | Target · Y12, V1 | Deliver a forged `ct` to Receiver at `seen` = 0, then a genuine one in the next session. Separately evaluate `c + 1` at 2⁶⁴ − 1. | `seen` stays 0, then becomes 1. The last entry rejects with no commit and no wraparound. |
 
 ### Coverage and diagnostics
 

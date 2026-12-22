@@ -40,13 +40,13 @@ The implementation checker, interpreter and lowering already handle everything h
 | Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | A declaration that is parsed and then ignored | **Spec first.** G3 and S2 mention them. No rule gives their syntax or meaning. |
 | Scan | [`milkybar scan` on a unified root](#scan) | Goals | Input that differs silently from what the engine gets today | O2 |
 | Bytes | `Bytes<N>`, `++`, slices of fixed width | Buffers, Setup | Wrong width accepted at a delivery | T2, L3, L4, X2, X3, R6, M25 |
-| Hash | `hash`, `hash_scalar`, the `hash` line | Bytes, Group | A changed tag or framing changes every digest | **Spec first.** M21 names the functions but not their arguments, framing or domain. |
+| Hash | `hash`, `hash_scalar`, the `hash` line | Bytes, Group | A changed tag or framing changes every digest | Y1–Y4, M21 |
 | Shapes | `verify { ... }` over all roles, `Role.name` inside it, a protocol with no steps, an empty `verify` | Setup | Losing the vacuous-verdict examples by padding them | **Spec first.** R3 mentions the first. G1 forbids the last two. |
 | Helpers | Functions over `Scalar`, `Point` and `Bytes`, called from roles | Group, Bytes | The engine must see the inlined expression, as it does today | N3–N5, M21. A module function needs an importable name for the two group types. |
 | Secp256k1 | The second curve | Group | The identity has no encoding | M21 |
-| Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | A failed decryption must abort the role | **Spec first.** No rule. |
-| Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | **Spec first.** No rule. |
-| State | `state`, `set`, `Counter` as `u64`, `be_bytes` | Hash | A rejected entry must not commit | R4, E5, E6, V1. `be_bytes` has no rule. |
+| Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | A failed decryption must abort the role | Y5–Y8, V1 |
+| Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
+| State | `state`, `set`, `Counter`, `be_bytes` | Hash | A rejected entry must not commit | R4, E5, E6, T3, V1, Y12 |
 | Timed | `after step`, `forward`, `healing` | Goals, Scan | Corruption at the wrong step | **Spec first**, together with Goals |
 | Tools | `run` with `--seed`, `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
 
