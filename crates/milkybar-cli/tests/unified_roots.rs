@@ -42,7 +42,6 @@ fn probe(family: Family) -> &'static str {
         Types | Statements | Buffers | Labels | Builtins => {
             panic!("no protocol root needs {family:?}")
         }
-        Scan => panic!("the frontend does not scan"),
         Setup => {
             "protocol P {
                 role A { secret k = false; knows B.on; }
@@ -67,7 +66,7 @@ fn probe(family: Family) -> &'static str {
                 step s { reveal A -> B: k; }
             }"
         }
-        Goals => {
+        Goals | Scan => {
             "protocol P {
                 role A { let on = true; }
                 role B {}
@@ -161,18 +160,14 @@ fn landed(needed: &Needs) -> Needs {
     needed.iter().copied().filter(accepts).collect()
 }
 
-fn frontend(needs: &Needs) -> Needs {
-    needs.iter().copied().filter(|f| *f != Scan).collect()
-}
-
 #[test]
 fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
     let (roots, _) = legacy_roots();
-    let needed: Needs = roots.iter().flat_map(|r| frontend(&r.needs)).collect();
+    let needed: Needs = roots.iter().flat_map(|r| &r.needs).copied().collect();
     let landed = landed(&needed);
     let missing = |root: &Root| -> Option<Needs> {
         let source = std::fs::read_to_string(repo_root().join(&root.path)).expect("example");
-        let missing: Needs = frontend(&root.needs).difference(&landed).copied().collect();
+        let missing: Needs = root.needs.difference(&landed).copied().collect();
         match unified(&root.path, &source) {
             Ok((text, settled)) => {
                 assert!(
@@ -272,13 +267,6 @@ fn c113_c114_a_converted_protocol_keeps_its_verification() {
 
 #[test]
 fn a_converted_protocol_over_byte_strings_keeps_its_meaning() {
-    for path in ["examples/bytes/halves.mb", "examples/bytes/short_nonce.mb"] {
-        let source = std::fs::read_to_string(repo_root().join(path)).expect("example");
-        let (goals, kept): (Vec<_>, Vec<_>) =
-            (source.lines()).partition(|line| line.trim_start().starts_with("goal "));
-        assert!(!goals.is_empty(), "{path}: convert the root instead");
-        accepted(path, &kept.join("\n"));
-    }
     accepted(
         "frames.mb",
         r#"protocol Frames {
@@ -306,7 +294,7 @@ fn a_converted_error_is_rejected_with_the_paired_code() {
 #[test]
 fn a_probe_is_a_legacy_protocol_that_needs_its_family() {
     let (roots, _) = legacy_roots();
-    let needed: Needs = roots.iter().flat_map(|r| frontend(&r.needs)).collect();
+    let needed: Needs = roots.iter().flat_map(|r| &r.needs).copied().collect();
     for family in needed {
         let source = probe(family);
         let errors: Vec<_> = (analyzer::analyze(&parser::parse_str(source).unwrap()).into_iter())
@@ -316,25 +304,5 @@ fn a_probe_is_a_legacy_protocol_that_needs_its_family() {
         let tokens = lexer::lex(source).unwrap();
         let needs = protocol_needs(&parser::parse_raw(&tokens).unwrap());
         assert!(needs.contains(&family), "{family:?}: {needs:?}");
-    }
-}
-
-#[test]
-fn a_changed_threat_or_goal_is_another_engine_input() {
-    let path = "examples/goals/schnorr.mb";
-    let legacy = std::fs::read_to_string(repo_root().join(path)).expect("example");
-    let text = milkybar_convert::convert(&legacy).expect("a converted example");
-    for (from, to) in [
-        ("network active;", "network passive;"),
-        ("network active;", "network active; interleave;"),
-        ("goal secrecy Prover.x;", "goal secrecy Prover.k;"),
-        ("goal secrecy Prover.x;", ""),
-        (" };\n}", " } non_injective;\n}"),
-    ] {
-        assert_eq!(text.matches(from).count(), 1, "{from}: {text}");
-        let changed = text.replace(from, to);
-        let settled = settle(path, &changed).expect("every family of this root has landed");
-        let failure = compare(path, &legacy, &changed, &settled).expect_err(to);
-        assert!(failure.starts_with(&format!("{path}: scan: ")), "{failure}");
     }
 }

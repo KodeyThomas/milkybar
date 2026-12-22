@@ -1,0 +1,45 @@
+// ElGamal-style encryption of M = m*G under Bob's public key B = b*G.
+// Adapted from examples/corpus/elgamal_exchange.mb; protocol body unchanged.
+// The derivation search finds the rerandomisation attack:
+// C1' = C1 + G and C2' = C2 + Bob.B.
+protocol ElGamalExchange {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret m = random(Scalar);
+        public M = m * G;
+        let r = random(Scalar);
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.M;
+    }
+
+    step encrypt {
+        Alice {
+            let C1 = r * G;
+            let C2 = M + r * B;
+        }
+        Alice -> Bob: C1, C2;
+    }
+
+    step decrypt {
+        Bob {
+            let M_dec = C2 - b * C1;
+        }
+    }
+
+    verify Bob {
+        assert M_dec == M;
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.m;
+    goal secrecy Alice.r;
+    goal secrecy Bob.b;
+    goal agreement Bob accepts with Alice on { M, C1, C2 };
+}

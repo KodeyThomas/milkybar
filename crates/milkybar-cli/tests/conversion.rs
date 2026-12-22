@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use common::{protocol_files, repo_root};
-use frontend::{settle, waits_for_scan};
+use frontend::settle;
 use meaning::{compare, judge_all};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
@@ -43,7 +43,7 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
         })
         .filter(|name| {
             let text = read(repo_root().join("examples").join(name));
-            !waits_for_scan(&text) && settle(&format!("examples/{name}"), &text).is_ok()
+            settle(&format!("examples/{name}"), &text).is_ok()
         })
         .collect();
     let kept: BTreeSet<String> = protocol_files(&old_texts()).into_iter().collect();
@@ -68,7 +68,7 @@ fn a_converted_example_keeps_its_meaning() {
 
 #[test]
 fn a_changed_example_fails_at_the_stage_that_changed() {
-    for (name, stage, from, to) in [
+    let changes = [
         (
             "bad_secret_leak.mb",
             "check",
@@ -126,11 +126,41 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
             "let R = k * G",
             "let R = k * G + G",
         ),
-    ] {
+        (
+            "goals/schnorr.mb",
+            "scan",
+            "network active;",
+            "network passive;",
+        ),
+        (
+            "goals/schnorr.mb",
+            "scan",
+            "network active;",
+            "network active; interleave;",
+        ),
+        (
+            "goals/schnorr.mb",
+            "scan",
+            "goal secrecy Prover.x;",
+            "goal secrecy Prover.k;",
+        ),
+        ("goals/schnorr.mb", "scan", "goal secrecy Prover.x;", ""),
+        ("goals/schnorr.mb", "scan", " };\n}", " } non_injective;\n}"),
+        ("docs/corrupt_goal.mb", "scan", "corrupt Alice; ", ""),
+        (
+            "corpus/okamoto.mb",
+            "scan",
+            "{ X, R, c, s1, s2 }",
+            "{ X, R, c, s1 }",
+        ),
+    ];
+    let missed = judge_all(&changes, |&(name, stage, from, to)| {
         let (old, new) = pair(name);
-        assert_eq!(new.matches(from).count(), 1, "{name}: {from}");
-        let failure = check(name, &old, &new.replace(from, to)).expect_err(to);
+        let once = new.matches(from).count() == 1;
+        let result = check(name, &old, &new.replace(from, to));
         let place = format!("examples/{name}: {stage}: ");
-        assert!(failure.starts_with(&place), "{to}: {failure}");
-    }
+        let found = once && (result.as_ref()).is_err_and(|failure| failure.starts_with(&place));
+        (!found).then(|| format!("{name}: `{from}` to `{to}`: {result:?}"))
+    });
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
 }

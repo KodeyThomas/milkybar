@@ -1,0 +1,48 @@
+// Ground truth (derived by hand):
+//   The Schnorr prover's nonce k is declared once at role level, so it is a long-term
+//   value reused across the two declared sessions (sessions Prover=2, Verifier=2).
+//   Session transcripts are R = k*G (same R in both), fresh challenges c1 != c2, and
+//   responses s1 = k + c1*x and s2 = k + c2*x.
+//   Expected verdict — secrecy Prover.x: VIOLATED. Subtracting responses cancels the reused
+//     nonce: s1 - s2 = (c1 - c2)*x, so x = (s1 - s2)/(c1 - c2) from public wire values.
+//   Check expectation — check: REJECT (nonce reuse: one nonce masks two separate session
+//     outputs across declared sessions). The static analyzer tracks nonce use syntactically
+//     within a single binding/run and may accept role-level cross-session reuse; if it
+//     accepts, that is a missed nonce-reuse bug (classified in RESULTS.md).
+// Expected engine: check accept (gap) / secrecy VIOLATED (confirmed concrete).
+protocol NonceReuseCrossSession {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+        nonce k = random(Scalar);
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step commit {
+        Prover { let R = k * G; }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert s * G == R + c * X;
+    }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+}

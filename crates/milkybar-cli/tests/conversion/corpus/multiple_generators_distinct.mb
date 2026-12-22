@@ -1,0 +1,39 @@
+// Ground truth (derived by hand):
+//   G and H are independently chosen Ristretto255 generators (two-generator model; a
+//   random H equals G only with negligible probability 1/p). The protocol checks that two
+//   supposedly distinct generators do not alias.
+//   Expected verdict — agreement Bob accepts with Alice on { X }: HOLDS. With independent
+//     generators G != H, Bob's verify assert G != H passes and Bob accepts; X is pre-shared
+//     via knows, so Bob's X equals Alice's X in every accepting session and no wire can
+//     alter it.
+//   Expected verdict — honest execution: PASS (assert G != H holds).
+//   Model bug note: Milkybar's runtime.rs and attack.rs map every declared generator to
+//     RISTRETTO_BASEPOINT_POINT, so concretely G == H, the assert fails, and Bob never
+//     accepts. The attack report says HOLDS only vacuously (empty acceptance set); run
+//     fails. This is class (b) engine bug (generator aliasing).
+// Expected engine: check accepts; run fails; agreement HOLDS (vacuous).
+protocol MultipleGeneratorsDistinct {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Bob {
+        knows Alice.X;
+    }
+
+    step check {
+        Bob {
+            assert G != H;
+        }
+    }
+
+    verify Bob {
+        assert G != H;
+    }
+
+    goal agreement Bob accepts with Alice on { X };
+}
