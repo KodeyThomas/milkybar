@@ -64,6 +64,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | scan | [milkybar-cli/tests/scan_cli.rs](../../crates/milkybar-cli/tests/scan_cli.rs), the built command, some programs also in the legacy frontend, with the same output |
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
+| reports | [milkybar-cli/tests/unified/diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), the built command with JSON, in a pipe and on a terminal |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan, and every session on the interpreter and on the VM |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 | lsp | [milkybar-cli/src/lsp/tests.rs](../../crates/milkybar-cli/src/lsp/tests.rs) |
@@ -206,6 +207,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
 | C168 | placement `c168_a_statement_draws_under_constant_bounds`, setup `c168_a_skipped_draw_takes_nothing_from_the_stream`, setup `c168_a_rejected_entry_keeps_only_the_draws_it_made`, cli `c168_a_loop_draws_what_the_same_bindings_draw` | |
 | C169 | placement `c169_a_send_stands_directly_in_its_step` | |
+| C170 | reports `d4_1_a_failure_in_an_import_names_every_open_call` (both engines), reports `d4_2_a_role_block_and_both_checks_name_their_call`, reports `d4_2_an_event_handler_names_its_call`, reports `d4_3_a_generic_function_names_the_call_of_its_instance` (both engines), reports `d4_4_an_operator_relates_its_implementation_before_the_calls` (both engines), reports `d4_5_a_contract_relates_the_call_or_return_it_judges_first` (both engines), reports `d4_6_a_property_relates_its_declaration_before_the_call_and_hides_a_secret` (both engines), reports `d4_7_gas_relates_no_call_and_memory_relates_its_calls` (both engines), reports `d4_9_the_stream_is_the_same_in_a_pipe_and_on_a_terminal` (both engines) | |
+| C171 | reports `d4_8_a_type_mismatch_relates_the_declaration_of_each_type` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |
 | C162 | vectors `c162_a_vector_grows_to_its_capacity_and_no_further`, vectors `c162_an_index_from_the_length_on_traps` | |
 | C163 | vectors `c163_a_vector_is_its_count_and_that_many_elements`, vectors `c163_a_wrong_count_rejects_before_the_receiver_computes` | |

@@ -34,6 +34,7 @@ error[V0001]: property `fee_is_smaller` failed: for amount = 21846, it trapped: 
  2 |     return amount * 3 / 100;
    |            ^^^^^^^^^^
    = note: `fee_is_smaller` is declared here (fee.mb:5:10)
+   = note: called here (fee.mb:6:12)
 property failed
 summary: 1 test(s) passed, 0 failed; 0 of 1 property(s) exhaustive
 ```

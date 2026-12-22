@@ -44,9 +44,9 @@ fn stops<'s>(source: &'s str, whole: &Program) -> Vec<Option<(&'s str, String)>>
             };
             match test.interpreter.as_ref()? {
                 InterpTestOutcome::Ok { .. } => None,
-                InterpTestOutcome::Reject { span, operator, .. }
-                | InterpTestOutcome::Trap { span, operator, .. } => Some((
-                    operator.map_or("", |operator| text(source, operator)),
+                InterpTestOutcome::Reject { span, open, .. }
+                | InterpTestOutcome::Trap { span, open, .. } => Some((
+                    (open.operator).map_or("", |operator| text(source, operator)),
                     site(*span),
                 )),
                 other => panic!("{}: {other:?}", test.name),
