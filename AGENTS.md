@@ -11,9 +11,10 @@ For changes to the proposed unified language, consult the [draft specification](
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --release --locked
 cargo build --release --locked -p milkybar-cli && scripts/check-ct-asm.sh target/release/milkybar
 ```
+
+Run only the tests that cover your change. CI runs the whole suite.
 
 ## Prose
 
