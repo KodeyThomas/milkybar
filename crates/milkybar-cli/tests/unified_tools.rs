@@ -27,6 +27,12 @@ fn bare(value: &str) -> String {
         "false" => return "00".into(),
         _ => {}
     }
+    if let Some(count) = value
+        .strip_prefix("Counter(")
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        return format!("{:016x}", count.parse::<u64>().unwrap());
+    }
     (["Scalar(", "Point(", "Bytes("].iter()).fold(value.to_string(), |value, ty| {
         let mut parts = value.split(ty);
         let first = parts.next().unwrap_or_default().to_string();
