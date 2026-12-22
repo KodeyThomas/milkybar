@@ -32,7 +32,18 @@ pub struct Plan {
     pub flow: Flow,
     /// What the analyzer of the protocol language reads, with every called function inlined.
     pub engine_input: ast::Protocol,
+    /// Each construct whose meaning `engine_input` does not hold exactly, by source position. The
+    /// attack engine decides nothing about a protocol that has one.
+    pub unrepresented: Vec<Unrepresented>,
     pub warnings: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unrepresented {
+    /// A noun phrase in the terms of the source, such as "`!`" or "a loop".
+    pub construct: String,
+    /// May lie in an imported module, for the body of a function that the protocol calls.
+    pub span: Span,
 }
 
 #[derive(Debug)]
@@ -113,9 +124,13 @@ fn invalid<T>(reason: impl std::fmt::Display, span: Span) -> Result<T, Diagnosti
     ))
 }
 
+fn source_type(program: &ir::Program, ty: &Type) -> String {
+    group::without_module(&pretty_type(program, ty))
+}
+
 fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
     Repr::of(ty, program).or_else(|reason| {
-        let ty = group::without_module(&pretty_type(program, ty));
+        let ty = source_type(program, ty);
         invalid(format!("type `{ty}` {reason}"), span)
     })
 }
@@ -170,8 +185,11 @@ impl Plan {
             &origins,
         )
         .map_err(|error| vec![error])?;
-        let engine::Checked { input, warnings } =
-            engine::check(protocol, program, &declared, &flow.assignments)?;
+        let engine::Checked {
+            input,
+            unrepresented,
+            warnings,
+        } = engine::check(protocol, program, &declared, &flow.assignments)?;
         Ok(Self {
             types: reprs.iter().map(Repr::storage).collect(),
             sequence,
@@ -179,6 +197,7 @@ impl Plan {
             reprs,
             flow,
             engine_input: input,
+            unrepresented,
             warnings,
         })
     }

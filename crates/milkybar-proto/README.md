@@ -313,6 +313,16 @@ ways (K2):
   core does, within its limits of depth and size. A call beyond these limits, in a `verify` block
   or of any other function is an opaque value that depends on every argument.
 
+The attack engine does not know `ast::OPAQUE`, and two differences leave no such call in the tree: a
+draw of another type looks like one of `Bytes<N>`, and an assertion inside an `if` or a loop looks
+unconditional. `Plan::unrepresented` therefore names every construct whose meaning the tree does not
+hold exactly, by source position and with the outermost one first. The engine may read the tree only
+if this list is empty. A construct in an inlined function is named where the function has it, which
+can be in an imported module. Code that the language supplies, such as `==` on a structure, is named
+where it is used. Contracts are not listed, since a program runs without them unless they are
+enabled (F2). An opaque value in the tree without an entry in the list refuses the program with
+`L0460`. `tests/scan_input.rs` covers each construct.
+
 The tree also holds the `threat` block and every goal, in source order (`plan/engine/goal.rs`).
 Each struct is taken apart field by field, so a new setting cannot be left out unnoticed. A mutable
 value that one of them names is bound under its name at the end of the last step, if no send bound it
