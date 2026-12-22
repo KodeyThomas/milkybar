@@ -311,11 +311,15 @@ pub fn check_certificate(n: &Integer, factors: &[Factor]) -> Result<(), String> 
         if factor.e == 0 {
             return Err(format!("factor {qx} has exponent 0"));
         }
+        let too_large = || format!("the factors' product does not divide {nx} - 1");
+        if factor.q > n1 {
+            return Err(too_large());
+        }
         prove_factor(factor)?;
         for _ in 0..factor.e {
             f = &f * &factor.q;
             if f > n1 {
-                return Err(format!("the factors' product does not divide {nx} - 1"));
+                return Err(too_large());
             }
         }
     }
@@ -547,6 +551,12 @@ mod tests {
         assert!(err(&[f(2, 8, 1)]).contains("gcd"));
         assert!(err(&[f(2, 8, 3), f(2, 1, 3)]).contains("twice"));
         assert!(err(&[]).contains("no factors"));
+        let huge = Factor {
+            q: &Integer::power_of_two(1 << 16) + &1.into(),
+            cert: Some(vec![f(2, 1 << 16, 3)]),
+            ..f(2, 1, 3)
+        };
+        assert!(err(&[huge]).contains("does not divide"));
         let c = Integer::from(561);
         assert!(check_certificate(&c, &[f(2, 4, 2), f(5, 1, 2)]).is_err());
     }
