@@ -30,6 +30,10 @@ fn load(source: &str) -> Loaded {
     check("main.mb", |path| match path {
         "main.mb" => Some(source.to_string()),
         "lib.mb" => Some("pub fn on() -> bool { return true; }".into()),
+        "peer.mb" => Some(protocol(
+            &format!("{LINE} group H = Ristretto255;"),
+            "role Alice { let X = 2 * H; }",
+        )),
         _ => module::std_file(path),
     })
 }
@@ -115,6 +119,14 @@ fn a_further_generator_depends_on_its_name_and_its_place_among_the_named_lines()
         assert_ne!(*other, second, "{n}");
         assert!(!others[..n].contains(other), "{n}");
     }
+}
+
+#[test]
+fn an_imported_protocol_has_generators_of_its_own() {
+    let body = "role Alice { let X = 2 * H; }";
+    let lines = format!("{LINE} group K = Ristretto255; group H = Ristretto255;");
+    let source = format!("import \"peer.mb\" as peer; {}", protocol(&lines, body));
+    assert_eq!(found(&source), []);
 }
 
 #[test]

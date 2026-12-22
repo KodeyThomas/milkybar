@@ -592,7 +592,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ));
                 continue;
             }
-            let constant = group::constant(index, name);
+            let constant = group::constant(index, &self.ir_name(scope.path, name));
             let used = taken(name)
                 || protocol.roles.iter().any(|r| r.name == *name)
                 || protocol.steps.iter().any(|s| s.name == *name)
