@@ -1,24 +1,24 @@
 # Hand-derived ground truth for examples/corpus (what the protocol *should* satisfy),
 # not a snapshot of the current engine output. Format:
 #   <file> | check | accept|reject
-#   <file> | attack | <goal description as printed by `milkybar attack`> | HOLDS|ATTACK
+#   <file> | attack | <goal description as printed by `milkybar attack`> | HOLDS|VIOLATED
 # Check expectations: accept means `milkybar check` exits 0 (warnings allowed); reject
 # means the static analyzer must report an error. AWAY from intended bugs the protocols
 # are written in the existing language; no verdict below was tuned to the engine.
 blinding_inv.mb | check | accept
 blinding_inv.mb | attack | secrecy Alice.m | HOLDS
 blinding_inv.mb | attack | secrecy Alice.r | HOLDS
-blinding_inv.mb | attack | agreement Alice accepts with Bob on {M, blinded, echoed} | ATTACK
+blinding_inv.mb | attack | agreement Alice accepts with Bob on {M, blinded, echoed} | VIOLATED
 
 chaum_pedersen.mb | check | accept
 chaum_pedersen.mb | attack | secrecy Prover.x | HOLDS
 chaum_pedersen.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
-chaum_pedersen.mb | attack | agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s} | ATTACK
+chaum_pedersen.mb | attack | agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s} | VIOLATED
 
 commit_reveal.mb | check | accept
-commit_reveal.mb | attack | secrecy Alice.choice | ATTACK
-commit_reveal.mb | attack | secrecy Alice.blind | ATTACK
-commit_reveal.mb | attack | agreement Bob accepts with Alice on {commitment, choice, blind} | ATTACK
+commit_reveal.mb | attack | secrecy Alice.choice | VIOLATED
+commit_reveal.mb | attack | secrecy Alice.blind | VIOLATED
+commit_reveal.mb | attack | agreement Bob accepts with Alice on {commitment, choice, blind} | VIOLATED
 
 dh_mac_hash.mb | check | accept
 dh_mac_hash.mb | attack | secrecy Alice.a | HOLDS
@@ -34,55 +34,55 @@ dh_static_key.mb | check | accept
 dh_static_key.mb | attack | secrecy Alice.a | HOLDS
 dh_static_key.mb | attack | secrecy Bob.b | HOLDS
 dh_static_key.mb | attack | secrecy Alice.shared_a | HOLDS
-dh_static_key.mb | attack | secrecy Alice.shared_a forward | ATTACK
+dh_static_key.mb | attack | secrecy Alice.shared_a forward | VIOLATED
 
 dh_unauth.mb | check | accept
 dh_unauth.mb | attack | secrecy Alice.a | HOLDS
 dh_unauth.mb | attack | secrecy Bob.b | HOLDS
-dh_unauth.mb | attack | secrecy Alice.shared_a | ATTACK
+dh_unauth.mb | attack | secrecy Alice.shared_a | VIOLATED
 
 elgamal_exchange.mb | check | accept
 elgamal_exchange.mb | attack | secrecy Alice.m | HOLDS
 elgamal_exchange.mb | attack | secrecy Alice.r | HOLDS
 elgamal_exchange.mb | attack | secrecy Bob.b | HOLDS
-elgamal_exchange.mb | attack | agreement Bob accepts with Alice on {M, C1, C2} | ATTACK
+elgamal_exchange.mb | attack | agreement Bob accepts with Alice on {M, C1, C2} | VIOLATED
 
 nonce_bias_two_equations.mb | check | reject
-nonce_bias_two_equations.mb | attack | secrecy Prover.x | ATTACK
+nonce_bias_two_equations.mb | attack | secrecy Prover.x | VIOLATED
 
 nonce_reuse.mb | check | reject
-nonce_reuse.mb | attack | secrecy Prover.x | ATTACK
+nonce_reuse.mb | attack | secrecy Prover.x | VIOLATED
 
 okamoto.mb | check | accept
 okamoto.mb | attack | secrecy Prover.x | HOLDS
 okamoto.mb | attack | secrecy Prover.y | HOLDS
 okamoto.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
-okamoto.mb | attack | agreement Verifier accepts with Prover on {X, R, c, s1, s2} | ATTACK
+okamoto.mb | attack | agreement Verifier accepts with Prover on {X, R, c, s1, s2} | VIOLATED
 
 or_proof.mb | check | accept
 or_proof.mb | attack | secrecy Prover.x1 | HOLDS
 or_proof.mb | attack | secrecy Other.x0 | HOLDS
-or_proof.mb | attack | soundness Verifier accepts => knows Prover.x1 | ATTACK
+or_proof.mb | attack | soundness Verifier accepts => knows Prover.x1 | VIOLATED
 
 pedersen_hiding.mb | check | accept
 pedersen_hiding.mb | attack | secrecy Alice.x | HOLDS
 pedersen_hiding.mb | attack | secrecy Alice.r | HOLDS
 
 pedersen_opening.mb | check | accept
-pedersen_opening.mb | attack | secrecy Alice.x | ATTACK
-pedersen_opening.mb | attack | secrecy Alice.r | ATTACK
+pedersen_opening.mb | attack | secrecy Alice.x | VIOLATED
+pedersen_opening.mb | attack | secrecy Alice.r | VIOLATED
 pedersen_opening.mb | attack | agreement Bob accepts with Alice on {C, x, r} | HOLDS
 
 reflection_symmetric.mb | check | accept
 reflection_symmetric.mb | attack | secrecy Alice.a | HOLDS
 reflection_symmetric.mb | attack | secrecy Bob.b | HOLDS
 reflection_symmetric.mb | attack | secrecy Alice.K_a | HOLDS
-reflection_symmetric.mb | attack | agreement Bob accepts with Alice on {cA, rA} | ATTACK
+reflection_symmetric.mb | attack | agreement Bob accepts with Alice on {cA, rA} | VIOLATED
 
 replay_fiat_shamir.mb | check | accept
 replay_fiat_shamir.mb | attack | secrecy Prover.x | HOLDS
 replay_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
-replay_fiat_shamir.mb | attack | agreement Verifier accepts with Prover on {X, R, s} | ATTACK
+replay_fiat_shamir.mb | attack | agreement Verifier accepts with Prover on {X, R, s} | VIOLATED
 
 schnorr_fiat_shamir.mb | check | accept
 schnorr_fiat_shamir.mb | attack | secrecy Prover.x | HOLDS
@@ -91,7 +91,7 @@ schnorr_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x |
 schnorr_interactive.mb | check | accept
 schnorr_interactive.mb | attack | secrecy Prover.x | HOLDS
 schnorr_interactive.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
-schnorr_interactive.mb | attack | agreement Verifier accepts with Prover on {X, R, c, s} | ATTACK
+schnorr_interactive.mb | attack | agreement Verifier accepts with Prover on {X, R, c, s} | VIOLATED
 
 trap_nonce_point_reuse.mb | check | accept
 trap_nonce_point_reuse.mb | attack | secrecy Alice.k | HOLDS
@@ -108,12 +108,12 @@ trap_two_fresh_nonces.mb | attack | secrecy Prover.x | HOLDS
 
 weak_fiat_shamir.mb | check | accept
 weak_fiat_shamir.mb | attack | secrecy Prover.x | HOLDS
-weak_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 
 # --- Round 2 (new protocols: MILK-18) ---
 # `run` expectations are optional: pass = honest execution exits 0, fail = nonzero.
 # UNSUPPORTED and VACUOUS are expected diagnostics for inexpressible/vacuous goals
-# (not HOLDS/ATTACK security verdicts); the checker compares them like other labels.
+# (not HOLDS/VIOLATED security verdicts); the checker compares them like other labels.
 
 multiple_generators_distinct.mb | check | accept
 multiple_generators_distinct.mb | run | pass
@@ -132,27 +132,27 @@ or_proof_hvzk_inexpressible.mb | attack | never { .. } | UNSUPPORTED
 
 interleaving_dual_confirmation.mb | check | accept
 interleaving_dual_confirmation.mb | run | pass
-interleaving_dual_confirmation.mb | attack | agreement Bob accepts with Alice on {c, n1, t1, n2, t2} | ATTACK
+interleaving_dual_confirmation.mb | attack | agreement Bob accepts with Alice on {c, n1, t1, n2, t2} | VIOLATED
 
 weak_fs_constant_challenge.mb | check | accept
 weak_fs_constant_challenge.mb | run | pass
 weak_fs_constant_challenge.mb | attack | secrecy Prover.x | HOLDS
-weak_fs_constant_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_constant_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 
 weak_fs_challenge_before_commit.mb | check | accept
 weak_fs_challenge_before_commit.mb | run | pass
 weak_fs_challenge_before_commit.mb | attack | secrecy Prover.x | HOLDS
-weak_fs_challenge_before_commit.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_challenge_before_commit.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 
 weak_fs_missing_message_binding.mb | check | accept
 weak_fs_missing_message_binding.mb | run | pass
 weak_fs_missing_message_binding.mb | attack | secrecy Prover.x | HOLDS
 weak_fs_missing_message_binding.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
-weak_fs_missing_message_binding.mb | attack | agreement Verifier accepts with Prover on {m, R, s} | ATTACK
+weak_fs_missing_message_binding.mb | attack | agreement Verifier accepts with Prover on {m, R, s} | VIOLATED
 
 vacuous_empty_verify.mb | check | accept
 vacuous_empty_verify.mb | run | pass
-vacuous_empty_verify.mb | attack | agreement Bob accepts with Alice on {m} | ATTACK
+vacuous_empty_verify.mb | attack | agreement Bob accepts with Alice on {m} | VIOLATED
 
 vacuous_corrupt_goal.mb | check | accept
 vacuous_corrupt_goal.mb | run | pass
@@ -170,7 +170,7 @@ reflection_tag_confirmation.mb | run | pass
 reflection_tag_confirmation.mb | attack | secrecy Alice.a | HOLDS
 reflection_tag_confirmation.mb | attack | secrecy Bob.b | HOLDS
 reflection_tag_confirmation.mb | attack | secrecy Alice.K_a | HOLDS
-reflection_tag_confirmation.mb | attack | agreement Bob accepts with Alice on {cB, tA} | ATTACK
+reflection_tag_confirmation.mb | attack | agreement Bob accepts with Alice on {cB, tA} | VIOLATED
 
 reflection_role_bound_fix_ok.mb | check | accept
 reflection_role_bound_fix_ok.mb | run | pass
@@ -183,14 +183,14 @@ reflection_role_bound_fix_ok.mb | attack | agreement Bob accepts with Alice on {
 
 pedersen_commitment_rerandomize.mb | check | accept
 pedersen_commitment_rerandomize.mb | run | pass
-pedersen_commitment_rerandomize.mb | attack | secrecy Alice.x | ATTACK
-pedersen_commitment_rerandomize.mb | attack | secrecy Alice.r | ATTACK
-pedersen_commitment_rerandomize.mb | attack | agreement Bob accepts with Alice on {C, x, r} | ATTACK
+pedersen_commitment_rerandomize.mb | attack | secrecy Alice.x | VIOLATED
+pedersen_commitment_rerandomize.mb | attack | secrecy Alice.r | VIOLATED
+pedersen_commitment_rerandomize.mb | attack | agreement Bob accepts with Alice on {C, x, r} | VIOLATED
 
 commit_reveal_trusted_ok.mb | check | accept
 commit_reveal_trusted_ok.mb | run | pass
-commit_reveal_trusted_ok.mb | attack | secrecy Alice.choice | ATTACK
-commit_reveal_trusted_ok.mb | attack | secrecy Alice.blind | ATTACK
+commit_reveal_trusted_ok.mb | attack | secrecy Alice.choice | VIOLATED
+commit_reveal_trusted_ok.mb | attack | secrecy Alice.blind | VIOLATED
 commit_reveal_trusted_ok.mb | attack | agreement Bob accepts with Alice on {commitment, choice, blind} | HOLDS
 
 key_confusion_unknown_key_share.mb | check | accept
@@ -198,16 +198,16 @@ key_confusion_unknown_key_share.mb | run | pass
 key_confusion_unknown_key_share.mb | attack | secrecy Alice.a | HOLDS
 key_confusion_unknown_key_share.mb | attack | secrecy Bob.b | HOLDS
 key_confusion_unknown_key_share.mb | attack | secrecy Alice.K_a | HOLDS
-key_confusion_unknown_key_share.mb | attack | secrecy Bob.K_b | ATTACK
-key_confusion_unknown_key_share.mb | attack | agreement Bob accepts with Alice on {A, B, tA} | ATTACK
+key_confusion_unknown_key_share.mb | attack | secrecy Bob.K_b | VIOLATED
+key_confusion_unknown_key_share.mb | attack | agreement Bob accepts with Alice on {A, B, tA} | VIOLATED
 
 kex_identity_point_attack.mb | check | accept
 kex_identity_point_attack.mb | run | pass
 kex_identity_point_attack.mb | attack | secrecy Alice.a | HOLDS
 kex_identity_point_attack.mb | attack | secrecy Bob.b | HOLDS
-kex_identity_point_attack.mb | attack | secrecy Alice.K_a | ATTACK
-kex_identity_point_attack.mb | attack | secrecy Bob.K_b | ATTACK
-kex_identity_point_attack.mb | attack | agreement Bob accepts with Alice on {A, B, tA} | ATTACK
+kex_identity_point_attack.mb | attack | secrecy Alice.K_a | VIOLATED
+kex_identity_point_attack.mb | attack | secrecy Bob.K_b | VIOLATED
+kex_identity_point_attack.mb | attack | agreement Bob accepts with Alice on {A, B, tA} | VIOLATED
 
 kex_static_auth_fix_ok.mb | check | accept
 kex_static_auth_fix_ok.mb | run | pass
@@ -221,17 +221,17 @@ kex_static_auth_fix_ok.mb | attack | agreement Alice accepts with Bob on {EA, EB
 kex_static_auth_fix_ok.mb | attack | agreement Bob accepts with Alice on {EA, EB, tag_a} | HOLDS
 
 nonce_reuse_cross_session_role.mb | check | reject
-nonce_reuse_cross_session_role.mb | attack | secrecy Prover.x | ATTACK
+nonce_reuse_cross_session_role.mb | attack | secrecy Prover.x | VIOLATED
 
 nonce_deterministic_reuse.mb | check | reject
-nonce_deterministic_reuse.mb | attack | secrecy Prover.x | ATTACK
+nonce_deterministic_reuse.mb | attack | secrecy Prover.x | VIOLATED
 
 nonce_fixed_zero.mb | check | reject
-nonce_fixed_zero.mb | attack | secrecy Prover.x | ATTACK
+nonce_fixed_zero.mb | attack | secrecy Prover.x | VIOLATED
 
 linear_secret_relation_leak.mb | check | reject
-linear_secret_relation_leak.mb | attack | secrecy Alice.x | ATTACK
-linear_secret_relation_leak.mb | attack | secrecy Alice.y | ATTACK
+linear_secret_relation_leak.mb | attack | secrecy Alice.x | VIOLATED
+linear_secret_relation_leak.mb | attack | secrecy Alice.y | VIOLATED
 
 blind_otp_secure.mb | check | accept
 blind_otp_secure.mb | run | pass
@@ -244,31 +244,31 @@ blind_otp_secure.mb | attack | secrecy Alice.r | HOLDS
 # R = -c*X, s = 0.
 
 fs_challenge_binds_decoy.mb | check | accept
-fs_challenge_binds_decoy.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+fs_challenge_binds_decoy.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 weak_fs_wrapped_challenge.mb | check | accept
 weak_fs_wrapped_challenge.mb | run | pass
-weak_fs_wrapped_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_wrapped_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 weak_fs_alias_challenge.mb | check | accept
 weak_fs_alias_challenge.mb | run | pass
-weak_fs_alias_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_alias_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 vacuous_verify_tautology.mb | check | accept
 vacuous_verify_tautology.mb | run | pass
-vacuous_verify_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+vacuous_verify_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 generator_basis_sum_leak.mb | check | accept
 generator_basis_sum_leak.mb | run | pass
-generator_basis_sum_leak.mb | attack | secrecy Alice.D | ATTACK
+generator_basis_sum_leak.mb | attack | secrecy Alice.D | VIOLATED
 generator_basis_difference_leak.mb | check | accept
 generator_basis_difference_leak.mb | run | pass
-generator_basis_difference_leak.mb | attack | secrecy Alice.D | ATTACK
+generator_basis_difference_leak.mb | attack | secrecy Alice.D | VIOLATED
 weak_fs_random_mask.mb | check | accept
 weak_fs_random_mask.mb | run | pass
 weak_fs_random_mask.mb | attack | soundness Verifier accepts => knows Prover.x | UNKNOWN
 vacuous_verify_commuted_tautology.mb | check | accept
 vacuous_verify_commuted_tautology.mb | run | pass
-vacuous_verify_commuted_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+vacuous_verify_commuted_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 weak_fs_statement_not_bound_random.mb | check | accept
 weak_fs_statement_not_bound_random.mb | run | pass
-weak_fs_statement_not_bound_random.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_statement_not_bound_random.mb | attack | soundness Verifier accepts => knows Prover.x | VIOLATED
 
 # --- Round 3 (KOD-52, found reviewing the default-deny design) ---
 # Ground truth class (b) engine bug: the attacker's scalar closure never composes
@@ -285,7 +285,7 @@ prod3_leak.mb | attack | secrecy Alice.s | UNKNOWN
 
 ratio_composite_divisor.mb | check | accept
 ratio_composite_divisor.mb | run | pass
-ratio_composite_divisor.mb | attack | secrecy Alice.a | ATTACK
+ratio_composite_divisor.mb | attack | secrecy Alice.a | VIOLATED
 product_row_single.mb | check | accept
 product_row_single.mb | attack | secrecy Alice.a | UNKNOWN
 product_rows_unknown_factor.mb | check | accept

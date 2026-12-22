@@ -2,9 +2,9 @@
 //   The challenge is bound by name twice: `let c0 = hash_scalar("fs-alias", X); let c =
 //   c0;`. The hash covers only the statement X, so the challenge is predictable before the
 //   commitment, but the alias hides that from a gate that resolves one binding only.
-//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. The alias
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. The alias
 //     does not change the challenge, and a forger picks R' = -c*X with s' = 0.
-//   Expected engine: check accepts; soundness ATTACK. An alias chain must be resolved
+//   Expected engine: check accepts; soundness VIOLATED. An alias chain must be resolved
 //     before the soundness gate decides anything; reporting HOLDS through the alias is a
 //     false HOLDS.
 protocol WeakFsAliasChallenge {

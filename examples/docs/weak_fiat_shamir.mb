@@ -3,7 +3,7 @@
 // compute c = H(R), and set X = (s*G - R)/c so the verifier accepts without
 // knowing dlog(X).
 // Adapted from examples/corpus/weak_fiat_shamir.mb; protocol body unchanged.
-// The soundness checker forges an accepting transcript: ATTACK.
+// The soundness checker forges an accepting transcript: VIOLATED.
 protocol WeakFiatShamir {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 

@@ -3,7 +3,7 @@
 //   advance; commitment = H("cr-trusted", choice*G, blind*H) (hash of DLP images of the
 //   secrets, allowed as a public binding); Alice later opens choice, blind; Bob checks
 //   H("cr-trusted", choice*G, blind*H) == commitment.
-//   Expected verdict — secrecy Alice.choice / Alice.blind: ATTACK. The opening explicitly
+//   Expected verdict — secrecy Alice.choice / Alice.blind: VIOLATED. The opening explicitly
 //     reveals both; points choice*G/blind*H are public commitments hiding them only before
 //     opening.
 //   Expected verdict — agreement Bob accepts with Alice on { commitment, choice, blind }:
@@ -12,7 +12,7 @@
 //     independent generators G,H); every accepting Bob session matches Alice's values.
 //     This is the authenticated commitment fix for the untrusted-commitment failure in
 //     round-1 commit_reveal.mb.
-// Expected engine: check accepts (warnings allowed); secrecy ATTACK (x2); agreement HOLDS.
+// Expected engine: check accepts (warnings allowed); secrecy VIOLATED (x2); agreement HOLDS.
 protocol CommitRevealTrusted {
     group G = Ristretto255;
     group H = Ristretto255;

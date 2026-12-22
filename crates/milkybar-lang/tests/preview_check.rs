@@ -75,7 +75,7 @@ fn each_diagnostic_belongs_to_the_stage_that_found_it() {
             vec![(codes::RECURSION, Stage::Resolve)],
         ),
         (
-            "fn f(x: bytes) -> bool { return true; }",
+            "fn f(x: [(); 1]) -> bool { return true; }",
             "",
             vec![(codes::UNSUPPORTED, Stage::Type)],
         ),
@@ -239,7 +239,10 @@ fn a_rejection_summary_keeps_its_imported_assertion_site() {
 
 #[test]
 fn a_non_preview_parameter_type_fails_both_callers() {
-    for (ty, first) in [("u8", codes::TYPE_MISMATCH), ("bytes", codes::UNSUPPORTED)] {
+    for (ty, first) in [
+        ("u8", codes::TYPE_MISMATCH),
+        ("[(); 1]", codes::UNSUPPORTED),
+    ] {
         let source = with("enabled: bool", &format!("enabled: {ty}"));
         let errors = errors(&source);
         assert_eq!(errors[0].code, first);
@@ -335,13 +338,7 @@ fn a_hexadecimal_literal_needs_a_suffix() {
 
 #[test]
 fn an_unsupported_type_is_named_at_its_site() {
-    for ty in [
-        "bytes",
-        "()",
-        "[bytes; 4]",
-        "secret bytes",
-        "Checked<bytes>",
-    ] {
+    for ty in ["()", "[(); 4]", "secret [(); 4]", "Checked<()>"] {
         for source in [
             format!("fn f(x: {ty}) -> bool {{ return true; }}"),
             format!("fn f() -> {ty} {{ let x: bool = true; return x; }}"),
@@ -354,7 +351,7 @@ fn an_unsupported_type_is_named_at_its_site() {
             assert_eq!(&source[span.start..span.end], ty, "{source}");
         }
     }
-    let cast = errors("test \"t\" { assert (true as bytes) == true; }");
+    let cast = errors("test \"t\" { assert (true as Bytes<4>) == true; }");
     assert_eq!(cast[0].code, codes::UNSUPPORTED);
     assert_eq!(cast[0].span, milkybar_lang::Span::new(27, 32));
     for (source, site) in [
@@ -452,7 +449,7 @@ fn constructs_outside_the_preview_are_unsupported_not_accepted() {
     for source in [
         "fn f(x: u8) -> u8 { return x ++ x; }",
         "fn f() -> bool { let x = b\"a\"; return true; }",
-        "fn f(x: [u8; 4]) -> bool { let y = x[0..2]; return true; }",
+        "fn f(x: Bytes<4>) -> bool { return true; }",
         "fn f() -> bool { let x = (); return true; }",
         "fn f() -> bool { while true {} return true; }",
         "fn f(x: bool) -> bool { match x { true => return x; } }",

@@ -131,11 +131,16 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
 
 fn supported(ty: &Type) -> bool {
     match ty {
-        Type::Bool | Type::U(_) | Type::I(_) | Type::Named(_) | Type::Instance(..) => true,
+        Type::Bool
+        | Type::U(_)
+        | Type::I(_)
+        | Type::Bytes
+        | Type::Named(_)
+        | Type::Instance(..) => true,
         Type::Array(elem, _) => supported(elem),
         Type::Checked(inner) => supported(inner),
         Type::Qualified(_, inner) => **inner == Type::Unit || supported(inner),
-        Type::Bytes | Type::Unit => false,
+        Type::Unit => false,
     }
 }
 
@@ -207,13 +212,23 @@ fn type_token(token: &Token<'_>) -> Result<Option<token::Token>, Diagnostic> {
 }
 
 fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
+    let is_bytes = matches!(token.kind, TokenKind::Bytes(_));
     let mut chars = token.text.char_indices();
     while let Some((at, c)) = chars.next() {
+        let start = token.span.start + at;
+        if is_bytes && c.is_ascii_control() {
+            return Err(Diagnostic::error(
+                codes::BAD_ESCAPE,
+                "a byte literal holds printable ASCII",
+                Span::new(start, start + 1),
+            )
+            .with_help(format!("write `\\x{:02x}`", u32::from(c))));
+        }
         if c == '\\'
             && let Some((_, escaped)) = chars.next()
             && !matches!(escaped, '"' | '\\')
+            && !(is_bytes && matches!(escaped, 'n' | 't' | 'x'))
         {
-            let start = token.span.start + at;
             return Err(Diagnostic::error(
                 codes::BAD_ESCAPE,
                 format!("invalid escape `\\{escaped}`"),
@@ -422,17 +437,20 @@ impl Parser<'_> {
         Ok((ty, start + len))
     }
 
+    fn literal(&self, at: Span) -> &Token<'_> {
+        let first = self.tokens.partition_point(|t| t.span.start < at.start);
+        (self.tokens[first..].iter())
+            .find(|t| t.kind != TokenKind::LParen)
+            .expect("a literal has a token")
+    }
+
     fn expression(&mut self, e: scan::Expr) -> Result<Expr, Diagnostic> {
         let at = span(e.span);
         let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
         Ok(match e.kind {
             ExprKind::Bool(value) => Expr::Bool { value, span: at },
             ExprKind::Int { .. } | ExprKind::Hex { .. } => {
-                let first = self.tokens.partition_point(|t| t.span.start < at.start);
-                let literal = (self.tokens[first..].iter())
-                    .find(|t| t.kind != TokenKind::LParen)
-                    .expect("a literal has a token");
-                let (value, suffix) = integer(literal)?;
+                let (value, suffix) = integer(self.literal(at))?;
                 Expr::Int {
                     value,
                     ty: suffix,
@@ -525,8 +543,28 @@ impl Parser<'_> {
                     .collect::<Result<_, _>>()?,
                 span: at,
             },
-            ExprKind::Slice { .. } => return Err(unsupported("a slice", at)),
-            ExprKind::Bytes(_) => return Err(unsupported("a byte literal", at)),
+            ExprKind::Slice {
+                base,
+                lo: Some(lo),
+                hi: Some(hi),
+            } => Expr::Slice {
+                target: boxed(base)?,
+                lo: boxed(lo)?,
+                hi: boxed(hi)?,
+                span: at,
+            },
+            ExprKind::Slice { .. } => {
+                return Err(Diagnostic::error(
+                    codes::SYNTAX,
+                    "expected both bounds of the slice",
+                    at,
+                )
+                .with_help("write `b[0..n]` for a prefix or `b[n..len(b)]` for the rest"));
+            }
+            ExprKind::Bytes(value) => {
+                unescaped(self.literal(at))?;
+                Expr::Bytes { value, span: at }
+            }
             ExprKind::Str(_) => return Err(unsupported("a string value", at)),
             ExprKind::Unit => return Err(unsupported("the value `()`", at)),
         })

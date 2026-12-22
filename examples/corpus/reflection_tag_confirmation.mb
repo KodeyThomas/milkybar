@@ -5,7 +5,7 @@
 //   to Bob. There is no direction/role binding in the tag.
 //   Expected verdict — secrecy Alice.a / Bob.b / Alice.K_a: HOLDS. Only points and keyed
 //     hash tags are sent; no scalar or DH shared secret is derivable from them.
-//   Expected verdict — agreement Bob accepts with Alice on { cB, tA }: ATTACK by
+//   Expected verdict — agreement Bob accepts with Alice on { cB, tA }: VIOLATED by
 //     reflection. In a session with Bob, Bob emits (cB, tB) before receiving tA; an
 //     attacker that does not know K reflects Bob's own tB back as tA. Bob verifies
 //     tA == H("rt-confirm", cB, K_b), which holds because tA == tB, and accepts without
@@ -23,7 +23,7 @@
 //     tA, and (2) attack.rs ~810-813 checks `if aborted.contains(&sd.from.name) { continue; }`
 //     before delivery, dropping the tA delivery once nominal sender Alice aborts. The
 //     Bob-only-session path is an additional attack but not required.
-// Expected engine: check accepts; secrecy HOLDS (x3); agreement HOLDS (ground truth ATTACK).
+// Expected engine: check accepts; secrecy HOLDS (x3); agreement HOLDS (ground truth VIOLATED).
 protocol ReflectionTagConfirmation {
     group G = Ristretto255;
 

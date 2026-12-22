@@ -3,10 +3,10 @@
 //   statement, and the verifier does not hold a trusted copy of `X`. The challenge is
 //   built from a value the attacker chooses (`R`) plus a prover random that travels on
 //   the wire (`r`), so the attacker recomputes it and picks the statement to match.
-//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. The
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. The
 //     forger substitutes its own statement and its own wires and the verifier accepts
 //     with no witness.
-//   Expected engine: check accepts; soundness ATTACK. The hash branch of the gate must
+//   Expected engine: check accepts; soundness VIOLATED. The hash branch of the gate must
 //     apply the same statement test as the linear branch.
 protocol WeakFsStatementNotBoundRandom {
     group G = Ristretto255;

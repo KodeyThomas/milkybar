@@ -289,6 +289,7 @@ fn unified_and_legacy_frontends_agree_on_modules_of_types_and_statements() {
         "examples/lang/keccak_flat.mb",
         "examples/lang/modmul256.mb",
         "examples/lang/modmul256_ct.mb",
+        "lib/lang/collections/count.mb",
         "lib/lang/prims.mb",
     ] {
         let source = read(path).unwrap();

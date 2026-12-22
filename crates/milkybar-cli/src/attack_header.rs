@@ -48,7 +48,7 @@ pub(crate) fn fields(proto: &Protocol, sessions: usize) -> Vec<(&'static str, St
                 .map(|(r, n)| format!("{} = {n}", r.name))
                 .collect();
             format!(
-                "{sessions} (collapsed from {}: every role runs {sessions}; an ATTACK must hold under the declared counts, and agreement with a peer that runs fewer is never HOLDS)",
+                "{sessions} (collapsed from {}: every role runs {sessions}; a VIOLATED must hold under the declared counts, and agreement with a peer that runs fewer is never HOLDS)",
                 declared.join(", ")
             )
         }

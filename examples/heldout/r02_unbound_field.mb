@@ -1,4 +1,4 @@
-// Ground truth: agreement B accepts with A on {m, id} ATTACK.
+// Ground truth: agreement B accepts with A on {m, id} VIOLATED.
 // Attack: the signature binds m but not id, so the attacker replaces id on the wire.
 protocol P { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; }
   step sign { A { nonce k = random(Scalar); let m = random(Scalar); let id = random(Scalar); let R = k * G; let c = hash_scalar("sig", X, R, m); let s = k + c * x; } A -> B: m; A -> B: id; A -> B: R; A -> B: s; }

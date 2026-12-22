@@ -702,7 +702,7 @@ impl<'p> Machine<'p> {
                 }
                 let (a, b) = match (l, r) {
                     (Value::Int(a), Value::Int(b)) => (a, b),
-                    (l, r) => return self.eval_binary(*op, l, r, ty),
+                    (l, r) => return self.eval_binary(*op, l, r, ty, e.span()),
                 };
                 if let Some(int) = ty.int() {
                     return checked(int, *op, a, b, e);
@@ -715,7 +715,7 @@ impl<'p> Machine<'p> {
                 };
                 match op.compare(&order, &Ordering::Equal) {
                     Some(holds) => Ok(Value::Bool(holds)),
-                    None => self.eval_binary(*op, Value::Int(a), Value::Int(b), ty),
+                    None => self.eval_binary(*op, Value::Int(a), Value::Int(b), ty, e.span()),
                 }
             }
             ir::Expr::Call {
@@ -893,7 +893,14 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn eval_binary(&mut self, op: BinOp, l: Value, r: Value, ty: &Type) -> Result<Value, Control> {
+    fn eval_binary(
+        &mut self,
+        op: BinOp,
+        l: Value,
+        r: Value,
+        ty: &Type,
+        span: Span,
+    ) -> Result<Value, Control> {
         if let (Type::Field(id), Value::Int(a), Value::Int(b)) = (ty, &l, &r) {
             let m = self.program.fields[*id].modulus;
             let v = match op {
@@ -910,7 +917,7 @@ impl<'p> Machine<'p> {
             (BinOp::Ne, l, r) => Ok(Value::Bool(l != r)),
             (BinOp::Add, Value::Bytes(mut a), Value::Bytes(b)) => {
                 a.extend(b);
-                self.alloc(bytes_words(a.len()), Span::new(0, 0))?;
+                self.alloc(bytes_words(a.len()), span)?;
                 Ok(Value::Bytes(a))
             }
             (BinOp::And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a && b)),

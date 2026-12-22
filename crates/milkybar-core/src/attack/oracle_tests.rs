@@ -9,7 +9,7 @@ fn recomputed_tags_forge_agreement() {
         "heldout/r08_dh_mac_bound_tag",
     ] {
         let r = run_file(path);
-        let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else {
+        let Verdict::Violated { derivation, .. } = verdict(&r, "agreement") else {
             panic!("{path}: expected an attack");
         };
         assert!(

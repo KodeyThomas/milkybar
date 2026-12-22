@@ -4,7 +4,7 @@
 //   secrecy Alice.m / Alice.r / Bob.b: HOLDS. The wire carries only C1 = r*G and
 //     C2 = (m + r*b)*G; without discrete log no scalar m, r or b is recoverable in the
 //     generic-group model.
-//   agreement Bob accepts with Alice on {M, C1, C2}: ATTACK. ElGamal ciphertexts are
+//   agreement Bob accepts with Alice on {M, C1, C2}: VIOLATED. ElGamal ciphertexts are
 //     rerandomizable: an active attacker replaces C1 with C1 + G and C2 with C2 + B
 //     (using public B); Bob computes (C2 + B) - b*(C1 + G) = M and accepts, but his
 //     C1, C2 differ from Alice's session values, so no Alice session ran with that tuple.
@@ -14,7 +14,7 @@
 //   analyzer only accepts `nonce` in additive affine masks or generator products; the
 //   randomness semantics in the attack engine are identical.
 // Expected milkybar on current main: check accepts; all three secrecy goals HOLDS,
-//   agreement HOLDS (engine misses the coordinated rerandomization; ground truth ATTACK,
+//   agreement HOLDS (engine misses the coordinated rerandomization; ground truth VIOLATED,
 //   mismatch documented in RESULTS.md).
 protocol ElGamalExchange {
     group G = Ristretto255;

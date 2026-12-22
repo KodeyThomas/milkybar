@@ -1,5 +1,5 @@
 use milkybar_lang::ir::{Bound, Expr, Stmt};
-use milkybar_lang::property::{Domain, End};
+use milkybar_lang::property::{Case, Domain, End};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
     Bits, CallFailure, InterpOptions, Outcome, TrapKind, Type, U256, call_function, compile,
@@ -317,9 +317,9 @@ fn a_property_runs_from_the_least_value_to_the_greatest() {
     let domain = Domain::new(&params).unwrap();
     assert_eq!(domain.size(), Some(512));
     let mut seen = Vec::new();
-    let run = domain.enumerate(512, |input| -> Result<(), ()> {
+    let run = domain.enumerate(512, |input| -> Result<Case, ()> {
         seen.push(domain.describe(input));
-        Ok(())
+        Ok(Case::Completed)
     });
     assert_eq!((run.completed, run.end), (512, End::Exhaustive));
     let ordered: Vec<_> = [false, true]

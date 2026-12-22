@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.m2 ATTACK.
+// Ground truth: secrecy A.m2 VIOLATED.
 // Attack: one pad p masks both messages and m1 is revealed, so m2 = c2 - c1 + m1.
 protocol P { group G = Ristretto255; role A { secret m1 = random(Scalar); secret m2 = random(Scalar); secret p = random(Scalar); } role B { }
   step one { A { let c1 = m1 + p; let c2 = m2 + p; } A -> B: c1; A -> B: c2; reveal A -> B: m1; }

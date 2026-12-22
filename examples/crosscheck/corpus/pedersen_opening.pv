@@ -1,6 +1,6 @@
 (* Cross-check of examples/corpus/pedersen_opening.mb in ProVerif 2.05.
    Two independent-generator model. C is pre-shared; the opening reveals both
-   scalars (secrecy ATTACK); Bob's assertion checks C against recomputed
+   scalars (secrecy VIOLATED); Bob's assertion checks C against recomputed
    coordinates. No scalar AC is needed; agreement is faithful and HOLDS. *)
 type scalar.
 fun zero(): scalar.

@@ -79,7 +79,7 @@ enum Variable {
 
 #[derive(Default)]
 struct Locals<'s> {
-    visible: Vec<(&'s str, usize)>,
+    visible: Vec<(&'s str, usize, &'s Type)>,
     declared: usize,
     taint: Vec<Taint>,
     in_loop: bool,
@@ -91,10 +91,19 @@ impl<'s> Locals<'s> {
         self.declared = 0;
     }
 
-    fn find(&self, name: &str) -> Option<usize> {
+    fn find(&self, name: &str) -> Option<(usize, &'s Type)> {
         (self.visible.iter().rev())
-            .find(|(visible, _)| *visible == name)
-            .map(|&(_, id)| id)
+            .find(|(visible, ..)| *visible == name)
+            .map(|&(_, id, ty)| (id, ty))
+    }
+
+    fn buffer(&self, place: &Place) -> Option<usize> {
+        match place {
+            Place::Local { name } => self.find(name),
+            Place::Index { .. } | Place::Field { .. } => None,
+        }
+        .filter(|(_, ty)| **ty == Type::Bytes)
+        .map(|(id, _)| id)
     }
 }
 
@@ -200,7 +209,7 @@ impl Tracker<'_> {
         locals: &Locals<'_>,
         span: Span,
     ) -> Result<Variable, Diagnostic> {
-        if let Some(id) = locals.find(name) {
+        if let Some((id, _)) = locals.find(name) {
             return Ok(Variable::Local(id));
         }
         self.sequence.binding(role, name).map_or_else(
@@ -341,9 +350,11 @@ impl Tracker<'_> {
         locals: &mut Locals<'s>,
     ) -> Result<(), Diagnostic> {
         match stmt {
-            Stmt::Let { name, value, .. } => {
+            Stmt::Let {
+                name, ty, value, ..
+            } => {
                 let taint = self.evaluate(role, value, locals)?;
-                self.declare(name, taint, locals);
+                self.declare(name, ty, taint, locals);
             }
             Stmt::Assign { place, value, span } => {
                 let mut taint = path | self.evaluate(role, value, locals)?;
@@ -388,6 +399,7 @@ impl Tracker<'_> {
             }
             Stmt::For {
                 var,
+                ty,
                 start,
                 end,
                 body,
@@ -401,7 +413,7 @@ impl Tracker<'_> {
                 let path = path | bounds;
                 locals.in_loop = true;
                 let outer = locals.visible.len();
-                self.declare(var, path, locals);
+                self.declare(var, ty, path, locals);
                 self.block(role, body, path, locals)?;
                 locals.visible.truncate(outer);
             }
@@ -427,14 +439,14 @@ impl Tracker<'_> {
         Ok(())
     }
 
-    fn declare<'s>(&mut self, name: &'s str, taint: Taint, locals: &mut Locals<'s>) {
+    fn declare<'s>(&mut self, name: &'s str, ty: &'s Type, taint: Taint, locals: &mut Locals<'s>) {
         let id = locals.declared;
         locals.declared += 1;
         if id == locals.taint.len() {
             locals.taint.push(Taint::CLEAN);
         }
         self.changed |= locals.taint[id].raise(taint);
-        locals.visible.push((name, id));
+        locals.visible.push((name, id, ty));
     }
 
     fn place<'p>(
@@ -449,7 +461,9 @@ impl Tracker<'_> {
             Place::Index { base, index } => {
                 let chosen = self.evaluate(role, index, locals)?;
                 *taint |= chosen;
-                if !matches!(index, Expr::Int { .. }) {
+                if let Some(id) = locals.buffer(base) {
+                    self.stop(chosen | locals.taint[id], index.span());
+                } else if !matches!(index, Expr::Int { .. }) {
                     self.stop(chosen, index.span());
                 }
                 self.place(role, base, locals, taint)
@@ -521,7 +535,9 @@ fn can_trap(e: &Expr) -> bool {
                 | BinOp::WrapSub
                 | BinOp::WrapMul
         ),
-        Expr::Index { index, .. } => !matches!(**index, Expr::Int { .. }),
+        Expr::Index { base, index, .. } => {
+            expr_type(base) == Type::Bytes || !matches!(**index, Expr::Int { .. })
+        }
         Expr::Builtin {
             builtin: Builtin::Field(_, function),
             ..
@@ -530,7 +546,7 @@ fn can_trap(e: &Expr) -> bool {
             builtin: Builtin::Select | Builtin::Reinterpret | Builtin::Int(_),
             ..
         } => false,
-        Expr::Call { .. } | Expr::Cast { .. } => true,
+        Expr::Call { .. } | Expr::Cast { .. } | Expr::Slice { .. } => true,
         _ => false,
     }
 }

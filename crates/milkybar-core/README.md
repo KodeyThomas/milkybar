@@ -18,7 +18,7 @@ The analyzer's errors come in two kinds (`Diagnostic::discipline`):
 - **discipline**: an unsafe flow in a well-formed protocol: a secret or nonce
   sent without `reveal`, nonce reuse, a bare `random(...)` inside an
   expression, a constant `inv(0)`. `check`, `run` and `compile` refuse it like
-  any error, but `scan` still compiles the protocol to replay its ATTACKs on
+  any error, but `scan` still compiles the protocol to replay its VIOLATED verdicts on
   the VM.
 
 `proto/tests/examples.rs` requires every example without an ill-formed error
@@ -256,7 +256,7 @@ The theories are WS15 §2.2's, with three refinements this design fixes:
    table writes `key(r)`; that would equate the keys of one `r` under two
    public keys, an equality real ML-KEM and DHKEM do not have, and an
    equality the theory adds is attacker power that does not exist (a false
-   ATTACK risk).
+   VIOLATED risk).
 2. **AEAD completeness needs unique nonces.** `aead/1` declares `Complete`
    only when every `E.enc` under one key takes its nonce from a fresh honest
    draw in the encrypting instance, or (part b) from a `state` counter the
@@ -346,7 +346,7 @@ scheme's.
   attacker's knowledge unless a sharing role is corrupt or the PSK is leaked.
   The bounds line states the assumption that a `psk` is uniformly random
   (low-entropy secrets are 20.d's).
-- **Confirmation.** An ATTACK is confirmed against the AST runtime's ideal
+- **Confirmation.** A VIOLATED is confirmed against the AST runtime's ideal
   stand-ins and must **also replay on the VM** (`--confirm-vm`), whatever the
   flag says, when its trace uses a WS20 primitive: only the VM runs the real
   scheme. A trace through a symbolic-only primitive cannot replay and ends
@@ -363,14 +363,14 @@ scheme's.
 
 | # | Risk | What closes it |
 |---|---|---|
-| 1 | A library breaks a declared equation, so the theory's `No` is wrong | RFC/FIPS vectors in `conformance/`; the symvm dynamic check on every lifted call; ATTACK needs a VM replay |
+| 1 | A library breaks a declared equation, so the theory's `No` is wrong | RFC/FIPS vectors in `conformance/`; the symvm dynamic check on every lifted call; VIOLATED needs a VM replay |
 | 2 | Nonce reuse under one AEAD key (keystream and Poly1305-key reuse are outside the theory) | §3.3 item 2: `Complete` only for statically unique nonces, `BestEffort` otherwise |
 | 3 | One key used by two primitives (MAC and AEAD) | not expressible: each declaration's types are distinct and have no conversions |
 | 4 | Signature malleability | `ecdsa_secp256k1` is `BestEffort`; strength per scheme, WS15 decision 6 |
 | 5 | A KEM without implicit rejection, or ML-KEM decryption failure | no rejection rule means `BestEffort`; probabilistic equations give `UNKNOWN` (WS15 §6) |
 | 6 | Plaintext decoded at another type succeeds in the VM but fails in the theory | the sort tag in the plaintext framing (§3.2) |
 | 7 | An equation the theory has and the scheme lacks (`key(r)` without `pk`) | §3.3 item 1; equations are reviewed per scheme, and an unreviewed scheme is `BestEffort` |
-| 8 | The ideal stand-in confirms an attack the real scheme does not have | VM replay is mandatory for WS20 primitives; no replay, no ATTACK |
+| 8 | The ideal stand-in confirms an attack the real scheme does not have | VM replay is mandatory for WS20 primitives; no replay, no VIOLATED |
 | 9 | The default group changes meaning silently | warning M0200 in phase W; new declarations never get the default |
 | 10 | A weak PSK | stated in the bounds line; weak secrets are 20.d, which marks such goals `BestEffort` |
 
@@ -402,7 +402,7 @@ Each is one small PR with tests.
   theories wired to it; the nonce rule; ProVerif rows. New examples under
   `examples/primitives/` with hand-derived ground truth (a PSK handshake, a
   nonce-reuse trap, a key-confusion trap). Acceptance: their verdicts, 0
-  false HOLDS and 0 false ATTACK on heldout and corpus.
+  false HOLDS and 0 false VIOLATED on heldout and corpus.
 - **M5, signatures and KEMs:** `sig` over the existing libraries,
   `std/x25519.mb` and `std/dhkem.mb` (RFC 7748, RFC 9180 vectors), ML-KEM
   as symbolic only; WS15 M15.9; the VM-replay rule.
@@ -452,9 +452,9 @@ Each decision has a recommendation.
    uses ideal stand-ins. Alternative: Rust implementations in core (about
    five new crates), which doubles the code to keep in step and runs against
    the "everything through the VM" goal.
-6. **ATTACK needs a VM replay for WS20 primitives.** Recommended: yes; a
+6. **VIOLATED needs a VM replay for WS20 primitives.** Recommended: yes; a
    trace through a symbolic-only primitive is `UNKNOWN` with a note.
-   Alternative: report it as ATTACK labelled "ideal model", which is
+   Alternative: report it as VIOLATED labelled "ideal model", which is
    probably right (the trace uses only the scheme's equations) but is not
    demonstrated on the real scheme.
 7. **KEM key binds the public key** (§3.3 item 1). Recommended: amend WS15's
@@ -641,7 +641,7 @@ goal once A.i;
 - `goal once R.i` holds when no two stateful-sign calls of `R` in one run
   use the same value of `i`. It is decided by the schedule search alone: a
   violation is two concrete calls with equal `i`, which replays exactly, so
-  ATTACK needs no forgery. Without `rollback` and with the static rule of
+  VIOLATED needs no forgery. Without `rollback` and with the static rule of
   §3.1, `once` holds by construction, and the engine reports HOLDS citing the
   rule (no session bound, like special soundness).
 - `goal secrecy R.ck forward after step s` and `healing after step s` (WS15
@@ -713,7 +713,7 @@ goal once A.i;
   check), sequential sessions only.
 - **M4, engine:** state terms, the interval abstraction, `now()`.
 - **M5, `rollback` and `once`**, with an XMSS-shaped example whose rollback
-  ATTACK replays on the VM (needs part c's library, or a stand-in one-time
+  VIOLATED replays on the VM (needs part c's library, or a stand-in one-time
   scheme).
 - **M6, with WS15 M15.5 and M15.7:** interleaved lost updates and ratchet
   forward secrecy; examples under `examples/primitives/`.
@@ -913,8 +913,8 @@ dynamic check runs the body and compares the point with the concrete map.
 - **M4, engine:** dlog-unknown atoms and the two rules of §4. Acceptance:
   new examples under `examples/primitives/`, with hand-derived ground truth:
   2HashDH (server key secrecy HOLDS), a misuse trap that writes
-  `hash_scalar(x) * G` instead (ATTACK on the OPRF output), and a CPace-shaped
-  exchange with a high-entropy input; 0 false HOLDS and 0 false ATTACK on
+  `hash_scalar(x) * G` instead (VIOLATED on the OPRF output), and a CPace-shaped
+  exchange with a high-entropy input; 0 false HOLDS and 0 false VIOLATED on
   heldout and corpus.
 - **M5, symvm rows**, with WS18 M9 or later.
 
@@ -1105,7 +1105,7 @@ secrecy is never better than the guessing bound, so:
   guessing check (§3.4) holds for every weak atom it depends on, run whether
   or not the protocol states a `guessing` goal, and the verdict line carries
   "up to online guessing" (decision 5);
-- `ATTACK` on such a target needs a derivation that uses a guessed `w`
+- `VIOLATED` on such a target needs a derivation that uses a guessed `w`
   recovered by an offline test, confirmed as §6 says;
 - these checks run in the fresh world: deliveries come from the attacker's
   knowledge, which holds `w` only through a guess constant independent of
@@ -1118,7 +1118,7 @@ secrecy is never better than the guessing bound, so:
 
 `goal guessing R.pw`:
 
-- **ATTACK** when an offline test is found in some run and confirmed (§6),
+- **VIOLATED** when an offline test is found in some run and confirmed (§6),
   or when one session's deliveries test two distinct guesses (§4.2).
 - **HOLDS** only when every explored run has no test in the fresh-vs-real
   comparison, every theory touching a weak-dependent term declared
@@ -1183,8 +1183,8 @@ may build deliveries from (decision 4). For each explored run:
    SPAKE2 of §7.
 2. **Online count.** For each session `s` and each of its guess constants,
    substitute `γ := w` and rerun §3.2. A collapse is that session's online
-   guess. Two distinct constants of one session that both collapse are an
-   ATTACK ("one session tests two guesses").
+   guess. Two distinct constants of one session that both collapse are a
+   VIOLATED ("one session tests two guesses").
 
 The search space grows by the guess constants only; budgets are WS15's
 (`MAX_ATTACK_WORK` shared, every cut is `UNKNOWN`). A new constant
@@ -1222,7 +1222,7 @@ The search space grows by the guess constants only; budgets are WS15's
 
 ### 6. Confirmation
 
-An offline ATTACK is confirmed by running it:
+An offline VIOLATED is confirmed by running it:
 
 1. The host draws `pw` from a fixed test dictionary `D_test` of 16 entries
    (`hash("milkybar/dict/v1", i)` truncated to `Bytes<N>`), at two seeds.
@@ -1230,7 +1230,7 @@ An offline ATTACK is confirmed by running it:
 3. The attacker evaluates the test's two recipes for every candidate in
    `D_test` on the observed values. Exactly one candidate must pass, and it
    must equal `pw`, at both seeds.
-4. For a `secrecy` ATTACK, the target is then derived with that candidate
+4. For a `secrecy` VIOLATED, the target is then derived with that candidate
    and compared with the honest value.
 
 Step 3 needs the attacker to compute hashes and group operations
@@ -1252,21 +1252,21 @@ and ProVerif `weaksecret` cross-check rows (§9).
 
 | File | Shape | Goal | Expected |
 |---|---|---|---|
-| `challenge_hash_broken.mb` | B sends nonce `n`; A answers `r = hash("resp", pw, n)` | `guessing A.pw` | ATTACK, passive offline: `hash("resp", g, n) == r` |
-| | | `secrecy A.k`, `k = hash("k", pw, n)` | ATTACK via the guessed `pw` |
+| `challenge_hash_broken.mb` | B sends nonce `n`; A answers `r = hash("resp", pw, n)` | `guessing A.pw` | VIOLATED, passive offline: `hash("resp", g, n) == r` |
+| | | `secrecy A.k`, `k = hash("k", pw, n)` | VIOLATED via the guessed `pw` |
 | `spake2.mb` | §2, `M`, `N` by `hash_point` | `guessing A.pw` | HOLDS, ≤ 1 guess per active session |
 | | | `secrecy A.k` | HOLDS, up to online guessing |
 | | | `agreement A accepts with B on {X, Y}` | HOLDS |
-| `spake2_known_dlog_broken.mb` | §2 with `M = hash_scalar("M") * G`, `N = hash_scalar("N") * G` | `guessing A.pw` | ATTACK, active then offline: play A with `X = x'*G` (no guess in it); B answers `Y` and `cb`; for each `g` compute `K_g = (x' - g*m)*(Y - g*n*G)` and check `cb` |
+| `spake2_known_dlog_broken.mb` | §2 with `M = hash_scalar("M") * G`, `N = hash_scalar("N") * G` | `guessing A.pw` | VIOLATED, active then offline: play A with `X = x'*G` (no guess in it); B answers `Y` and `cb`; for each `g` compute `K_g = (x' - g*m)*(Y - g*n*G)` and check `cb` |
 | `cpace.mb` | `P = hash_point("cpace", pw, sid)`; `Ya = a*P`, `Yb = b*P`; `K = a*Yb`; `isk = hash("isk", sid, Ya, Yb, K)` | `guessing A.pw`, `secrecy A.isk` | HOLDS, HOLDS up to online guessing |
-| `spake2_leaked_x.mb` | `spake2.mb` with `leak A.x` | `guessing A.pw` | ATTACK: `X - x*G == g*M` |
+| `spake2_leaked_x.mb` | `spake2.mb` with `leak A.x` | `guessing A.pw` | VIOLATED: `X - x*G == g*M` |
 
 `spake2.mb` and `cpace.mb` need decision 6; without it they are `UNKNOWN`,
 which is honest but leaves the good PAKEs undecided.
 
 OPAQUE comes later (M6): it needs part d's 2HashDH, part a's AEAD envelope
 and a server-side record. Expected then: `guessing Client.pw` HOLDS with no
-corruption, and ATTACK under `corrupt Server` (the record allows an offline
+corruption, and VIOLATED under `corrupt Server` (the record allows an offline
 search after compromise, which is inherent to every augmented PAKE).
 Precomputation resistance is a different property and is `UNSUPPORTED`.
 
@@ -1275,7 +1275,7 @@ Precomputation resistance is a different property and is `UNSUPPORTED`.
 | # | Risk | What closes it |
 |---|---|---|
 | 1 | A test the engine misses (false HOLDS) | `No` only inside each theory's reviewed static-eq fragment; one recipe set in both worlds; a property test evaluates random small frames concretely and checks that every concrete relation that holds only for the right guess is found |
-| 2 | A test reported that does not exist (false ATTACK) | every offline ATTACK replays with `D_test` at two seeds and needs a unique passing candidate; recipes through stand-ins need the attacker program, else `UNKNOWN` |
+| 2 | A test reported that does not exist (false VIOLATED) | every offline VIOLATED replays with `D_test` at two seeds and needs a unique passing candidate; recipes through stand-ins need the attacker program, else `UNKNOWN` |
 | 3 | An online guess counted as offline | guess constants are independent of `w` in step 1 of §4.2; only `γ := w` substitutions count as online |
 | 4 | A session that tests three guesses but not two | the claim is bounded and printed (`≤ 2 guess constants explored per session`) |
 | 5 | A weak PSK treated as high-entropy before the engine lands | M1 makes every goal whose terms reach a weak atom `UNKNOWN` ("weak secrets are not modelled yet") |
@@ -1296,11 +1296,11 @@ the PAKE examples after part d's M4.
 - **M2, passive guessing:** `Theory::distinguish` for `group` and
   `hash.free/1`, the driver over honest runs and leaks, the property test of
   §8 item 1. Acceptance: `challenge_hash_broken.mb` and
-  `spake2_leaked_x.mb` ATTACK (confirmed in the oracle), and a passive-only
+  `spake2_leaked_x.mb` VIOLATED (confirmed in the oracle), and a passive-only
   SPAKE2 HOLDS.
 - **M3, active guessing:** guess constants, the online count, the
   weak-dependent `secrecy` gate, decision 6. Acceptance: the table of §7
-  except OPAQUE; 0 false HOLDS and 0 false ATTACK on heldout and corpus
+  except OPAQUE; 0 false HOLDS and 0 false VIOLATED on heldout and corpus
   (neither has a weak secret, so no verdict may move).
 - **M4, cross-check:** ProVerif `weaksecret` rows for the §7 files in
   `scripts/crosscheck.sh`; a Milkybar HOLDS against a ProVerif attack is a
@@ -1328,7 +1328,7 @@ Each decision has a recommendation.
    `Theory::distinguish` (default `Unknown`), replacing WS15's `weak/1` row
    and its `Complete { guessable }`.
 4. **Online bound.** Recommended: up to 2 guess constants per session; two
-   collapsing constants in one session is ATTACK; HOLDS prints "≤ 1 guess
+   collapsing constants in one session is VIOLATED; HOLDS prints "≤ 1 guess
    per active session (≤ 2 guess constants explored)".
 5. **Secrecy of weak-dependent values.** Recommended: HOLDS only when the
    guessing check holds, with "up to online guessing" on the verdict line and
@@ -1375,7 +1375,7 @@ Every reference below is `origin/main` at `090e94f4`.
   comments (`4^4 = 256 configurations`), and the rest are `lib/lang`
   programs.
 - **The XOR-shaped examples are scalar.** Heldout `q08_xor_like.mb` (one pad
-  masks two messages, ATTACK) and corpus `blind_otp_secure.mb` (a one-time
+  masks two messages, VIOLATED) and corpus `blind_otp_secure.mb` (a one-time
   pad, HOLDS ×2) both use `+` over `Scalar`. So no heldout or corpus verdict
   can depend on this design.
 - **`Bytes` is 32 bytes**, and `Bytes<N>` is signed off (part b) but not
@@ -1629,7 +1629,7 @@ XOR from doing so.
 - **WS14.** `^` is not a sink: secret operands give a secret result, with no
   branch and no secret index, so `lower ct` passes on it.
 - **Replay.** XOR has the same bytes in the AST runtime, the oracle (WS18
-  M5) and the VM. No ideal stand-in is involved, so an ATTACK whose trace uses
+  M5) and the VM. No ideal stand-in is involved, so a VIOLATED whose trace uses
   only XOR, hashes and the group replays under `--confirm-vm` as a group
   attack does today. A trace through a part-a primitive still follows part a
   decision 6.
@@ -1659,8 +1659,8 @@ XOR from doing so.
    refused, as today.
 7. **No silent change.** The menu entries of §3.4 exist only in protocols
    that use `^`.
-8. **ATTACK replays** (§5); a candidate that does not reproduce is not
-   reported as ATTACK.
+8. **VIOLATED replays** (§5); a candidate that does not reproduce is not
+   reported as VIOLATED.
 9. **The checker refuses, never coerces:** a width or type mismatch is an
    error (M0260).
 
@@ -1692,7 +1692,7 @@ construction, so HOLDS is always wrong:
 | 4 | Malleability: B accepts `c ^ k` with no integrity check; agreement on the plaintext | `TAMPERED (^1)` makes B accept `m ^ 0x..01` |
 | 5 | Cancellation under a hash: `hash("t", a ^ b)` sent, the target `hash("t", b ^ c ^ a ^ c)` | the two are one atom (§3.2) |
 | 6 | Self-cancel: `k ^ m ^ k` sent | equals `m` |
-| 7 | Slice gap: `slice(x ^ y, 0, 16)` and `slice(y, 0, 16)` sent | `slice(x, 0, 16)` is their XOR; out of fragment, so the expected answer is ATTACK or UNKNOWN |
+| 7 | Slice gap: `slice(x ^ y, 0, 16)` and `slice(y, 0, 16)` sent | `slice(x, 0, 16)` is their XOR; out of fragment, so the expected answer is VIOLATED or UNKNOWN |
 | 8 | Hashed DH pad leaked: `c = m ^ hash("k", r*Y)` with `r` leaked | the attacker computes `r*Y` and the pad |
 
 Shapes 1, 2, 5 and 6 land with M2, shapes 3 and 4 with M4, shape 7 with part
@@ -1712,12 +1712,12 @@ New files under `examples/primitives/xor/` with their own `expected.txt`
 | File | Shape | Goal | Expected |
 |---|---|---|---|
 | `otp_once.mb` | §2, the twin of corpus `blind_otp_secure` | `secrecy A.x`, `secrecy A.r` | HOLDS, HOLDS |
-| `otp_pad_reuse.mb` | the twin of heldout `q08` | `secrecy A.m2` | ATTACK, replayed on the VM |
-| `xor_oracle.mb` | B returns `c ^ k` | `secrecy B.k` | ATTACK (`Chosen`) |
-| `xor_malleable.mb` | B decrypts `c ^ k` and checks only a public header | `agreement B accepts with A on { m }` | ATTACK (`TAMPERED (^1)`) |
+| `otp_pad_reuse.mb` | the twin of heldout `q08` | `secrecy A.m2` | VIOLATED, replayed on the VM |
+| `xor_oracle.mb` | B returns `c ^ k` | `secrecy B.k` | VIOLATED (`Chosen`) |
+| `xor_malleable.mb` | B decrypts `c ^ k` and checks only a public header | `agreement B accepts with A on { m }` | VIOLATED (`TAMPERED (^1)`) |
 | `xor_mac_ok.mb` | `xor_malleable.mb` plus `M.mac(km, c)` checked | the same goal | HOLDS (needs part a M4) |
 | `hashed_elgamal.mb` | `R = r*G`, `c = m ^ hash("k", r*Y)` | `secrecy A.m` | HOLDS with decision 4, else UNKNOWN |
-| `xor_cancel_hash.mb` | shape 5 | `secrecy A.t` | ATTACK |
+| `xor_cancel_hash.mb` | shape 5 | `secrecy A.t` | VIOLATED |
 | `xor_slice_gap.mb` | shape 7 | `secrecy A.x` | UNKNOWN, fragment note (needs part b M1) |
 
 Cross-check: Tamarin rows in `examples/crosscheck/manifest-tamarin.tsv` once
@@ -1736,14 +1736,14 @@ Each is one small PR with tests.
 - **M2, passive `xor/1`:** `F2` promoted, `attack/xor.rs`, the normal form and
   interning, the per-width spaces, deduction and recipes, §3.5's fragment,
   rule 4, generator shapes 1, 2, 5 and 6. Acceptance: `otp_once` HOLDS ×2,
-  `otp_pad_reuse` and `xor_cancel_hash` ATTACK confirmed in the runtime;
+  `otp_pad_reuse` and `xor_cancel_hash` VIOLATED confirmed in the runtime;
   0 false HOLDS at the generator's fixed seed; the WS15 performance budget.
   This is the XOR half of WS15 M15.10.
 - **M3, generated code and VM:** the per-width helper, lowering, `lower ct`,
   an AST-runtime vs VM byte differential. Acceptance: `otp_pad_reuse`
   replays with `--confirm-vm`; the helper's gas per width recorded.
 - **M4, active:** the gated menu entries and the GF(2) marker solve.
-  Acceptance: `xor_oracle` and `xor_malleable` ATTACK replayed on the VM;
+  Acceptance: `xor_oracle` and `xor_malleable` VIOLATED replayed on the VM;
   shapes 3 and 4.
 - **M5, combinations:** decision 4 (`hashed_elgamal`), part a's nonce rule
   accepting `iv ^ (0x00000000 ++ be_bytes(seq))` with a fixed `iv` as a unique

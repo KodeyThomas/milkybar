@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.K ATTACK.
+// Ground truth: secrecy A.K VIOLATED.
 // Attack: h1 = hash_scalar("a", x) is revealed and K = hash_scalar("b", h1) is recomputable from it.
 protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
   step one { A { let h1 = hash_scalar("a", x); let K = hash_scalar("b", h1); } reveal A -> B: h1; }

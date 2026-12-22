@@ -1,12 +1,12 @@
 examples/timed/corrupt_after.mb
-secrecy Alice.k  ATTACK
+secrecy Alice.k  VIOLATED
 secrecy Alice.sa  HOLDS
 secrecy Bob.z  HOLDS
 agreement Alice accepts with Bob on {Y}  VACUOUS
 examples/timed/forward_secrecy.mb
 secrecy Alice.k_eph  HOLDS
 secrecy Alice.k_eph forward after step exchange  HOLDS
-secrecy Alice.k_static forward after step exchange  ATTACK
+secrecy Alice.k_static forward after step exchange  VIOLATED
 examples/timed/healing.mb
 secrecy Alice.k_new healing after step old  HOLDS
-secrecy Alice.k_stale healing after step old  ATTACK
+secrecy Alice.k_stale healing after step old  VIOLATED

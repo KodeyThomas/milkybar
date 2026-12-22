@@ -440,12 +440,16 @@ impl<'a> Lowering<'a> {
             Kind::UnsupportedType { .. }
             | Kind::UnsupportedExpression(_)
             | Kind::UnsupportedPlace(_)
+            | Kind::MissingEntryCapacity(_)
             | Kind::PrimSignature(_) => Status::Unsupported,
             _ => Status::Failed,
         };
         let message = match &error.kind {
             Kind::UnsupportedType { what, ty } => {
                 format!("unsupported {what} `{}`", pretty_type(self.program, ty))
+            }
+            Kind::MissingEntryCapacity(what) => {
+                format!("unsupported entry {what}: a `bytes` has no fixed length")
             }
             kind => kind.to_string(),
         };

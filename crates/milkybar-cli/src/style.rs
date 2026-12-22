@@ -39,7 +39,7 @@ impl Style {
         }
         let bg = match label {
             "HOLDS" => "42",
-            "ATTACK" => "41",
+            "VIOLATED" => "41",
             "UNKNOWN" => "43",
             _ => "47",
         };
@@ -49,7 +49,7 @@ impl Style {
     pub fn verdict_ink(label: &str) -> &'static str {
         match label {
             "HOLDS" => GREEN,
-            "ATTACK" => RED,
+            "VIOLATED" => RED,
             "UNKNOWN" => AMBER,
             _ => DIM,
         }
@@ -144,12 +144,12 @@ mod tests {
 
     #[test]
     fn badges_snapshot() {
-        let all = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
+        let all = ["HOLDS", "VIOLATED", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
         assert_eq!(
             all.map(|l| PLAIN.badge(l)),
             [
                 "[HOLDS]      ",
-                "[ATTACK]     ",
+                "[VIOLATED]   ",
                 "[UNKNOWN]    ",
                 "[UNSUPPORTED]",
                 "[VACUOUS]    "
@@ -159,7 +159,7 @@ mod tests {
             all.map(|l| RICH.badge(l)),
             [
                 "\x1b[1;30;42m HOLDS       \x1b[0m",
-                "\x1b[1;30;41m ATTACK      \x1b[0m",
+                "\x1b[1;30;41m VIOLATED    \x1b[0m",
                 "\x1b[1;30;43m UNKNOWN     \x1b[0m",
                 "\x1b[1;30;47m UNSUPPORTED \x1b[0m",
                 "\x1b[1;30;47m VACUOUS     \x1b[0m"

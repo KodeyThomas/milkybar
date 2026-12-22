@@ -98,7 +98,7 @@ impl Declared {
         bounds: &str,
     ) {
         r.verdict = match (&r.verdict, kind) {
-            (Verdict::Attack { attack_trace, .. }, _) => {
+            (Verdict::Violated { attack_trace, .. }, _) => {
                 match self.check(src, kind, attack_trace) {
                     Ok(()) => return,
                     Err(why) => {

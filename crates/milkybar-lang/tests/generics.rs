@@ -752,3 +752,27 @@ fn structures_nest_64_levels() {
     assert_eq!(errors[0].code, codes::LIMIT, "{errors:?}");
     assert!(errors[0].message.contains("64 levels"), "{errors:?}");
 }
+
+#[test]
+fn a_byte_literal_takes_the_length_of_an_instance_but_fixes_none() {
+    let first = "fn first<const N: usize>(xs: [u8; N], all: bytes) -> u64 { return len(all) + N; }
+struct Tag<const N: usize> { name: bytes, code: [u8; N] }
+fn size<const N: usize>(t: Tag<N>) -> u64 { return len(t.name) + N; }\n";
+    let source = format!(
+        "{first}test \"t\" {{
+    assert(first::<2>(b\"ab\", b\"abc\") == 5);
+    let t: Tag<1> = Tag {{ name: b\"xyz\", code: b\"q\" }};
+    assert(size(t) == 4);
+}}"
+    );
+    let checked = unified(&[("main.mb", &source)]).unwrap();
+    runs(&checked.program, &source);
+    for (call, code) in [
+        ("first::<3>(b\"ab\", b\"abc\")", codes::TYPE_MISMATCH),
+        ("first(b\"ab\", b\"abc\")", codes::CANNOT_INFER),
+    ] {
+        let source = format!("{first}test \"t\" {{ assert({call} == 5); }}");
+        let errors = unified(&[("main.mb", &source)]).unwrap_err();
+        assert_eq!(errors[0].code, code, "{errors:?}");
+    }
+}

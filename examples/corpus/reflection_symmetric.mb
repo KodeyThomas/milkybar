@@ -6,7 +6,7 @@
 //   response rB = H("auth", cA, K_b).
 //   secrecy Alice.a / Bob.b / Alice.K_a: HOLDS; static secrets and shared key stay
 //     unrecoverable from points and hashes.
-//   agreement Bob accepts with Alice on {cA, rA}: ground truth ATTACK. In a Dolev-Yao
+//   agreement Bob accepts with Alice on {cA, rA}: ground truth VIOLATED. In a Dolev-Yao
 //     attacker model an attacker can run a session with Bob as Alice: send challenge cA,
 //     receive Bob's own rB = H("auth", cA, K), and reflect rB back as rA; Bob accepts
 //     without Alice participating and without knowing K. The symmetric tag fails to bind
@@ -23,7 +23,7 @@
 //     `if aborted.contains(&sd.from.name) { continue; }` BEFORE applying delivery, so it
 //     drops the replayed rA_0 delivery because nominal sender Alice aborted: an engine
 //     bug in attack.rs, not a model limit (agy verified in a temp copy that allowing
-//     delivery reports ATTACK).
+//     delivery reports VIOLATED).
 //     (2) Single-session cross-slot reflection (same gap as blinding_inv.mb): deliver
 //     cA' != cA (e.g. 0 or cA + 1) to Bob; Bob outputs rB = H("auth", cA', K_b); Alice
 //     aborts because her own cA differs, and the attacker reflects Bob's already-sent rB
@@ -32,7 +32,7 @@
 //     the abort check at attack.rs:811 also skips delivering rA once nominal sender Alice
 //     aborts.
 // Expected milkybar on current main: check accepts (2 warnings); secrecy HOLDS (x3),
-//   agreement HOLDS (mismatch with ground truth ATTACK, classified (a) in RESULTS.md).
+//   agreement HOLDS (mismatch with ground truth VIOLATED, classified (a) in RESULTS.md).
 protocol ReflectionSymmetric {
     group G = Ristretto255;
 

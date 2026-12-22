@@ -38,7 +38,7 @@ fn piped_verdicts_are_plain() {
         [
             "  line 54: secrecy Signer.x  HOLDS",
             "  line 55: soundness Verifier accepts => knows Signer.x  UNKNOWN",
-            "  line 56: agreement Verifier accepts with User on {R2, s2}  ATTACK",
+            "  line 56: agreement Verifier accepts with User on {R2, s2}  VIOLATED",
         ]
     );
     assert!(!out.stderr.contains(&b'\r') && !out.stderr.contains(&0x1b));
@@ -58,7 +58,7 @@ fn terminal_verdicts_get_badges() {
                 "  \x1b[1;30;43m UNKNOWN     \x1b[0m soundness Verifier accepts => knows Signer.x  \x1b[2m{EXAMPLE}:55\x1b[0m"
             ),
             format!(
-                "  \x1b[1;30;41m ATTACK      \x1b[0m agreement Verifier accepts with User on {{R2, s2}}  \x1b[2m{EXAMPLE}:56\x1b[0m"
+                "  \x1b[1;30;41m VIOLATED    \x1b[0m agreement Verifier accepts with User on {{R2, s2}}  \x1b[2m{EXAMPLE}:56\x1b[0m"
             ),
         ]
     );
@@ -74,7 +74,7 @@ fn terminal_verdicts_get_badges() {
                     "  [UNKNOWN]     soundness Verifier accepts => knows Signer.x  {EXAMPLE}:55"
                 ),
                 format!(
-                    "  [ATTACK]      agreement Verifier accepts with User on {{R2, s2}}  {EXAMPLE}:56"
+                    "  [VIOLATED]    agreement Verifier accepts with User on {{R2, s2}}  {EXAMPLE}:56"
                 ),
             ],
             "{env:?} {flags:?}"
@@ -395,7 +395,7 @@ fn terminal_attack_is_laid_out_in_blocks() {
         panic!("{out}")
     };
     assert!(
-        tally.starts_with("  1 holds (0 proof rule, 1 bounded) - 1 attack - 1 unknown  in "),
+        tally.starts_with("  1 holds (0 proof rule, 1 bounded) - 1 violated - 1 unknown  in "),
         "{tally}"
     );
     assert_eq!(
@@ -408,7 +408,7 @@ fn terminal_attack_is_laid_out_in_blocks() {
     );
     let color = text(&attack(&[TTY], &[]).stdout);
     assert!(color.contains("\x1b[32m1 holds\x1b[0m"), "{color}");
-    assert!(color.contains("\x1b[31m1 attack\x1b[0m"), "{color}");
+    assert!(color.contains("\x1b[31m1 violated\x1b[0m"), "{color}");
     assert!(color.contains("1 \x1b[2m(default: "), "{color}");
 }
 
@@ -516,7 +516,7 @@ fn terminal_replay_gas_is_grouped_by_session() {
     assert!(grouped.contains("  proof rule  "), "{grouped}");
     assert!(grouped.contains("  bounded search  "), "{grouped}");
     assert!(
-        grouped.contains("  2 holds (1 proof rule, 1 bounded) - 1 attack"),
+        grouped.contains("  2 holds (1 proof rule, 1 bounded) - 1 violated"),
         "{grouped}"
     );
     let detail = run(&["--gas-detail"]);

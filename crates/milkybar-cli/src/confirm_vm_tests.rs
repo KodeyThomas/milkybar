@@ -15,7 +15,7 @@ fn first_attack(proto: &Protocol) -> AttackTrace {
         .results
         .into_iter()
         .find_map(|r| match r.verdict {
-            Verdict::Attack { attack_trace, .. } => Some(*attack_trace),
+            Verdict::Violated { attack_trace, .. } => Some(*attack_trace),
             _ => None,
         })
         .expect("an attack")

@@ -123,10 +123,10 @@ fn a_property_body_follows_the_ordinary_rules() {
             "p(1)",
         ),
         (
-            "property p(x: bytes) { assert true; }",
+            "property p(x: [(); 1]) { assert true; }",
             codes::UNSUPPORTED,
             Stage::Type,
-            "bytes",
+            "[(); 1]",
         ),
         (
             "property p(x: u8) { let y = x; }",

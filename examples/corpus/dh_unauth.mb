@@ -2,10 +2,10 @@
 //   Unauthenticated ephemeral Diffie-Hellman: A = a*G, B = b*G,
 //   shared_a = H("dh-unauth", a*B), shared_b = H("dh-unauth", b*A).
 //   secrecy Alice.a / Bob.b: HOLDS. Only points A, B are sent; DLP protects a and b.
-//   secrecy Alice.shared_a: ATTACK. An active attacker replaces Bob's wire B with a
+//   secrecy Alice.shared_a: VIOLATED. An active attacker replaces Bob's wire B with a
 //     chosen B' = b'*G whose scalar b' it knows; Alice computes H(a*B') and the attacker
 //     obtains a*B' = b'*A from the observed A = a*G, so the shared key is derived.
-// Expected milkybar: check accepts; secrecy a HOLDS, secrecy b HOLDS, secrecy shared_a ATTACK.
+// Expected milkybar: check accepts; secrecy a HOLDS, secrecy b HOLDS, secrecy shared_a VIOLATED.
 protocol DHUnauth {
     group G = Ristretto255;
 

@@ -193,7 +193,7 @@ fn attack_decides_secrecy_over_byte_ranges() {
         "{:?}",
         v[1]
     );
-    assert!(matches!(&v[2], Verdict::Attack { .. }), "{:?}", v[2]);
+    assert!(matches!(&v[2], Verdict::Violated { .. }), "{:?}", v[2]);
 }
 
 #[test]

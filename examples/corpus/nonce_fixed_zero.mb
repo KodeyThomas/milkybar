@@ -1,12 +1,12 @@
 // Ground truth (derived by hand):
 //   The Schnorr prover uses the fixed zero nonce k = 0, so R = 0*G = identity and the
 //   response is s = 0 + c*x = c*x. The challenge c is sent by the verifier on the wire.
-//   Expected verdict — secrecy Prover.x: ATTACK (one transcript, even passive network).
+//   Expected verdict — secrecy Prover.x: VIOLATED (one transcript, even passive network).
 //     Since s = c*x with public c, the attacker divides x = s/c; the "nonce" provides no
 //     masking at all.
 //   Check expectation — check: REJECT. The response s carries c*x with no fresh random
 //     mask, so the static secret-confidentiality/affine-mask rule should reject sending it.
-//   Expected engine: check reject; secrecy ATTACK (confirmed concrete: x = s/c).
+//   Expected engine: check reject; secrecy VIOLATED (confirmed concrete: x = s/c).
 protocol NonceFixedZero {
     group G = Ristretto255;
 
