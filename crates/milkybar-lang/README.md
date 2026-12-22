@@ -17,6 +17,23 @@ milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and sec
 `check`, `run`, `ir` and the `milkybar lower` commands take a root file and
 load its imports (see "Modules (WS17 design)").
 
+## Standard library table
+
+`stdlib::FILES` holds the text of every `std/` module. The build script
+(`build/main.rs`) generates it from `lib/lang/manifest.txt`, so adding a module
+needs no Rust edit; `lib/lang/README.md` gives the steps.
+
+`build/manifest.rs` parses and validates the manifest, and holds no build-script
+code, so `tests/stdlib_manifest.rs` includes the same file and checks its errors
+without a failing build. The table is sorted by import path and names sources
+relative to `CARGO_MANIFEST_DIR`, so it is the same text for any manifest order
+and checkout.
+
+The build script watches the manifest and the files it lists, not the directory:
+watching the directory would rebuild the crate when a README or a gas list there
+changes. A new `.mb` file that is not in the manifest is therefore reported by
+the `stdlib_manifest` test and not by the build.
+
 ## Array lengths
 
 The length in `[T; N]` and the count in `[value; N]` are integer constant
@@ -2068,6 +2085,8 @@ Each decision has a recommendation.
     `milkybar_lang::stdlib`, with a test that it lists exactly `lib/lang/*.mb`.
     A `build.rs` glob would avoid the list, but it adds a build script to a
     crate that has none.
+    Since replaced by a manifest and a build script; see "Standard library
+    table".
 12. **The manifest's lifetime.** Recommended: `lib/lang/bundles.txt` drives
     the migration and is deleted in M8, once every bundle is one root, so
     that no second list can drift from the imports. The alternative keeps it
