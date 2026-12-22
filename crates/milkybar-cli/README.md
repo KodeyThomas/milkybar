@@ -282,8 +282,9 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 flag selects the frontend once; a rejected root is never retried as a legacy file.
 `check` and `run` without it are unchanged, and the other four need it.
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
-integers, `checkout.mb`, which sends structures and arrays, and `small_cap.mb`, which
-states a property.
+integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
+in a prime field, `small_cap.mb`, which states a property, and `raffle.mb`, whose roles
+draw random values and import each other's public ones.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -307,7 +308,8 @@ and never run.
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
 upwards from 0, `false` before `true`, and the last input fastest. A property takes any
-number of `bool` and integer inputs. Every root property runs, even after a failed test.
+number of `bool` and integer inputs; any other input type is `unsupported`. Every root
+property runs, even after a failed test.
 
 | Outcome | When | Property reads |
 |---|---|---|
@@ -322,13 +324,43 @@ attempted and completed cases, the reason, and `failure_attempt`, the position o
 failing input counted from 1. The VM and `--interpreter` report the same outcome.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`, arrays `[T; N]` and `struct` items. An integer is sent
-as exactly its width, big-endian, an array as its elements, and a struct as its fields
-in declaration order. An overflow, a zero divisor, an index out of bounds or a narrowing
-`as` that does not fit traps, and stops a `run` or fails a `test` at the operation. Any
-other type is `unsupported` and named at its site. The parameters and result of a
-`pub fn` that is built or checked with `--all` must also have an entry layout, which a
-struct parameter and an array of anything but `u8` do not.
+`u32`, `u64`, `u128` and `u256`, arrays `[T; N]`, `struct` items and the types of
+`field` items. An integer is sent as exactly its width, big-endian, an array as its
+elements, and a struct as its fields in declaration order. A value of `field F = M;` is
+sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
+ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
+`field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
+and never reduced. Functions, tests and the steps of a role can use `const` and `table`
+items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
+a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
+or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
+operation. `Checked<T>`, the type of a `checked_add`, is for functions and tests; a role
+reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` belong to
+functions, tests, properties and structures, not to roles. `secrecy` checks them in every
+module, and `build --entry` refuses a function whose result may be secret, because the
+manifest cannot say so. Any other type is `unsupported` and named at its site. The
+parameters and result of a `pub fn` that is built or checked with `--all` must also have
+an entry layout, which a field, a struct parameter and an array of anything but `u8` do
+not.
+
+The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+`knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
+initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
+integer or 1 to 64 bytes. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or
+a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws prints a
+seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
+imports.
+
+The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
+
+- a value that depends on a draw or a secret, however it was computed;
+- any value, of any role, that is sent in or after an entry in which a draw or a secret can
+  stop a role or the run: through an assertion, a branch, a loop bound or an operation that
+  can trap.
+
+If a role has stopped, the draws of its later entries are skipped and consume nothing. The
+legacy `run` takes every draw before the session starts, so the two can
+differ after a rejection.
 
 | Command | Stages | Selects |
 |---|---|---|
@@ -338,7 +370,7 @@ struct parameter and an array of anything but `u8` do not.
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
-| `audit` | those of `check`, `lower` | prints the releases and secret flows of the functions and role entries |
+| `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |
 
 `secrecy` covers the code generated for role entries. If that code cannot be

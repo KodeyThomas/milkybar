@@ -20,21 +20,21 @@ A family is one or two reviewable changes. They are listed in the recommended or
 
 ### Modules
 
-The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports.
+The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements, Labels and Builtins have landed.
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
 | Types | Integers, arrays, structures and fields. This is P11. | — | See P11 | T1–T4, X1–X6, R6 |
 | Statements | `const`, `table`, `let mut`, assignment, `if`, `for`, functions without a result | Types | Early `return` and scoping differ from the current single-`return` body | G3, X4–X6, E1 |
 | Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]` | T2, L3, L4, X2, X10–X12 |
-| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak | E3, E9–E12 |
-| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one | X7–X9, M22 |
+| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak. A role cannot write a label in a type or a `declassify`. It can bind, but not send, a value with a label from a function or a structure. | E3, E9–E12 |
+| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. `F::new` and `F::value` are refused until a later family needs them. | X7–X9, M22 |
 
 ### Protocols
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
-| Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Draw order. Until Secrecy lands, refuse to send any value that depends on a draw or a secret. | R3, R4, E7 |
+| Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Available in unified files for `bool`, integers and `[u8; N]`. Draw order. Until Secrecy lands, sending any value that depends on a draw or a secret is refused. | R3, R4, E7 |
 | Group | The `group` line, `Scalar`, `Point`, their operators and `inv`, for Ristretto255 | Setup and all module families, since the arithmetic is in `std/` | Invalid encodings and `inv(0)` must still reject | M16, M19, M21, M25 |
 | Secrecy | `reveal`, and the errors and warnings M0501–M0509 for leaked secrets, reused nonces and unsafe masks | Setup, Group | The highest in this list: a missed flow is a lost check. Build the [engine input](#scan) here and run the existing analyzer on it. Do not write a second set of rules. Keep the `$fn_` names of inlined bindings, since the analyzer uses them to see that a nonce was passed to `hash` by name. | [E3](SPEC.md#labels-in-sequential-protocols), K1, K2 |
 | Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | A declaration that is parsed and then ignored | **Spec first.** G3 and S2 mention them. No rule gives their syntax or meaning. |
@@ -48,7 +48,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
 | State | `state`, `set`, `Counter`, `be_bytes` | Hash | A rejected entry must not commit | R4, E5, E6, T3, V1, Y12 |
 | Timed | `after step`, `forward`, `healing` | Goals, Scan | Corruption at the wrong step | **Spec first**, together with Goals |
-| Tools | `run` with `--seed`, `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
+| Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
 
 Groups do not have to wait for the generic `Group` trait. M21 fixes what the `group` line means, and its types can implement the trait once traits exist.
 
@@ -71,12 +71,12 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-177 protocol roots (135 accepted, 42 rejected on purpose) and 25 modules.
+177 protocol roots (135 accepted, 42 rejected on purpose) and 20 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
-| Types | 0 | 0 | 25 | 0 |
-| Statements | 0 | 0 | 25 | 5 |
+| Types | 0 | 0 | 20 | 0 |
+| Statements | 0 | 0 | 20 | 0 |
 | Buffers | 0 | 0 | 20 | 7 |
 | Labels | 0 | 0 | 12 | 7 |
 | Builtins | 0 | 0 | 6 | 6 |
@@ -99,7 +99,6 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 | Families | Roots |
 |---|---|
-| Types, Statements | `examples/lang/`: keccak_f, keccak_flat, modmul256, modmul256_ct<br>`lib/lang/`: prims |
 | Types, Statements, Buffers | `lib/lang/`: hkdf_sha256, hmac_sha256, keccak, mb_wire, ristretto255, sha256, sha512 |
 | Types, Statements, Buffers, Labels | `lib/lang/`: bip340, chacha20_poly1305, dhkem_x25519_hkdf_sha256, ecdh_secp256k1, ecdsa_secp256k1, mbs_bip340, mbs_ed25519 |
 | Types, Statements, Buffers, Labels, Builtins | `lib/lang/`: ed25519, ed25519_sig, mb_secp256k1, secp256k1, x25519 |
@@ -151,9 +150,13 @@ While the old parser exists, the first part has an exact test. A converted root 
 | `fn` inside the protocol, ending in an expression | Module function with `return` |
 | Any declaration order | Roles, steps, verification, then threat and goals |
 
+[`milkybar-convert`](../../crates/milkybar-convert/README.md) prints a legacy file in the converted form, with its comments, and lists the choices this table leaves open. Its tests read the output back with the legacy parser and compare the syntax trees.
+
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-No legacy root can be converted today, since every protocol needs Setup and every module needs Statements. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
+No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. Until then, `unified_roots.rs` in `milkybar-cli` converts every root in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. For an accepted root the test compares entries, deliveries and draws, and the [engine input](#scan) once that exists.
+
+The first change that converts a root in place adds the full check, as a test in `milkybar-cli`:
 
 1. Replace the example in place, and keep the old text under `crates/milkybar-cli/tests/conversion/` with the same relative path. The test pairs the two files and fails if either is missing.
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.
