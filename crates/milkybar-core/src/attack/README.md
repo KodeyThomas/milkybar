@@ -337,8 +337,14 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   milliseconds; `LangSchemes` caches calls by their inputs. So that the cache
   hits, the menu walk of a protocol with primitives replays one random tape in
   every configuration. Each configuration alone sees the same distribution of
-  draws as with fresh ones, so the union bound over configurations on a
-  coincidence between concrete values is unchanged.
+  draws as with fresh ones, but a coincidence between concrete values now
+  holds in every configuration at once, so the search no longer retries it.
+  The bound on such a coincidence is negligible only when every draw it
+  involves is large. A protocol that feeds a call, an arithmetic operation or a
+  comparison with a value under 128 bits (a short draw, or a short slice of a
+  draw or a hash) gets no HOLDS: `low_entropy.rs` reports UNKNOWN and names the
+  value, for every goal, on any network. AEAD nonces are exempt, since their
+  uniqueness is already an assumption of the `aead` theory.
 
 ### 2.7 As landed (M15.9): `sig`, `kem` and the probabilistic rule
 

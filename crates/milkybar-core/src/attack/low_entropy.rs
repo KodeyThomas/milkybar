@@ -86,6 +86,9 @@ struct Analyzer<'a> {
     public: BTreeSet<String>,
     exposed: BTreeMap<String, Vec<(u64, u64)>>,
     resolved: RefCell<BTreeMap<String, Entropy>>,
+    raw: bool,
+    nonces: RefCell<BTreeSet<String>>,
+    narrow: RefCell<Option<String>>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -177,7 +180,90 @@ impl<'a> Analyzer<'a> {
             public,
             exposed: ranges,
             resolved: RefCell::default(),
+            raw: false,
+            nonces: RefCell::default(),
+            narrow: RefCell::default(),
         }
+    }
+
+    fn raw(proto: &'a Protocol) -> Self {
+        Self {
+            raw: true,
+            ..Self::new(proto)
+        }
+    }
+
+    fn narrow(&self) -> Option<String> {
+        let mut seen = BTreeSet::new();
+        let none = BTreeMap::new();
+        for role in &self.proto.roles {
+            for item in &role.items {
+                if let RoleItem::Binding(b) = item {
+                    let key = format!("{}.{}", role.name.name, b.name.name);
+                    self.expr(&b.value, &role.name.name, &none, &mut seen, &key);
+                }
+            }
+        }
+        for step in &self.proto.steps {
+            for item in &step.items {
+                if let StepItem::RoleBlock(block) = item {
+                    let role = block.role.name.as_str();
+                    for stmt in &block.stmts {
+                        let (name, value) = match stmt {
+                            LocalStmt::Binding(b) => (&b.name.name, &b.value),
+                            LocalStmt::Set(s) => (&s.name.name, &s.value),
+                            LocalStmt::Assert(a) => {
+                                self.expr(&a.expr, role, &none, &mut seen, "verify");
+                                continue;
+                            }
+                        };
+                        self.expr(value, role, &none, &mut seen, &format!("{role}.{name}"));
+                    }
+                }
+            }
+        }
+        for verify in &self.proto.verifies {
+            let role = verify.role.as_ref().map_or("", |r| r.name.as_str());
+            for assertion in &verify.asserts {
+                self.expr(&assertion.expr, role, &none, &mut seen, "verify");
+            }
+        }
+        for goal in &self.proto.goals {
+            if let GoalKind::Never { expr } = &goal.kind {
+                self.expr(expr, "", &none, &mut seen, "verify");
+            }
+        }
+        self.narrow.take()
+    }
+
+    fn consume(&self, value: &Entropy) {
+        if !self.raw || self.narrow.borrow().is_some() || value.max_bits() >= MIN_ENTROPY_BITS {
+            return;
+        }
+        let nonces = self.nonces.borrow();
+        if let Some((name, bits)) = value
+            .sources
+            .iter()
+            .filter(|(name, _)| !nonces.contains(*name))
+            .min_by_key(|(_, bits)| **bits)
+        {
+            *self.narrow.borrow_mut() = Some(format!(
+                "cannot establish HOLDS: `{name}` has {bits} bits of entropy; a coincidence between such values may hide an attack"
+            ));
+        }
+    }
+
+    fn aead_nonce(&self, ty: &Expr) -> bool {
+        let (prim, item) = match &ty.kind {
+            ExprKind::Ident(ty) => ty.split_once('.').unwrap_or((ty, "")),
+            ExprKind::Qualified { role, var } => (role.name.as_str(), var.name.as_str()),
+            _ => return false,
+        };
+        item == "Nonce"
+            && self
+                .proto
+                .prim(prim)
+                .is_some_and(|p| p.kind == PrimKind::Aead)
     }
 
     fn name(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
@@ -196,11 +282,15 @@ impl<'a> Analyzer<'a> {
         } else if let Some(target) = self.knows.get(key) {
             self.name(target, seen)
         } else if let Some(senders) = self.received.get(key) {
-            senders
-                .iter()
-                .map(|from| self.public_entropy(from, seen))
-                .find(|entropy| entropy.reason().is_some())
-                .unwrap_or_default()
+            let mut entropies = senders.iter().map(|from| self.public_entropy(from, seen));
+            let first = entropies.next().unwrap_or_default();
+            if first.reason().is_some() {
+                first
+            } else {
+                entropies
+                    .find(|entropy| entropy.reason().is_some())
+                    .unwrap_or(first)
+            }
         } else if let Some((role, name)) = key.split_once('.')
             && self
                 .proto
@@ -281,6 +371,10 @@ impl<'a> Analyzer<'a> {
             ExprKind::Binary { op, left, right } => {
                 let mut out = self.expr(left, role, locals, seen, label);
                 let other = self.expr(right, role, locals, seen, label);
+                if *op != BinaryOp::Concat {
+                    self.consume(&out);
+                    self.consume(&other);
+                }
                 if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
                     if out.reason().is_some() {
                         return out;
@@ -308,6 +402,9 @@ impl<'a> Analyzer<'a> {
                         .map(|p| prim_width(p.kind, &var.name)),
                     _ => None,
                 });
+                if bits.is_some() && args.first().is_some_and(|a| self.aead_nonce(a)) {
+                    self.nonces.borrow_mut().insert(label.to_string());
+                }
                 match bits {
                     Some(bits) => Entropy {
                         sources: BTreeMap::from([(label.to_string(), bits)]),
@@ -351,6 +448,7 @@ impl<'a> Analyzer<'a> {
                 }
                 let mut out = Entropy::default();
                 for value in values {
+                    self.consume(&value);
                     out.add(value);
                 }
                 if let Some(bits) = callee
@@ -407,7 +505,7 @@ impl<'a> Analyzer<'a> {
 
     fn public_entropy(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
         let entropy = self.name(key, seen);
-        if entropy.reason().is_some() {
+        if self.raw || entropy.reason().is_some() {
             entropy
         } else {
             Entropy::default()
@@ -561,4 +659,8 @@ fn prim_width(kind: PrimKind, item: &str) -> u64 {
 
 pub(super) fn reason(proto: &Protocol, goal: &GoalKind) -> Option<String> {
     Analyzer::new(proto).goal(goal)
+}
+
+pub(super) fn narrow_value(proto: &Protocol) -> Option<String> {
+    Analyzer::raw(proto).narrow()
 }
