@@ -3115,12 +3115,24 @@ impl<'a, N: Size> Checker<'a, N> {
         self.int_literal(&literal_type(suffix, expected), value, span)
     }
 
+    /// The value of a literal or of the name of a constant, which is an integer.
+    fn known_integer(&self, e: &ir::Expr<N>) -> Option<Integer> {
+        match e {
+            ir::Expr::Int { value, .. } => Some((*value).into()),
+            ir::Expr::Const { name, .. } => {
+                let constant = self.consts.iter().find(|c| c.name == *name)?;
+                const_integer::<N>(&constant.value).map(|(value, _)| value)
+            }
+            _ => None,
+        }
+    }
+
     fn check_const_index(&mut self, index: &ir::Expr<N>, base: &Type<N>) {
         if self.instance.is_none()
             && let Type::Array(_, n) = base
             && let Some(n) = n.known()
-            && let Some(i) = ir::const_int(&self.consts, index)
-            && i >= U256::from_u64(n)
+            && let Some(i) = self.known_integer(index)
+            && i >= Integer::from(n)
         {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
@@ -3137,7 +3149,7 @@ impl<'a, N: Size> Checker<'a, N> {
         };
         if self.instance.is_none()
             && let Some(width) = width
-            && let Some(k) = ir::const_int(&self.consts, amount)
+            && let Some(k) = self.known_integer(amount)
             && k.to_u64().is_none_or(|k| k >= width)
         {
             self.errors.push(Diagnostic::error(

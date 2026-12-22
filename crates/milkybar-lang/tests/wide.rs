@@ -358,6 +358,9 @@ fn bits_shifts_and_comparisons_use_every_word() {
     assert_eq!(result(EDGES, "u8", amount).as_deref(), Ok("0"));
     for (expression, code) in [
         ("x << 512u64", codes::OUT_OF_RANGE),
+        ("x << WIDE", codes::OUT_OF_RANGE),
+        ("1u8 >> WIDE", codes::OUT_OF_RANGE),
+        ("[1u8; 512][WIDE]", codes::OUT_OF_RANGE),
         ("s << 1u8", codes::TYPE_MISMATCH),
         ("s & s", codes::TYPE_MISMATCH),
         ("x << s", codes::TYPE_MISMATCH),
@@ -365,11 +368,10 @@ fn bits_shifts_and_comparisons_use_every_word() {
         ("x + 1u256", codes::TYPE_MISMATCH),
     ] {
         let src = format!(
-            "fn f(x: UInt<512>, s: Int<512>) -> bool {{ let y = {expression}; return true; }}"
+            "const WIDE: UInt<512> = 512;
+             fn f(x: UInt<512>, s: Int<512>) -> bool {{ let y = {expression}; return true; }}"
         );
-        let errors = compile(&src).expect_err(&src);
-        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
-        assert_eq!(errors[0].code, code, "{src}: {errors:?}");
+        assert_eq!(only_error(&src).code, code, "{src}");
     }
 }
 
