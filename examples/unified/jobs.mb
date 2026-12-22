@@ -1,10 +1,18 @@
+fn counted(completed: u64) -> u64 {
+    return completed + 1u64;
+}
+
+test "a job counts once" {
+    assert counted(1u64) == 2u64;
+}
+
 protocol Jobs {
     role Worker {
         state public completed: u64 = 0u64;
 
         on receive(job: bool) from Coordinator {
             assert job;
-            set completed = completed + 1u64;
+            set completed = counted(completed);
             send completed to Coordinator;
         }
 

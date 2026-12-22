@@ -469,6 +469,10 @@ fn role_entries<'a>(
     };
     let (leaks, unlowered): (Vec<_>, Vec<_>) =
         (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
+    if let Some(Roles::Handlers(events)) = &direct {
+        let warnings = events.warnings().iter().cloned();
+        findings.extend(warnings.map(|d| (Stage::Secrecy, source_finding(d))));
+    }
     let has_steps = program.plan().is_some();
     findings.extend(leaks.into_iter().map(|mut d| {
         if has_steps {

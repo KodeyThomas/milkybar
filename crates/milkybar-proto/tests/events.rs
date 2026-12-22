@@ -598,6 +598,25 @@ fn e12_a_secret_leaves_a_handler_only_through_a_release() {
 }
 
 #[test]
+fn e11_a_release_of_a_public_value_is_a_warning() {
+    let warnings = |body: &str| {
+        let source = worker("state secret k: u8 = 7;", body);
+        let program = program(&source);
+        let found = events(&program).warnings().to_vec();
+        (found.into_iter())
+            .map(|d| (d.code, source[d.span.start..d.span.end].to_string()))
+            .collect::<Vec<_>>()
+    };
+    let public = "declassify(3u8, \"public\")";
+    assert_eq!(
+        warnings(&format!("send {public} to D;")),
+        [("L0412", public.to_string())]
+    );
+    assert_eq!(warnings("send declassify(k, \"opened\") to D;"), []);
+    assert_eq!(warnings("set n = n + 1; send m to D;"), []);
+}
+
+#[test]
 fn e12_a_public_field_takes_no_secret_and_a_let_takes_the_label_of_its_value() {
     let refused_fields = [
         ("secret k = 7u8; state public p: u8 = k;", ""),

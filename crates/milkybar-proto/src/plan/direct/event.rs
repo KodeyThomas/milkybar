@@ -5,7 +5,9 @@ use milkybar_lang::ir::Stmt as Typed;
 use milkybar_lang::preview::{
     BindingKind, Checked, Curve, Declaration, Handler, Protocol, SetupItem, Trigger, Verify, group,
 };
-use milkybar_lang::{Bits, Diagnostic, Label, SourceMap, Span, ast, codes, contract, draws, ir};
+use milkybar_lang::{
+    Bits, Diagnostic, Label, Severity, SourceMap, Span, ast, codes, contract, draws, ir, secrecy,
+};
 use milkybar_lang::{ast::Type, pretty_type};
 use milkybar_lower::{EntryShape, LowerError, Lowerer};
 use milkybar_vm::Profile;
@@ -40,6 +42,7 @@ pub struct Events<'p> {
     draws: HashMap<Span, (usize, usize)>,
     entries: HashMap<String, Span>,
     unrecorded: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
     sources: &'p SourceMap,
 }
 
@@ -81,7 +84,16 @@ impl<'p> Events<'p> {
                     return Err(errors);
                 }
             };
+            let bodies: Vec<_> = (protocol.handlers.iter().map(|handler| handler.extent))
+                .chain(protocol.verifies.iter().map(|verify| verify.extent))
+                .collect();
+            let mut warnings = secrecy::check(&program);
+            warnings.retain(|d| {
+                d.severity == Severity::Warning
+                    && (bodies.iter()).any(|at| at.start <= d.span.start && d.span.end <= at.end)
+            });
             return Ok(Self {
+                warnings,
                 machine,
                 curve: Curve::of(&protocol.groups),
                 program,
@@ -120,6 +132,11 @@ impl<'p> Events<'p> {
 
     pub fn sources(&self) -> &SourceMap {
         self.sources
+    }
+
+    /// What the secrecy check warns about in the handlers and the `verify` blocks.
+    pub fn warnings(&self) -> &[Diagnostic] {
+        &self.warnings
     }
 
     pub fn unrecorded(&self) -> &[Diagnostic] {
