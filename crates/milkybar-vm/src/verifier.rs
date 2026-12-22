@@ -534,7 +534,6 @@ pub fn artifact_passes() -> usize {
     PASSES.load(Ordering::Relaxed)
 }
 
-/// The parts of an artifact after every check that does not follow the stack.
 struct Decoded<'a> {
     isa: Isa,
     code: &'a [u8],
@@ -898,7 +897,6 @@ impl Decoded<'_> {
     }
 }
 
-/// The stack height of each function, up to the first one that `verify` rejects.
 pub(crate) fn max_heights(bytes: &[u8], profile: &Profile) -> Vec<u32> {
     let Ok(decoded) = decode(bytes, profile) else {
         return Vec::new();
