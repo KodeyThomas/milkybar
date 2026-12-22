@@ -5,7 +5,7 @@ use milkybar_proto::events::{Cause, End, Event, Limits, Place, Run, Verdict};
 use milkybar_vm::Profile;
 use sha2::{Digest, Sha256};
 
-use common::events::{delivery, events, load, program, refusals, refused, replay, state, timeout};
+use common::events::{delivery, events, load, program, refused, replay, state, timeout};
 
 const RECONSTRUCT: &str = include_str!("../../../examples/unified/reconstruct.mb");
 const COMMIT_REVEAL: &str = include_str!("../../../examples/unified/commit_reveal.mb");
