@@ -70,7 +70,7 @@ D4 added two requirements of [O3](SPEC.md#required-diagnostics). The tests are i
 |---|---|---|
 | Wrong dimension: relate the matrix as well as the argument | Both shapes are named, and the called function is related | [A9](02-algebra.md), C42 |
 | Missing effect: the call, the permission, the context and the operation | No function can declare an effect yet | [B5](05-effects.md), [E8](SPEC.md#stateful-helpers), C21–C23 |
-| Wire decoding: endpoint, expected type and malformed component | No command takes a delivery from outside, so none can be malformed | [B7](06-transitions.md), [H4](SPEC.md#one-event-at-a-time) |
+| Wire decoding: endpoint, expected type and malformed component | `run --events` reports it at the handler, D4-10. `run --tamper` and `--drop` change a delivery of a sequential protocol by the name of its variable. | Delivered by [B7](06-transitions.md), [H4](SPEC.md#one-event-at-a-time) |
 
 ## Decisions
 

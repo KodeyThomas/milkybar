@@ -75,7 +75,7 @@ The byte ranges, lines and columns are those of the example. The digest is cut, 
 | Field | Meaning |
 |---|---|
 | `rejection_tags` | Tag, function, site, scope and blame. The blame is null, `["precondition", site]` with the call or null for the host, or `["postcondition", site]` with the return. |
-| `inbox` | For each message that the entry receives, in the order of the protocol manifest, the site where it is sent |
+| `inbox` | For each message that the entry receives, in the order of the protocol manifest, the site where it is sent. Empty for a handler, because several statements can send what it receives. |
 
 ## Decisions
 
@@ -106,7 +106,7 @@ D5 implements every row, with the related sites of calls that [D4](11e-diagnosti
 
 | Part | Where it belongs |
 |---|---|
-| A nested format for event protocols, with the entry limits of H18 | [B7](06-transitions.md#rules-for-many-participants), as O9 says |
+| A nested format for event protocols, with the entry limits of H18 | [B7](06-transitions.md#rules-for-many-participants) adds `milkybar-event-manifest-1`, as O9 says |
 | Timed goals, `interleave` and `rom` in the protocol manifest | Unsupported in a build until a format can record them ([01c](01c-legacy-retirement.md#goals-and-timed), C129) |
 | A digest of the compiler in `compiler` | Not planned. Two development builds of one version that produce the same files would give one program two build names, and O7 does not decide compatibility by compiler. |
 | A command that prints a manifest | Not planned. The files are JSON. |

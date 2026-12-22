@@ -230,6 +230,55 @@ fn d5_3_a_build_reports_without_its_sources() {
     }
 }
 
+#[test]
+fn a_build_of_a_protocol_with_handlers_fails_like_a_run_from_source() {
+    let ws = Workspace::new("d5_events");
+    ws.write("rates.mb", RATES);
+    ws.write(
+        "p.mb",
+        r#"import "rates.mb" as rates;
+protocol P {
+    role A {
+        state public seen: u64 = 0u64;
+        on receive(n: u64) from B {
+            let x = rates::per_head(1, n);
+        }
+        on timeout {
+            assert seen == 1u64;
+        }
+    }
+    role B {
+        on timeout {
+            send 0u64 to A;
+        }
+    }
+    verify A {
+        assert seen == 1u64;
+    }
+}
+"#,
+    );
+    ws.passes("build p.mb --unified --out o");
+    let delivered = r#"{ "tick": 1, "to": "A", "on": "receive", "from": "B", "type": "u64", "payload": "0000000000000000" }"#;
+    let expired = r#"{ "tick": 1, "to": "A", "on": "timeout" }"#;
+    for (events, reports) in [
+        (
+            delivered,
+            &[("V0001", &["rates.mb:2:12", "p.mb:6:21"][..])][..],
+        ),
+        (expired, &[("V0002", &["p.mb:9:13"])]),
+        ("", &[("V0002", &["p.mb:18:9"])]),
+    ] {
+        let list = format!(r#"{{ "format": "milkybar-events-1", "events": [{events}] }}"#);
+        ws.write("list.json", &list);
+        let source = session(&ws, "", "run p.mb --unified --events list.json");
+        let build = session(&ws, "", "run o/P --unified --events list.json");
+        assert_eq!(build, source, "{events}");
+        let found = recorded(&ws.stream("run o/P --unified --events list.json"));
+        assert_eq!(found, expected(reports), "{events}");
+    }
+}
+
 /// Changes one file of a copied build and every digest that depends on it.
 fn alter(
     ws: &Workspace,

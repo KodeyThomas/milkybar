@@ -137,6 +137,8 @@ pub const INVALID_ARTIFACT: &str = "V0004";
 pub const NOT_PUBLISHED: &str = "V0005";
 pub const PROPERTY_INCOMPLETE: &str = "V0006";
 pub const PROPERTY_EMPTY: &str = "V0007";
+pub const EVENT_UNMATCHED: &str = "V0008";
+pub const RUN_INCOMPLETE: &str = "V0009";
 pub const DEFAULT_GROUP: &str = "M0200";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
@@ -255,7 +257,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_LIMIT,
         title: "compile-time limit exceeded",
-        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items or nests their types too deeply. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width.",
+        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items or nests their types too deeply. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width. A handler can also send more messages or draw more random slots than the profile allows for one entry.",
     },
     Code {
         code: LANG_UNSATISFIED,
@@ -490,7 +492,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_EFFECT,
         title: "effect not allowed here",
-        explanation: "A `property` only computes and asserts over its inputs. It cannot draw randomness, read the time, read or change the state of a role, or send a message. Take the value as an input of the property. In a protocol, `random` only initializes a binding, `knows` only imports a `public` binding of another role, and only a `verify` block without a role reads `Role.name`.",
+        explanation: "A `property` only computes and asserts over its inputs. It cannot draw randomness, read the time, read or change the state of a role, or send a message. Take the value as an input of the property. In a protocol, `random` only initializes a binding, `knows` only imports a `public` binding of another role, and only a `verify` block without a role reads `Role.name`. A protocol has steps or handlers, and only a handler calls `now()`, updates a persistent field with `set`, at most once, and sends with `send value to Role;`.",
     },
     Code {
         code: INT_OVERFLOW,
@@ -898,6 +900,16 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
         code: PROPERTY_EMPTY,
         title: "property without an admissible input",
         explanation: "The `where` filter of a property was false for every input, so the body never ran. That is no evidence for the property. Widen the filter or the input types.",
+    },
+    Code {
+        code: EVENT_UNMATCHED,
+        title: "event without a handler",
+        explanation: "The receiver of a supplied event declares no handler for it. A delivery needs a handler with the same sender and the same type, by name, and a timeout needs `on timeout`. The run stops there, and what earlier events committed stays. No `verify` block runs.",
+    },
+    Code {
+        code: RUN_INCOMPLETE,
+        title: "event limit reached",
+        explanation: "Events were left when the run had dispatched as many as `--event-limit` allows. What the dispatched events committed stays, but no `verify` block runs and no role accepts. Raise the limit or supply fewer events.",
     },
 ];
 
