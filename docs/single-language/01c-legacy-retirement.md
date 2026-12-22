@@ -190,9 +190,9 @@ Delete a part once everything in the second column has moved. The last column na
 | Loader, `module.rs` `compile_root` and `compile_bundle` | The same. Path handling stays. | With that parser |
 | Commands `compile`, `vm-run`, `lex`, `parse`, `lang ...`, `lower compile`, `run`, `run-tests`, and the wrong-dialect hint in `diag.rs` | Scripts in `scripts/`, CI, CLI tests | Tools |
 | `--unified` and the check JSON v1 writer | The same | Last, with the [default switch](10-release.md#default-switch) |
-| Reader and writer of `milkybar-lower-manifest-3` and `milkybar-lower-map-1`, and of artifacts outside a build directory | `compile`, `lower exec` | Decision on O7 |
+| Reader and writer of artifacts outside a build directory | `compile`, `lower exec` | Decision on O7 |
 
-`milkybar-lower-manifest-2` and `milkybar-proto-manifest-5` stay, because unified builds contain them.
+`milkybar-lower-manifest-2`, `milkybar-lower-manifest-3`, `milkybar-lower-map-1` and `milkybar-proto-manifest-5` stay, because unified builds contain them.
 
 These tests and tools read or write old syntax and must be converted with the family they exercise, not dropped:
 

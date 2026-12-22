@@ -244,6 +244,36 @@ fn every_type_decodes_its_draw() {
 }
 
 #[test]
+fn h15_a_distinct_type_is_drawn_as_what_it_holds() {
+    let plain = "protocol P {
+        role A { public id = random(u16); public flag = random(bool); public token = random([u8; 64]);
+          public deep = random(i32); }
+        role B { knows A.id; knows A.flag; knows A.token; knows A.deep; }
+        step s { A { let on = true; } }
+        verify B { assert id == id; } }";
+    let wrapped = format!(
+        "type Id = distinct u16; type Flag = distinct bool; type Token = distinct [u8; 64];
+         type Offset = distinct i32; type Deep = distinct Offset; type Other = Id; {}",
+        plain
+            .replace("id = random(u16)", "id: Id = random(Other)")
+            .replace("random(bool)", "random(Flag)")
+            .replace("random([u8; 64])", "random(Token)")
+            .replace("random(i32)", "random(Deep)")
+    );
+    let ((plain, drawn), (wrapped, same)) = (run(plain), run(&wrapped));
+    assert_eq!(drawn, same);
+    assert_eq!(drawn.len(), 4);
+    assert_eq!(plain.delivered, wrapped.delivered);
+    assert_eq!(plain.states, wrapped.states);
+
+    let sent = "type Id = distinct u16; protocol P { role A { secret id = random(Id); } role B {}
+        step s { A { let on = true; } A -> B: id; } }";
+    let found = refusals(sent);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.starts_with("sending `id`"), "{found:?}");
+}
+
+#[test]
 fn a_signed_draw_is_the_signed_value_of_its_bytes() {
     let source = "protocol P {
         role A { public a = random(i8); public b = random(i16); public c = random(i32);
@@ -379,6 +409,7 @@ fn refusals(source: &str) -> Vec<(&'static str, String, Span)> {
 #[test]
 fn a_value_that_depends_on_a_draw_or_a_secret_is_never_sent() {
     let functions = "struct Pair { a: u8, b: bool } struct Deep { p: Pair, q: [u8; 2] }
+        type Id = distinct u8;
         fn id(x: u8) -> u8 { return x; } fn first(x: u8, y: u8) -> u8 { return x; }
         fn make(x: u8) -> Pair { return Pair { a: x, b: true }; }
         fn zero(x: u8) -> u8 { return 0; }";
@@ -397,6 +428,8 @@ fn a_value_that_depends_on_a_draw_or_a_secret_is_never_sent() {
         ("", "let v = Pair { a: k, b: true };"),
         ("", "let v = Pair { a: k, b: true }.b;"),
         ("", "let v = make(k).a;"),
+        ("", "let v = Id(k);"),
+        ("let one = Id(k);", "let v = one.value;"),
         ("", "let v = Deep { p: make(k), q: [0, 1] }.q;"),
         ("", "let one = k; let two = one; let v = two;"),
         ("let one = k; let two = [one; 2];", "let v = two[0];"),

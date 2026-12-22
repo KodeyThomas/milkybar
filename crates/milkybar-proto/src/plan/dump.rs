@@ -3,7 +3,9 @@ use std::fmt::{self, Write};
 use milkybar_lang::ir::{self, Block, ByteOrder, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
-use milkybar_lang::{Label, Span, Type, pretty_const, pretty_expr, pretty_place, pretty_type};
+use milkybar_lang::{
+    Label, Span, Type, pretty_const, pretty_expr, pretty_labelled_type, pretty_place, pretty_type,
+};
 
 use super::{Action, Lifetime, Plan, Program};
 use crate::{NOGROUP, Origin};
@@ -48,7 +50,7 @@ impl fmt::Display for Program {
                     "function {id} {public}{}({}) -> {} at {at}",
                     typed.name,
                     named(program, &typed.params, &typed.labels.params),
-                    labelled(program, &typed.ret, typed.labels.ret),
+                    pretty_labelled_type(program, &typed.ret, typed.labels.ret),
                 )?;
                 self.block(f, &typed.body, 1)?;
             }
@@ -90,19 +92,13 @@ impl fmt::Display for Program {
     }
 }
 
-fn labelled(program: &ir::Program, ty: &Type, label: Option<Label>) -> String {
-    let ty = pretty_type(program, ty);
-    if let Some(label) = label {
-        format!("{label} {ty}")
-    } else {
-        ty
-    }
-}
-
 fn named(program: &ir::Program, typed: &[(String, Type)], labels: &[Option<Label>]) -> String {
     let labels = labels.iter().copied().chain(std::iter::repeat(None));
     let typed: Vec<_> = (typed.iter().zip(labels))
-        .map(|((name, ty), label)| format!("{name}: {}", labelled(program, ty, label)))
+        .map(|((name, ty), label)| {
+            let ty = pretty_labelled_type(program, ty, label);
+            format!("{name}: {ty}")
+        })
         .collect();
     typed.join(", ")
 }
@@ -133,7 +129,7 @@ impl Program {
             } => format!(
                 "let {}{name}: {} = {}",
                 if *mutable { "mut " } else { "" },
-                labelled(program, ty, *label),
+                pretty_labelled_type(program, ty, *label),
                 expr(value)
             ),
             Stmt::Assign { place, value, .. } => {

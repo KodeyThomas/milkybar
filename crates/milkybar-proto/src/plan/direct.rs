@@ -88,7 +88,7 @@ impl<'p> Direct<'p> {
             backend,
             state: layout.state,
             drawn: (plan.sequence.draws.iter())
-                .map(|&binding| plan.reprs[binding].clone())
+                .map(|&binding| plan.reprs[binding].underlying().clone())
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
             wire: (plan.sequence.messages.iter())
@@ -302,6 +302,7 @@ impl Layout {
             if !role.state.is_empty() {
                 items.structs.push(StructDef {
                     public: false,
+                    distinct: false,
                     name: state_name(role),
                     generics: Generics::default(),
                     fields: (role.state.iter().zip(reprs).zip(&role.labels))
@@ -530,6 +531,7 @@ impl EntryItem<'_> {
             let outbox = labeled(Label::Public, entry.outbox_len);
             items.structs.push(StructDef {
                 public: false,
+                distinct: false,
                 name: out_name.clone(),
                 generics: Generics::default(),
                 fields: vec![
