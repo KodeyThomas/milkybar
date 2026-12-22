@@ -1,5 +1,4 @@
 use crate::ast::*;
-use crate::int::IntType;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 use crate::types::{ByteOrder, Label};
@@ -49,6 +48,10 @@ pub(crate) fn place(target: Expr) -> Result<Place, Diagnostic> {
 }
 
 pub const MAX_DEPTH: usize = 256;
+
+pub(crate) const BOUND: &str = "a bound on a type parameter";
+pub(crate) const BOUND_HELP: &str =
+    "write `T` alone for a type, and `const N: usize` or `const N: nat` for a constant";
 
 struct Parser<'t> {
     tokens: &'t [Token],
@@ -297,7 +300,7 @@ impl<'t> Parser<'t> {
         let start = self.expect(&TokenKind::Struct)?;
         let name = self.expect_ident("expected struct name")?;
         let generics = Generics {
-            params: self.parse_const_params()?,
+            params: self.parse_generic_params()?,
             predicates: self.parse_where()?,
         };
         self.expect(&TokenKind::LBrace)?;
@@ -347,7 +350,7 @@ impl<'t> Parser<'t> {
     fn parse_fn(&mut self, public: bool) -> Option<FuncDef> {
         let start = self.expect(&TokenKind::Fn)?;
         let name = self.expect_ident("expected function name")?;
-        let const_params = self.parse_const_params()?;
+        let generic_params = self.parse_generic_params()?;
         self.expect(&TokenKind::LParen)?;
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
@@ -377,7 +380,7 @@ impl<'t> Parser<'t> {
             public,
             name,
             generics: Generics {
-                params: const_params,
+                params: generic_params,
                 predicates,
             },
             params,
@@ -388,38 +391,49 @@ impl<'t> Parser<'t> {
         })
     }
 
-    fn parse_const_params(&mut self) -> Option<Vec<ConstParam>> {
+    fn parse_generic_params(&mut self) -> Option<Vec<GenericParam>> {
         let mut params = Vec::new();
         if !self.eat(&TokenKind::Lt) {
             return Some(params);
         }
         loop {
-            if !self.eat(&TokenKind::Const) {
-                let message = format!("expected `const`, found {}", display_kind(self.peek()));
-                let error = Diagnostic::error(codes::SYNTAX, message, self.peek_span());
-                self.error(error.with_help(
-                    "a parameter in `<..>` is `const NAME: usize` or `const NAME: nat`",
-                ));
-                return None;
-            }
-            let name = self.expect_ident("expected a constant parameter name")?;
+            let is_const = self.eat(&TokenKind::Const);
+            let name = self.expect_ident(if is_const {
+                "expected a constant parameter name"
+            } else {
+                "expected a type parameter or `const`"
+            })?;
             let span = self.prev_span();
-            self.expect(&TokenKind::Colon)?;
-            let kind = match self.peek() {
-                TokenKind::Ident(kind) => ConstKind::from_name(kind),
-                _ => None,
-            };
-            let Some(kind) = kind else {
-                self.error_here("a constant parameter has kind `usize` or `nat`");
+            let kind = if is_const {
+                self.expect(&TokenKind::Colon)?;
+                ParamKind::Const(self.parse_const_kind()?)
+            } else if self.at(&TokenKind::Colon) {
+                let message = format!("{BOUND} is not supported");
+                let error = Diagnostic::error(codes::SYNTAX, message, self.peek_span());
+                self.error(error.with_help(BOUND_HELP));
                 return None;
+            } else {
+                ParamKind::Type
             };
-            self.pos += 1;
-            params.push(ConstParam { name, kind, span });
+            params.push(GenericParam { name, kind, span });
             if !self.eat(&TokenKind::Comma) {
                 self.expect(&TokenKind::Gt)?;
                 return Some(params);
             }
         }
+    }
+
+    fn parse_const_kind(&mut self) -> Option<ConstKind> {
+        let kind = match self.peek() {
+            TokenKind::Ident(kind) => ConstKind::from_name(kind),
+            _ => None,
+        };
+        if kind.is_some() {
+            self.pos += 1;
+        } else {
+            self.error_here("a constant parameter has kind `usize` or `nat`");
+        }
+        kind
     }
 
     fn parse_where(&mut self) -> Option<Vec<Predicate>> {
@@ -443,22 +457,57 @@ impl<'t> Parser<'t> {
         }
     }
 
-    fn parse_const_args(&mut self) -> Option<Vec<Expr>> {
+    fn parse_type_args(&mut self) -> Option<Vec<TypeArg>> {
         self.expect(&TokenKind::Lt)?;
         let mut args = Vec::new();
         loop {
-            let arg = self.parse_binary(SUM_LEVEL)?;
-            if let Err(error) = constant::check_grammar(&arg) {
-                self.error(error);
-                return None;
-            }
-            args.push(arg);
+            args.push(self.parse_type_arg()?);
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
         }
         self.close_angle()?;
         Some(args)
+    }
+
+    fn parse_type_arg(&mut self) -> Option<TypeArg> {
+        if self.at_type() {
+            let start = self.peek_span();
+            let ty = self.parse_type()?;
+            let end = if self.is_split() {
+                self.peek_span().start + 1
+            } else {
+                self.prev_span().end
+            };
+            return Some(TypeArg::Type(ty, Span::new(start.start, end)));
+        }
+        let arg = self.parse_binary(SUM_LEVEL)?;
+        if let Err(error) = constant::check_grammar(&arg) {
+            self.error(error);
+            return None;
+        }
+        Some(TypeArg::Const(arg))
+    }
+
+    fn at_type(&self) -> bool {
+        match self.peek() {
+            TokenKind::LBracket => true,
+            TokenKind::LParen => self.peek_nth(1) == &TokenKind::RParen,
+            TokenKind::Ident(name) => {
+                let mut end = 1;
+                while self.peek_nth(end) == &TokenKind::ColonColon
+                    && matches!(self.peek_nth(end + 1), TokenKind::Ident(_))
+                {
+                    end += 2;
+                }
+                match self.peek_nth(end) {
+                    TokenKind::Lt => true,
+                    TokenKind::Ident(_) | TokenKind::LBracket => Label::from_name(name).is_some(),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     fn close_angle(&mut self) -> Option<()> {
@@ -517,18 +566,14 @@ impl<'t> Parser<'t> {
             }
             TokenKind::Ident(s) => {
                 self.pos += 1;
-                let scalar = match s.as_str() {
-                    _ if self.at(&TokenKind::ColonColon) => None,
-                    "bool" => Some(Type::Bool),
-                    "bytes" => Some(Type::Bytes),
-                    other => IntType::from_name(other).map(Type::from),
-                };
-                if scalar.is_some() {
-                    return scalar;
+                if !self.at(&TokenKind::ColonColon)
+                    && let Some(scalar) = Type::scalar(&s)
+                {
+                    return Some(scalar);
                 }
                 let name = self.parse_path(s)?;
                 Some(if self.at(&TokenKind::Lt) {
-                    Type::Instance(name, self.parse_const_args()?.into())
+                    Type::Instance(name, self.parse_type_args()?.into())
                 } else {
                     Type::Named(name)
                 })
@@ -901,8 +946,8 @@ impl<'t> Parser<'t> {
                 let name = self.parse_path(name)?;
                 let span = self.span_from(start);
                 if self.eat(&TokenKind::ColonColon) {
-                    let const_args = self.parse_const_args()?;
-                    return self.parse_call(name, const_args, span);
+                    let type_args = self.parse_type_args()?;
+                    return self.parse_call(name, type_args, span);
                 }
                 match name.as_str() {
                     crate::DECLASSIFY if self.at(&TokenKind::LParen) => self.parse_declassify(span),
@@ -933,7 +978,7 @@ impl<'t> Parser<'t> {
         }
     }
 
-    fn parse_call(&mut self, name: String, const_args: Vec<Expr>, start: Span) -> Option<Expr> {
+    fn parse_call(&mut self, name: String, type_args: Vec<TypeArg>, start: Span) -> Option<Expr> {
         self.expect(&TokenKind::LParen)?;
         let mut args = Vec::new();
         while !self.at(&TokenKind::RParen) {
@@ -949,7 +994,7 @@ impl<'t> Parser<'t> {
         self.expect(&TokenKind::RParen)?;
         Some(Expr::Call {
             name,
-            const_args,
+            type_args,
             args,
             span: start.merge(self.prev_span()),
         })
@@ -1190,8 +1235,8 @@ fn height(expr: &Expr) -> usize {
         } => height(lhs).max(height(rhs)),
         Expr::Slice { target, lo, hi, .. } => height(target).max(height(lo)).max(height(hi)),
         Expr::Call {
-            const_args, args, ..
-        } => tallest(const_args).max(tallest(args)),
+            type_args, args, ..
+        } => tallest_arg(type_args).max(tallest(args)),
         Expr::ArrayLit { elements, .. } => tallest(elements),
         Expr::StructLit { fields, .. } => fields.iter().map(|(_, e)| height(e)).max().unwrap_or(0),
         Expr::Int { .. }
@@ -1206,9 +1251,17 @@ fn tallest(exprs: &[Expr]) -> usize {
     exprs.iter().map(height).max().unwrap_or(0)
 }
 
+fn tallest_arg(args: &[TypeArg]) -> usize {
+    let height = |arg: &TypeArg| match arg {
+        TypeArg::Type(ty, _) => type_height(ty),
+        TypeArg::Const(e) => height(e),
+    };
+    args.iter().map(height).max().unwrap_or(0)
+}
+
 fn type_height(ty: &Type) -> usize {
     match ty {
-        Type::Instance(_, args) => 1 + tallest(args),
+        Type::Instance(_, args) => 1 + tallest_arg(args),
         Type::Array(elem, n) => 1 + type_height(elem).max(length_height(n)),
         Type::Checked(inner) | Type::Qualified(_, inner) => 1 + type_height(inner),
         Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit | Type::Named(_) => 0,

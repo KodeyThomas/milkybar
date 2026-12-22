@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::ast::{BinOp, Expr, Predicate};
+use crate::ast::{BinOp, Expr, Predicate, TypeArg};
 use crate::codes;
 use crate::integer::Integer;
 use crate::span::{Diagnostic, Span};
@@ -210,8 +210,8 @@ impl NormalForm {
 }
 
 /// The length of an array: a number, or an expression while its parameters are unknown.
-pub trait Size: Clone + Eq + fmt::Display + From<u64> {
-    /// Whether a constant parameter stands for itself instead of a number.
+pub trait Size: Clone + Ord + fmt::Display + From<u64> {
+    /// Whether a parameter stands for itself instead of its argument.
     const SYMBOLIC: bool;
 
     /// The length that `form` gives, or none if it is not a number that fits.
@@ -327,8 +327,8 @@ pub(crate) fn is_operator(op: BinOp) -> bool {
     )
 }
 
-pub(crate) fn is_size_function(name: &str, const_args: &[Expr], args: &[Expr]) -> bool {
-    const_args.is_empty() && args.len() == 1 && [BIT_LEN, WORD_BITS].contains(&name)
+pub(crate) fn is_size_function(name: &str, type_args: &[TypeArg], args: &[Expr]) -> bool {
+    type_args.is_empty() && args.len() == 1 && [BIT_LEN, WORD_BITS].contains(&name)
 }
 
 pub(crate) fn check_grammar(e: &Expr) -> Result<(), Diagnostic> {
@@ -339,10 +339,10 @@ pub(crate) fn check_grammar(e: &Expr) -> Result<(), Diagnostic> {
         }
         Expr::Call {
             name,
-            const_args,
+            type_args,
             args,
             ..
-        } if is_size_function(name, const_args, args) => check_grammar(&args[0]),
+        } if is_size_function(name, type_args, args) => check_grammar(&args[0]),
         Expr::Int { .. } | Expr::Local { .. } => Ok(()),
         _ => Err(Diagnostic::error(
             codes::SYNTAX,
@@ -384,10 +384,10 @@ pub(crate) fn uses_size_function(e: &Expr) -> bool {
         }
         Expr::Call {
             name,
-            const_args,
+            type_args,
             args,
             ..
-        } => is_size_function(name, const_args, args),
+        } => is_size_function(name, type_args, args),
         _ => false,
     }
 }
@@ -410,10 +410,10 @@ pub fn normalize(
         }
         Expr::Call {
             name,
-            const_args,
+            type_args,
             args,
             ..
-        } if is_size_function(name, const_args, args) => {
+        } if is_size_function(name, type_args, args) => {
             let operand = normalize(&args[0], leaf)?;
             if name == BIT_LEN {
                 operand.bit_len()

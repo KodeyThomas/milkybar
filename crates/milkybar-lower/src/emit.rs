@@ -2345,7 +2345,7 @@ impl<'a> FuncEmitter<'a> {
             | Expr::Slice { .. } => true,
             Expr::Call { name, .. } => self
                 .functions
-                .get(name.as_str())
+                .get(&**name)
                 .and_then(|&index| self.signatures.get(index)?.as_ref())
                 .is_some_and(|sig| {
                     let buffers = sig
@@ -2590,7 +2590,7 @@ impl<'a> FuncEmitter<'a> {
             | Expr::Slice { .. } => true,
             Expr::Call { name, .. } => self
                 .functions
-                .get(name.as_str())
+                .get(&**name)
                 .and_then(|&index| self.signatures.get(index)?.as_ref())
                 .is_some_and(|sig| matches!(sig.ret, RetConv::Buffer)),
             _ => false,

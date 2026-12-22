@@ -44,6 +44,7 @@ pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<Lower
             let name = driver_name(program, index);
             shared.funcs.push(ir::FuncDef {
                 name: name.clone(),
+                args_at: None,
                 params: Vec::new(),
                 ret: Type::Unit,
                 labels: ir::Labels::default(),

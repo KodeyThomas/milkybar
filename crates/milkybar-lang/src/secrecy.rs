@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::codes;
 use crate::ir::{
-    BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, Label, Labels, Place, Program, Stmt,
-    Type, expr_type,
+    BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, FuncDef, Label, Labels, Place, Program,
+    Stmt, Type, expr_type,
 };
 use crate::span::{Diagnostic, Span};
 
@@ -143,12 +143,14 @@ struct Site {
 enum Tree {
     Leaf(Mask),
     Fields(Vec<Self>),
+    /// Values of different structures under one name.
+    Mixed(Mask),
 }
 
 impl Tree {
     fn flat(&self) -> Mask {
         match self {
-            Self::Leaf(m) => *m,
+            Self::Leaf(m) | Self::Mixed(m) => *m,
             Self::Fields(v) => v.iter().fold(0, |a, t| a | t.flat()),
         }
     }
@@ -159,10 +161,12 @@ impl Tree {
             (Self::Fields(a), Self::Fields(b)) if a.len() == b.len() => {
                 Self::Fields(a.iter().zip(b).map(|(x, y)| x.join(y)).collect())
             }
-            (Self::Leaf(m), Self::Fields(v)) | (Self::Fields(v), Self::Leaf(m)) => {
+            (Self::Leaf(m), Self::Fields(v)) | (Self::Fields(v), Self::Leaf(m))
+                if *m == 0 || !v.is_empty() =>
+            {
                 Self::Fields(v.iter().map(|t| t.join(&Self::Leaf(*m))).collect())
             }
-            _ => Self::Leaf(self.flat() | other.flat()),
+            _ => Self::Mixed(self.flat() | other.flat()),
         }
     }
 
@@ -177,6 +181,15 @@ impl Tree {
         match self {
             Self::Leaf(m) => Self::Leaf(f(*m)),
             Self::Fields(v) => Self::Fields(v.iter().map(|t| t.map(f)).collect()),
+            Self::Mixed(m) => Self::Mixed(f(*m)),
+        }
+    }
+
+    fn expand(&self, f: &impl Fn(Mask) -> Self) -> Self {
+        match self {
+            Self::Leaf(m) => f(*m),
+            Self::Fields(v) => Self::Fields(v.iter().map(|t| t.expand(f)).collect()),
+            Self::Mixed(m) => Self::Mixed(f(*m).flat()),
         }
     }
 
@@ -188,7 +201,7 @@ impl Tree {
                 fs[i] = fs[i].update(rest, v);
                 Self::Fields(fs)
             }
-            _ => Self::Leaf(self.flat() | v.flat()),
+            _ => self.join(&Self::Leaf(v.flat())),
         }
     }
 }
@@ -335,7 +348,8 @@ impl<N: Clone> Cx<'_, N> {
         if name == crate::TARGET_ISA {
             return Tree::Leaf(0);
         }
-        if let Some(public) = prim_public(name) {
+        let function = self.index.get(name).map(|&f| &self.prog.funcs[f]);
+        if let Some(public) = prim_public(function.map_or(name, FuncDef::declared_name)) {
             for &i in public {
                 let kind = if i == 0 {
                     Kind::PrimOperand
@@ -352,12 +366,16 @@ impl<N: Clone> Cx<'_, N> {
         };
         let callee = &sums[g];
         let mut map = [0 as Mask; BITS];
+        let mut structures = Vec::new();
         for leaf in &callee.leaves {
             let arg = leaf
                 .path
                 .iter()
                 .fold(args[leaf.param].clone(), |t, &i| t.field(i));
             map[leaf.bit] |= arg.flat();
+            if leaf.bit < BITS - 1 && matches!(arg, Tree::Fields(_)) {
+                structures.push((leaf.bit, arg));
+            }
         }
         for leaf in &callee.leaves {
             let m = map[leaf.bit];
@@ -380,9 +398,16 @@ impl<N: Clone> Cx<'_, N> {
                 }
             }
         }
-        callee
-            .ret
-            .map(&|m| (m & SECRET) | bits(m).fold(0, |a, b| a | map[b]))
+        let flat = |m| (m & SECRET) | bits(m).fold(0, |a, b| a | map[b]);
+        if structures.is_empty() {
+            return callee.ret.map(&flat);
+        }
+        let structured = structures.iter().fold(0, |m, (bit, _)| m | 1 << bit);
+        callee.ret.expand(&|m| {
+            (structures.iter())
+                .filter(|(bit, _)| m >> bit & 1 == 1)
+                .fold(Tree::Leaf(flat(m & !structured)), |t, (_, arg)| t.join(arg))
+        })
     }
 
     fn expr(&mut self, e: &Expr<N>) -> Tree {
@@ -446,10 +471,13 @@ impl<N: Clone> Cx<'_, N> {
                 Tree::Leaf(l | r)
             }
             Expr::Call {
-                name, args, span, ..
+                name,
+                args,
+                ret,
+                span,
             } => {
                 let args: Vec<Tree> = args.iter().map(|a| self.expr(a)).collect();
-                self.call(name, &args, *span)
+                shape(self.prog, ret, self.call(name, &args, *span))
             }
             Expr::Field { base, field, .. } => {
                 let ty = expr_type(base);
@@ -509,6 +537,7 @@ impl<N: Clone> Cx<'_, N> {
                 self.declassified.push(Declassified {
                     span: *span,
                     reason: reason.clone(),
+                    function: (self.prog.funcs.get(self.func)).map(|f| f.declared_name().into()),
                 });
                 let t = self.expr(value);
                 if t.flat() == 0 {
@@ -809,9 +838,11 @@ impl<'a> Unreleased<'a> {
 pub struct Declassified {
     pub span: Span,
     pub reason: String,
+    /// The function that it is in, by the name of its declaration.
+    pub function: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Audit {
     pub diagnostics: Vec<Diagnostic>,
     pub declassified: Vec<Declassified>,
@@ -831,15 +862,32 @@ pub fn check<N: Clone>(prog: &Program<N>) -> Vec<Diagnostic> {
 }
 
 pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
+    let mut audit = audit_only(prog, |_| true);
+    (audit.diagnostics).extend_from_slice(&prog.generic.diagnostics);
+    (audit.declassified).extend_from_slice(&prog.generic.declassified);
+    (audit.diagnostics).sort_by_key(|d| (d.span.start, d.span.end));
+    (audit.declassified).sort_by_key(|d| (d.span.start, d.span.end));
+    audit
+}
+
+/// Audits the functions that `wanted` accepts, and the tests if it accepts `None`.
+pub(crate) fn audit_only<N: Clone>(
+    prog: &Program<N>,
+    wanted: impl Fn(Option<&FuncDef<N>>) -> bool,
+) -> Audit {
     let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();
-    let mut instantiated = HashSet::new();
-    for func in 0..prog.funcs.len() + prog.tests.len() {
+    let all = 0..prog.funcs.len() + prog.tests.len();
+    for func in all.filter(|&func| wanted(prog.funcs.get(func))) {
         let cx = a.run(func);
         let mut found = cx.reports;
-        if let Some(public) = prog.funcs.get(func).and_then(|f| prim_public(&f.name)) {
+        if let Some(public) = prog
+            .funcs
+            .get(func)
+            .and_then(|f| prim_public(f.declared_name()))
+        {
             let sum = &a.sums[func];
             for leaf in sum.leaves.iter().filter(|l| !public.contains(&l.param)) {
                 for (site, path) in &sum.sinks[leaf.bit] {
@@ -867,8 +915,7 @@ pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
                 }
             }
         }
-        let instance = prog.funcs.get(func).filter(|f| f.is_instance());
-        if instance.is_none_or(|f| instantiated.insert(f.declared_name())) {
+        if !prog.funcs.get(func).is_some_and(FuncDef::is_instance) {
             warnings.extend(cx.warnings);
             declassified.extend(cx.declassified);
         }
