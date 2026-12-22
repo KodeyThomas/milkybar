@@ -6,10 +6,12 @@ use std::collections::HashSet;
 use milkybar_lang::ast::{
     BinOp, Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
 };
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::Builtin;
 use milkybar_lang::preview::Checked;
+use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
-    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, U256, codes, ir, secrecy,
+    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, ir, secrecy,
 };
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
 use milkybar_vm::Profile;
@@ -652,7 +654,12 @@ impl EntryItem<'_> {
 fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr, Diagnostic> {
     let on_state = |e| on_state(e, program, locals);
     Ok(match e {
-        ir::Expr::Int { value, ty, span } => literal(*value, ty.int(), *span),
+        ir::Expr::Int { value, ty, span } => {
+            let int = ty.int();
+            let value = int.map_or_else(|| (*value).into(), |int| int.value(*value));
+            literal(value, int, *span)
+        }
+        ir::Expr::Wide { value, span, .. } => literal(value.clone(), None, *span),
         ir::Expr::Builtin {
             builtin: Builtin::Field(id, function),
             args,
@@ -679,6 +686,12 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
+        ir::Expr::Cast {
+            value,
+            ty: ir::Type::Wide(int),
+            span,
+            ..
+        } => At(*span).cast(on_state(value)?, sized(*int)),
         ir::Expr::Cast {
             value,
             ty: ir::Type::U(bits),
@@ -785,8 +798,15 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
     })
 }
 
-fn literal(value: U256, int: Option<IntType>, span: Span) -> Expr {
-    let value = int.map_or_else(|| value.into(), |int| int.value(value));
+fn sized(int: WideInt) -> Type {
+    Type::Sized {
+        signed: int.signed,
+        bits: int.bits.into(),
+    }
+}
+
+/// A literal, which takes its type from where it stands unless `int` gives it a suffix.
+fn literal(value: Integer, int: Option<IntType>, span: Span) -> Expr {
     let negative = value.is_negative();
     let magnitude = Expr::Int {
         value: if negative { -value } else { value },
@@ -896,7 +916,7 @@ impl At {
         }
     }
 
-    fn cast(self, value: Expr, to: IntType) -> Expr {
+    fn cast(self, value: Expr, to: impl Into<Type>) -> Expr {
         Expr::Cast {
             value: Box::new(value),
             ty: to.into(),

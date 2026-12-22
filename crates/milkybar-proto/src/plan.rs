@@ -144,6 +144,7 @@ fn walk(
     match e {
         Expr::Bool { .. }
         | Expr::Int { .. }
+        | Expr::Wide { .. }
         | Expr::Bytes { .. }
         | Expr::Local { .. }
         | Expr::Const { .. } => {}

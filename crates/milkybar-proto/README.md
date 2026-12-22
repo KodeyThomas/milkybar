@@ -340,9 +340,9 @@ State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,
 its elements and a struct is its fields in declaration order, without padding. `UInt<B>` and
 `Int<B>` above 256 bits are `B / 8` bytes by the same rule. A value of a named field takes the bytes
 of SPEC M25: its canonical integer in `FieldDef::byte_len` bytes, in the byte order of the
-declaration. That length follows the modulus and not the storage, so a 257-bit modulus gives 33 bytes. Every `bool` and field value inside a delivery is checked before the
-receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
-`F::from_le_bytes`. An `iN` is read and written as the `uN` with the same bits. The entry code converts
+declaration. That length follows the modulus and not the storage, so a 257-bit modulus gives 33
+bytes. Every `bool` and field value inside a delivery is checked before the receiver computes;
+the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. An `iN` is read and written as the `uN` with the same bits. The entry code converts
 with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
 negative value, and a secret in a role's state may reach no trap. An integer above 256 bits is
 read and written one `u256` at a time, and the same built-in converts it to and from the array of

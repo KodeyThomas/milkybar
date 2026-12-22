@@ -1,4 +1,6 @@
+use milkybar_lang::integer::Integer;
 use milkybar_lang::value::Value;
+use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
     Bits, CallFailure, IntType, InterpOptions, Outcome, Span, TrapKind, U256, codes,
 };
@@ -1799,4 +1801,215 @@ fn an_instance_of_a_generic_structure_crosses_a_message_and_state() {
     let short: Script = &[(0, &[0, 1, 0, 2])];
     let refused = on_both(&program, short);
     blocked_or_rejected(&refused, 1);
+}
+
+const P257: &str = "116861031711507117942968879996637373555345612423250313509121155759695164604417 by { 2^240: 5, 3^2: 5, 7349: 2 }";
+const P381: &str = "2462933046352998322920293528217155265968069918817997406649830992882628330100865676919485385499095632250511432876033 by { 2^360: 5, 3^4: 2, 11^2: 2, 107: 2 }";
+fn modulus(field: &str) -> Integer {
+    let digits = field.split_whitespace().next().unwrap();
+    Integer::parse(digits, 10).unwrap()
+}
+
+#[test]
+fn c44_a_wide_integer_is_its_twos_complement_in_messages_and_state() {
+    let source = "protocol P { role A {} role B {}
+        step s { A { let x: Int<1024> = -1; } A -> B: x; B { let y = x as UInt<1024>; } } }";
+    let run = on_both(&program(source), &[]);
+    assert_eq!(run.entries[0].2, Ok(vec![0xff; 256]));
+    let End::Trapped { kind, span, .. } = &run.end else {
+        panic!("{run:?}");
+    };
+    let overflow = TrapKind::ArithmeticOverflow;
+    assert_eq!((*kind, text(source, *span)), (overflow, "x as UInt<1024>"));
+
+    for int in [false, true].map(|signed| WideInt { signed, bits: 512 }) {
+        let (min, max) = (int.min(), int.max());
+        let source = format!(
+            "struct Pair {{ low: {int}, on: bool, all: [{int}; 2] }}
+             const LOW: {int} = {min}; const HIGH: {int} = {max};
+             fn flip(p: Pair) -> Pair {{
+                 return Pair {{ low: p.all[1], on: !p.on, all: [p.low + 1, p.all[0]] }};
+             }}
+             protocol P {{ role A {{ public top: {int} = {max}; }} role B {{ knows A.top; }}
+               step s {{ A {{ let x: {int} = {max}; let zero: {int} = 0;
+                   let p = Pair {{ low: {min}, on: true, all: [HIGH, 5] }}; }}
+                 A -> B: x; A -> B: zero; A -> B: p;
+                 B {{ let mut q = flip(p); q.all[0] = q.all[0] + (7u8 as {int}); }} B -> A: q; }}
+               step t {{ A {{ let wrapped = q.all[1] +% 1; }} }}
+               verify A {{ assert wrapped == LOW && q.all[0] == LOW + 8; }}
+               verify B {{ assert x == top && x > zero && p.low == LOW && q.low == 5; }} }}"
+        );
+        let program = program(&source);
+        let run = on_both(&program, &[]);
+        assert_eq!(run.session().accepted, [true, true], "{source}");
+        let [low, high, zero, five] =
+            [min.clone(), max, 0.into(), 5.into()].map(|x: Integer| x.to_be_bytes(64));
+        let eight = (&min + &8.into()).to_be_bytes(64);
+        assert_eq!(high[0], if int.signed { 0x7f } else { 0xff });
+        assert_eq!(low[0], if int.signed { 0x80 } else { 0 });
+        let sent = [&low[..], &[1], &high, &five].concat();
+        let back = [&five[..], &[0], &eight, &high].concat();
+        for (message, bytes) in [&high, &high, &zero, &sent, &back].into_iter().enumerate() {
+            assert_eq!(run.sent(message), bytes, "{int}: {message}");
+        }
+        let state = [&high[..], &high, &zero, &sent, &back].concat();
+        assert_eq!(run.session().states[1], Some(state));
+
+        for (message, len) in [(1, 64), (3, sent.len())] {
+            for wrong in [0, len - 1, len + 1, 2 * len] {
+                let run = on_both(&program, &[(message, &vec![0; wrong])]);
+                let site = blocked_or_rejected(&run, 1);
+                assert_eq!(site.kind, AssertKind::Decode(message), "{int}: {wrong}");
+                assert_eq!(run.session().sent[4], None);
+            }
+        }
+        let run = on_both(&program, &[(1, &low)]);
+        assert_eq!(run.session().accepted, [true, false]);
+        assert_eq!(run.session().states[1].as_ref().unwrap()[64..128], low);
+    }
+}
+
+#[test]
+fn c74_c77_a_wide_field_value_has_one_encoding() {
+    for (field, len) in [(P257, 33), (P381, 48)] {
+        for order in ["big", "little"] {
+            let source = format!(
+                "field F = {field} encoding {order}_endian;
+                 struct Reply {{ s: F, ok: bool, all: [F; 2] }}
+                 protocol P {{ role A {{ public one: F = 1; }} role B {{ knows A.one; }}
+                   step s {{ A {{ let x: F = -1; let r = Reply {{ s: 258, ok: true, all: [x, 0] }}; }}
+                     A -> B: x; A -> B: r;
+                     B {{ let y = x * x + r.s; let sum = r.all[0] + one; }} B -> A: y; }}
+                   verify A {{ assert y == 259; }} verify B {{ assert sum == 0 && x == r.all[0]; }} }}"
+            );
+            let encoded = |value: &Integer| {
+                let mut bytes = value.to_be_bytes(len);
+                if order == "little" {
+                    bytes.reverse();
+                }
+                bytes
+            };
+            let modulus = modulus(field);
+            let one = Integer::from(1);
+            let max = encoded(&(&modulus - &one));
+            let reply = |s: &[u8], x: &[u8]| [s, &[1], x, &vec![0; len]].concat();
+            let s = encoded(&258.into());
+            let program = program(&source);
+            let run = on_both(&program, &[]);
+            assert_eq!(run.session().accepted, [true, true], "{source}");
+            assert_eq!(run.sent(0), encoded(&one));
+            assert_eq!(run.sent(1), max);
+            assert_eq!(run.sent(2), reply(&s, &max));
+            assert_eq!(run.sent(3), encoded(&259.into()));
+
+            let large = [
+                encoded(&modulus),
+                encoded(&(&modulus + &one)),
+                vec![0xff; len],
+            ];
+            let long = [&max[..], &[0]].concat();
+            let before = [encoded(&one), vec![0; 6 * len + 1]].concat();
+            let mut rejected = vec![(1, max[1..].to_vec()), (1, long), (1, Vec::new())];
+            for value in &large {
+                rejected.push((1, value.clone()));
+                rejected.push((2, reply(value, &max)));
+                rejected.push((2, reply(&s, value)));
+            }
+            for (message, payload) in rejected {
+                let run = on_both(&program, &[(message, &payload)]);
+                let site = blocked_or_rejected(&run, 1);
+                assert_eq!(site.kind, AssertKind::Decode(message), "{payload:x?}");
+                assert_eq!(run.session().states[1], Some(before.clone()));
+                assert_eq!(run.session().sent[3], None);
+            }
+        }
+    }
+}
+
+#[test]
+fn c149_field_functions_take_and_return_wide_integers() {
+    let word = "57896044618658097711785492504343953926634992332820282019728792003956564832313";
+    let large = "10715086071862673209484250490600018105614048117055336074437503883703510511249361224931983788156958581275946729175531468251871452856923140435984577574698574803934567774824230985421074605062371141877954182153046474983581941267398767559165543946077062914571196477686542167660429831652624386837206655723697";
+    let exponent = "2582249878086908589655919172003011874329705792829223512830659356540647622016841194629645353280137982551630623801394331653";
+    for (field, len, value_type, value, expected) in [
+        ("17", 1, "u256", "14", ["13", "12", "1", "12"]),
+        (
+            P257,
+            33,
+            "UInt<512>",
+            "116861031711507117942968879996637373555345612423250313509121155759695164604414",
+            [
+                "200",
+                word,
+                "55043753493809387645260715980340823757549535110486718817034472051945286192868",
+                "92042841982749281830130217951039624452577204619936654735938326648254157026703",
+            ],
+        ),
+    ] {
+        let source = format!(
+            "field F = {field};
+             protocol P {{ role A {{}} step s {{ A {{
+               let large: UInt<1024> = {large}; let e: UInt<512> = {exponent};
+               let x: F = -3; let v: {value_type} = F::value(x);
+               let a = F::reduce(200u8); let b = F::reduce({word}u256); let c = F::reduce(large);
+               let d = pow(x, e); }} }} }}"
+        );
+        let run = on_both(&program(&source), &[]);
+        let integer = |digits: &str| Integer::parse(digits, 10).unwrap();
+        let mut state = [
+            integer(large).to_be_bytes(128),
+            integer(exponent).to_be_bytes(64),
+            integer(value).to_be_bytes(len),
+            integer(value).to_be_bytes(if len == 1 { 32 } else { 64 }),
+        ]
+        .concat();
+        state.extend(expected.map(|x| integer(x).to_be_bytes(len)).concat());
+        assert_eq!(run.session().states[0], Some(state), "{source}");
+    }
+}
+
+#[test]
+fn malformed_wide_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{Expr, Stmt};
+
+    let program = program(&format!(
+        "field F = {P257}; protocol P {{ role A {{}} step s {{ A {{
+           let x: F = 5; let y: UInt<512> = 5; let z = y as u8; }} }} }}"
+    ));
+    let plan = program.plan().unwrap();
+    assert!(plan.validate("typed.mb", program.checked()).is_ok());
+    type Break = fn(&mut Expr);
+    let cases: [(usize, Break); 5] = [
+        (0, |e| match e {
+            Expr::Wide { value, .. } => *value = modulus(P257),
+            other => panic!("{other:?}"),
+        }),
+        (1, |e| match e {
+            Expr::Wide { value, .. } => *value = Integer::power_of_two(512),
+            other => panic!("{other:?}"),
+        }),
+        (1, |e| match e {
+            Expr::Wide { value, .. } => *value = &Integer::ZERO - &1.into(),
+            other => panic!("{other:?}"),
+        }),
+        (1, |e| match e {
+            Expr::Wide { ty, .. } => *ty = Type::U(Bits::B256),
+            other => panic!("{other:?}"),
+        }),
+        (2, |e| match e {
+            Expr::Cast { ty, .. } => *ty = Type::Bool,
+            other => panic!("{other:?}"),
+        }),
+    ];
+    for (id, corrupt) in cases {
+        let mut broken = plan.clone();
+        let Stmt::Let { value, .. } = &mut broken.sequence.computations[id] else {
+            panic!("computation {id} is a binding");
+        };
+        corrupt(value);
+        let error = broken.validate("typed.mb", program.checked());
+        let error = error.expect_err(&format!("{:?}", broken.sequence.computations[id]));
+        assert!(error.message.contains("not well typed"), "{error:?}");
+    }
 }
