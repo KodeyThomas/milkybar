@@ -61,11 +61,12 @@ pub fn draw_len<N: Size>(
             let len = int.bits.known()? / 8;
             (len <= MAX_DRAW_BYTES).then_some(len as usize)
         }
-        Type::Field(id) if group::member(&fields[*id].name) == Some("Scalar") => {
-            Some(MAX_DRAW_BYTES as usize)
-        }
         Type::Field(id) => {
-            let len = usize::try_from(fields[*id].byte_len()).ok()?;
+            let field = &fields[*id];
+            if let Some((curve, "Scalar")) = group::split_item(&field.name) {
+                return Some(curve.scalar_draw_len());
+            }
+            let len = usize::try_from(field.byte_len()).ok()?;
             len.checked_add(FIELD_DRAW_EXCESS)
         }
         Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {

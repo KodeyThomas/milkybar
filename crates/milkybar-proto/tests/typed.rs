@@ -2161,10 +2161,14 @@ fn a_manifest_gives_the_length_of_every_draw() {
         ("Q", Some(("field-d01-le", 18)), None),
         ("u16", Some(("u16-be", 2)), None),
     ] {
-        assert_eq!(Repr::recorded_draw(name, field), len, "{name} {field:?}");
+        assert_eq!(
+            Repr::recorded_draw(name, field, None),
+            len,
+            "{name} {field:?}"
+        );
     }
     for (name, len) in [("UInt<512>", 64), ("Int<1024>", 128)] {
-        let stored = Encoding::parse(&format!("{name}-be")).unwrap();
+        let stored = Encoding::parse(&format!("{name}-be"), None).unwrap();
         assert_eq!(stored.type_name().as_deref(), Some(name));
         assert_eq!(stored.wire_len(), len..=len);
     }
@@ -2175,7 +2179,7 @@ fn a_manifest_gives_the_length_of_every_draw() {
         ("i16", "u16-be"),
         ("Bool", "u8"),
     ] {
-        let stored = Encoding::parse(encoding).and_then(|encoding| encoding.type_name());
+        let stored = Encoding::parse(encoding, None).and_then(|encoding| encoding.type_name());
         assert_ne!(stored.as_deref(), Some(name), "{encoding}");
     }
 }

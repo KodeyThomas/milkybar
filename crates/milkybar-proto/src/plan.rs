@@ -10,7 +10,9 @@ mod walk;
 use milkybar_core::ast;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
-use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem, group};
+use milkybar_lang::preview::{
+    self, BindingKind, Checked, Curve, Declaration, Protocol, SetupItem, group,
+};
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
@@ -158,8 +160,16 @@ impl Plan {
             origins,
         } = Self::arrange(protocol, program).map_err(|error| vec![error])?;
         let declared = Unreleased::new(program);
-        let flow = flow::track(program, &declared, &sequence, global.as_ref(), &origins)
-            .map_err(|error| vec![error])?;
+        let curve = Curve::of(&protocol.groups);
+        let flow = flow::track(
+            program,
+            curve,
+            &declared,
+            &sequence,
+            global.as_ref(),
+            &origins,
+        )
+        .map_err(|error| vec![error])?;
         let engine::Checked { input, warnings } =
             engine::check(protocol, program, &declared, &flow.assignments)?;
         Ok(Self {
@@ -313,7 +323,9 @@ impl Plan {
         let origins: Vec<_> = self.flow.labels.iter().map(|l| l.origin).collect();
         let program = &checked.program;
         let declared = Unreleased::new(program);
-        if flow::track(program, &declared, s, self.global.as_ref(), &origins)? != self.flow {
+        let curve = checked.protocol.as_ref().and_then(|p| Curve::of(&p.groups));
+        let global = self.global.as_ref();
+        if flow::track(program, curve, &declared, s, global, &origins)? != self.flow {
             return invalid("the labels do not match the bindings", start);
         }
         Ok(())
