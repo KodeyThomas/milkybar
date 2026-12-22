@@ -150,3 +150,75 @@ fn timed_healing_depends_on_the_short_fresh_value() {
     );
     unknown_with(&src, "secrecy Alice.k_new", "Alice.b", "8 bits");
 }
+
+#[test]
+fn a_doubling_chain_is_resolved_once_per_binding() {
+    let chain: String = (1..48)
+        .map(|i| format!("secret x{i} = x{} + x{};", i - 1, i - 1))
+        .collect();
+    let src = format!(
+        "protocol T {{ group G = Ristretto255 encoding ristretto255 hash sha256; role A {{ secret x0 = random(Scalar); {chain} }} role B {{}} step x {{ A {{ let R = x47 * G; }} A -> B: R; }} goal secrecy A.x47; }}"
+    );
+    let proto = crate::parser::parse_str(&src).unwrap();
+    assert_eq!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind),
+        None
+    );
+}
+
+#[test]
+fn a_wide_draw_sent_in_the_clear_adds_no_entropy() {
+    let src = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret b = random(Bytes<1>); } role B {} step x { A { let salt = random(Bytes<32>); secret k = hash("k", salt, b); let t = hash("t", k); } A -> B: salt; reveal A -> B: t; } goal secrecy A.k; }"#;
+    unknown_with(src, "secrecy", "A.b", "8 bits");
+    holds(&src.replace("Bytes<1>", "Bytes<32>"), "secrecy");
+}
+
+#[test]
+fn field_arithmetic_with_a_wide_secret_does_not_hide_a_narrow_one() {
+    let cancel = BASE.replace(
+        "secret x = hash_scalar(\"k\", b);",
+        "secret w = random(Scalar); secret t = w + hash_scalar(\"k\", b); secret x = t - w;",
+    );
+    unknown_with(&cancel, "secrecy", "A.b", "8 bits");
+    let product = BASE.replace(
+        "secret x = hash_scalar(\"k\", b);",
+        "secret w = random(Scalar); secret t = w * hash_scalar(\"k\", b); secret x = t * inv(w);",
+    );
+    let proto = crate::parser::parse_str(&product).unwrap();
+    assert!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind)
+            .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
+    );
+}
+
+#[test]
+fn a_received_value_keeps_its_senders_narrow_provenance() {
+    let masked = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret a = random(Scalar); public PA = a * G; knows B.PB; secret s = random(Bytes<1>); secret m = hash_scalar("m", s); } role B { secret b = random(Scalar); public PB = b * G; knows A.PA; } step x { A { let c = m + hash_scalar("k", a * PB); } reveal A -> B: c; B { secret v = c - hash_scalar("k", b * PA); let V = v * G; } B -> A: V; } goal secrecy B.v; }"#;
+    unknown_with(masked, "secrecy", "A.s", "8 bits");
+}
+
+#[test]
+fn revealing_more_of_a_draw_than_the_target_spans_still_counts() {
+    let src = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret s = random(Bytes<32>); secret k = s[16..32]; } role B {} step x { A { secret lo = s[0..24]; } reveal A -> B: lo; } goal secrecy A.k; }"#;
+    unknown_with(src, "secrecy", "A.s", "64 bits");
+    holds(&src.replace("s[0..24]", "s[0..16]"), "secrecy");
+}
+
+#[test]
+fn a_repeated_slice_of_two_draws_counts_once() {
+    let src = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret l = random(Bytes<8>); secret r = random(Bytes<8>); secret w = l ++ r; secret k = w[0..8] ++ w[0..8]; } role B {} step x { A { let h = hash("h", k); } reveal A -> B: h; } goal secrecy A.k; }"#;
+    unknown_with(src, "secrecy", "A.l", "64 bits");
+    holds(&src.replace("w[0..8] ++ w[0..8]", "w"), "secrecy");
+}
+
+#[test]
+fn a_decrypted_value_has_the_plaintexts_entropy_not_the_keys() {
+    let src = r#"protocol T { aead E = chacha20_poly1305; psk p: E.Key shared A, B; role A {} role B {} step x { A { secret b = random(Bytes<1>); secret m = hash("m", b); nonce n = random(E.Nonce); let c = E.enc(p, n, "h", m); } A -> B: n; A -> B: c; B { secret m: Bytes = E.dec(p, n, "h", c); } } goal secrecy B.m; }"#;
+    let proto = crate::parser::parse_str(src).unwrap();
+    assert!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind)
+            .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
+    );
+    let wide = crate::parser::parse_str(&src.replace("Bytes<1>", "Bytes<32>")).unwrap();
+    assert_eq!(super::low_entropy::reason(&wide, &wide.goals[0].kind), None);
+}
