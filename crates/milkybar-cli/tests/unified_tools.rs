@@ -156,6 +156,80 @@ fn a_converted_root_traces_and_takes_faults_as_its_old_text() {
     assert!(faults >= 12, "only {faults} faults");
 }
 
+/// A report without its lines and gas, which differ between the generated text and direct
+/// lowering. What was found, at how many checks and by which deliveries has to be the same.
+fn without_places(report: &str) -> String {
+    (report.lines())
+        .map(|line| {
+            if let Some((entry, trap)) = line.split_once(" at ")
+                && line.contains(": crash on attacker input: ")
+            {
+                let fields = trap.rsplit_once(" (fields ").unwrap().1;
+                return format!("{entry} (fields {fields}\n");
+            }
+            if line.contains(": timing signal: ") {
+                return without_measures(line) + "\n";
+            }
+            format!("{line}\n")
+        })
+        .collect()
+}
+
+/// A timing finding without the numbers of its lines and gas. The number of rejections and their
+/// session stay.
+fn without_measures(finding: &str) -> String {
+    let words: Vec<&str> = (finding.split(' '))
+        .filter(|word| !word.ends_with("generated"))
+        .collect();
+    let shown = words.iter().enumerate().map(|(i, word)| {
+        let counts = words.get(i + 1) == Some(&"rejections") || i > 0 && words[i - 1] == "session";
+        let number = word.trim_matches(|c: char| "(),:".contains(c));
+        if counts || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            word.trim_start_matches('(').to_string()
+        } else {
+            word.replace(number, "N")
+        }
+    });
+    shown.collect::<Vec<_>>().join(" ")
+}
+
+fn same_fuzzing(name: &str) -> usize {
+    let (old, new) = (&format!("{OLD_TEXTS}/{name}"), &format!("examples/{name}"));
+    let text = std::fs::read_to_string(repo_root().join(old)).unwrap();
+    let mut roles: Vec<&str> = (text.split("role ").skip(1))
+        .filter_map(|rest| rest.split_once(" {").map(|(role, _)| role.trim()))
+        .collect();
+    roles.sort_unstable();
+    roles.dedup();
+    let mut fuzzed = 0;
+    for role in roles {
+        for unchecked in [&[][..], &["--unchecked"]] {
+            let options = [&["--role", role, "--iterations", "60"], unchecked].concat();
+            let (code, report, why) = run(&[&["fuzz", old], &options[..]].concat());
+            let (new_code, new_report, new_why) =
+                run(&[&["fuzz", new, "--unified"], &options[..]].concat());
+            let what = format!("{name} {options:?}");
+            assert_eq!(code, new_code, "{what}: {why}{new_why}");
+            assert_eq!(
+                without_places(&report),
+                without_places(&new_report),
+                "{what}"
+            );
+            if code == 3 {
+                assert_eq!(why, new_why, "{what}");
+            }
+            fuzzed += usize::from(!report.is_empty());
+        }
+    }
+    fuzzed
+}
+
+#[test]
+fn a_converted_root_fuzzes_as_its_old_text() {
+    let fuzzed = over_roots(same_fuzzing);
+    assert!(fuzzed >= 100, "only {fuzzed} roles were fuzzed");
+}
+
 #[test]
 fn unified_tests_use_the_gas_of_the_legacy_report() {
     let gas = |stdout: &str, before: &str, after: &str| -> Vec<(String, u64)> {

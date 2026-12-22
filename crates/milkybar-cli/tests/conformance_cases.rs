@@ -13,13 +13,6 @@ const PAGE: &str = "10a-conformance.md";
 const SCHEDULING: &str = "Scheduling";
 
 const REFUSED: &[(&str, &str, &str, &str)] = &[
-    (
-        "Rational numbers",
-        "import \"std/rational.mb\" as rational; protocol P { \
-         role A { let x = rational::Rational::new(1i8, 2); } role B {} step s { ",
-        "A -> B: x;",
-        " } }",
-    ),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Symmetric",

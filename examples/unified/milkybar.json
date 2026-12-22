@@ -7,6 +7,7 @@
     { "name": "checkout", "root": "checkout.mb" },
     { "name": "commit_reveal", "root": "commit_reveal.mb" },
     { "name": "jobs", "root": "jobs.mb" },
+    { "name": "packed", "root": "packed.mb" },
     { "name": "quorum", "root": "quorum.mb" },
     { "name": "quota", "root": "quota.mb" },
     { "name": "raffle", "root": "raffle.mb" },

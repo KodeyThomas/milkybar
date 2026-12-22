@@ -76,6 +76,8 @@ pub struct Config {
     pub seed: u64,
     pub sessions: usize,
     pub gas_factor: u64,
+    /// Spells a name of the protocol as its source does.
+    pub as_written: fn(&mut String),
 }
 
 impl Config {
@@ -85,6 +87,7 @@ impl Config {
             seed,
             sessions: 4,
             gas_factor: 4,
+            as_written: |_| {},
         }
     }
 }
@@ -94,6 +97,7 @@ pub struct Trial {
     pub verdict: Option<Verdict>,
     pub accepted: bool,
     pub reference: Option<bool>,
+    /// The assertion at which `verify` stopped, by its number in the record, and the gas.
     pub rejection: Option<(usize, u64)>,
 }
 
@@ -118,7 +122,7 @@ pub struct Fuzzer<'a> {
     verify: Option<&'a str>,
     honest: Vec<Honest>,
     baseline: HashMap<String, u64>,
-    secret_lines: BTreeSet<usize>,
+    secret_checks: BTreeSet<usize>,
 }
 
 impl<'a> Fuzzer<'a> {
@@ -129,15 +133,13 @@ impl<'a> Fuzzer<'a> {
         profile: Profile,
         config: Config,
     ) -> Result<Self, String> {
-        let role = g
-            .roles
-            .iter()
-            .position(|r| r.name == config.role)
+        let role = (g.roles.iter())
+            .position(|r| written(config.as_written, &r.name) == config.role)
             .ok_or_else(|| format!("no role `{}`", config.role))?;
+        let name = &g.roles[role].name;
         let targets: Vec<usize> = (0..g.messages.len())
             .filter(|&m| {
-                g.messages[m].to == config.role
-                    && matches!(g.messages[m].channel, Channel::Wire { .. })
+                g.messages[m].to == *name && matches!(g.messages[m].channel, Channel::Wire { .. })
             })
             .collect();
         if targets.is_empty() {
@@ -149,7 +151,7 @@ impl<'a> Fuzzer<'a> {
             .find(|e| e.kind == EntryKind::Verify)
             .map(|e| e.symbol.as_str());
         let host = Host::new(g, artifacts, profile).memoized();
-        let secret_lines = timing::secret_lines(g, verify);
+        let secret_checks = timing::secret_checks(g, verify);
         let mut fuzzer = Fuzzer {
             proto,
             g,
@@ -160,7 +162,7 @@ impl<'a> Fuzzer<'a> {
             verify,
             honest: Vec::new(),
             baseline: HashMap::new(),
-            secret_lines,
+            secret_checks,
         };
         for s in 0..fuzzer.config.sessions.max(2) {
             let honest = fuzzer.honest(s)?;
@@ -221,9 +223,20 @@ impl<'a> Fuzzer<'a> {
     pub fn label(&self, m: usize) -> String {
         let msg = &self.g.messages[m];
         match &msg.channel {
-            Channel::Wire { step, .. } => format!("{step}.{}", msg.var),
-            Channel::Known => msg.var.clone(),
+            Channel::Wire { step, .. } => {
+                written(self.config.as_written, &format!("{step}.{}", msg.var))
+            }
+            Channel::Known => written(self.config.as_written, &msg.var),
         }
+    }
+
+    /// The line of the assertion with this number in the record.
+    pub fn place(&self, check: usize) -> String {
+        let site = &self.g.asserts[check];
+        if site.line > 0 {
+            return format!("generated line {}", self.g.program_line(site.line));
+        }
+        (self.host.artifacts.place(site.span.start)).expect("every source has a line")
     }
 
     pub fn baseline(&self) -> &HashMap<String, u64> {
@@ -265,10 +278,10 @@ impl<'a> Fuzzer<'a> {
         let run = match self.host.run(&mut draws, &mut net) {
             Ok(run) => run,
             Err(u) => {
-                let line = u
-                    .line
-                    .map_or(String::new(), |l| format!(" at generated line {l}"));
-                let at = format!("{} entry {}{line}", u.role, u.symbol);
+                let line =
+                    (u.trapped_at).map_or_else(String::new, |at| format!(" at {}", at.description));
+                let role = written(self.config.as_written, &u.role);
+                let at = format!("{role} entry {}{line}", u.symbol);
                 trial.verdict = Some(Verdict {
                     class: if u.exhausted {
                         Class::Exhaustion
@@ -287,7 +300,11 @@ impl<'a> Fuzzer<'a> {
         trial.rejection = self
             .verify
             .and_then(|v| run.step(Some(0), v))
-            .and_then(|s| Some((self.g.program_line(s.rejected.as_ref()?.line), s.gas())));
+            .and_then(|s| {
+                let site = s.rejected.as_ref()?;
+                let check = self.g.asserts.iter().position(|a| a == site)?;
+                Some((check, s.gas()))
+            });
         let k = self.config.gas_factor;
         let heavy = run.steps.iter().find(|s| {
             self.baseline
@@ -355,7 +372,7 @@ impl<'a> Fuzzer<'a> {
             deliveries,
         };
         let report = runtime::replay(self.proto, &plan).ok()?;
-        Some(report.accepted[0].contains(&self.config.role))
+        Some(report.accepted[0].contains(&self.g.roles[self.role].name))
     }
 
     pub fn cases(&self, n: usize) -> Vec<Case> {
@@ -498,6 +515,12 @@ impl<'a> Fuzzer<'a> {
         report.findings.sort_by_key(|f| f.class);
         report
     }
+}
+
+fn written(as_written: fn(&mut String), name: &str) -> String {
+    let mut name = name.to_string();
+    as_written(&mut name);
+    name
 }
 
 pub(crate) fn pick(rng: &mut SplitMix64, n: usize) -> usize {
