@@ -1,0 +1,25 @@
+import "std/collections/count.mb" as count;
+
+fn approved(votes: [bool; 4]) -> bool {
+    return count::count_true(votes) >= 3;
+}
+
+protocol Quorum {
+    role Board {}
+    role Clerk {}
+
+    step vote {
+        Board { let votes = [true, false, true, true]; }
+        Board -> Clerk: votes;
+        Clerk { let passed = approved(votes); }
+        Clerk -> Board: passed;
+    }
+
+    verify Clerk { assert passed; }
+    verify Board { assert passed; }
+}
+
+test "three of four votes approve" {
+    assert approved([true, false, true, true]);
+    assert !approved([true, false, false, true]);
+}

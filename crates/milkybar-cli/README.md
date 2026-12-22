@@ -283,8 +283,9 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 `check` and `run` without it are unchanged, and the other four need it.
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
-in a prime field, `small_cap.mb`, which states a property, and `raffle.mb`, whose roles
-draw random values and import each other's public ones.
+in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
+draw random values and import each other's public ones, and `quorum.mb`, whose role and
+test call a function of the standard library.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
