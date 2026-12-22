@@ -336,6 +336,9 @@ pub enum AssertKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssertSite {
     pub entry: String,
+    /// The function that rejects with `tag`: the entry, or one that checks an operand of its hash.
+    pub function: String,
+    pub tag: u64,
     pub line: usize,
     pub span: Span,
     pub kind: AssertKind,
@@ -448,12 +451,10 @@ impl Generated {
         self.asserts.iter().filter(move |a| a.entry == entry)
     }
 
-    /// The assertion at which `entry` stopped with this tag, which counts them from one.
+    /// The assertion at which `entry` stopped with this tag.
     pub fn rejected(&self, entry: &str, tag: &RejectTag) -> Option<&AssertSite> {
-        let nth = usize::try_from(tag.tag).ok()?.checked_sub(1)?;
-        (tag.function == entry)
-            .then(|| self.asserts_of(entry).nth(nth))
-            .flatten()
+        self.asserts_of(entry)
+            .find(|site| site.function == tag.function && site.tag == tag.tag)
     }
 
     pub fn assert_at(&self, program_line: usize) -> Option<&AssertSite> {

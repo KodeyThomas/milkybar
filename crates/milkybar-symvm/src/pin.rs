@@ -158,6 +158,7 @@ pub const PINS: &[Pin] = &[
     row("codec.store_scalar", R, "groups/ristretto255.mb", "store_scalar", "8da81c2e65a886c1fd129e8296c733533a011834e4f2c59e2bbab799c3e08430"),
     row("codec.load_scalar", R, "groups/ristretto255.mb", "load_scalar", "05f2984b7254f70baaa75b86d0cc0364ed2dfdf05c7e90b298d14176bfb0579e"),
     row("codec.decode_scalar", R, "groups/ristretto255.mb", "decode_scalar", "813651a1b0c05a9b91fb8bd529e502958b80357f48e8d69793e2b46680d723ad"),
+    row("hash.digest_scalar", R, "groups/ristretto255.mb", "digest_scalar", "1d3b121d0b0db062998be5530df1f831e207f508f1ba26820bf5a67cb9877fc5"),
     row("draw.draw", R, "groups/ristretto255.mb", "draw", "c21cc3b68fd1df194b8257121a8319242af5c68ba992bc1109b09f4d6174e018"),
     row("codec.to_be32", S, "secp256k1.mb", "to_be32", "fdc0b9439416af9cdc6938e54f11808af6990e18d7c0dd07de977be2aca70391"),
     row("codec.from_be32", S, "secp256k1.mb", "from_be32", "125d887d4846730092dedf2cda997b1a91a5a948b128878892ed0731baa5c670"),
@@ -182,6 +183,7 @@ pub const PINS: &[Pin] = &[
     row("codec.store_scalar", S, "groups/secp256k1.mb", "store_scalar", "f16cb0c34793103399d760274d4c7025599286686a9e76e00b6ffc1331283012"),
     row("codec.load_scalar", S, "groups/secp256k1.mb", "load_scalar", "d02a44e08edeafaf15647e8e3358e56e3095591e5ec01e09d137ed692822bea0"),
     row("codec.decode_scalar", S, "groups/secp256k1.mb", "decode_scalar", "bce07ffd26831b8ae9510b762d20b032089509e1ce3c9eac5e0e69002e94d977"),
+    row("hash.digest_scalar", S, "groups/secp256k1.mb", "digest_scalar", "f76458f0e647ff6e6b8809d04d5d517c5b2d2473bed82079b4f975e16cc1301f"),
     row("draw.draw", S, "groups/secp256k1.mb", "draw", "4f3e3f59b54f9378a972d6551908d18f64c3c230b87ab7ac67dc669d0fabb6c2"),
     row("group.scale", S, "groups/secp256k1.mb", "scale", "c4be3e18228ba0d3df5f3d2d1d17ca13609db144a73f461a4f94f5d702623f2d"),
 ];

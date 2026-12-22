@@ -191,8 +191,8 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
             .count()
     };
     let (lifted, run) = (without(|l| &l.gap), without(|l| &l.run_gap));
-    assert!(lifted >= 40, "only {lifted} summaries without a gap");
-    assert!(run >= 35, "only {run} protocols whose runs have no gap");
+    assert!(lifted >= 170, "only {lifted} summaries without a gap");
+    assert!(run >= 155, "only {run} protocols whose runs have no gap");
     let secp = subjects.iter().find(|s| s.name == "secp256k1").unwrap();
     assert_eq!(secp.direct.run_gap, None);
 }
