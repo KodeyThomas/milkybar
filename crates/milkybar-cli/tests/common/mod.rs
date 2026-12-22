@@ -10,21 +10,17 @@ pub fn repo_root() -> PathBuf {
         .expect("repository root")
 }
 
-#[allow(dead_code)]
-pub fn discover(root: &Path) -> Vec<String> {
+/// The `.mb` files below `dir`, relative to it.
+pub fn protocol_files(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    let mut stack = vec![root.join("examples")];
-    while let Some(dir) = stack.pop() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .expect("read example directory")
-            .map(|entry| entry.expect("read example directory entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).expect("read a directory of protocols") {
+            let path = entry.expect("read a directory entry").path();
             if path.is_dir() {
                 stack.push(path);
             } else if path.extension().is_some_and(|ext| ext == "mb") {
-                let relative = path.strip_prefix(root).expect("example under root");
+                let relative = path.strip_prefix(dir).expect("a file under the directory");
                 found.push(
                     relative
                         .components()
@@ -37,6 +33,13 @@ pub fn discover(root: &Path) -> Vec<String> {
     }
     found.sort();
     found
+}
+
+#[allow(dead_code)]
+pub fn discover(root: &Path) -> Vec<String> {
+    (protocol_files(&root.join("examples")).into_iter())
+        .map(|path| format!("examples/{path}"))
+        .collect()
 }
 
 #[allow(dead_code)]
