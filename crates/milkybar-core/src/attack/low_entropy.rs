@@ -21,7 +21,12 @@ struct Entropy {
 
 impl Entropy {
     fn add(&mut self, other: Self) {
-        let bound = self.max_bits().saturating_add(other.max_bits());
+        let fresh = other
+            .sources
+            .iter()
+            .map(|(name, bits)| bits.saturating_sub(self.sources.get(name).copied().unwrap_or(0)))
+            .fold(0_u64, u64::saturating_add);
+        let bound = self.max_bits().saturating_add(other.max_bits().min(fresh));
         self.unknown |= other.unknown;
         for (name, bits) in other.sources {
             self.sources

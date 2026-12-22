@@ -203,3 +203,10 @@ fn revealing_more_of_a_draw_than_the_target_spans_still_counts() {
     unknown_with(src, "secrecy", "A.s", "64 bits");
     holds(&src.replace("s[0..24]", "s[0..16]"), "secrecy");
 }
+
+#[test]
+fn a_repeated_slice_of_two_draws_counts_once() {
+    let src = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret l = random(Bytes<8>); secret r = random(Bytes<8>); secret w = l ++ r; secret k = w[0..8] ++ w[0..8]; } role B {} step x { A { let h = hash("h", k); } reveal A -> B: h; } goal secrecy A.k; }"#;
+    unknown_with(src, "secrecy", "A.l", "64 bits");
+    holds(&src.replace("w[0..8] ++ w[0..8]", "w"), "secrecy");
+}
