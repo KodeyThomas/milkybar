@@ -6,6 +6,7 @@
     { "name": "approval_imported", "root": "approval_imported.mb" },
     { "name": "checkout", "root": "checkout.mb" },
     { "name": "jobs", "root": "jobs.mb" },
+    { "name": "packed", "root": "packed.mb" },
     { "name": "pairing", "root": "pairing.mb" },
     { "name": "quorum", "root": "quorum.mb" },
     { "name": "quota", "root": "quota.mb" },

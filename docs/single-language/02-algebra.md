@@ -60,7 +60,7 @@ Structured messages can start with named fields. The named-field row of M25, the
 
 The `Residue` row landed with residues (A7) and the `Binary` row with binary fields (A12), as encodings that the compiler gives to these library types. The trait `Codec` and every other opaque type in a message landed with groups and pairings (A13).
 
-`std/rational.mb` states that I is a bounded signed integer with a trait of its own, `SignedInteger`, as [M6](SPEC.md#rings-and-fractions) describes. The `Rational` row of M25 is still open.
+`std/rational.mb` states that I is a bounded signed integer with a trait of its own, `SignedInteger`, as [M6](SPEC.md#rings-and-fractions) describes. It implements `Codec` for the `Rational` row of M25.
 
 The mathematics library (D2) added `sum` and the [three complete programs](SPEC.md#three-complete-programs) as roots in `examples/unified`.
 

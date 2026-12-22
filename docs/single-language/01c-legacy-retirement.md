@@ -177,7 +177,7 @@ Delete a part once everything in the second column has moved. The last column na
 | `--unified` and the check JSON v1 writer | The same | Last, with the [default switch](10-release.md#default-switch) |
 | Reader and writer of artifacts outside a build directory | `compile`, `lower exec` | Decision on O7 |
 
-`milkybar-lower-manifest-2`, `milkybar-lower-manifest-3`, `milkybar-lower-map-1` and `milkybar-proto-manifest-5` stay, because unified builds contain them.
+`milkybar-lower-manifest-4`, `milkybar-lower-map-2` and `milkybar-proto-manifest-5` stay, because unified builds contain them. The readers of `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` and `milkybar-lower-map-1` stay for older builds ([O7](SPEC.md#persistent-artifact-compatibility)). Their writers go with `compile` and `lower compile`.
 
 These tests and tools read or write old syntax and must be converted with the family they exercise, not dropped:
 

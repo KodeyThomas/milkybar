@@ -4,6 +4,7 @@ use std::fs;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
+use milkybar_lang::SourceMap;
 use milkybar_proto::events::{
     self, DEFAULT_EVENT_LIMIT, End, Event, Halt, Host, Input, Machine, POLICY, Place, Verdict,
 };
@@ -12,8 +13,8 @@ use milkybar_vm::Profile;
 use rand_core::RngCore;
 
 use super::project::Object;
-use super::report::Status;
-use super::session::{Cause, Entries, call, is_exhausted};
+use super::report::{Finding, Status};
+use super::session::{Cause, Entries, Entry, call, is_exhausted};
 use crate::json::Json;
 use crate::lower::parse_hex_bytes;
 
@@ -89,6 +90,7 @@ fn read(list: &Object) -> Result<Vec<Event>, String> {
 
 pub struct Runnable<'a> {
     pub machine: &'a Machine,
+    pub sources: &'a SourceMap,
     pub entries: Entries<'a>,
     /// The slots of the draw that rejects an entry with this tag for want of them.
     pub draws: HashMap<(&'a str, u64), usize>,
@@ -156,6 +158,28 @@ impl Runnable<'_> {
                 }],
             },
         }
+    }
+
+    /// What each trouble of `run` tells the author.
+    pub fn findings(&self, troubles: Vec<Trouble>, profile: &Profile) -> Vec<Finding> {
+        (troubles.into_iter())
+            .map(|trouble| {
+                let Trouble {
+                    status,
+                    code,
+                    message,
+                    cause,
+                    receiver,
+                } = trouble;
+                if let Some(cause) = cause {
+                    let described = (status, code, message);
+                    return cause.placed(described, &self.entries, self.sources, profile);
+                }
+                let receiver = receiver.and_then(|symbol| self.entries.get(symbol.as_str()));
+                let handler = receiver.and_then(Entry::declared);
+                Finding::placed_if(status, code, message, handler)
+            })
+            .collect()
     }
 
     fn transcript(&self, run: &events::Run<Cause>, supply: &Supply) -> String {

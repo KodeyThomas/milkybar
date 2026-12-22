@@ -292,7 +292,8 @@ integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which c
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
 draw random values and import each other's public ones, `quorum.mb`, whose role and
 test call a function of the standard library, `quota.mb`, whose role keeps a count for
-later sessions, and `jobs.mb`, whose roles have [handlers](#handlers-and-events).
+later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events), and
+`packed.mb`, which sends field values in a byte order of its own.
 Three roots import the mathematics library, with parameters far too small to be secure:
 `schnorr.mb` over a declared group, `ring_lwe.mb` over a quotient ring and `pairing.mb`
 over a declared curve.
@@ -1011,7 +1012,7 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Approval.manifest.json           milkybar-proto-manifest-5
     Client.mbvm                      one artifact per acting role
     Client.mbvm.<entry>.manifest.json
-    Client.mbvm.map.json             the line table its entries share
+    Client.mbvm.map.json             the source sites its entries share
     Approval.verify_global.mbvm      with its sidecar and map, for `verify { .. }` without a role
 ```
 
@@ -1031,11 +1032,17 @@ digest, that no path is a symlink or leaves the directory, that both manifests a
 that each entry takes and returns as many bytes as the protocol manifest gives its state,
 messages and draws, and that each artifact passes the VM verifier. An unknown version,
 also of a nested manifest or a map, is `unsupported`, never read as an older format.
-The nested manifests are those of `compile`
-(`milkybar-lower-manifest-3` for an entry of a protocol, with one
-`milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
-a build. A function build has one entry, which keeps its line table in its
-`milkybar-lower-manifest-2`. `run` also reads protocol builds that use that format for
-every entry. The manifests record only root line
-numbers: a failure in a build has no source span, and one in an imported function
-names the function without a line.
+A map that contradicts itself or the build is rejected.
+
+Each entry has a `milkybar-lower-manifest-4`, and the entries of an artifact share one
+`milkybar-lower-map-2`, also in a function build. They record where the code, the
+rejections and the messages are in the source, so a failure in a build has the message, the
+site and the related sites of a run from source. The paths are those in `sources` of
+`build.json`, relative to the directory of the root. The sources themselves are neither
+recorded nor read, so no line of code is shown. `milkybar lower exec` runs a single entry
+of a build.
+
+`run` also reads builds with the older `milkybar-lower-manifest-3` and
+`milkybar-lower-map-1`, or `milkybar-lower-manifest-2`. They record only lines of the root:
+a rejection there names its line in the message, one in an imported function names the
+function, and no failure has a site.

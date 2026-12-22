@@ -23,6 +23,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 | `std/algebra.mb` | Interfaces, `Codec`, `sum`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
 | `std/linear.mb` | `Vector<T, N>`, `Matrix<T, R, C>` | [M8](SPEC.md#vectors-and-matrices), [M16](SPEC.md#operators-on-user-types) | Vectors and matrices (A9) |
 | `std/rational.mb` | `SignedInteger`, `Rational<I>` | [M6](SPEC.md#rings-and-fractions) | Rational numbers (A8) |
+| `std/encoding.mb` | `BigEndian<F>`, `LittleEndian<F>`, `decode_bytes` | [M25](SPEC.md#canonical-encodings) | Collections and codecs (D3) |
 | `std/polynomial.mb` | `Polynomial<T, N>` | [M9](SPEC.md#polynomials) | Polynomials (A10) |
 | `std/residue.mb` | `Residue<M>`, `Modular<B>` | [M5](SPEC.md#rings-and-fractions), [M22](SPEC.md#wide-moduli), [M23](SPEC.md#runtime-moduli) | Residues (A7) |
 | `std/quotient.mb` | `Modulus`, `Quotient<P>` | [M18](SPEC.md#quotient-rings-and-extension-fields) | Quotient rings and binary fields (A12) |
