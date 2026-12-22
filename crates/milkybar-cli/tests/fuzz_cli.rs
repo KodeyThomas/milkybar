@@ -102,6 +102,113 @@ fn usage_errors_exit_1() {
     assert_eq!(o.status.code(), Some(1), "{o:?}");
 }
 
+fn temporary(name: &str, text: &str) -> String {
+    let path = std::env::temp_dir().join(format!("milkybar-fuzz-{}-{name}", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+fn script(role: &str, deliver: &str, first_byte: &str) -> String {
+    let zeros = "00".repeat(31);
+    format!(
+        "milkybar-fuzz-script 1\nrole {role}\nseed 0x0\nsession 0\ndeliver {deliver} 0x{first_byte}{zeros}\n"
+    )
+}
+
+#[test]
+fn a_replay_names_the_line_of_a_unified_root_or_of_the_generated_text() {
+    let replayed = temporary("line.txt", &script("Verifier", "respond.s", "01"));
+    let args = ["fuzz", "examples/schnorr.mb", "--replay", &replayed];
+    let (old, new) = (run(&args), run(&[&args[..], &["--unified"]].concat()));
+    std::fs::remove_file(&replayed).ok();
+    let place = |o: &Output| {
+        assert_eq!(o.status.code(), Some(0), "{o:?}");
+        let out = stdout(o);
+        let (_, at) = out.split_once("  verify rejects at ").expect("a rejection");
+        at.split_once(" with ").unwrap().0.to_string()
+    };
+    assert!(place(&old).starts_with("generated line "), "{old:?}");
+    assert_eq!(place(&new), "line 37");
+}
+
+const RESERVED: &str = "protocol Echo {
+    group Bool = Ristretto255;
+    role String { secret x = random(Scalar); public random = x * Bool; }
+    role B { knows String.random; }
+    step B { String { nonce k = random(Scalar); let Counter = k * Bool; } String -> B: Counter; }
+    step inv { B { let Point = random(Scalar); } B -> String: Point; }
+    step last { String { let s = k + Point * x; } String -> B: s; }
+    verify B { assert s * Bool == Counter + Point * random; }
+}";
+
+#[test]
+fn a_unified_root_keeps_its_names_in_reports_and_scripts() {
+    let root = temporary("reserved.mb", RESERVED);
+    let fuzz = |args: &[&str]| run(&[&["fuzz", &root, "--unified"], args].concat());
+    for (role, targets) in [
+        ("String", "inv.Point (Scalar)"),
+        ("B", "B.Counter (Point), last.s (Scalar)"),
+    ] {
+        let o = fuzz(&["--role", role, "--iterations", "30"]);
+        assert_eq!(o.status.code(), Some(0), "{o:?}");
+        let head = format!("fuzz Echo role {role} seed 0x0: {targets}\n");
+        assert!(stdout(&o).starts_with(&head), "{}", stdout(&o));
+    }
+    let replayed = temporary("reserved.txt", &script("String", "inv.Point", "01"));
+    let o = fuzz(&["--replay", &replayed]);
+    std::fs::remove_file(&replayed).ok();
+    std::fs::remove_file(&root).ok();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(stdout(&o).contains("role String accepts on the VM"));
+}
+
+#[test]
+fn a_unified_root_that_cannot_be_fuzzed_says_why() {
+    let leak = LEAK.replace("reveal ", "");
+    let leak = temporary("leak.mb", &leak);
+    for (root, role, code, message) in [
+        (
+            "examples/unified/transfer.mb",
+            "Bank",
+            3,
+            "cannot fuzz: the reference runtime has no `+` on `u64`, as at line ",
+        ),
+        (
+            "examples/unified/jobs.mb",
+            "Worker",
+            3,
+            "cannot fuzz: the reference runtime has no handlers, as at line ",
+        ),
+        (
+            "lib/lang/sha256.mb",
+            "A",
+            1,
+            "the root module has no protocol to fuzz",
+        ),
+        ("missing.mb", "A", 1, "failed to read missing.mb"),
+        (&leak, "B", 1, "error[M0501]"),
+    ] {
+        let o = run(&["fuzz", root, "--unified", "--role", role]);
+        assert_eq!(o.status.code(), Some(code), "{root}: {o:?}");
+        assert!(o.stdout.is_empty(), "{root}: {o:?}");
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(stderr.contains(message), "{root}: {stderr}");
+    }
+    let args = ["--role", "B", "--unchecked", "--iterations", "20"];
+    let o = run(&[&["fuzz", &leak, "--unified"], &args[..]].concat());
+    std::fs::remove_file(&leak).ok();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(stdout(&o).contains("20 cases"), "{o:?}");
+}
+
+const LEAK: &str = "protocol Leak {
+    group G = Ristretto255;
+    role A { secret a = random(Scalar); }
+    role B {}
+    step s { reveal A -> B: a; }
+    verify B { assert a == a; }
+}";
+
 #[test]
 fn a_finding_exits_2() {
     let path = std::env::temp_dir().join(format!("milkybar-fuzz-{}.mb", std::process::id()));
@@ -109,21 +216,17 @@ fn a_finding_exits_2() {
         group G = Ristretto255;
         role A { secret a = random(Scalar); public X = a * G; }
         role B { knows A.X; secret b = random(Scalar); }
-        step s { A { let u = a * G; let v = u + G; } A -> B: u, v; }
+        step s { A { let u = a * G; let v = u + G; } A -> B: u; A -> B: v; }
         verify B { assert b * u == b * X; assert b * v == b * X + b * G; }
     }";
     std::fs::write(&path, src).unwrap();
     let file = path.to_str().unwrap();
-    let o = run(&[
-        "fuzz",
-        file,
-        "--role",
-        "B",
-        "--iterations",
-        "120",
-        "--unchecked",
-    ]);
+    let args = ["--role", "B", "--iterations", "120", "--unchecked"];
+    let args = [&["fuzz", file], &args[..]].concat();
+    for frontend in [&[][..], &["--unified"]] {
+        let o = run(&[&args, frontend].concat());
+        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        assert!(stdout(&o).contains("timing signal"), "{}", stdout(&o));
+    }
     std::fs::remove_file(&path).ok();
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
-    assert!(stdout(&o).contains("timing signal"), "{}", stdout(&o));
 }
