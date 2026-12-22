@@ -8,10 +8,22 @@ pub enum Type {
     Bool,
     Bytes,
     Unit,
-    Array(Box<Self>, u64),
+    Array(Box<Self>, Length),
     Named(String),
     Checked(Box<Self>),
     Qualified(Label, Box<Self>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Length {
+    Literal(u64),
+    Expr(Box<Expr>),
+}
+
+impl From<u64> for Length {
+    fn from(n: u64) -> Self {
+        Self::Literal(n)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -231,7 +243,7 @@ impl BinOp {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     Int {
         value: U256,
@@ -299,7 +311,7 @@ pub enum Expr {
     },
     ArrayRepeat {
         element: Box<Self>,
-        count: u64,
+        count: Length,
         span: Span,
     },
     Slice {

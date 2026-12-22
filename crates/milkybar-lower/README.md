@@ -31,7 +31,8 @@ unchanged and runs through the compiled acceptance arm.
   assignment to a local, `return`, `assert`, `if`/`else`, nested blocks, and
   bounded `for i in a..b` loops (bounds evaluated once, counter immutable).
 - Fixed-size arrays (`[u8; 4]`, `[u64; 25]`, `[[u8; 2]; 2]`, `[Point; 3]`,
-  ...) as locals, parameters, results, call arguments and temporaries:
+  ..., with any constant length: `milkybar-lang`'s README, "Array lengths")
+  as locals, parameters, results, call arguments and temporaries:
   - array literals `[e₁, ..., eₙ]`, evaluated left to right;
   - repeats `[e; N]`, with `e` evaluated once and copied `N` times,
     including `N = 0`;
