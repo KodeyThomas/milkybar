@@ -63,8 +63,9 @@ impl<T, const R: usize, const C: usize> Matrix<T, R, C> {
         return Matrix { rows: rows };
     }
 
-    pub fn transpose(a: Self) -> Matrix<T, C, R> where R >= 1, C >= 1 {
-        let mut rows = [[a.rows[0][0]; R]; C];
+    pub fn transpose(a: Self) -> Matrix<T, C, R> {
+        let none: Vec<[[T; R]; C], 1> = Vec::empty();
+        let mut rows = none.unused[0];
         for i in 0..C {
             for j in 0..R {
                 rows[i][j] = a.rows[j][i];

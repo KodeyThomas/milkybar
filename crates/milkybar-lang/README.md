@@ -374,6 +374,11 @@ numbers them in a message. The names are not reserved (X8): in a module that dec
 `Option`, the name means that declaration. If the root is such a module, the typed program calls
 the library's one `std::Option`.
 
+`Matrix::transpose` works for every element type and for a matrix without rows or columns, so it has
+no element to fill its result with first. In `std/linear.mb`, and nowhere else, the field `unused` of a
+`Vec` is the storage behind it, which holds zeros in `Vec::empty()`. A zero need not be a valid value
+of the element type, so `transpose` overwrites every cell before it returns.
+
 ## Fixed bytes in the typed IR
 
 `Bytes<N>` (X10 of the unified language specification) is a structure whose one field, `<bytes>`,

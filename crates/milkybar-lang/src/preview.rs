@@ -1155,6 +1155,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     *expr = Expr::Local { name, span: *span };
                 } else {
                     self.link_expr(base, scope, caller, ops);
+                    if scope.path == library::LINEAR && field == library::UNUSED {
+                        *field = crate::ITEMS.to_string();
+                    }
                 }
             }
             Expr::Declassify { value, .. } => self.link_expr(value, scope, caller, ops),

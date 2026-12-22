@@ -101,8 +101,22 @@ test \"outer\" {
     let c: linear::Matrix<F, 2, 2> = matrix([[1, 2], [3, 4]]);
     assert(linear::Matrix::mul(a, c).rows == [] && linear::Matrix::mul(c, b) == b);
     assert(3 * a == a && b - b == b);
+}
+opaque struct Key { v: u8 }
+fn turned<T, const R: usize, const C: usize>(
+    a: linear::Matrix<T, R, C>
+) -> linear::Matrix<T, C, R> {
+    return linear::Matrix::transpose(a);
+}
+test \"transposed\" {
+    let a: linear::Matrix<F, 0, 2> = matrix([]);
+    let b: linear::Matrix<F, 2, 0> = matrix([[], []]);
+    let c: linear::Matrix<bool, 0, 0> = matrix([]);
+    assert(turned(a) == b && turned(b) == a && turned(c) == c);
+    let keys = turned(matrix([[Key { v: 1 }, Key { v: 2 }]]));
+    assert(keys.rows[0][0].v == 1 && keys.rows[1][0].v == 2);
 }";
-    assert_eq!(ends(source), [None, None]);
+    assert_eq!(ends(source), [None, None, None]);
 }
 
 #[test]
@@ -235,13 +249,9 @@ fn shapes_and_elements_are_never_converted() {
         let (found, at, message) = refused(&body(value));
         assert_eq!((found, at.as_str()), (code, site), "{value}: {message}");
     }
-    let (code, site, message) =
-        refused("fn f(a: linear::Matrix<F, 0, 2>) { let z = linear::Matrix::transpose(a); }");
-    assert_eq!(
-        (code, site.as_str()),
-        (codes::UNSATISFIED, "linear::Matrix::transpose(a)")
-    );
-    assert_eq!(message, "a `where` predicate is false: 0 >= 1");
+    let storage = "fn f(xs: Vec<u8, 2>) -> [u8; 2] { return xs.unused; }";
+    let (code, site, _) = refused(storage);
+    assert_eq!((code, site.as_str()), (codes::UNKNOWN_NAME, "xs.unused"));
 }
 
 #[test]
