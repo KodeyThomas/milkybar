@@ -1,0 +1,13 @@
+// Expected: REJECTED at declaration (`random` is forbidden inside a `fn` body in S1).
+protocol BadFnRandom {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn fresh(x: Scalar) -> Scalar {
+        let r = random(Scalar);
+        x + r
+    }
+
+    role Alice {
+        let a = fresh(1);
+    }
+}

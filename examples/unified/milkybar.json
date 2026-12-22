@@ -7,9 +7,12 @@
     { "name": "checkout", "root": "checkout.mb" },
     { "name": "jobs", "root": "jobs.mb" },
     { "name": "packed", "root": "packed.mb" },
+    { "name": "pairing", "root": "pairing.mb" },
     { "name": "quorum", "root": "quorum.mb" },
     { "name": "quota", "root": "quota.mb" },
     { "name": "raffle", "root": "raffle.mb" },
+    { "name": "ring_lwe", "root": "ring_lwe.mb" },
+    { "name": "schnorr", "root": "schnorr.mb" },
     { "name": "shares", "root": "shares.mb" },
     { "name": "small_cap", "root": "small_cap.mb", "entry": "cap" },
     { "name": "transfer", "root": "transfer.mb" }

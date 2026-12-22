@@ -1,3 +1,6 @@
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
+
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -178,7 +181,8 @@ fn protocols() -> Vec<(String, String)> {
     relative(files)
         .into_iter()
         .flat_map(|name| {
-            let source = std::fs::read_to_string(root().join(&name)).unwrap();
+            let source =
+                std::fs::read_to_string(old_text::legacy_form(&root().join(&name))).unwrap();
             let legacy = milkybar_core::parser::parse_str(&source)
                 .is_ok_and(|p| p.group_profile().ok() == Some(group::Profile::LEGACY));
             let twin = (legacy

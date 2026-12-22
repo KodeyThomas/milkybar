@@ -1,3 +1,6 @@
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
+
 use std::path::{Path, PathBuf};
 
 use milkybar_core::ast::Protocol;
@@ -29,7 +32,7 @@ fn runnable() -> Vec<(String, String, Protocol)> {
     files
         .into_iter()
         .filter_map(|path| {
-            let source = std::fs::read_to_string(&path).unwrap();
+            let source = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
             let proto = milkybar_core::parser::parse_str(&source).ok()?;
             let analysis = milkybar_core::analyzer::analyze(&proto);
             if analysis.iter().any(|d| d.severity == Severity::Error) {

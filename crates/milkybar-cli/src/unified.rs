@@ -18,7 +18,7 @@ use std::time::Instant;
 use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
 use milkybar_lang::ir::Blame;
-use milkybar_lang::preview::{self, Checked, Loaded};
+use milkybar_lang::preview::{self, Checked, Loaded, group};
 use milkybar_lang::property::{Domain, Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
@@ -878,7 +878,8 @@ impl<'a> Lowering<'a> {
         };
         let message = match &error.kind {
             Kind::UnsupportedType { what, ty } => {
-                format!("unsupported {what} `{}`", pretty_type(self.program, ty))
+                let ty = group::without_module(&pretty_type(self.program, ty));
+                format!("unsupported {what} `{ty}`")
             }
             Kind::MissingEntryCapacity(what) => {
                 format!("unsupported entry {what}: a `bytes` has no fixed length")

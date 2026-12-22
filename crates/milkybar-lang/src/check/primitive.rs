@@ -1,4 +1,4 @@
-use super::{Checker, ExprFlow, group::Group};
+use super::{Checker, ExprFlow};
 use crate::ast::Expr;
 use crate::codes;
 use crate::constant::Size;
@@ -100,8 +100,8 @@ impl<N: Size> Checker<'_, N> {
     }
 
     /// Whether Y3 encodes a value of type `ty`.
-    pub(super) fn is_encoded(&self, ty: &Type<N>) -> bool {
-        if self.is_scalar(ty) || self.is_point(ty) {
+    pub(super) fn is_encoded(&self, ty: &Type<N>, span: Span) -> bool {
+        if self.is_group_value(ty, span) {
             return true;
         }
         let is = |name: &str, member| self.trusted && group::member(name) == Some(member);
@@ -120,7 +120,7 @@ impl<N: Size> Checker<'_, N> {
         operand: &Expr,
         flow: ExprFlow<'_, N>,
     ) -> Option<ir::Expr<N>> {
-        let scalar = self.group.map(Group::scalar);
+        let scalar = self.module_scalar(operand.span());
         let wanted = self.unsuffixed_type(operand, scalar.as_ref(), flow.scope);
         self.check_expr(operand, wanted, flow.scope, flow.edges)
     }
@@ -158,7 +158,7 @@ impl<N: Size> Checker<'_, N> {
                     let ty = ir::expr_type(&value);
                     let fits = match operand {
                         Operand::Own(own) => ty == self.declared_type(call, own),
-                        Operand::Item | Operand::Text => self.is_encoded(&ty),
+                        Operand::Item | Operand::Text => self.is_encoded(&ty, arg.span()),
                     };
                     if fits {
                         checked.push(value);

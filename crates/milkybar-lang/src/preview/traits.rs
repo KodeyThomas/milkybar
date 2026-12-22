@@ -1,9 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
 
-use super::{CallEdge, Function, FunctionId, Item, ItemKind, Loader, Lookup, Names, Scope, parse};
+use super::{
+    CallEdge, Curve, Function, FunctionId, Item, ItemKind, Loader, Lookup, Names, Scope, parse,
+};
 use crate::ast::{
-    Bound, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemRule, ParamKind, TraitDef,
-    TraitScope, Type, written,
+    Bound, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemRule, ModuleScope, ParamKind,
+    TraitDef, Type, written,
 };
 use crate::span::{Diagnostic, Span};
 use crate::{SELF, codes};
@@ -21,7 +23,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     pub(super) fn declare_traits(
         &mut self,
         path: &str,
-        start: usize,
+        (start, group_line): (usize, Option<Curve>),
         traits: &[TraitDef],
         names: &mut Names,
         aliases: &HashMap<String, Option<usize>>,
@@ -44,8 +46,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             });
         }
         let at = (self.program.scopes).partition_point(|scope| scope.start < start);
-        let traits = visible.into_iter().collect();
-        self.program.scopes.insert(at, TraitScope { start, traits });
+        let scope = ModuleScope {
+            start,
+            traits: visible.into_iter().collect(),
+            group_line,
+        };
+        self.program.scopes.insert(at, scope);
     }
 
     pub(super) fn has_variant(&self, ty: &str, variant: &str, scope: &Scope) -> bool {
@@ -61,7 +67,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     pub(super) fn link_member(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
         let names_group = || {
             let first = name.split("::").next().unwrap_or(name);
-            name.contains("::") && scope.names_group_type(first)
+            name.contains("::") && scope.group_types(first).is_some()
         };
         if !scope.names.has_members && !names_group() {
             return false;

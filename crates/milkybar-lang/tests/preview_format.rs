@@ -195,6 +195,23 @@ fn modules() -> Vec<(String, String)> {
 }
 
 #[test]
+fn m26_the_examples_hold_the_programs_of_the_specification() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let specification = read("docs/single-language/SPEC.md");
+    let (_, section) = (specification.split_once("### Three complete programs\n")).unwrap();
+    let (section, _) = section.split_once("\n## ").unwrap();
+    let blocks = section.split("```milkybar\n").skip(1);
+    let programs: Vec<_> = blocks.map(|b| b.split_once("```").unwrap().0).collect();
+    let names = ["schnorr", "ring_lwe", "pairing"];
+    assert_eq!(programs.len(), names.len());
+    for (name, program) in names.iter().zip(programs) {
+        let example = read(&format!("examples/unified/{name}.mb"));
+        assert!(example.starts_with(program), "{name}");
+    }
+}
+
+#[test]
 fn d7_1_every_token_keeps_its_spelling() {
     for (source, expected) in [
         ("return a - -1 ;", "return a - -1;"),

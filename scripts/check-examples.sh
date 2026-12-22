@@ -29,14 +29,16 @@ is_bad() {
     esac
 }
 
-for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/concurrent/*.mb examples/timed/*.mb examples/primitives/*.mb examples/bytes/*.mb examples/state/*.mb; do
+# examine FILE [--unified]
+examine() {
+    local file=$1
     if is_bad "$file"; then
-        if "$bin" check "$file" >/dev/null 2>&1; then
+        if "$bin" check "$@" >/dev/null 2>&1; then
             echo "FAIL check accepted $file; a bad_* protocol must be rejected"
             failures=$((failures + 1))
         fi
     else
-        if ! "$bin" check "$file" >/dev/null 2>&1; then
+        if ! "$bin" check "$@" >/dev/null 2>&1; then
             echo "FAIL check rejected $file"
             failures=$((failures + 1))
         fi
@@ -45,10 +47,20 @@ for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/conc
                 echo "FAIL run accepted $file, whose ML-KEM or ECDSA scheme has no VM implementation"
                 failures=$((failures + 1))
             fi
-        elif ! "$bin" run "$file" >/dev/null 2>&1; then
+        elif ! "$bin" run "$@" >/dev/null 2>&1; then
             echo "FAIL run failed on $file"
             failures=$((failures + 1))
         fi
+    fi
+}
+
+for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/concurrent/*.mb examples/timed/*.mb examples/primitives/*.mb examples/bytes/*.mb examples/state/*.mb; do
+    old=crates/milkybar-cli/tests/conversion/${file#examples/}
+    if [ -f "$old" ]; then
+        examine "$old"
+        examine "$file" --unified
+    else
+        examine "$file"
     fi
 done
 

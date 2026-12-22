@@ -294,6 +294,9 @@ draw random values and import each other's public ones, `quorum.mb`, whose role 
 test call a function of the standard library, `quota.mb`, whose role keeps a count for
 later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events), and
 `packed.mb`, which sends field values in a byte order of its own.
+Three roots import the mathematics library, with parameters far too small to be secure:
+`schnorr.mb` over a declared group, `ring_lwe.mb` over a quotient ring and `pairing.mb`
+over a declared curve.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -605,7 +608,23 @@ generators. A mistake in a line is `M0702` or `M0704`. Points have `+`, `-`, `==
 product with a scalar, scalars are a field, and an integer literal beside either is a scalar.
 Bind a literal alone as `let c: Scalar = 5;`. A delivery that is not a canonical encoding is
 rejected. `inv(0)` is an error (`M0405`), and `inv` of a value that is zero at run time traps.
-`Scalar` or `Point` outside a protocol or in an array is `L0460`.
+In a role, an array that holds one is `L0460`.
+
+The names of a `group` line hold in its whole file, so its functions, tests and structures can use
+them. A file without one imports the two types:
+
+```text
+import "std/groups/ristretto255.mb" as g;
+pub fn respond(k: g::Scalar, c: g::Scalar, x: g::Scalar) -> g::Scalar {
+    let cx = c * x;
+    return k + cx;
+}
+```
+
+`secrecy` judges a call in a role as if the body stood there. If the body has a `let`, the result is
+public only if every argument is. A role can hold and send values of another curve, but `scan` decides
+no goal then, and they never mix with those of its own. A `pub fn` with a `Scalar` or `Point`
+parameter cannot be built or checked with `--all`.
 
 The other curve is `group G = Secp256k1 encoding sec1_compressed hash sha256;`, where the
 encoding and the hash are required. All lines of a protocol name the same curve.
@@ -632,7 +651,9 @@ is SHA-256 over the tag and the framed operands, as in the legacy language, and 
 `group` line. A protocol without a group writes `hash H = sha256;` in its place and has no
 `hash_scalar` (`M0201`). With that line `H.hash(..)` is the same as `hash(..)`. A function can call
 `hash` and uses the suite of the protocol that calls it. A test, a property or a contract that
-reaches such a function is `L0464`, and a `pub fn` that does cannot be built by itself.
+reaches such a function is `L0464`, and a `pub fn` that does cannot be built by itself. A function that
+hashes a `Scalar` or a `Point` can be called only from a protocol of the same group (`M0404`), and
+`hash_scalar` only from a protocol.
 
 A `sig` or `kem` line declares a signature scheme or a key encapsulation, with its own types:
 

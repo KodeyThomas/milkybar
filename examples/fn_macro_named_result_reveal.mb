@@ -1,15 +1,13 @@
 // Expected: ACCEPTED (a named derived macro result stays its own committed
 // binding, so revealing `y` closes the commitment without a spurious warning).
+
+fn tweak(m: Scalar) -> Scalar { return m + 1; }
+
 protocol FnMacroNamedResultReveal {
     group Ristretto255 encoding ristretto255 hash sha256;
 
-    fn tweak(m: Scalar) -> Scalar {
-        m + 1
-    }
+    role A { secret x = random(Scalar); }
 
-    role A {
-        secret x = random(Scalar);
-    }
     role B {}
 
     step commit {
@@ -22,6 +20,7 @@ protocol FnMacroNamedResultReveal {
     }
 
     step open {
-        reveal A -> B: y, r;
+        reveal A -> B: y;
+        reveal A -> B: r;
     }
 }
