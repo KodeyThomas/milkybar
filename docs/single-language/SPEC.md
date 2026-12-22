@@ -16,7 +16,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
-| Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89 and both worked programs |
+| Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
 
 ## Status
 
@@ -360,7 +360,76 @@ fn quotient_or_zero(n: u64, d: u64) -> u64 {
 | Communicate | No | Declared send, receive or handler only | No |
 | Observe time | No | Supplied logical event only | No |
 
-**E3. Target.** `pub` exports a name. `public` and `secret` classify data. Exporting a function leaves all input and output labels intact. Preserve secret dependencies through calls, returns, structures, storage and assignments. Apply the existing [secret-flow checks](../../crates/milkybar-lang/src/secrecy.rs) before executable publication. A public sink requires public data or an explicit permitted release with its source site. A role's permission to send cannot authorize an implicit release.
+**E3. Target.** `pub` exports a name. `public` and `secret` classify data. Exporting a function leaves all input and output labels intact. Preserve secret dependencies through calls, returns, structures, storage and assignments. Apply the existing [secret-flow checks](../../crates/milkybar-lang/src/secrecy.rs) before executable publication. A public sink requires public data or an explicit permitted release with its source site. A role's permission to send cannot authorize an implicit release. In an event protocol every draw is secret under H15 and every release is an explicit `declassify` with a reason. In a sequential protocol the labels and checks below decide which sends need a release.
+
+### Labels in sequential protocols
+
+This section is part of E3 and applies to protocols with steps. A nonce is a random value that hides one other value. Every binding has a label.
+
+| Binding | Label |
+|---|---|
+| `secret x = e;` | Secret, whatever e is |
+| `nonce k = random(T);` | Nonce. Any other initializer is an error. If T is the nonce type of a declared AEAD, the binding is public. |
+| `public X = e;` | Public. Reject an e that is not public. |
+| `let v = e;` | The label of e |
+| `let c = random(T);` or `public c = random(T);` | Public |
+| `psk` | Secret in every role that shares it |
+| Received value | Public |
+| `knows` import | Public. Only a `public` binding that is not persistent can be imported. |
+| Persistent field | Its declared label, also after `set`. Reject a value that is not public for a `state public` field. Nonces in a stored value are not tracked further. |
+
+An expression is public if every operand is public. Otherwise it is secret. This includes comparisons, slices and hashes. There are two exceptions.
+
+| Expression | Label |
+|---|---|
+| `k * G`, where G is a declared generator or `T::generator()` for a group type T | Public for every scalar k. A product with any other group element is no exception. |
+| Operation of a declared primitive | `pk`, `encaps` and `verify` are public. `mac` and `enc` are public if their key is not. `sign` is public if every signed item is. All others follow the general rule. |
+
+Check a call as if the body of the function stood in its place. If the body is more than one expression, the result is public only if every argument is.
+
+**Sends.** The value of `A -> B: v;` decides whether it needs a release.
+
+| Value v | Release |
+|---|---|
+| Public | Not needed |
+| **Masked.** A sum or difference of scalars or elements of one named field. Exactly one nonce is a whole term with factor 1 or −1. It occurs in no other term, and some term contains a secret. | Not needed. The nonce is used. |
+| **Committed.** The result of `hash` or `hash_scalar`. At least one argument is the name of a `nonce` binding and at least one contains a secret. | Not needed. Every nonce passed by name is used. |
+| Anything else that is not public | Required |
+
+The release is `reveal A -> B: v;`, a send that is otherwise subject to R5. It is the only release in a sequential protocol. A `declassify` inside a called function does not replace it. A `let` copy of a masked or committed value stays masked or committed. A `secret` copy does not. An aggregate with a component that is not public always needs a release.
+
+Reject the following in every sequential protocol.
+
+- A value that needs a release is sent without `reveal`.
+- One nonce masks two bindings, blinds two commitments or does both. Sending one binding to several roles is a single use.
+- A nonce hides a value after it was revealed.
+- A nonce declared at role level masks a value while the threat model gives that role more than one session.
+- `reveal` names a nonce that masked a value, or another value that contains a nonce which is unused or masked a value.
+- `reveal` opens a commitment that also contains another nonce which is unused or masked a value.
+- A value that needs a release is sent twice to the same role, once with and once without `reveal`.
+- `random` occurs anywhere but as the complete initializer of a binding.
+
+Warn about the following.
+
+- A secret scalar multiplies a generator outside an assertion, and it is not a draw, or the negation or inverse of one.
+- A hash of a secret is sent without a nonce, even with `reveal`.
+- The nonce of a commitment is revealed, but a secret in that commitment never is.
+- One AEAD nonce encrypts twice in a role block or among the bindings of a role declaration.
+- `reveal` names a value that needs no release.
+
+Whether an assertion passes is public, even if it reads a secret. The secret-flow checks of E3 still apply to every other computation, such as a branch or an index that depends on a secret. For them a nonce is a secret. The errors above stop `check`, `build` and `run`. `scan` still analyses the protocol so that it can show the attack. Passing these checks is no secrecy verdict under O2.
+
+The changes below apply to the Schnorr program in [M26](#three-complete-programs).
+
+| Change | Observation |
+|---|---|
+| None | Accepted. `X` and `R` are products with the generator, `c` is a `let` draw and `k` masks `s`. |
+| Also send `x` in `respond` | Rejected. `x` needs a release. |
+| Replace `k` by `2 * k` in the response | Rejected. The factor is not 1, so `s` needs a release. With `reveal` it is still rejected, because `k` is unused. |
+| Send a second response `k + d * x` for a second challenge `d` | Rejected. `k` masks two bindings. |
+| Add `reveal Prover -> Verifier: k;` after `s` | Rejected. `k` masked `s`. |
+
+**Why the two forms differ.** The steps of a sequential protocol run once per session in a fixed order. Every use of a nonce is therefore visible in the source, and the checker can count them. A handler can run any number of times and in any order. The source does not bound the uses of a value it draws or stores, so an event protocol must state each release and its reason.
 
 ### Effect vocabulary
 
@@ -454,7 +523,7 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 | Persistent field | Owning role instance | A successful update commits or setup restarts |
 | Outgoing message | Receiver after delivery | Captured by value at its send site |
 
-**R5. Target.** In new sequential code, send a previously bound name with `A -> B: value;`. There is one sender, one destination and one declared value type. A receiver cannot overwrite an existing binding with a second delivery under the same name. Use separate bindings for separate steps. A send inside a local conditional or loop is invalid in a sequential step. Use an event handler for conditional communication.
+**R5. Target.** In new sequential code, send a previously bound name with `A -> B: value;`, or with `reveal A -> B: value;` if it needs a release under E3. There is one sender, one destination and one declared value type. A receiver cannot overwrite an existing binding with a second delivery under the same name. Use separate bindings for separate steps. A send inside a local conditional or loop is invalid in a sequential step. Use an event handler for conditional communication.
 
 **R6. Target.** The default wire representation of new message values is independent of VM storage. Use the following encodings in declaration order. A decoder must consume the entire payload before exposing any value. Declared legacy codecs take precedence for legacy types.
 
@@ -694,7 +763,7 @@ constAtom = integer | path | ( "bit_len" | "word_bits" ), "(", constSum, ")"
 path      = id, { "::", id } ;
 ```
 
-M13 defines `bounds`. A path in a constant expression names a constant parameter, an associated constant or a module constant of `usize` or unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
+M13 defines `bounds`. The role templates of H5 take the same `where` clause. The filter of a property in F4 also starts with `where`, but it is an ordinary expression over the inputs. A path in a constant expression names a constant parameter, an associated constant or a module constant of `usize` or unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
 
 **Evaluate** over the exact integers. An intermediate result may be negative or larger than its kind allows. Only the final value is checked against the kind of the parameter or array length it supplies. The operands of `/`, `%` and `bit_len` must be nonnegative and a divisor must be nonzero.
 
@@ -856,7 +925,7 @@ No other operator applies to these types. There is no conversion, promotion or s
 
 Choose the interface from the types written in the definition. Do not choose again for a concrete instance. If both operands have type T, `*` is `mul` even where T is its own scalar type. An operation whose result type differs from its operands stays a named function, as with `Matrix::mul` and `Polynomial::mul`. The library implements `Ring` for `Residue`, and `Additive`, `AdditiveGroup` and `Module` for `Vector`, `Matrix` and `Polynomial` as far as their element type allows. `Rational` stays with the fallible named functions of M6.
 
-Interface functions are pure under M7, so an operator is legal wherever a pure call is. It may still trap or fail an assertion. Report the operator as the primary site and relate the implementation. Secrecy labels pass through as for any call.
+Interface functions are pure under M7, so an operator is legal wherever a pure call is. It may still trap or fail an assertion. Report the operator as the primary site and relate the implementation. Secrecy labels pass through as for any call, except where E3 makes a product with a generator public.
 
 ```milkybar
 import "std/algebra.mb" as algebra;
@@ -1108,7 +1177,7 @@ The language supplies `Codec` for every other type whose encoding has one fixed 
 
 Step 3 means an accepted payload is always the encoding of the value it produced, even if a user `decode` is too permissive. A rejection reports the endpoint, the type and the first bad component under O3 and rejects the entry under R2 or H4. Codec functions are pure. A trap inside one is a trap of the entry.
 
-Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels, so a send still needs the permission of E3. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
+Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels. A send therefore follows E3, with an explicit release in an event protocol and the label checks in a sequential one. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
 
 With `field F = 17u256;`, `field Q = 3329u256;`, `field L = 3329u256 encoding little_endian;` and `struct Reply { s: Q, ok: bool }`:
 
@@ -1219,7 +1288,7 @@ test "fixed transcript" {
 }
 ```
 
-The key is 13, the nonce 8 and the response 3 + 5 · 7 = 5 modulo 11. Both sides of the check are 9. A session with these draws sends `08`, `05` and `05`. The byte `05` is not a valid R because 5 lies outside the subgroup.
+The key is 13, the nonce 8 and the response 3 + 5 · 7 = 5 modulo 11. Both sides of the check are 9. No send in the program needs a release under [E3](#labels-in-sequential-protocols). A session with these draws sends `08`, `05` and `05`. The byte `05` is not a valid R because 5 lies outside the subgroup.
 
 **Ring-LWE encryption.** The ring is the polynomials over the integers modulo 97, modulo x⁴ + 1. A one bit becomes the coefficient 48.
 
@@ -1459,14 +1528,14 @@ Use steps for a known sequence of exchanges. Use events when the next operation 
 
 ```ebnf
 template = [ "pub" ], "role", id, [ sizes ], "(", [ formals ], ")",
-           [ "where", expr ], roleBody ;
+           [ where ], roleBody ;
 sizes    = "<", sizeParam, { ",", sizeParam }, ">" ;
 sizeParam = "const", id, ":", "usize" ;
 formals  = formal, { ",", formal } ;
 formal   = "peer", id, [ "[", size, "]" ] | "index", id ;
 instance = "role", id, [ "[", size, "]" ], "=", id, [ "::", id ],
-           [ "<", sizeArg, { ",", sizeArg }, ">" ], "(", [ bindings ], ")", ";" ;
-sizeArg  = integer | id | "(", expr, ")" ;
+           [ "<", constSum, { ",", constSum }, ">" ], "(", [ bindings ], ")", ";" ;
+size     = constSum ;
 bindings = id, "=", endpoint, { ",", id, "=", endpoint } ;
 endpoint = id, [ "[", index, "]" ] ;
 source   = "from", id, [ "[", index, "]" | "[", "*", "]", [ "as", id ] ] ;
@@ -1476,7 +1545,7 @@ setupImport = "knows", id, [ "[", ( index | "*" ), "]" ], ".", id,
               "as", id, ":", type, ";" ;
 ```
 
-`roleBody` is the event role body from H1, `size` is a positive constant `usize` expression, and `index` is a constant in range. Here `expr` and `type` are the Target forms. A `sizeArg` is a constant `usize` expression and may be zero unless it is used as a size. A `where` expression ends at the opening body brace, as in G4. `source` belongs to a receive handler, `send` and `update` to a handler body, and `setupImport` to a role body.
+`where` and `constSum` are those of M12. `roleBody` is the event role body from H1, `size` is positive, and `index` is a constant in range. Here `expr` and `type` are the Target forms. An argument of an instance is a `usize` and may be zero unless it is used as a size. A `constSum` contains no `>`, so the first one closes the arguments. `source` belongs to a receive handler, `send` and `update` to a handler body, and `setupImport` to a role body.
 
 The `[*]` spelling names every member of a family. It is legal only in a handler's `from` clause (H10), a send destination (H12) and a setup import (H11). An unindexed role is a singleton. `Worker[1]` in a declaration creates a one-element family addressed as `Worker[0]`. Reject an unindexed family as a send destination. An unindexed family may bind only a formal peer family, such as `peer group[N]`, of the same size. Reject a singleton or a single member bound to a peer family.
 
@@ -1659,24 +1728,25 @@ protocol Notice {
 
 ### Family sizes and thresholds
 
-**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause, a pure boolean constant expression over those parameters and module constants. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. In a `where` clause or a type, sizes are exact integers under M12. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
+**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause of M12 predicates over those parameters and module constants. All of them must hold. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. In a `where` clause or a type, sizes are exact integers under M12. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
 
 Check a composition in this order. Any failure is a source or profile error that allocates no state, consumes no draw and dispatches nothing.
 
 1. Evaluate size arguments and family sizes. Overflow or a zero family size is an error.
-2. Evaluate each `where` clause. A false or failed evaluation is an error at the instance declaration, related to the clause.
+2. Evaluate the predicates of each `where` clause in order. A false or failed evaluation is an error at the instance declaration, related to the predicate.
 3. Compare each peer family's declared size with the bound family.
 4. Check the total instance count and the limits of H18 against the profile.
 5. Resolve routes under H7.
 
-For `Collector<const N: usize, const T: usize>` below, `where 1 <= T && T <= N && N <= 16` covers the threshold and also keeps every evaluation point nonzero in the 17-element field. A member at point 17 would hold the secret itself.
+For `Collector<const N: usize, const T: usize>` below, `where 1 <= T, T <= N, N <= 16` covers the threshold and also keeps every evaluation point nonzero in the 17-element field. A member at point 17 would hold the secret itself.
 
 | Instance declaration, with five holders | Result |
 |---|---|
 | `Collector<5, 3>(holders = Holder)` | Accepted |
+| `Collector<2 * THRESHOLD - 1, THRESHOLD>(holders = Holder)` with `THRESHOLD` 3 | Accepted, the same sizes |
 | `Collector<5, 5>(holders = Holder)` | Accepted, every share is needed |
-| `Collector<5, 0>(holders = Holder)` | `where` is false |
-| `Collector<5, 6>(holders = Holder)` | `where` is false |
+| `Collector<5, 0>(holders = Holder)` | `1 <= T` is false |
+| `Collector<5, 6>(holders = Holder)` | `T <= N` is false |
 | `Collector<4, 3>(holders = Holder)` | Peer family size 4, bound family size 5 |
 
 ### One slot per sender
@@ -1789,6 +1859,8 @@ For example, `role Worker[2] = CounterWorker(desk = Desk);` in a protocol that a
 
 Under the defaults a run therefore records at most 10,000 × 4,096 = 40,960,000 messages. The commit-then-reveal program below dispatches 2n² − n events for n parties. Seventy parties need 9,730 dispatches and complete under the default limit. Seventy-one need 10,011 and are incomplete.
 
+Record both effective limits in the nested event format of O9. The profile in `build.json` is closed and does not list them.
+
 ### Worked program: threshold reconstruction
 
 This complete root reconstructs a secret from any T of N Shamir shares. The dealt polynomial is x² + 3x + 10 over the 17-element field, so the secret at zero is 10. It is written in the source to make the trace reproducible. A real dealer draws its coefficients. Member i holds the value at i + 1. Shares are public here because reconstruction opens them.
@@ -1859,7 +1931,7 @@ pub role ShareHolder(index me, peer combiner) {
 }
 
 pub role Collector<const N: usize, const T: usize>(peer holders[N])
-    where 1 <= T && T <= N && N <= 16
+    where 1 <= T, T <= N, N <= 16
 {
     state public shares: [Option<F>; N] = [Option::None; N];
     state public opened: Option<F> = Option::None;
@@ -1965,7 +2037,7 @@ fn opening(value: u8, blind: [u8; 32]) -> Opening {
 }
 
 pub role Member<const N: usize>(index me, peer group[N])
-    where 2 <= N && N <= 256
+    where 2 <= N, N <= 256
 {
     state secret mine: u8 = 0u8;
     state secret mask: [u8; 32] = [0u8; 32];
@@ -2252,7 +2324,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. Shared source-map sidecars likewise require a new nested format. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. The Events stage (B7) adds the nested format for event protocols. It records the entry limits of H18. Shared source-map sidecars likewise require a new nested format. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ## Conformance
 
@@ -2361,9 +2433,10 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C62 | Preview · O9 | Supply an unknown bundle version containing a familiar inner manifest | Unsupported bundle, no fallback |
 | C80 | Target · H10, H11 | In Reconstruct, forge `Holder[4]` with share 0 after genuine shares 14 from 0 and 11 from 2. Repeat with the H11 changes, genuine signatures and 64 zero signature bytes on the forgery. | First binds index 4 and opens 4. Second rejects the forgery at the signature check with slot 4 empty. |
 | C81 | Target · H7, H12 | Send one timeout to `Node[1]` in Notice in both policies. Add `assert false;` after the send. Separately deliver from `Node[1]` to itself. | Outputs to 0, 2, 3 in order. One dispatch in replay, four in FIFO. No output after the failed assertion. The self delivery is unmatched. |
-| C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 and 6 fail `where`, 4 fails the peer family size, all before allocation or draws. |
+| C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 fails `1 <= T`, 6 fails `T <= N` and 4 fails the peer family size, all before allocation or draws. |
 | C83 | Target · H14 | Deliver 7 then 8 from member 1 to an empty three-slot array, with asserting and tolerating handlers | Asserting handler rejects the second. Tolerating handler commits it. Slots are None, 7, None in both. |
 | C84 | Target · E6, E7, H15 | Run Sampler with the all-zero seed on true, true, false, then on false, true, true | Five slots consumed, `kept` 2, `last` 21. Then one slot consumed, `kept` 0, run stopped. |
+| C100 | Target · M22, H15 | In an event protocol make one draw per fresh run with the all-zero seed, from the 17-element field, from `Q` and `L` of M25 and from a field modulo 2⁵²¹ − 1 | 12, 1,262 and 1,117, one slot each. The last value ends in hexadecimal `9e1a72004db61f12` and takes two slots. |
 | C85 | Target · H16 | Run CommitReveal in FIFO with limits 15 and 14, then supply the replay in which the adversary opens 9 and 5 | Accepting. Incomplete with nobody accepting. Complete with only `Party[1]` accepting. |
 | C86 | Target · H17 | Add a step to Pool | Reject the Worker instance declaration and relate the step |
 | C87 | Target · H18 | Compose CommitReveal under custom profiles with `max_entry_sends` 3 and 4. Run 70 and 71 parties in FIFO at the default event limit. | 3 is rejected with required capacity 4, and 4 is accepted. Complete in 9,730 dispatches, then incomplete at 10,000. |
@@ -2379,6 +2452,6 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
 | Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62 |
 | Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79 |
-| Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89 |
+| Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89, C100 |
 
 These decisions define the proposed language and formats. The [implementation plan](README.md) tracks delivery separately.
