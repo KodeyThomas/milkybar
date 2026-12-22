@@ -38,6 +38,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | hashes | [milkybar-lang/tests/preview_hash.rs](../../crates/milkybar-lang/tests/preview_hash.rs) |
 | digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
+| sealed | [milkybar-lang/tests/preview_symmetric.rs](../../crates/milkybar-lang/tests/preview_symmetric.rs) |
+| symmetric | [milkybar-proto/tests/symmetric.rs](../../crates/milkybar-proto/tests/symmetric.rs), every session on the interpreter and on the VM under two profiles |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
@@ -130,7 +132,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C104 | releases `c104_a_reveal_never_opens_a_mask`, releases `c104_a_reveal_never_opens_another_nonce` | |
 | C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
-| C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning` | The AEAD nonce |
+| C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning`, releases `c107_a_nonce_encrypts_once_in_a_block` | |
 | C108 | releases `c108_a_refused_value_is_refused_at_each_send` | The function `pk` |
 | C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only` | The goal and its `scan` |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
@@ -148,9 +150,15 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C124 | cli `c124_goals_change_no_run_and_a_build_records_them` | The `scan` of a program without goals |
 | C130 | digests `c130_the_suite_of_a_protocol_gives_its_digest` | |
 | C131 | hashes `c131_a_wrong_call_or_declaration_is_an_error_at_the_part_at_fault` | |
-| C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
+| C132 | digests `c132_a_join_is_one_operand`, symmetric `c132_a_declared_value_is_hashed_as_its_bytes` | |
 | C133 | digests `c133_a_scalar_digest_joins_two_counters` | |
 | C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
+| C135 | sealed `c135_a_declared_type_has_no_conversion` | |
+| C136 | symmetric `c136_the_receiver_decrypts_under_a_key_that_no_channel_carries`, sealed `c136_a_shared_key_names_its_holders_and_a_key_type` (the four errors), cli `c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run` | |
+| C137 | symmetric `c137_the_channel_has_the_values_of_the_specification` | |
+| C138 | symmetric `c138_an_expansion_takes_the_length_of_its_type`, sealed `c138_the_annotation_of_an_expansion_fixes_its_length` (16 bytes are unsupported) | |
+| C139 | symmetric `c139_a_second_use_of_a_nonce_leaves_the_secrecy_unknown` | |
+| C140 | symmetric `c140_a_failed_decryption_ends_the_role_at_its_site`, cli `c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run` | |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -195,5 +203,4 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124 |
 | Timed goals | R1 Timed | C125–C129 |
 | Helpers | R1 | C108 |
-| Symmetric | R1 | C107, C132, C135–C140 |
 | Asymmetric | R1 | C141–C143 |

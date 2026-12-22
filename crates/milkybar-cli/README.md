@@ -589,6 +589,34 @@ is SHA-256 over the tag and the framed operands, as in the legacy language, and 
 `hash` and uses the suite of the protocol that calls it. A test, a property or a contract that
 reaches such a function is `L0464`, and a `pub fn` that does cannot be built by itself.
 
+A protocol can declare a MAC, a key derivation and authenticated encryption, and keys that its
+roles share from the start:
+
+```text
+mac M = hmac_sha256;
+kdf K = hkdf_sha256;
+aead E = chacha20_poly1305;
+psk k: E.Key shared Client, Server;
+```
+
+`setup` draws `k` once, before the draws of the roles. It is a secret of both roles and is on no
+channel. An error in the line is `M0205`.
+
+| Operation | Result |
+|---|---|
+| `M.mac(key, x, ..)` | `M.Tag`. Check a tag with `assert t == M.mac(key, x, ..);`. |
+| `K.extract(salt, x, ..)` | `K.Prk`. The salt is a string, a `Bytes<N>` or a declared value. |
+| `let k: E.Key = K.expand(prk, info);` | The type of the binding, a declared key, nonce or `Prk`, or `Bytes<32>` |
+| `E.enc(key, nonce, ad, m)` | `E.Ct`, 17 bytes longer than `m` |
+| `let m: Bytes<32> = E.dec(key, nonce, ad, c);` | The type of the binding |
+
+`info` and `ad` are one value or a string. `"a"` and `b"a"` differ. If decryption fails, the role is
+rejected at `E.dec`, as at a failed assertion: nothing is bound, and the role takes no further part.
+Two `expand` calls with the same `info` give the same bytes, so use another `info` for each key. A
+nonce comes from `random(E.Nonce)`, and one that encrypts twice in a block is the warning `M0502`.
+`expand` or `dec` without the type of the binding, or into a type that it cannot give, is `M0210`,
+and into a `Bytes<N>` of another width than 32 it is `L0460`.
+
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every
 role verification:

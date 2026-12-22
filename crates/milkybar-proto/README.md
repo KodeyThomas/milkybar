@@ -475,6 +475,10 @@ secrecy check. A Secp256k1 identity among the operands rejects the entry there, 
 `AssertKind::Encode(None)`. `bytes_capacity_words` of the manifest is the longest digest input, as
 in a generated one.
 
+A `psk` is a draw of its first holder and an import by each other one, in new entries before those of
+the role bodies, one pass per `psk`. Its origin is `Origin::Psk`, a secret that such an import may
+carry. Setup releases it to the host for that delivery only.
+
 A `Vec<T, N>` has the same two forms: a four-byte big-endian count and N elements, with zeros from
 the count on, or on the wire only as many elements as the count says. The host rejects a count
 over N and a payload of another length, and the entry checks the count again. No loop of an

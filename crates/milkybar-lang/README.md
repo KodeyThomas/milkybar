@@ -408,6 +408,20 @@ the module declares keeps the name. `H.hash` is `hash` for the name `H` of the `
 A test, a property and a contract have no suite. Once the program is typed, `preview/hash.rs`
 follows the calls and refuses (`L0464`) each one by which any of them reaches a hash.
 
+## Symmetric primitives in the typed IR
+
+An `E.Ct` has the width of its plaintext, so it is one structure `E.Ct<49>` for each width.
+`Checker::ciphertext` makes them when `enc` is checked. A source writes only `E.Ct`, as the type of a
+binding whose value has the width. No source can write the name with a width, which a typed item of
+the lowering uses.
+
+The type of a binding decides what `expand` and `dec` return. The checker gets it as the expected
+type of the call, and refuses a call without one (`M0210`). Decryption becomes a function
+`$fails_dec_N(key, nonce, ad, c)` in the expansion, with assertions that have the span of the call,
+so a failure is reported there. The framed `ad` is an argument of it, so an operand without an
+encoding is still reported at the operand. `$first_N` copies N bytes of a `bytes` into an array. The
+sort byte and the decoding of a secret plaintext are in `std/mb_sealed.mb` and the group modules.
+
 ## Bounded collections in the typed IR
 
 `Vec<T, N>` is a structure of the same library with two fields, which no source can name: the
