@@ -2504,7 +2504,7 @@ mod tests {
 
     #[test]
     fn type_mismatch_does_not_cascade_into_fn_body() {
-        let src = include_str!("../../../examples/bad_fn_type_mismatch.mb");
+        let src = include_str!("../../milkybar-cli/tests/conversion/bad_fn_type_mismatch.mb");
         let proto = parse_str(src).expect("bad_fn_type_mismatch.mb should expand");
         let diags = analyzer::analyze(&proto);
         let errors: Vec<_> = diags
@@ -2539,11 +2539,11 @@ mod tests {
         for (name, src) in [
             (
                 "bad_fn_recursion.mb",
-                include_str!("../../../examples/bad_fn_recursion.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_recursion.mb"),
             ),
             (
                 "bad_fn_random.mb",
-                include_str!("../../../examples/bad_fn_random.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_random.mb"),
             ),
             (
                 "bad_fn_hash_scalar.mb",
@@ -2551,11 +2551,11 @@ mod tests {
             ),
             (
                 "bad_fn_arity.mb",
-                include_str!("../../../examples/bad_fn_arity.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_arity.mb"),
             ),
             (
                 "bad_fn_capture.mb",
-                include_str!("../../../examples/bad_fn_capture.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_capture.mb"),
             ),
         ] {
             assert!(
@@ -2567,7 +2567,7 @@ mod tests {
         for (name, src, expected_warnings) in [
             (
                 "fn_macro_assert_dlog.mb",
-                include_str!("../../../examples/fn_macro_assert_dlog.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/fn_macro_assert_dlog.mb"),
                 0,
             ),
             (
@@ -2629,11 +2629,11 @@ mod tests {
         for (name, src) in [
             (
                 "bad_fn_type_mismatch.mb",
-                include_str!("../../../examples/bad_fn_type_mismatch.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_type_mismatch.mb"),
             ),
             (
                 "bad_fn_nonce_reuse.mb",
-                include_str!("../../../examples/bad_fn_nonce_reuse.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_nonce_reuse.mb"),
             ),
             (
                 "bad_fn_nonce_hash_linear.mb",
@@ -2653,7 +2653,7 @@ mod tests {
             ),
             (
                 "bad_fn_inv_zero_param.mb",
-                include_str!("../../../examples/bad_fn_inv_zero_param.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_inv_zero_param.mb"),
             ),
         ] {
             let p = parse_str(src).unwrap_or_else(|e| panic!("{name} should expand: {e:?}"));

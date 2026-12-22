@@ -1,10 +1,9 @@
 // Expected: REJECTED at declaration (free identifier capture attempt).
+
+fn steal(y: Scalar) -> Scalar { return x + y; }
+
 protocol BadFnCapture {
     group G = Ristretto255 encoding ristretto255 hash sha256;
-
-    fn steal(y: Scalar) -> Scalar {
-        x + y
-    }
 
     role Alice {
         secret x = random(Scalar);
