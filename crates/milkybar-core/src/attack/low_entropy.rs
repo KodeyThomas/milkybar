@@ -88,6 +88,8 @@ struct Analyzer<'a> {
     resolved: RefCell<BTreeMap<String, Entropy>>,
     raw: bool,
     nonces: RefCell<BTreeSet<String>>,
+    draws: RefCell<BTreeMap<String, u64>>,
+    uses: RefCell<BTreeMap<BTreeMap<String, u64>, u64>>,
     narrow: RefCell<Option<String>>,
 }
 
@@ -182,6 +184,8 @@ impl<'a> Analyzer<'a> {
             resolved: RefCell::default(),
             raw: false,
             nonces: RefCell::default(),
+            draws: RefCell::default(),
+            uses: RefCell::default(),
             narrow: RefCell::default(),
         }
     }
@@ -189,6 +193,13 @@ impl<'a> Analyzer<'a> {
     fn raw(proto: &'a Protocol) -> Self {
         Self {
             raw: true,
+            draws: RefCell::new(
+                proto
+                    .psks
+                    .iter()
+                    .map(|p| (p.name.name.clone(), 256))
+                    .collect(),
+            ),
             ..Self::new(proto)
         }
     }
@@ -233,11 +244,73 @@ impl<'a> Analyzer<'a> {
                 self.expr(expr, "", &none, &mut seen, "verify");
             }
         }
-        self.narrow.take()
+        self.narrow.take().or_else(|| self.coincidence())
+    }
+
+    fn coincidence(&self) -> Option<String> {
+        let uses = self.uses.borrow();
+        let draws = self.draws.borrow();
+        let nonces = self.nonces.borrow();
+        let persistent: BTreeSet<String> = self
+            .proto
+            .roles
+            .iter()
+            .flat_map(|role| {
+                role.items.iter().filter_map(move |item| match item {
+                    RoleItem::Binding(b) => Some(format!("{}.{}", role.name.name, b.name.name)),
+                    RoleItem::Knows(_) => None,
+                })
+            })
+            .chain(self.proto.psks.iter().map(|p| p.name.name.clone()))
+            .collect();
+        let whole = |name: &str, bits: u64| draws.get(name) == Some(&bits);
+        let narrow = |parts: [&BTreeMap<&str, u64>; 2], bits: u64| {
+            if bits >= MIN_ENTROPY_BITS {
+                return None;
+            }
+            let (name, width) = parts
+                .into_iter()
+                .flatten()
+                .filter(|(name, _)| !nonces.contains(**name))
+                .min_by_key(|(_, bits)| **bits)?;
+            Some(format!(
+                "cannot establish HOLDS: `{name}` has {width} bits of entropy; a coincidence between such values may hide an attack"
+            ))
+        };
+        for (i, (left, left_cap)) in uses.iter().enumerate() {
+            let (fresh, bits) = unshared(left, *left_cap, |name, bits| {
+                whole(name, bits) && persistent.contains(name)
+            });
+            if let Some(reason) = narrow([&fresh, &BTreeMap::new()], bits) {
+                return Some(reason);
+            }
+            for (right, right_cap) in uses.iter().skip(i + 1) {
+                let (mine, ours) = unshared(left, *left_cap, |name, bits| {
+                    whole(name, bits) && right.get(name) == Some(&bits)
+                });
+                let (theirs, their_bits) = unshared(right, *right_cap, |name, bits| {
+                    whole(name, bits) && left.get(name) == Some(&bits)
+                });
+                if let Some(reason) = narrow([&mine, &theirs], ours.max(their_bits)) {
+                    return Some(reason);
+                }
+            }
+        }
+        None
     }
 
     fn consume(&self, value: &Entropy) {
-        if !self.raw || self.narrow.borrow().is_some() || value.max_bits() >= MIN_ENTROPY_BITS {
+        if !self.raw || self.narrow.borrow().is_some() {
+            return;
+        }
+        if value.max_bits() >= MIN_ENTROPY_BITS {
+            if !value.sources.is_empty() {
+                self.uses
+                    .borrow_mut()
+                    .entry(value.sources.clone())
+                    .and_modify(|cap| *cap = (*cap).min(value.max_bits()))
+                    .or_insert_with(|| value.max_bits());
+            }
             return;
         }
         let nonces = self.nonces.borrow();
@@ -404,6 +477,9 @@ impl<'a> Analyzer<'a> {
                 });
                 if bits.is_some() && args.first().is_some_and(|a| self.aead_nonce(a)) {
                     self.nonces.borrow_mut().insert(label.to_string());
+                }
+                if let Some(bits) = bits {
+                    self.draws.borrow_mut().insert(label.to_string(), bits);
                 }
                 match bits {
                     Some(bits) => Entropy {
@@ -619,6 +695,24 @@ impl<'a> Analyzer<'a> {
             _ => None,
         }
     }
+}
+
+fn unshared(
+    sources: &BTreeMap<String, u64>,
+    cap: u64,
+    shared: impl Fn(&str, u64) -> bool,
+) -> (BTreeMap<&str, u64>, u64) {
+    let part: BTreeMap<&str, u64> = sources
+        .iter()
+        .filter(|(name, bits)| !shared(name, **bits))
+        .map(|(name, bits)| (name.as_str(), *bits))
+        .collect();
+    let bits = part
+        .values()
+        .copied()
+        .fold(0_u64, u64::saturating_add)
+        .min(cap);
+    (part, bits)
 }
 
 fn revealed_bits(ranges: &[(u64, u64)], (lo, hi): (u64, u64)) -> u64 {
