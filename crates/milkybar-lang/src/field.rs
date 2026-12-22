@@ -369,13 +369,31 @@ fn prove_factor(factor: &Factor) -> Result<(), String> {
     }
 }
 
+/// Whether the Jacobi symbol of `a` over the odd number `n` is -1.
+fn is_jacobi_negative(mut a: u64, mut n: u64) -> bool {
+    let mut negative = false;
+    a %= n;
+    while a != 0 {
+        let twos = a.trailing_zeros();
+        a >>= twos;
+        negative ^= twos % 2 == 1 && matches!(n % 8, 3 | 5);
+        negative ^= a % 4 == 3 && n % 4 == 3;
+        (a, n) = (n % a, a);
+    }
+    n == 1 && negative
+}
+
+/// The least quadratic non-residue of the odd prime `m`, if it is below 2^16.
 pub fn least_non_residue(m: &Integer) -> Option<Integer> {
-    let m1 = m - &Integer::from(1);
-    let half = m1.shr(1);
-    (2..1u64 << 16)
+    let is_non_residue = |z: &u64| {
+        let period = Integer::from(4 * z);
+        let rest = m.div_rem(&period).and_then(|(_, rest)| rest.to_u64());
+        rest.is_some_and(|rest| is_jacobi_negative(*z, rest))
+    };
+    (2..1 << 16)
+        .take_while(|z| Integer::from(*z) < *m)
+        .find(is_non_residue)
         .map(Integer::from)
-        .take_while(|z| z < m)
-        .find(|z| pow(z, &half, m) == m1)
 }
 
 pub fn mont_n0(m: U256) -> u64 {
@@ -421,6 +439,21 @@ mod tests {
         let minus = -Integer::from(5);
         assert_eq!(reduce(&minus, &Integer::from(7)), Integer::from(2));
         assert_eq!(reduce(&minus, &Integer::from(5)), Integer::ZERO);
+    }
+
+    #[test]
+    fn the_least_non_residue_is_no_square() {
+        for m in (3u64..3000).step_by(2).filter(|&m| is_prime_u64(m)) {
+            let least = (2..m).find(|&z| pow_u64(z, m / 2, m) == m - 1);
+            assert_eq!(
+                least_non_residue(&m.into()),
+                least.map(Integer::from),
+                "{m}"
+            );
+        }
+        let small_squares = "12440369659558269817960302024910926227758679811699867341557236149916658754140366872540043229628611613879473162123779545355137577616670721";
+        let m = Integer::parse(small_squares, 10).unwrap();
+        assert_eq!(least_non_residue(&m), Some(151.into()));
     }
 
     #[test]
