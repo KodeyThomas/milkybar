@@ -339,7 +339,7 @@ impl Gen<'_> {
             libraries: String::new(),
             source: out.text,
             source_map: out.source_map,
-            bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
+            bytes_capacity: milkybar_lower::ceil_words(self.hash_input as u64).max(1),
             backend: self.backend,
             curve,
             threat: crate::generate::threat(self.proto),
