@@ -10,6 +10,7 @@ const HEAD: &str = "import \"std/algebra.mb\" as algebra;
 import \"std/encoding.mb\" as encoding;
 import \"std/linear.mb\" as linear;
 import \"std/polynomial.mb\" as polynomial;
+import \"std/residue.mb\" as residue;
 field F = 17u256;
 field Q = 3329u256;
 field L = 3329u256 encoding little_endian;
@@ -142,6 +143,27 @@ fn m25_a_value_has_one_encoding_and_other_payloads_are_refused() {
             &[&[1, 0x0d], &[0]],
         ),
         codec("P", "Wide", "Wide::new(-1)", &wide, &[&modulus, &[255; 32]]),
+        codec(
+            "residue below 256",
+            "residue::Residue<256>",
+            "residue::Residue::reduce(255u8)",
+            &[255],
+            &[&[], &[0, 255]],
+        ),
+        codec(
+            "residue below 257",
+            "residue::Residue<257>",
+            "residue::Residue::reduce(256u16)",
+            &[1, 0],
+            &[&[1, 1], &[0]],
+        ),
+        codec(
+            "residues",
+            &vector("residue::Residue<12>", 2),
+            "linear::Vector::from_array([residue::Residue::reduce(11u8), residue::Residue::reduce(12u8)])",
+            &[11, 0],
+            &[&[12, 0], &[11, 12]],
+        ),
         codec(
             "vector",
             &vector("Small", 2),
