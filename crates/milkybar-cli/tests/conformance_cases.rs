@@ -9,7 +9,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 11] = [
+const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
         "Vectors and matrices",
@@ -224,7 +224,7 @@ fn what_a_case_waits_for_is_still_refused() {
     let waiting: BTreeSet<_> = table(&page, "Waiting").map(|row| row[0]).collect();
     let refused: BTreeSet<_> = REFUSED.iter().map(|(name, ..)| *name).collect();
     assert_eq!(waiting, refused);
-    for (name, before, construct, after) in REFUSED {
+    for &(name, before, construct, after) in REFUSED {
         let source = format!("{before}{construct}{after}");
         let result = compile("main.mb", |path| {
             (path == "main.mb").then(|| source.clone())
