@@ -38,7 +38,6 @@ fn some(value: u8) -> [u8; 5] {
     [0, 0, 0, 1, value]
 }
 
-/// The slots in the state of `Desk`, after the first value and its index.
 fn slots(run: &Run) -> &[u8] {
     &run.session().states[1].as_deref().expect("a state")[9..24]
 }

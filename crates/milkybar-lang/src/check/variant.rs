@@ -13,7 +13,6 @@ use crate::types::{Bits, Type, Variant};
 use crate::u256::U256;
 use crate::wide::Wide;
 
-/// The function that makes a `Vec` without elements.
 pub(crate) const EMPTY: &str = "empty";
 
 /// The most parts, counting each array element type once, that the payloads of an enum may have.

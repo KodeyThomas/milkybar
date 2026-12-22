@@ -1,10 +1,8 @@
 pub mod group;
-mod layout;
 mod library;
 mod outline;
 mod parse;
 mod protocol;
-mod role;
 mod setup;
 
 use std::borrow::Cow;
@@ -14,8 +12,8 @@ use std::rc::Rc;
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Import,
-    Length, ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
+    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length,
+    ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
 };
 use crate::ir::Builtin;
 use crate::module::{canonical, names_in, relative};
@@ -24,12 +22,10 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use group::GroupLine;
-pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
-pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
@@ -284,7 +280,6 @@ enum ItemKind {
     Field,
     Struct,
     Enum,
-    /// The library type `Vec`, whose one constructor is `Vec::empty()`.
     Vector,
     Distinct,
     Alias(Option<Target>),
@@ -308,7 +303,6 @@ struct Loader<R> {
     consts: Vec<Item>,
     functions: Vec<Function>,
     library_used: [bool; library::ITEMS.len()],
-    /// The name of each library function in the typed program, once a call uses it.
     library_calls: [(String, bool); library::Function::ALL.len()],
     generics: HashMap<String, Rc<[ParamKind]>>,
     mentions: HashMap<usize, Vec<usize>>,
@@ -327,17 +321,6 @@ struct Loader<R> {
     unparsed: HashSet<SourceId>,
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
-}
-
-/// The role of every token of one module, whose imports are not read. The scanner numbers the
-/// tokens, and the end of the file is the last one.
-pub fn token_roles(source: &str) -> Result<Vec<TokenRole>, Vec<Diagnostic>> {
-    parse::parse(source, 0).map(|module| module.roles)
-}
-
-/// The imports of one module in source order. None of them is read.
-pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
-    parse::parse(source, 0).map(|module| module.imports)
 }
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
@@ -1149,7 +1132,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    /// The name in the typed program of the library function `name`, unless the module has its own.
     fn library_function(&mut self, name: &str, scope: &Scope) -> Option<String> {
         let at = (library::Function::ALL.iter()).position(|f| f.name() == name)?;
         if scope.names.functions.contains_key(name) {
@@ -1166,6 +1148,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     /// Splits a name that starts with an enum or `Vec` into the linked type and what follows it.
     fn variant(&mut self, name: &str, at: Span, scope: &Scope) -> Option<(String, String)> {
         let (ty, variant) = name.rsplit_once("::")?;
+        if scope.aliases.contains_key(ty) {
+            return None;
+        }
         match self.kind(ty, scope)? {
             ItemKind::Enum => {}
             ItemKind::Vector if variant == checker::EMPTY => {}

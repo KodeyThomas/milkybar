@@ -45,6 +45,7 @@ fn trap(source: &str) -> Option<(TrapKind, &str)> {
 fn c162_a_vector_grows_to_its_capacity_and_no_further() {
     for (ty, [a, b, c]) in [
         ("u8", ["1", "2", "3"]),
+        ("UInt<512>", ["1", "~0", "3"]),
         ("[u16; 2]", ["[1, 2]", "[3, 4]", "[5, 6]"]),
         (
             "Option<u8>",
@@ -304,6 +305,41 @@ fn m25_a_vector_in_a_role_holds_no_values_of_a_group() {
     let errors = load(points).unwrap_err().diagnostics;
     assert!(
         errors[0].message.contains("holds values of a group"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn t5_a_wide_index_and_a_wide_element_agree_on_both_engines() {
+    for (index, site) in [("1", None), ("2", Some("two[i]")), ("~0", Some("two[i]"))] {
+        let source = format!(
+            "{HELPERS} test \"t\" {{ let none: Vec<UInt<512>, 3> = Vec::empty();
+                 let two = with(with(none, 5), ~0); let i: UInt<512> = {index};
+                 assert two[i] == ~0; }}"
+        );
+        let expected = site.map(|site| (TrapKind::IndexOutOfBounds, site));
+        assert_eq!(trap(&source), expected, "{index}");
+    }
+    let program = program(
+        "protocol P { role A { let xs: Vec<UInt<512>, 2> = Vec::empty(); } role B {}
+           step s { A -> B: xs; } verify B { assert get(xs, 0) == Option::Some(258); } }",
+    );
+    let mut wire = [0; 68];
+    (wire[3], wire[66], wire[67]) = (1, 1, 2);
+    let run = on_both(&program, &[(0, &wire)]);
+    assert_eq!(run.sent(0), [0; 4]);
+    assert_eq!(run.session().accepted, [false, true]);
+}
+
+#[test]
+fn a_local_without_a_layout_is_refused_where_it_is_bound() {
+    let source = "struct S { c: Checked<u8>, xs: Vec<u8, 2> }
+        protocol P { role A {} role B {} step s { A { let ok = true; if ok {
+            let mut s = S { c: checked_add(1u8, 1), xs: Vec::empty() }; s.xs[1] = 5; } }
+          A -> B: ok; } }";
+    let errors = load(source).unwrap_err().diagnostics;
+    assert!(
+        text(source, errors[0].span).starts_with("let mut s"),
         "{errors:?}"
     );
 }

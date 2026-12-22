@@ -263,7 +263,6 @@ impl Repr {
         self.checked_len().expect("bounded when built")
     }
 
-    /// The representation and the number of the elements that a `Vec` has room for.
     fn vector(&self) -> Option<(&Self, usize)> {
         match self {
             Self::Struct {
@@ -278,7 +277,6 @@ impl Repr {
         }
     }
 
-    /// What `xs[i]` is for a value `xs` of this representation.
     pub(crate) fn element(&self) -> Option<&Self> {
         match self {
             Self::Array(elem, _) => Some(elem),
@@ -286,8 +284,6 @@ impl Repr {
         }
     }
 
-    /// Whether an index into `place`, in a variable of this representation, depends on a length
-    /// that is known only at run time.
     pub(crate) fn has_length_at(&self, place: &ir::Place) -> bool {
         self.part(place).is_some_and(|repr| repr.vector().is_some())
     }

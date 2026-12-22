@@ -140,7 +140,6 @@ impl Kind {
 
 type Pos = (usize, usize);
 
-/// The place of everything in a library function, which no source has.
 const NOWHERE: Pos = (0, 0);
 
 fn pos(span: Span) -> Pos {
@@ -942,6 +941,8 @@ pub(crate) fn audit_only<N: Clone>(
 ) -> Audit {
     let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
+    let mut unplaced = Vec::new();
+    let mut reached_by_call = HashSet::new();
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();
     let all = 0..prog.funcs.len() + prog.tests.len();
@@ -972,6 +973,13 @@ pub(crate) fn audit_only<N: Clone>(
             }
         }
         for r in found {
+            if pos(r.display) == NOWHERE {
+                unplaced.push(r);
+                continue;
+            }
+            if r.site.at == NOWHERE {
+                reached_by_call.insert(r.site.func);
+            }
             let rank = |r: &Report| (r.path.len(), r.site.kind, pos(r.display));
             let stmt = if r.site.stmt == NOWHERE {
                 pos(r.display)
@@ -996,6 +1004,7 @@ pub(crate) fn audit_only<N: Clone>(
     };
     let mut out: Vec<Diagnostic> = reports
         .into_values()
+        .chain((unplaced.into_iter()).filter(|r| !reached_by_call.contains(&r.site.func)))
         .map(|r| {
             let kind = r.site.kind;
             let sink = Span::new(r.site.at.0, r.site.at.1);

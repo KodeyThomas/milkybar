@@ -678,7 +678,8 @@ impl Tracker<'_> {
         span: Span,
     ) -> Result<bool, Diagnostic> {
         if let Some((_, ty)) = locals.find(root(place)) {
-            return Ok(*ty != Type::Bytes && repr(self.program, ty, span)?.has_length_at(place));
+            return Ok(*ty != Type::Bytes
+                && repr(self.program, ty, span).map_or(true, |repr| repr.has_length_at(place)));
         }
         Ok(match self.variable(reader, root(place), locals, span)? {
             Variable::Binding(id) => self.reprs[id].has_length_at(place),

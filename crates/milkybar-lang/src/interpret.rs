@@ -253,10 +253,8 @@ fn checked(int: IntType, op: BinOp, a: U256, b: U256, e: &ir::Expr) -> Result<Va
     }
 }
 
-/// The field of a `Vec` that holds its elements.
 const ITEMS: usize = 1;
 
-/// The elements of a `Vec` up to its length.
 fn elements(fields: &[Value]) -> Option<&[Value]> {
     let [Value::Int(length), Value::Array(items)] = fields else {
         return None;

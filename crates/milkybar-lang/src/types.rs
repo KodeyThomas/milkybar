@@ -265,7 +265,6 @@ impl<N> StructDef<N> {
         }
     }
 
-    /// Whether a value has one label for all of its fields.
     pub(crate) fn has_one_label(&self) -> bool {
         self.is_enum() || self.vector().is_some()
     }

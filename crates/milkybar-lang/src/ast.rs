@@ -184,7 +184,6 @@ pub struct StructDef {
 }
 
 impl StructDef {
-    /// Whether this declares the library type `Vec`.
     pub(crate) fn is_vector(&self) -> bool {
         (self.fields.first()).is_some_and(|(name, ..)| name == crate::LENGTH)
     }

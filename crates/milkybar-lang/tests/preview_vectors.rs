@@ -146,6 +146,55 @@ fn t5_a_module_can_declare_its_own_vec_push_and_get() {
 }
 
 #[test]
+fn an_import_named_like_a_library_type_keeps_its_functions() {
+    for (name, constructor) in [
+        ("Vec", "empty"),
+        ("Vec", "make"),
+        ("Option", "Some"),
+        ("Option", "make"),
+    ] {
+        let main = format!(
+            "import \"lib.mb\" as {name}; test \"a\" {{ assert {name}::{constructor}() == 4; }}"
+        );
+        let lib = format!("pub fn {constructor}() -> u8 {{ return 4; }}");
+        let loaded = check("main.mb", |path| match path {
+            "main.mb" => Some(main.clone()),
+            "lib.mb" => Some(lib.clone()),
+            _ => None,
+        });
+        let checked = loaded
+            .checked
+            .unwrap_or_else(|errors| panic!("{main}: {errors:?}"));
+        let run = run_tests(&checked.program, &InterpOptions::default());
+        assert!(matches!(run[0].outcome, Outcome::Ok { .. }), "{run:?}");
+    }
+}
+
+#[test]
+fn e10_an_element_with_a_secret_field_is_reported_at_the_call() {
+    let key = "struct K { k: secret u8, id: u8 }";
+    for (body, expected) in [
+        ("fn f(n: Vec<K, 2>, k: K) -> u8 { let r = push(n, k); return 0; }", &["push(n, k)"][..]),
+        ("fn f(n: Vec<K, 2>) -> u8 { let r = get(n, 0); return 0; }", &["get(n, 0)"]),
+        (
+            "fn f(n: Vec<K, 2>, k: K) -> u8 { let a = push(n, k); let b = push(n, k); return 0; }",
+            &["push(n, k)", "push(n, k)"],
+        ),
+        (
+            "fn g<T, const N: usize>(n: Vec<T, N>, x: T) -> bool { let r = push(n, x); return true; }
+             fn f(n: Vec<K, 2>, k: K) -> bool { return g(n, k); }",
+            &["push(n, x)", "g(n, k)"],
+        ),
+        ("fn f() -> u8 { let n: Vec<K, 2> = Vec::empty(); let r = get(n, 0); return 0; }", &["get(n, 0)"]),
+    ] {
+        let found = sinks(&format!("{key} {body}"));
+        let sites: Vec<_> = found.iter().map(|(_, at)| &**at).collect();
+        assert_eq!(sites, expected, "{body}");
+        assert!(found.iter().all(|(code, _)| *code == codes::SECRET_IN_CALLEE), "{found:?}");
+    }
+}
+
+#[test]
 fn e10_a_vector_and_its_length_have_one_label() {
     let helper = "fn or<const N: usize>(r: Result<Vec<u8, N>, CapacityError>, xs: Vec<u8, N>) -> Vec<u8, N> {
             return match r { Result::Ok(ys) => ys, Result::Err(full) => xs };
