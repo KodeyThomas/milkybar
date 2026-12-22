@@ -15,14 +15,14 @@ use milkybar_lang::ast::{BinOp, UnOp};
 use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
 use milkybar_lang::pretty::{binop_str, unop_str};
 use milkybar_lang::preview::{
-    self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
-    hashing_functions, is_misplaced_draw,
+    self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, counter, draw_len,
+    group, hashing_functions, is_misplaced_draw,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes, draws};
 
 use super::flow::{Assignments, Root};
-use super::walk::{operands, operands_mut, root};
+use super::walk::{operands, operands_mut};
 use super::{Unrepresented, invalid, returned, source_type};
 use crate::{DRAW_LEN, Ty};
 
@@ -62,6 +62,9 @@ pub(super) fn check(
             }
             (code, span::Severity::Error) if codes::is_secrecy(code) => {
                 errors.push(Diagnostic::error(code, message, at));
+            }
+            (engine_codes::BAD_SET, span::Severity::Error) => {
+                errors.push(Diagnostic::error(codes::BAD_SET, message, at));
             }
             (_, span::Severity::Error) => errors.push(Diagnostic::error(
                 codes::UNSUPPORTED,
@@ -239,7 +242,7 @@ impl<'a> Translator<'a> {
             for action in &step.actions {
                 match action {
                     preview::Action::Block(block) => {
-                        actions.push(StepItem::RoleBlock(self.block(block)?));
+                        self.block(block, &mut actions)?;
                     }
                     preview::Action::Send(send) => self.send(send, &mut actions)?,
                 }
@@ -434,6 +437,9 @@ impl<'a> Translator<'a> {
             }
             Type::Struct(id) => {
                 let def = &self.program.structs[*id];
+                if def.name == counter::TYPE {
+                    return Some(Ty::Counter);
+                }
                 match def.fixed_bytes() {
                     Some(width) => Some(Ty::Bytes(*width as usize)),
                     None => member(&def.name, "Point").then_some(Ty::Point),
@@ -480,9 +486,11 @@ impl<'a> Translator<'a> {
         role: usize,
         declaration: &Declaration,
     ) -> Result<Option<BindingStmt>, Diagnostic> {
-        let (kind, name, name_span, annotation, value, span) = match declaration {
+        let persistent = declaration.is_persistent();
+        let (kind, name, name_span, annotation, mut value, span) = match declaration {
             Declaration::Value {
                 kind,
+                persistent: _,
                 name_span,
                 annotation,
                 stmt,
@@ -508,6 +516,7 @@ impl<'a> Translator<'a> {
             }
             Declaration::Draw {
                 kind,
+                persistent: _,
                 name,
                 name_span,
                 annotation,
@@ -541,6 +550,9 @@ impl<'a> Translator<'a> {
                 (*kind, name, *name_span, annotation, value, *span)
             }
         };
+        if persistent {
+            value = self.stored(name, value, span);
+        }
         let held = Held::Fixed {
             name: engine_name(name),
             ty: value.ty,
@@ -553,7 +565,7 @@ impl<'a> Translator<'a> {
                 BindingKind::Nonce => ast::BindingKind::Nonce,
                 BindingKind::Public => ast::BindingKind::Public,
             },
-            state: false,
+            state: persistent,
             name: ident(engine_name(name), name_span),
             ty: annotation
                 .zip(value.ty)
@@ -563,7 +575,22 @@ impl<'a> Translator<'a> {
         }))
     }
 
-    fn block(&mut self, block: &preview::RoleBlock) -> Result<RoleBlock, Diagnostic> {
+    /// What a persistent field holds: a value of its engine type, or of the one type that stands
+    /// for all others.
+    fn stored(&mut self, name: &str, value: Term, span: Span) -> Term {
+        if value.ty.is_some() {
+            return value;
+        }
+        self.report(format!("the persistent field `{name}`"), span);
+        let kept = self.kept(value, span);
+        Term::opaque(None, vec![kept], span)
+    }
+
+    fn block(
+        &mut self,
+        block: &preview::RoleBlock,
+        actions: &mut Vec<StepItem>,
+    ) -> Result<(), Diagnostic> {
         let role = block.role.id;
         let mut stmts = Vec::with_capacity(block.body.len());
         for local in &block.body {
@@ -578,7 +605,23 @@ impl<'a> Translator<'a> {
                 }
             }
         }
-        Ok(RoleBlock {
+        let mut set = HashSet::new();
+        let mut part = Vec::new();
+        for stmt in stmts {
+            if let LocalStmt::Set(update) = &stmt
+                && !set.insert(update.name.name.clone())
+            {
+                actions.push(self.role_block(block, std::mem::take(&mut part)));
+                set = HashSet::from([update.name.name.clone()]);
+            }
+            part.push(stmt);
+        }
+        actions.push(self.role_block(block, part));
+        Ok(())
+    }
+
+    fn role_block(&self, block: &preview::RoleBlock, stmts: Vec<LocalStmt>) -> StepItem {
+        StepItem::RoleBlock(RoleBlock {
             role: self.role(block.role),
             stmts,
             span: at(block.extent),
@@ -695,7 +738,6 @@ impl<'a> Translator<'a> {
                 locals.push((name.clone(), held));
             }
             Stmt::Assign { place, value, span } => {
-                self.report(format!("an assignment to `{}`", root(place)), *span);
                 let mut operands = vec![self.value(value, Scope::role(role, locals))?.expr];
                 let mut target = place;
                 let name = loop {
@@ -709,9 +751,29 @@ impl<'a> Translator<'a> {
                     }
                 };
                 operands.extend_from_slice(path);
-                let Held::Assigned(id) = self.held(Scope::role(role, locals), name, *span)? else {
-                    return invalid(format!("`{name}` is not mutable"), *span);
+                let id = match self.held(Scope::role(role, locals), name, *span)? {
+                    Held::Assigned(id) => id,
+                    Held::Fixed { name: field, ty } => {
+                        let value = if operands.len() == 1 && ty.is_some() {
+                            operands.swap_remove(0)
+                        } else {
+                            self.report(format!("this `set` of `{name}`"), *span);
+                            operands.push(node(ExprKind::Ident(field.clone()), *span));
+                            Term::opaque(ty, operands, *span).expr
+                        };
+                        self.settle(out);
+                        out.push(LocalStmt::Set(ast::SetStmt {
+                            name: ident(field, *span),
+                            value,
+                            span: at(*span),
+                        }));
+                        return Ok(());
+                    }
+                    Held::Payload { .. } | Held::Drawn { .. } => {
+                        return invalid(format!("`{name}` is not mutable"), *span);
+                    }
                 };
+                self.report(format!("an assignment to `{name}`"), *span);
                 let variable = &self.variables[id];
                 operands.push(node(ExprKind::Ident(variable.last.clone()), *span));
                 let value = Term::opaque(variable.ty, operands, *span);
@@ -809,7 +871,8 @@ impl<'a> Translator<'a> {
             kind: ast::BindingKind::Let,
             state: false,
             name: ident(name, span),
-            ty: (value.ty.filter(|_| annotated)).map(|ty| ident(ty.name(), span)),
+            ty: (value.ty.filter(|ty| annotated || *ty == Ty::Counter))
+                .map(|ty| ident(ty.name(), span)),
             value: value.expr,
             span: at(span),
         });
@@ -962,7 +1025,22 @@ impl<'a> Translator<'a> {
                     return engine(ExprKind::Bytes(value), ty);
                 }
             }
-            Expr::StructLit { .. } => {
+            Expr::StructLit { name, fields, .. } => {
+                match &fields[..] {
+                    [(_, _, Expr::Int { value, .. })] if name == counter::TYPE => {
+                        if let Some(value) = value.to_u64() {
+                            return engine(ExprKind::Int(value), Ty::Counter);
+                        }
+                    }
+                    [(_, _, Expr::Call { name, args, .. })] if **name == *counter::TO_BYTES => {
+                        let counted = self.expr(&args[0], scope)?;
+                        return Ok(Term {
+                            expr: call("be_bytes", vec![counted.expr], span),
+                            ty: Some(Ty::Bytes(8)),
+                        });
+                    }
+                    _ => {}
+                }
                 if let Some(value) = e.fixed_bytes(structs) {
                     let ty = Ty::Bytes(value.len());
                     return engine(ExprKind::Bytes(value), ty);
@@ -1066,6 +1144,11 @@ impl<'a> Translator<'a> {
                 }
             }
             Expr::Binary { op, lhs, rhs, .. } => {
+                if let [Some(l), Some(r)] = [lhs, rhs].map(|e| self.counted(e))
+                    && let Some(op) = comparison(*op)
+                {
+                    return engine(self.binary(op, l, r, scope)?, Ty::Bool);
+                }
                 let ty = self.engine_type(&expr_type(lhs));
                 let op = match (op, ty) {
                     (BinOp::Add, Some(_)) => Some((BinaryOp::Add, Ty::Scalar)),
@@ -1095,6 +1178,11 @@ impl<'a> Translator<'a> {
                     expr: call("inv", vec![operand.expr], span),
                     ty: Some(Ty::Scalar),
                 });
+            }
+            Expr::Call { name, args, .. } if **name == *counter::NEXT => {
+                let counted = self.expr(&args[0], scope)?.expr;
+                let one = node(ExprKind::Int(1), span);
+                return engine(binary(BinaryOp::Add, counted, one), Ty::Counter);
             }
             Expr::Call { name, args, .. } => {
                 if let Some(operation) = group::member(name) {
@@ -1158,6 +1246,16 @@ impl<'a> Translator<'a> {
             parts = vec![call("hash", vec![tag, hashed.expr], span)];
         }
         Ok(Term::opaque(self.engine_type(&expr_type(e)), parts, span))
+    }
+
+    /// The `Counter` whose number `e` reads, which only a comparison of counters does.
+    fn counted<'e>(&self, e: &'e Expr) -> Option<&'e Expr> {
+        match e {
+            Expr::Field { base, .. } => {
+                (self.engine_type(&expr_type(base)) == Some(Ty::Counter)).then_some(base)
+            }
+            _ => None,
+        }
     }
 
     fn matched(
@@ -1317,6 +1415,18 @@ fn binary(op: BinaryOp, left: ast::Expr, right: ast::Expr) -> ExprKind {
         left: Box::new(left),
         right: Box::new(right),
     }
+}
+
+fn comparison(op: BinOp) -> Option<BinaryOp> {
+    Some(match op {
+        BinOp::Eq => BinaryOp::Eq,
+        BinOp::Ne => BinaryOp::Neq,
+        BinOp::Lt => BinaryOp::Lt,
+        BinOp::Le => BinaryOp::Le,
+        BinOp::Gt => BinaryOp::Gt,
+        BinOp::Ge => BinaryOp::Ge,
+        _ => return None,
+    })
 }
 
 fn without_products(e: &mut Expr) {

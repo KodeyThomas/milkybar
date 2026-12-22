@@ -281,6 +281,7 @@ fn variant(ty: &str, variant: &str, payload: Option<Expr>) -> Expr {
 
 fn assign(place: Place, value: Expr) -> Stmt {
     Stmt::Assign {
+        set: false,
         place,
         value,
         span: HERE,

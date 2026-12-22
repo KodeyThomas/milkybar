@@ -4,9 +4,9 @@ use milkybar_core::ast::bytes_width;
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
-use milkybar_lang::preview::{Curve, Element, FIELD_DRAW_EXCESS, group};
+use milkybar_lang::preview::{Curve, Element, FIELD_DRAW_EXCESS, counter, group};
 use milkybar_lang::wide::WideInt;
-use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, ast, ir};
+use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, VALUE, ast, ir};
 
 use super::{At, sized};
 use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
@@ -34,6 +34,7 @@ pub enum Repr {
     },
     Scalar(Curve),
     Point(Curve),
+    Counter,
     /// A `Bytes<N>` of this width.
     Bytes(usize),
     Array(Box<Self>, usize),
@@ -194,6 +195,7 @@ impl From<IntType> for Repr {
 
 impl Repr {
     const WORD: Self = Self::Uint(Bits::B256);
+    const COUNT: Self = Self::Uint(Bits::B64);
 
     pub(crate) fn of(ty: &ir::Type, program: &ir::Program) -> Result<Self, String> {
         let mut parts = MAX_PARTS;
@@ -248,6 +250,9 @@ impl Repr {
                 if let Some((curve, "Point")) = group::split_item(&def.name) {
                     return Ok(Self::Point(curve));
                 }
+                if def.name == counter::TYPE {
+                    return Ok(Self::Counter);
+                }
                 if let Some(width) = def.fixed_bytes() {
                     let width = usize::try_from(*width).map_err(|_| too_long())?;
                     return Ok(Self::Bytes(width));
@@ -295,6 +300,7 @@ impl Repr {
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).state_len(self.storage())
             }
+            Self::Counter => Self::COUNT.checked_len()?,
             Self::Bytes(len) => *len,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Struct { fields, .. } => (fields.iter())
@@ -362,7 +368,11 @@ impl Repr {
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
             Self::Scalar(curve) => Some(curve.scalar_draw_len()),
-            Self::Point(_) | Self::Element { .. } | Self::Array(..) | Self::Struct { .. } => None,
+            Self::Point(_)
+            | Self::Counter
+            | Self::Element { .. }
+            | Self::Array(..)
+            | Self::Struct { .. } => None,
         }
     }
 
@@ -404,13 +414,16 @@ impl Repr {
             Self::Bool => Ty::Bool,
             Self::Scalar(_) => Ty::Scalar,
             Self::Point(_) => Ty::Point,
+            Self::Counter => Ty::Counter,
             _ => Ty::Bytes(self.len()),
         }
     }
 
     pub fn name(&self) -> Cow<'_, str> {
         match self {
-            Self::Bool | Self::Scalar(_) | Self::Point(_) | Self::Bytes(_) => self.storage().name(),
+            Self::Bool | Self::Scalar(_) | Self::Point(_) | Self::Counter | Self::Bytes(_) => {
+                self.storage().name()
+            }
             _ => self.source_name(),
         }
     }
@@ -418,7 +431,7 @@ impl Repr {
     pub(super) fn source_name(&self) -> Cow<'_, str> {
         match self {
             Self::Bool => "bool".into(),
-            Self::Scalar(_) | Self::Point(_) => self.storage().name(),
+            Self::Scalar(_) | Self::Point(_) | Self::Counter => self.storage().name(),
             Self::Bytes(len) => format!("Bytes<{len}>").into(),
             Self::Uint(bits) => bits.name().into(),
             Self::Int(bits) => IntType::signed(*bits).name().into(),
@@ -438,6 +451,7 @@ impl Repr {
             Self::Bool => Encoding::Bool,
             Self::Scalar(curve) => Encoding::Scalar(*curve),
             Self::Point(curve) => Encoding::Point(*curve),
+            Self::Counter => Self::COUNT.encoding(),
             Self::Bytes(len) => Encoding::Bytes(*len),
             Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
             Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
@@ -480,6 +494,7 @@ impl Repr {
                 ast::Type::Named(name.clone())
             }
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
+            Self::Counter => ast::Type::Named(counter::TYPE.into()),
             Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
         }
     }
@@ -502,6 +517,11 @@ impl Repr {
             },
             Self::Field { .. } | Self::Scalar(_) | Self::Wide(_) => literal(at, Integer::ZERO),
             Self::Element { name, .. } => element_of(at, name, literal(at, Integer::ZERO)),
+            Self::Counter => Expr::StructLit {
+                name: counter::TYPE.into(),
+                fields: vec![(VALUE.into(), Self::COUNT.zero(at))],
+                span: at.0,
+            },
             Self::Bytes(len) => Expr::StructLit {
                 name: typed_name(*len),
                 fields: vec![(CONTENT.to_string(), at.zeros(*len))],
@@ -635,6 +655,14 @@ impl Repr {
                 let read = curve.item(read);
                 stmts.push(decode_buffer(at, from, offset, to, len, read, fallible));
             }
+            Self::Counter => {
+                let value = Place::Field {
+                    base: Box::new(to),
+                    field: VALUE.into(),
+                    span: at.0,
+                };
+                Self::COUNT.decode(at, from, offset, value, stmts);
+            }
             Self::Bytes(len) => {
                 let content = Place::Field {
                     base: Box::new(to),
@@ -747,7 +775,11 @@ impl Repr {
         stmts: &mut Vec<Stmt>,
     ) {
         let value = match self {
-            Self::Array(..) | Self::Struct { .. } | Self::Element { .. } | Self::Bytes(_) => value,
+            Self::Array(..)
+            | Self::Struct { .. }
+            | Self::Element { .. }
+            | Self::Counter
+            | Self::Bytes(_) => value,
             _ => to.release(at, value),
         };
         match self {
@@ -838,6 +870,14 @@ impl Repr {
                 };
                 let bytes = at.call(curve.item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));
+            }
+            Self::Counter => {
+                let count = Expr::Field {
+                    base: Box::new(value),
+                    field: VALUE.into(),
+                    span: at.0,
+                };
+                Self::COUNT.encode(at, count, to, offset, stmts);
             }
             Self::Bytes(len) => {
                 let content = Expr::Field {

@@ -449,7 +449,6 @@ fn only_a_supported_type_is_drawn() {
 #[test]
 fn other_role_items_are_unsupported() {
     for (item, at) in [
-        ("state n: u8 = 1;", "state"),
         ("fn f() -> u8 { return 1; }", "fn"),
         ("let mut x = 1u8;", "mut"),
         ("secret mut x = 1u8;", "mut"),

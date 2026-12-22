@@ -1,7 +1,7 @@
 use milkybar_source::scan::TokenKind;
 
-use super::{PERSISTENT, Parser, RESERVED, unsupported};
-use crate::ast::{Block, Expr, Stmt};
+use super::{Parser, RESERVED, unsupported};
+use crate::ast::{Block, Expr, Place, Stmt};
 use crate::codes;
 use crate::draws;
 use crate::parser::{MAX_DEPTH, place};
@@ -117,9 +117,7 @@ impl Parser<'_> {
         }
         if let TokenKind::Ident(word) = self.kind() {
             if word == "set" && self.follows(|next| matches!(next, TokenKind::Ident(_))) {
-                return Err(unsupported("a `set` statement", at)
-                    .with_note(PERSISTENT, None)
-                    .with_help("write `name = value;` for a `let mut` binding of a step"));
+                return self.update(at);
             }
             if matches!(word.as_str(), "match" | "while") && self.begins(word) {
                 return Err(unsupported(&format!("a `{word}` statement"), at));
@@ -136,6 +134,38 @@ impl Parser<'_> {
             }
         }
         Err(self.syntax("a statement"))
+    }
+
+    fn update(&mut self, at: Span) -> Result<Stmt, Diagnostic> {
+        if !self.in_protocol {
+            return Err(Diagnostic::error(
+                codes::EFFECT,
+                "`set` changes the state of a role, which only a role can",
+                at,
+            )
+            .with_help("return the new value, and `set` it in the role that calls this"));
+        }
+        self.word("set");
+        let (name, span) = self.name("a persistent field")?;
+        let mut place = Place::Local { name, span };
+        if self.eat(&TokenKind::LBracket) {
+            let index = self.expr()?;
+            self.expect(&TokenKind::RBracket, "`]`")?;
+            place = Place::Index {
+                base: Box::new(place),
+                index,
+                span: span.merge(self.previous()),
+            };
+        }
+        self.expect(&TokenKind::Assign, "`=`")?;
+        let value = self.expr()?;
+        self.expect(&TokenKind::Semicolon, "`;`")?;
+        Ok(Stmt::Assign {
+            set: true,
+            place,
+            value,
+            span: at.merge(self.previous()),
+        })
     }
 
     fn binding(&mut self, at: Span) -> Result<Stmt, Diagnostic> {
@@ -238,7 +268,12 @@ impl Parser<'_> {
             let place = place(target)?;
             let value = self.expr()?;
             let span = at.merge(value.span());
-            Stmt::Assign { place, value, span }
+            Stmt::Assign {
+                set: false,
+                place,
+                value,
+                span,
+            }
         } else if matches!(target, Expr::Call { .. } | Expr::Declassify { .. }) {
             Stmt::Expr(target)
         } else {

@@ -288,8 +288,9 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
-draw random values and import each other's public ones, and `quorum.mb`, whose role and
-test call a function of the standard library.
+draw random values and import each other's public ones, `quorum.mb`, whose role and
+test call a function of the standard library, and `quota.mb`, whose role keeps a count for
+later sessions.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -511,7 +512,18 @@ fn first_two(a: u8, b: u8) -> Vec<u8, 2> {
 `xs[i]` and `xs[i] = v;` trap from the length on. A `Vec` and its length have one label, so a
 secret one cannot be indexed (`L0403`) or passed to `push` or `get` (`L0402`). `len` takes no `Vec`.
 
-A role has no persistent fields yet. `state` and `set` are `unsupported`.
+`state public name: type = value;` or `state secret ..` in the body of a role declares a
+persistent field, which keeps its value for the next session. `set name = value;` changes it in a
+step, also inside an `if`, and `set name[i] = value;` changes one element. Later reads see the new
+value, and it commits when the entry ends. An entry that rejects changes nothing. One entry can
+`set` a field once on each path (`M0226`). A public field takes public values, another role cannot
+import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`). `run` runs one session.
+
+`Counter` is a number below 2^64 for such a field, and needs no `group` line. It has `c + 1`, which
+rejects the entry at the maximum, the comparisons with another `Counter` and `be_bytes(c)`, its
+eight bytes as a `Bytes<8>`. A literal beside a `Counter` is one, and any other operation is
+`M0227`. A module function takes no `Counter`. An order such as `c < d` over a `state secret` one
+is refused before it runs (`L0405`), because its time depends on the secret.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
@@ -542,7 +554,7 @@ Any other type is `unsupported` and named at its site. The parameters and result
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
 a `bytes`, a struct or `Bytes<N>` parameter and an array of anything but `u8` do not.
 
-The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+The body of a role holds `let`, `secret`, `public`, `nonce` and `state` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
 integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
@@ -716,8 +728,9 @@ The errors `M0501` to `M0505`, and other secret flows in the generated code, do 
 header counts them, and the attack that they permit is found and replayed. After any other error
 of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
 
-The engines read scalars, points, `Bytes<N>`, `bool` and the operations on them. If the protocol
-uses anything else, such as an integer, `!`, `if` or a mutable variable, every goal is `UNSUPPORTED`
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
+and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
+`if` or a mutable variable, every goal is `UNSUPPORTED`
 and the reason names the first such construct
 ([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
 

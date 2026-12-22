@@ -16,7 +16,9 @@ use milkybar_proto::plan::{self, Program};
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 
-const DIRECTORIES: [&str; 6] = ["goals", "corpus", "docs", "heldout", "bytes", "checks"];
+const DIRECTORIES: [&str; 7] = [
+    "goals", "corpus", "docs", "heldout", "bytes", "checks", "state",
+];
 
 const SECP256K1: &str = r#"protocol Secp {
   group G = Secp256k1 encoding sec1_compressed hash sha256;

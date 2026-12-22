@@ -21,6 +21,7 @@ use crate::ast::{
 };
 use crate::int::IntType;
 use crate::integer::Integer;
+use crate::preview::counter;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
@@ -60,6 +61,7 @@ pub(super) struct Module {
     pub unsupported: Vec<Diagnostic>,
     pub misnamed: Vec<Diagnostic>,
     pub hashes: bool,
+    pub counters: bool,
     pub roles: Vec<TokenRole>,
 }
 
@@ -108,6 +110,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             unsupported: Vec::new(),
             misnamed: Vec::new(),
             hashes: false,
+            counters: false,
             roles,
         },
     };
@@ -154,9 +157,6 @@ fn diagnostic(e: ScanDiagnostic) -> Diagnostic {
 fn span(s: scan::Span) -> Span {
     Span::new(s.start, s.end)
 }
-
-const PERSISTENT: &str =
-    "a role has no persistent field yet, whose value `set` would keep for the next session";
 
 fn unsupported(what: &str, at: Span) -> Diagnostic {
     Diagnostic::error(
@@ -1273,7 +1273,7 @@ impl Parser<'_> {
     }
 
     fn protocol(&mut self) -> Result<(), Diagnostic> {
-        let start = self.previous();
+        let (start, first) = (self.previous(), self.pos);
         let (name, at) = self.item_name("a protocol name")?;
         if self.module.protocol.is_some() {
             self.errors.push(Diagnostic::error(
@@ -1360,6 +1360,8 @@ impl Parser<'_> {
         }
         let (threat, goals) = self.threat_and_goals(&steps)?;
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
+        self.module.counters |= (self.tokens[first..self.pos].iter())
+            .any(|token| [counter::NAME, counter::BYTES].contains(&token.text));
         self.in_protocol = false;
         self.module.protocol = Some(Protocol {
             name,

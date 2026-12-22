@@ -130,6 +130,28 @@ fn k2_a_draw_that_the_engine_takes_for_bytes_is_named() {
 }
 
 #[test]
+fn k2_a_persistent_field_is_named_unless_the_engine_holds_it() {
+    let source = |block: &str| {
+        let field = "state public n: Counter = 0; state public s: Scalar = 1;";
+        protocol(field, block, "", "goal secrecy A.x;")
+    };
+    let exact = "set n = n + 1; let b = be_bytes(n); let c = n < 3; let d = hash(\"t\", n);";
+    names(&source(exact), &[]);
+    names(&source("{ set s = s + 1; }"), &[]);
+    let set = "set n = n + 1";
+    let choice = format!("if on {{ {set}; }}");
+    names(
+        &source(&choice),
+        &[("`if`", &choice), ("this `set` of `n`", set)],
+    );
+    let byte = "state public u: u8 = 1";
+    names(
+        &protocol(&format!("{byte};"), "", "", ""),
+        &[("the persistent field `u`", byte), ("an integer", "1")],
+    );
+}
+
+#[test]
 fn k2_a_draw_inside_a_statement_is_named() {
     let draw = ("a draw inside a statement", "random(Scalar)");
     let block = "let r = random(Scalar); assert r != x;";
