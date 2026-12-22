@@ -219,6 +219,9 @@ exits 3, because nothing was verified.
 A leak has its own code, as `VIOLATED` does, so a script can tell a leak from a
 file that does not compile.
 
+With `--unified`, `lower ct` samples a function of a unified root, `pub` or not, after
+every check of `check --unified`. Its options, output and exit codes are the same.
+
 ## `milkybar check` and `milkybar lang check`
 
 Both accept `-` to read from standard input (use `./-` for a literal file named
@@ -309,6 +312,10 @@ property small_cap(x: u8) {
 Every command type-checks them, and only `test` evaluates them. `check`, `build` and `run`
 print `unchecked: property small_cap`. Properties of an imported module are type-checked
 and never run.
+
+A passing test shows its gas, which a terminal also draws as bars. `--interpreter` shows its fuel
+instead and runs with the limits of `--fuel`, `--mem` and `--depth`, by default 10,000,000 units,
+64 MiB and 256 calls. It takes the code for `vm-isa-2`, as the VM does.
 
 A `where` filter restricts the inputs. It is a pure `bool` expression over them, evaluated
 before the body, and a false one excludes the input:
@@ -575,7 +582,23 @@ encoding and the hash are required. All lines of a protocol name the same curve.
 | `Secp256k1` | 48 bytes | 32 bytes, big-endian | 33 bytes, `02` or `03` then x |
 
 The identity of `Secp256k1` has no encoding. A role that would send it is rejected at the send
-with `M0903`, and none of the messages in that entry is sent.
+with `M0903`, and none of the messages in that entry is sent. Hashing it is rejected the same way,
+at the operand.
+
+`hash` gives a `Bytes<32>` and `hash_scalar` a `Scalar`:
+
+```text
+let c = hash("commit-v1", choice, blind);
+let e = hash_scalar("challenge", R, X, m);
+```
+
+The first argument is the tag, a string that is not empty. The others are values of type `Scalar`,
+`Point` or `Bytes<N>`. Anything else is `M0404`: convert a value of another type first. The digest
+is SHA-256 over the tag and the framed operands, as in the legacy language, and depends on the
+`group` line. A protocol without a group writes `hash H = sha256;` in its place and has no
+`hash_scalar` (`M0201`). With that line `H.hash(..)` is the same as `hash(..)`. A function can call
+`hash` and uses the suite of the protocol that calls it. A test, a property or a contract that
+reaches such a function is `L0464`, and a `pub fn` that does cannot be built by itself.
 
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every
@@ -598,10 +621,12 @@ reveal Alice -> Bob: a;
 `secrecy` decides for every sent value whether it needs that word, by
 [rules E3, K1 and K2](../../docs/single-language/SPEC.md#labels-in-sequential-protocols). The
 product of a scalar with a generator does not, and neither does the sum of a secret scalar and a
-`nonce`. A nonce is one draw and hides one value. Any other value depends on everything it was
+`nonce`, or a hash of a secret that also has a `nonce` as an operand, by its name. A nonce is one
+draw and hides one value. Any other value depends on everything it was
 computed from, the conditions around an assignment included. A leaked secret, a second use of a
 nonce, a `reveal` that opens a hidden value and a misplaced draw are the errors `M0501` to
-`M0504`. A product with a secret scalar that is not a draw (`M0506`) and a needless `reveal`
+`M0504`. A product with a secret scalar that is not a draw (`M0506`), a hash of a secret without a
+nonce (`M0507`), a commitment opened without its secret (`M0508`) and a needless `reveal`
 (`M0509`) are warnings and stop nothing. `milkybar explain CODE` describes each one. In a role,
 a branch, an index or a trap that depends on a secret is an error too, such as `L0427` for `inv`
 of a secret that is not a draw. An `assert` may read a secret, since its outcome is public. This covers
@@ -624,6 +649,36 @@ declares outside a step (`M0502`). `build` records the block and the goals. It r
 `rom programmable` and `never`, which its manifest cannot hold. A compromise `after step` and the
 goals `forward` and `healing` are not available.
 
+`run --tamper VAR` changes each message that a step sends as `VAR`, and `--drop VAR` withholds
+it. Both can be repeated, and work on a build as well:
+
+```text
+$ milkybar run examples/schnorr.mb --unified --tamper s
+  [respond] Prover -> Verifier send s: 224c…1205  (TAMPERED, sent 214c…1205)
+  verify Verifier: FAIL
+```
+
+The receiver gets another value of the same type, so the checks of the protocol have to notice
+it, not the decoder. The first component that has another value changes:
+
+| Type | Delivered instead |
+|---|---|
+| `bool`, an integer | the other value; the lowest bit flipped |
+| `Bytes<N>` | the lowest bit of the first byte flipped |
+| `Scalar`, a `field`, a `Residue<M>`, a `Binary<F>` | the number that is sent plus one, or zero after the last |
+| `Point` | the sum with the standard generator |
+| an array, a structure | the same with its first component changed |
+| an `enum` | a changed payload, or the next variant if the payload has no other value |
+| `Vec<T, N>` | a changed element, or another length if no element has another value |
+
+The legacy `run` changes its types in the same way. A fault that would change nothing is an error
+at `execute`, not a passing run: a name that no step sends, or a type with a single value.
+
+`--trace` also prints the value of each binding at the end of its role, secrets included, in the
+bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not
+reached is zero. A build does not record the types of the bindings, so `--trace` needs the source.
+On a terminal, values are shortened unless `--full-values` is given.
+
 If a role has stopped, the draws of its later entries are skipped and consume nothing. The
 legacy `run` takes every draw before the session starts, so the two can
 differ after a rejection.
@@ -634,7 +689,7 @@ differ after a rejection.
 | `check --all` | the same, `lower` `verify` | the protocol and every `pub fn`, `test` and `property` of the root |
 | `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`), then `property` if the root declares one | the root's tests, in source order, and its properties |
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
-| `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
+| `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
 | `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` other than `M0501` to `M0509` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |

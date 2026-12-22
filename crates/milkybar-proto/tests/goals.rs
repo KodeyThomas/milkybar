@@ -205,10 +205,10 @@ fn a_named_mutable_value_is_bound_in_the_engine() {
 #[test]
 fn a_reserved_name_is_the_same_value_in_a_goal() {
     let source = LOGIN
-        .replace("let s =", "let hash =")
-        .replace("Verifier: s;", "Verifier: hash;")
-        .replace("s * G ==", "hash * G ==")
-        .replace("c, s }", "c, hash }");
+        .replace("let s =", "let Bool =")
+        .replace("Verifier: s;", "Verifier: Bool;")
+        .replace("s * G ==", "Bool * G ==")
+        .replace("c, s }", "c, Bool }");
     assert_eq!(verdicts(&source), verdicts(LOGIN));
 }
 
