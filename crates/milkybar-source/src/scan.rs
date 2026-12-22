@@ -96,7 +96,21 @@ pub struct Token<'src> {
 }
 
 pub fn scan(source: &str) -> Result<Vec<Token<'_>>, Vec<ScanDiagnostic>> {
+    if let Some(at) = lone_carriage_return(source) {
+        return Err(vec![ScanDiagnostic::error(
+            "UNEXPECTED_CHAR",
+            "unexpected carriage return without a line feed",
+            Span::new(at, at + 1),
+        )]);
+    }
     Scanner::new(source).tokenize()
+}
+
+fn lone_carriage_return(source: &str) -> Option<usize> {
+    source
+        .match_indices('\r')
+        .map(|(at, _)| at)
+        .find(|at| source.as_bytes().get(at + 1) != Some(&b'\n'))
 }
 
 struct Scanner<'src> {
@@ -1486,6 +1500,40 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert!(errors.iter().all(|d| d.code == "UNEXPECTED_CHAR"));
         assert_eq!(errors[1].span.start, 2);
+    }
+
+    #[test]
+    fn a_carriage_return_needs_a_line_feed_everywhere() {
+        for (source, at) in [
+            ("// a\rb\n", 4),
+            ("/* a\rb */", 4),
+            ("a\rb", 1),
+            ("\"a\rb\"", 2),
+            ("b\"a\rb\"", 3),
+            ("\"\\\r\"", 2),
+            ("\ra", 0),
+            ("a\r", 1),
+            ("// a\r", 4),
+            ("a\r\r\nb", 1),
+            ("a\r\nb\n\rc", 5),
+            ("@\r\"", 1),
+            ("a\rb\rc", 1),
+        ] {
+            let errors = scan(source).unwrap_err();
+            assert_eq!(errors.len(), 1, "{source:?}: {errors:?}");
+            assert_eq!(errors[0].code, "UNEXPECTED_CHAR", "{source:?}");
+            assert_eq!(errors[0].span, Span::new(at, at + 1), "{source:?}");
+            assert!(!errors[0].message.contains('\r'), "{source:?}");
+        }
+        let kinds = |source| -> Vec<_> {
+            let tokens = scan(source).unwrap();
+            tokens.into_iter().map(|t| t.kind).collect()
+        };
+        assert_eq!(kinds("// a\r\nb\r\n\r\nc\r\n"), kinds("// a\nb\n\nc\n"));
+        assert_eq!(
+            kinds(r#"b"\r""#),
+            [TokenKind::Bytes(vec![b'\r']), TokenKind::Eof]
+        );
     }
 
     #[test]

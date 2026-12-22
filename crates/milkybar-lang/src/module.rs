@@ -165,7 +165,7 @@ pub fn relative(root: &str, path: &str) -> String {
     }
 }
 
-fn normalise(path: &str) -> Option<String> {
+pub fn normalise(path: &str) -> Option<String> {
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
         match seg {

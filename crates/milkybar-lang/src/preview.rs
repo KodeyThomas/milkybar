@@ -1,4 +1,5 @@
 pub mod group;
+mod outline;
 mod parse;
 mod protocol;
 mod setup;
@@ -20,6 +21,7 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use group::GroupLine;
+pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
@@ -146,32 +148,54 @@ pub struct Loaded {
     pub root_tests: usize,
     /// How many properties the root declares, or none if it does not parse.
     pub root_properties: usize,
+    /// The modules that parsed, in the order they were reached.
+    pub modules: Vec<ParsedModule>,
+    /// The calls that no `CallEdge` holds: those in constants, and in the tests, the properties
+    /// and the protocol of an imported module.
+    pub other_calls: Vec<(FunctionId, Span)>,
+    /// The functions and calls of a program that is not `checked`, if its names resolved.
+    resolved: Option<(Vec<Function>, Vec<CallEdge>)>,
     unparsed: HashSet<SourceId>,
 }
 
 impl Loaded {
+    /// The functions and the calls to them, or none if a module did not parse or an import, an
+    /// item or a call did not resolve. A type error does not hide them.
+    pub fn resolved(&self) -> Option<(&[Function], &[CallEdge])> {
+        match &self.checked {
+            Ok(checked) => Some((&checked.functions, &checked.calls)),
+            Err(_) => {
+                (self.resolved.as_ref()).map(|(functions, calls)| (&functions[..], &calls[..]))
+            }
+        }
+    }
+
     pub fn stage(&self, diagnostic: &Diagnostic) -> Stage {
         let file = self.sources.file_id(diagnostic.span.start);
         if file.is_some_and(|file| self.unparsed.contains(&file)) {
             return Stage::Parse;
         }
-        match diagnostic.code {
-            codes::DUPLICATE
-            | codes::BUILTIN_REDEFINED
-            | codes::UNKNOWN_NAME
-            | codes::RECURSION
-            | codes::IMPORT_NOT_FOUND
-            | codes::IMPORT_CYCLE
-            | codes::IMPORT_PATH
-            | codes::PRIVATE_ITEM
-            | codes::PRIVATE_IN_PUBLIC
-            | codes::GROUP_CONFLICT
-            | codes::GROUP_DECL => Stage::Resolve,
-            codes::EFFECT => Stage::Effects,
-            codes::QUALIFIER | codes::DECLASSIFY_REASON => Stage::Type,
-            code if codes::is_secrecy(code) => Stage::Secrecy,
-            _ => Stage::Type,
-        }
+        stage_after_parsing(diagnostic.code)
+    }
+}
+
+fn stage_after_parsing(code: &str) -> Stage {
+    match code {
+        codes::DUPLICATE
+        | codes::BUILTIN_REDEFINED
+        | codes::UNKNOWN_NAME
+        | codes::RECURSION
+        | codes::IMPORT_NOT_FOUND
+        | codes::IMPORT_CYCLE
+        | codes::IMPORT_PATH
+        | codes::PRIVATE_ITEM
+        | codes::PRIVATE_IN_PUBLIC
+        | codes::GROUP_CONFLICT
+        | codes::GROUP_DECL => Stage::Resolve,
+        codes::EFFECT => Stage::Effects,
+        codes::QUALIFIER | codes::DECLASSIFY_REASON => Stage::Type,
+        code if codes::is_secrecy(code) => Stage::Secrecy,
+        _ => Stage::Type,
     }
 }
 
@@ -271,12 +295,14 @@ struct Loader<R> {
     mentions: HashMap<usize, Vec<usize>>,
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
+    other_calls: Vec<(FunctionId, Span)>,
     program: Program,
     properties: Vec<FuncDef>,
     protocols: Vec<Protocol<Stmt, Type>>,
     root_tests: usize,
     root_properties: usize,
     root_protocol: bool,
+    parsed: Vec<ParsedModule>,
     done: HashMap<String, Option<usize>>,
     stack: Vec<String>,
     unparsed: HashSet<SourceId>,
@@ -307,6 +333,7 @@ pub fn check_within(
         mentions: HashMap::new(),
         ops: Vec::new(),
         calls: Vec::new(),
+        other_calls: Vec::new(),
         program: Program {
             fields: Vec::new(),
             imports: Vec::new(),
@@ -321,6 +348,7 @@ pub fn check_within(
         root_tests: 0,
         root_properties: 0,
         root_protocol: false,
+        parsed: Vec::new(),
         done: HashMap::new(),
         stack: Vec::new(),
         unparsed: HashSet::new(),
@@ -362,6 +390,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 return None;
             }
         };
+        self.parsed.push(ParsedModule::new(&path, &parsed));
         self.unsupported.extend(parsed.unsupported);
         self.errors.extend(parsed.redefined);
         self.stack.push(path.clone());
@@ -1009,6 +1038,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         target,
                         span: *span,
                     });
+                } else {
+                    self.other_calls.push((target, *span));
                 }
                 let Function {
                     module, name: item, ..
@@ -1323,7 +1354,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     fn finish(mut self) -> Loaded {
         let mut errors = self.errors;
+        let names_resolved = self.unparsed.is_empty()
+            && (errors.iter()).all(|e| stage_after_parsing(e.code) != Stage::Resolve);
         let mut typed = None;
+        let mut resolved = None;
         let functions = self.program.funcs.len();
         let declared = self.functions.iter().filter(|f| !f.generic).count();
         let checked_first = declared + self.properties.len();
@@ -1391,13 +1425,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     max_integer_bits: self.max_integer_bits,
                 })
             }
-            _ => Err(errors),
+            _ => {
+                resolved = names_resolved.then_some((self.functions, self.calls));
+                Err(errors)
+            }
         };
         Loaded {
             sources: self.sources,
             checked,
             root_tests: self.root_tests,
             root_properties: self.root_properties,
+            modules: self.parsed,
+            other_calls: self.other_calls,
+            resolved,
             unparsed: self.unparsed,
         }
     }

@@ -1,5 +1,5 @@
 mod bundle;
-mod project;
+pub mod project;
 mod property;
 mod report;
 mod session;
@@ -275,8 +275,7 @@ impl<'a> Request<'a> {
         match loaded {
             Ok(loaded) => perform(&mut report, &self.action, self.contracts, &root, loaded),
             Err(message) => {
-                let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
-                report.settle(Stage::Parse, &[unread], &SourceMap::default());
+                report.settle(Stage::Parse, &[unread(message)], &SourceMap::default());
             }
         }
         work_counts();
@@ -310,6 +309,10 @@ pub fn main(cmd: &str, args: &Args) -> ! {
     process::exit(status)
 }
 
+pub fn unread(message: String) -> Finding {
+    Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message)
+}
+
 fn source_finding(d: Diagnostic) -> Finding {
     let status = match d.code {
         codes::LANG_UNSUPPORTED => Status::Unsupported,
@@ -319,7 +322,7 @@ fn source_finding(d: Diagnostic) -> Finding {
     Finding::at(status, d)
 }
 
-type Findings = Vec<(Stage, Finding)>;
+pub type Findings = Vec<(Stage, Finding)>;
 
 fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap, Findings)> {
     let stage = |d: &Diagnostic| loaded.stage(d);
@@ -347,6 +350,61 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
             }
         }
         Err(errors) => Err((loaded.sources, staged(errors).collect())),
+    }
+}
+
+/// The code generated for the role entries, if there is a protocol and it can be generated, and
+/// why it cannot. What that code leaks is added to `findings`.
+fn role_entries<'a>(
+    program: &'a Program,
+    findings: &mut Findings,
+) -> (Option<Direct<'a>>, Vec<Finding>) {
+    let (direct, refused) = match program.direct() {
+        Ok(direct) => (direct, Vec::new()),
+        Err(errors) => (None, errors),
+    };
+    let (leaks, unlowered): (Vec<_>, Vec<_>) =
+        (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
+    findings.extend(leaks.into_iter().map(|mut d| {
+        d.message += " (in the code generated for a role entry)";
+        (Stage::Secrecy, source_finding(d))
+    }));
+    (direct, unlowered.into_iter().map(source_finding).collect())
+}
+
+fn unchecked_entry(mut finding: Finding) -> (Stage, Finding) {
+    finding.diagnostic.severity = Severity::Warning;
+    let message = &mut finding.diagnostic.message;
+    message.insert_str(0, "the secrecy of the role entries is unchecked: ");
+    (Stage::Secrecy, finding)
+}
+
+/// Everything that a `check` without `--all` finds, with the program if it could be planned and
+/// its sources otherwise.
+pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, Findings) {
+    match analyse(root, loaded) {
+        Ok((program, mut findings)) => {
+            let (_, unlowered) = role_entries(&program, &mut findings);
+            findings.extend(unlowered.into_iter().map(unchecked_entry));
+            (Ok(program), findings)
+        }
+        Err((sources, findings)) => (Err(sources), findings),
+    }
+}
+
+fn check(report: &mut Report, root: &str, loaded: Loaded) {
+    let started = Instant::now();
+    match plain_check(root, loaded) {
+        (Ok(program), findings) => {
+            if settle_analysis(report, findings, program.sources()) {
+                phase("analyse", started);
+                leave_unchecked(report, program.checked());
+                leave_contracts_unchecked(report, program.checked());
+            }
+        }
+        (Err(sources), findings) => {
+            settle_analysis(report, findings, &sources);
+        }
     }
 }
 
@@ -443,6 +501,9 @@ fn leave_contracts_unchecked(report: &Report, checked: &Checked) {
 }
 
 fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, loaded: Loaded) {
+    if matches!(action, Action::Check(None)) {
+        return check(report, root, loaded);
+    }
     let started = Instant::now();
     let (program, mut findings) = match analyse(root, loaded) {
         Ok(analysed) => analysed,
@@ -452,34 +513,19 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         }
     };
     let (sources, checked) = (program.sources(), program.checked());
-    let (direct, refused) = match program.direct() {
-        Ok(direct) => (direct, Vec::new()),
-        Err(errors) => (None, errors),
-    };
-    let (leaks, unlowered): (Vec<_>, Vec<_>) =
-        (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
-    findings.extend(leaks.into_iter().map(|mut d| {
-        d.message += " (in the code generated for a role entry)";
-        (Stage::Secrecy, source_finding(d))
-    }));
+    let (direct, mut unlowered) = role_entries(&program, &mut findings);
     let target = select(action, checked).unwrap_or_else(|refusal| {
         findings.push((Stage::Resolve, refusal));
         Target::Protocol
     });
     let needs_entries = match action {
-        Action::Check(profile) => profile.is_some(),
+        Action::Check(_) => true,
         Action::Build { .. } => matches!(target, Target::Protocol),
         Action::Run { .. } | Action::Audit => true,
         Action::Test { .. } | Action::Inspect => false,
     };
-    let mut unlowered: Vec<_> = unlowered.into_iter().map(source_finding).collect();
     if !needs_entries {
-        findings.extend(unlowered.drain(..).map(|mut finding| {
-            finding.diagnostic.severity = Severity::Warning;
-            let message = &mut finding.diagnostic.message;
-            message.insert_str(0, "the secrecy of the role entries is unchecked: ");
-            (Stage::Secrecy, finding)
-        }));
+        findings.extend(unlowered.drain(..).map(unchecked_entry));
     }
     let audited = checked.audited();
     let print_audit = |direct: Option<&Direct>| {
@@ -522,7 +568,7 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         direct: direct.as_ref(),
     };
     match action {
-        Action::Check(None) => {}
+        Action::Check(None) => unreachable!("a plain check needs no compiler"),
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
         Action::Test {
             profile,

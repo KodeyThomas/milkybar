@@ -155,6 +155,68 @@ fn c03_private_import_rejects_both_callers_at_both_sites() {
 }
 
 #[test]
+fn a_type_error_hides_no_item_and_no_call() {
+    let root = imported().replace("assert ok;", "assert ok == 1u8;");
+    let files = |rules| [("main.mb", root.clone()), ("rules.mb", rules)];
+    let load = |files: &[(&str, String)]| {
+        let files: Vec<_> = files.iter().map(|(p, s)| (*p, s.as_str())).collect();
+        load(&files)
+    };
+    let loaded = load(&files(RULES.to_string()));
+    assert!(loaded.checked.is_err());
+    let (functions, calls) = loaded.resolved().expect("the names resolve");
+    assert_eq!(functions[0].name, "accepted");
+    assert_eq!(calls.len(), 2);
+    let [(target, at)] = loaded.other_calls[..] else {
+        panic!("the test of the library calls it once")
+    };
+    assert_eq!(target, functions[0].id);
+    assert_eq!(loaded.sources.file(at.start).1, "rules.mb");
+    let outline: Vec<_> = (loaded.modules.iter())
+        .map(|m| (m.path.as_str(), m.items.iter().map(|i| i.name.as_str())))
+        .map(|(path, items)| (path, items.collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(
+        outline,
+        [
+            ("main.mb", vec!["Approval", "enabled requests pass"]),
+            ("rules.mb", vec!["accepted", "library self check"]),
+        ]
+    );
+
+    for (rules, modules) in [(RULES[4..].to_string(), 2), (RULES.replace(';', ""), 1)] {
+        let loaded = load(&files(rules));
+        assert!(loaded.resolved().is_none());
+        assert_eq!(loaded.modules.len(), modules);
+    }
+}
+
+#[test]
+fn each_item_covers_its_declaration_and_its_name() {
+    let source = "const N: u8 = 1u8;
+pub type Id = distinct u8;
+struct Pair { a: u8, b: u8 }
+field F = 7;
+type Small = u8;
+pub fn f() -> u8 { return N; }
+property holds(x: u8) { assert x == x; }
+protocol P { role A {} step s { A { let x = 1u8; } } }
+test \"t\" { assert true; }";
+    let loaded = single(source);
+    let items = &loaded.modules[0].items;
+    let text = |s: milkybar_lang::Span| &source[s.start..s.end];
+    let declared: Vec<_> = items.iter().map(|i| text(i.extent)).collect();
+    assert_eq!(declared, source.lines().collect::<Vec<_>>());
+    let names: Vec<_> = items.iter().map(|i| text(i.span)).collect();
+    assert_eq!(
+        names,
+        ["N", "Id", "Pair", "F", "Small", "f", "holds", "P", "test"]
+    );
+    let parts: Vec<_> = items[7].children.iter().map(|c| text(c.extent)).collect();
+    assert_eq!(parts, ["role A {}", "step s { A { let x = 1u8; } }"]);
+}
+
+#[test]
 fn c04_deleting_the_send_leaves_the_server_binding_unbound() {
     let source = with("        Client -> Server: enabled;\n", "");
     let errors = errors(&source);
@@ -191,6 +253,43 @@ fn c06_unbound_name_is_located_after_a_multibyte_test_name() {
     let (line, column) = registry.char_line_col(span).expect("chars");
     assert_eq!(column, 19);
     assert_eq!(registry.byte_line_col(span), Some((line, 20)));
+}
+
+#[test]
+fn c161_a_carriage_return_needs_a_line_feed() {
+    let located = |files: &[(&str, &str)]| {
+        let loaded = load(files);
+        let errors = loaded.checked.expect_err("rejected");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, codes::UNEXPECTED_CHAR);
+        let span = loaded.sources.to_file_span(errors[0].span).unwrap();
+        assert_eq!(span.end, span.start + 1);
+        let registry = loaded.sources.registry();
+        let (line, column) = registry.char_line_col(span).unwrap();
+        let path = registry.path(span.file).unwrap().to_string();
+        (path, span.start, line, column)
+    };
+    for (source, start, line, column) in [
+        ("// note\rfn g() -> bool { return x; }\n", 7, 1, 8),
+        ("fn f() -> bool {\r\n    return\rtrue;\r\n}\r\n", 28, 2, 11),
+        ("// é\ntest \"é\rb\" { assert true; }\n", 14, 2, 8),
+        ("fn f() -> bytes { return b\"a\rb\"; }", 28, 1, 29),
+        ("fn f() -> bool { return true; }\r", 31, 1, 32),
+        ("// a\r\r\nfn f() -> bool { return true; }\n", 4, 1, 5),
+    ] {
+        let site = ("main.mb".to_string(), start, line, column);
+        assert_eq!(located(&[("main.mb", source)]), site, "{source:?}");
+    }
+    let root = "import \"lib.mb\" as lib;\ntest \"t\" { assert lib::g(); }\n";
+    let library = "// é\npub fn g() -> bool { return true; } // a\rb\n";
+    assert_eq!(
+        located(&[("main.mb", root), ("lib.mb", library)]),
+        ("lib.mb".to_string(), 46, 2, 41)
+    );
+    assert_eq!(
+        outcomes(single(&APPROVAL.replace('\n', "\r\n"))),
+        outcomes(single(APPROVAL))
+    );
 }
 
 #[test]

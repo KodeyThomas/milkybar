@@ -6,7 +6,7 @@ This is the reference for implementing the unified language. It defines what a p
 
 | If you are implementing… | Start with | Required example or check |
 |---|---|---|
-| P3–P4, diagnostics and parsing | [Source](#source), [grammar](#grammar), [expressions](#expressions) | C01, C05, C06 |
+| P3–P4, diagnostics and parsing | [Source](#source), [grammar](#grammar), [expressions](#expressions) | C01, C05, C06, C161 |
 | P5–P6, resolution and checking | [Names](#names), [types](#types), [effects](#effects) | C02–C04, C07 |
 | P7–P8, protocol plans and lowering | [Protocols](#protocols), [execution](#execution) | C01, C08–C09 |
 | P9–P10, user-visible results | [Outcomes](#outcomes), [conformance](#conformance) | Both versions of Approval |
@@ -109,9 +109,9 @@ Both variants produce the same message and verification result. Testing the impo
 
 ## Source
 
-**L1.** Source is UTF-8. An identifier matches `[A-Za-z_][A-Za-z0-9_]*` and is case-sensitive. ASCII whitespace and `//` through the next line ending or end of file separate tokens. Inside quoted strings they are data. Use longest matching punctuation, including `->`, `::`, `==` and `!=`. Contextual words such as `role` introduce declarations only in the corresponding grammar position. Preview reserves `import`, `as`, `pub`, `fn`, `bool`, `return`, `test`, `let`, `assert`, `true` and `false`. Other words are contextual. Retain legacy identifiers on legacy paths.
+**L1.** Source is UTF-8. An identifier matches `[A-Za-z_][A-Za-z0-9_]*` and is case-sensitive. ASCII whitespace and `//` through the next line break (L2) or end of file separate tokens. Inside quoted strings they are data. Use longest matching punctuation, including `->`, `::`, `==` and `!=`. Contextual words such as `role` introduce declarations only in the corresponding grammar position. Preview reserves `import`, `as`, `pub`, `fn`, `bool`, `return`, `test`, `let`, `assert`, `true` and `false`. Other words are contextual. Retain legacy identifiers on legacy paths.
 
-**L2.** A source site is a logical file and a half-open range of zero-based UTF-8 byte offsets within it. Boundaries must be valid character boundaries. New mixed-file diagnostics use one-based lines and Unicode scalar columns. CRLF is one line break. A tab is one scalar. Preserve the [legacy JSON v1 conventions](../../crates/milkybar-cli/README.md) on their existing paths. Imported errors name the imported file. A diagnostic involving a call and its definition retains both sites.
+**L2.** A source site is a logical file and a half-open range of zero-based UTF-8 byte offsets within it. Boundaries must be valid character boundaries. New mixed-file diagnostics use one-based lines and Unicode scalar columns. A line break is a line feed or CRLF, which is one line break. A unified file with a carriage return that no line feed follows is rejected, wherever it is, comments and quoted literals included. The diagnostic covers that byte. It is the only one for the file, and names the first if there are several. A tab is one scalar. Preserve the [legacy JSON v1 conventions](../../crates/milkybar-cli/README.md) on their existing paths. Imported errors name the imported file. A diagnostic involving a call and its definition retains both sites.
 
 **L3.** Preview strings are double-quoted, single-line UTF-8 with `\"` and `\\` escapes. They name tests and import paths. **Target** byte literals use `b"..."` with printable ASCII and the additional escapes `\n`, `\t` and `\xNN` for two hexadecimal digits. A numeric suffix fixes an integer literal's type. In new mixed code, require an explicit numeric suffix for hexadecimal integers and a byte literal for bytes. No suffix names a type above 256 bits, so write a constant of such a type in decimal. Legacy hexadecimal spellings retain their original interpretation.
 
@@ -3287,6 +3287,12 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C40 | Target · H4 | Replay the four Worker events in order | Outputs 1, 1, 2, then rejection with count 2 |
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
+
+### Source text cases
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C161 | Preview · L1, L2 | Put a carriage return without a line feed in a comment, between tokens, in a string and a byte literal, at the end of the file, before CRLF and in an imported file. Then end every line of A1 with CRLF. | Each is rejected at that byte, with its file, line and column. The CRLF file has the outcomes of A1. Legacy commands still accept a lone carriage return. |
 
 ### Project file cases
 
