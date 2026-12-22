@@ -1,4 +1,6 @@
 mod common;
+#[path = "unified/diagnostics.rs"]
+mod diagnostics;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
@@ -2960,7 +2962,11 @@ fn c16_a_false_postcondition_reports_its_input_and_return() {
     ws.change("p.mb", "x > 10u8", "x > 11u8");
     for (options, clause, sites) in [
         ("", "assertion", &[(11, 5), (10, 10)][..]),
-        (" --contracts", "postcondition", &[(2, 5), (7, 5), (10, 10)]),
+        (
+            " --contracts",
+            "postcondition",
+            &[(2, 5), (7, 5), (10, 10), (11, 12)],
+        ),
     ] {
         let (_, property) = ws.property(options);
         assert_eq!(property.contracts, !options.is_empty());
