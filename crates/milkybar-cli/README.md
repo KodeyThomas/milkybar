@@ -419,7 +419,8 @@ elements, and a struct as its fields in declaration order. A value of `field F =
 shortest whole number of bytes that holds `M - 1`, big-endian unless the item ends in
 `encoding little_endian`. The build manifest records it as `field-0xM-be` or
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
-and never reduced. Functions, tests and the steps of a role can use `const` and `table`
+and never reduced. A `Residue<M>` of `std/residue.mb` follows the same rules, always big-endian, and
+the manifest records it as `residue-0xM-be`. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
@@ -839,8 +840,9 @@ selected build of another root or entry.
 checks the format, language, ISA and gas schedule versions, the profile, every
 digest, that no path is a symlink or leaves the directory, that both manifests agree,
 that each entry takes and returns as many bytes as the protocol manifest gives its state,
-messages and draws, and that each artifact passes the VM verifier. An unknown version is
-`unsupported`, never read as an older format. The nested manifests are those of `compile`
+messages and draws, and that each artifact passes the VM verifier. An unknown version,
+also of a nested manifest or a map, is `unsupported`, never read as an older format.
+The nested manifests are those of `compile`
 (`milkybar-lower-manifest-3` for an entry of a protocol, with one
 `milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
 a build. A function build has one entry, which keeps its line table in its

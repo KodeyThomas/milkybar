@@ -24,7 +24,7 @@ D4 and D5 had no design until most of their work was done by other stages. Each 
 | Stage | Delivered | By | Open |
 |---|---|---|---|
 | D4 | Source sites, the JSONL v2 stream, registered codes, limits, property failures | P3, P9, C6, C7, A11 | Calls that led to a failure, and the declarations of mismatched types |
-| D5 | `build.json`, its validation and publication, shared source maps, contract mode, goals, the library manifest | P9, R4, C3, R1 Goals, D1 | Sites of failures in a build, and `unsupported` for an unknown entry manifest or map |
+| D5 | `build.json`, its validation and publication, shared source maps, contract mode, goals, the library manifest, `unsupported` for an unknown entry manifest or map | P9, R4, C3, R1 Goals, D1, D5 | Sites of failures in a build |
 
 ## What all of them share
 
