@@ -14,13 +14,13 @@ use milkybar_lang::{
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
 use milkybar_vm::Profile;
 
-use super::{Action, Plan, Transition, invalid};
+use super::{Action, Global, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, Stop};
 use crate::generate::field;
 use crate::{
-    AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, Message, NOGROUP, Role,
-    Slot, Var,
+    AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
+    NOGROUP, Role, Slot, Var,
 };
 
 pub use repr::Repr;
@@ -29,6 +29,7 @@ use stmt::Lowering;
 
 const BACKEND: &Backend = &NOGROUP;
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
+const ROLE_STATE: &str = "state_";
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -36,6 +37,7 @@ pub struct Direct<'p> {
     pub roles: Vec<Role>,
     pub messages: Vec<Message>,
     pub schedule: Vec<Call>,
+    pub global_verify: Option<GlobalVerify>,
     pub draws: Vec<Draw>,
     pub(crate) state: Vec<Vec<Repr>>,
     pub(crate) wire: Vec<Repr>,
@@ -71,10 +73,11 @@ impl<'p> Direct<'p> {
             roles: layout.roles,
             messages: layout.messages,
             schedule: layout.schedule,
+            global_verify: layout.global_verify,
             draws: layout.draws,
             state: layout.state,
             drawn: (plan.sequence.draws.iter())
-                .map(|&binding| plan.reprs[binding].clone())
+                .map(|&binding| plan.reprs[binding].underlying().clone())
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
             wire: (plan.sequence.messages.iter())
@@ -99,23 +102,23 @@ impl<'p> Direct<'p> {
             roles: &self.roles,
             messages: &self.messages,
             calls: &self.schedule,
-            global_verify: None,
+            global_verify: self.global_verify.as_ref(),
             backend: BACKEND,
         }
     }
 
     pub fn lower(&self, profile: &Profile) -> Result<Artifacts, Vec<LowerError>> {
-        let lower = |role: &Role| {
-            let entries: Vec<_> = (role.entries.iter())
-                .map(|e| (e.symbol.as_str(), EntryShape::new()))
-                .collect();
+        let lower = |symbols: &mut dyn Iterator<Item = &str>| {
+            let entries: Vec<_> = symbols.map(|symbol| (symbol, EntryShape::new())).collect();
             (!entries.is_empty())
                 .then(|| lower_entries(&self.program, &entries, profile))
                 .transpose()
         };
-        let roles: Vec<Option<LoweredSet>> =
-            self.roles.iter().map(lower).collect::<Result<_, _>>()?;
-        Ok(Artifacts::direct(self.sources.clone(), roles))
+        let roles: Vec<Option<LoweredSet>> = (self.roles.iter())
+            .map(|role| lower(&mut role.entries.iter().map(|e| e.symbol.as_str())))
+            .collect::<Result<_, _>>()?;
+        let global = lower(&mut self.global_verify.iter().map(|v| v.symbol.as_str()))?;
+        Ok(Artifacts::direct(self.sources.clone(), roles, global))
     }
 
     /// Runs a session of a protocol that draws nothing.
@@ -159,6 +162,7 @@ struct Layout {
     state: Vec<Vec<Repr>>,
     messages: Vec<Message>,
     schedule: Vec<Call>,
+    global_verify: Option<GlobalVerify>,
     draws: Vec<Draw>,
 }
 
@@ -263,11 +267,16 @@ impl Layout {
                 }
             })
             .collect();
+        let global_verify = plan.global.as_ref().map(|global| GlobalVerify {
+            symbol: "verify_global".into(),
+            roles: global.roles(s),
+        });
         Self {
             roles,
             state,
             messages,
             schedule,
+            global_verify,
             draws,
         }
     }
@@ -282,6 +291,7 @@ impl Layout {
             if !role.state.is_empty() {
                 items.structs.push(StructDef {
                     public: false,
+                    distinct: false,
                     name: state_name(role),
                     generics: Generics::default(),
                     fields: (role.state.iter().zip(reprs).zip(&role.labels))
@@ -309,7 +319,56 @@ impl Layout {
                 .build(&mut items)?;
             }
         }
+        if let Some((global, verify)) = plan.global.as_ref().zip(self.global_verify.as_ref()) {
+            items
+                .funcs
+                .push(self.global_entry(plan, program, global, verify)?);
+        }
         Ok(items)
+    }
+
+    fn global_entry(
+        &self,
+        plan: &Plan,
+        program: &ir::Program,
+        global: &Global<ir::Stmt>,
+        verify: &GlobalVerify,
+    ) -> Result<FuncDef, Diagnostic> {
+        let bindings = &plan.sequence.bindings;
+        let at = At(global
+            .asserts
+            .first()
+            .map_or(Span::new(0, 0), ir::Stmt::span));
+        let mut params = Vec::with_capacity(verify.roles.len());
+        let mut stmts = Vec::new();
+        for &id in &verify.roles {
+            let (role, reprs) = (&self.roles[id], &self.state[id]);
+            let array = format!("{ROLE_STATE}{}", role.name);
+            params.push(at.param(&array, labeled(Label::Secret, role.state_len)));
+            let held = held_state(Some(&role.name));
+            stmts.push(at.declare(&held, unset(at, role, reprs)));
+            let read: Vec<_> = (global.reads.iter().copied())
+                .filter(|&binding| bindings[binding].role == id)
+                .collect();
+            let fields = fields(plan, role, reprs, &read, false);
+            load(at, &array, &held, fields, &mut stmts);
+        }
+        let lowering = Lowering {
+            program,
+            secret_checks: &plan.flow.secret_checks,
+        };
+        for stmt in &global.asserts {
+            stmts.push(lowering.computation(stmt)?);
+        }
+        Ok(FuncDef {
+            public: false,
+            name: verify.symbol.clone(),
+            generics: Generics::default(),
+            params,
+            ret: Type::Unit,
+            body: Block { stmts, span: at.0 },
+            span: at.0,
+        })
     }
 }
 
@@ -326,14 +385,18 @@ impl Items {
             Err(vec![Diagnostic::error(
                 codes::UNSUPPORTED,
                 format!(
-                    "no direct lowering: the name `{name}` is needed for a role's entry but is \
+                    "no direct lowering: the name `{name}` is needed for an entry but is \
                      already defined; rename the role, the step or that item"
                 ),
                 span,
             )])
         };
+        let params: HashSet<&str> = (self.funcs.iter().flat_map(|f| &f.params))
+            .map(|p| p.name.as_str())
+            .chain(PARAMS)
+            .collect();
         if !self.funcs.is_empty()
-            && let Some(c) = consts.iter().find(|c| PARAMS.contains(&c.name.as_str()))
+            && let Some(c) = consts.iter().find(|c| params.contains(c.name.as_str()))
         {
             return taken(&c.name, c.span);
         }
@@ -363,6 +426,54 @@ impl Items {
 
 fn state_name(role: &Role) -> String {
     format!("{}_State", role.name)
+}
+
+fn held_state(role: Option<&str>) -> String {
+    role.map_or_else(|| "st".into(), |role| format!("st_{role}"))
+}
+
+fn unset(at: At, role: &Role, reprs: &[Repr]) -> Expr {
+    Expr::StructLit {
+        name: state_name(role),
+        fields: (role.state.iter().zip(reprs))
+            .map(|(v, repr)| (field(&v.name), repr.zero(at)))
+            .collect(),
+        span: at.0,
+    }
+}
+
+fn fields<'f>(
+    plan: &'f Plan,
+    role: &'f Role,
+    reprs: &'f [Repr],
+    touched: &'f [usize],
+    all: bool,
+) -> impl Iterator<Item = (&'f Var, &'f Repr, &'f crate::Label)> {
+    let bindings = &plan.sequence.bindings;
+    (role.state.iter().zip(reprs).zip(&role.labels))
+        .map(|((v, repr), label)| (v, repr, label))
+        .filter(move |(v, ..)| all || touched.iter().any(|&id| bindings[id].name == v.name))
+}
+
+fn load<'f>(
+    at: At,
+    array: &str,
+    held: &str,
+    fields: impl Iterator<Item = (&'f Var, &'f Repr, &'f crate::Label)>,
+    stmts: &mut Vec<Stmt>,
+) {
+    for (v, repr, label) in fields {
+        let reason = format!("label:{}", label.origin.name());
+        let reason = (!label.secret).then_some(reason.as_str());
+        let to = at.place(&[held, &field(&v.name)]);
+        repr.decode(
+            at,
+            Source::State { array, reason },
+            &v.offset.into(),
+            to,
+            stmts,
+        );
+    }
 }
 
 struct EntryItem<'a> {
@@ -409,6 +520,7 @@ impl EntryItem<'_> {
             let outbox = labeled(Label::Public, entry.outbox_len);
             items.structs.push(StructDef {
                 public: false,
+                distinct: false,
                 name: out_name.clone(),
                 generics: Generics::default(),
                 fields: vec![
@@ -432,7 +544,8 @@ impl EntryItem<'_> {
         self.draw(&mut stmts);
         self.body(&mut stmts)?;
         if returns {
-            for (v, repr, _) in self.fields(&self.transition.writes, !entry.takes_state) {
+            let written = &self.transition.writes;
+            for (v, repr, _) in self.fields(written, !entry.takes_state) {
                 repr.encode(at, at.var(&v.name), state, &v.offset.into(), &mut stmts);
             }
             stmts.push(Stmt::Return {
@@ -452,42 +565,23 @@ impl EntryItem<'_> {
         Ok(())
     }
 
-    fn fields(
-        &self,
-        touched: &[usize],
+    fn fields<'f>(
+        &'f self,
+        touched: &'f [usize],
         all: bool,
-    ) -> impl Iterator<Item = (&Var, &Repr, &crate::Label)> {
-        let bindings = &self.plan.sequence.bindings;
-        (self
-            .role
-            .state
-            .iter()
-            .zip(self.reprs)
-            .zip(&self.role.labels))
-        .map(|((v, repr), label)| (v, repr, label))
-        .filter(move |(v, ..)| all || touched.iter().any(|&id| bindings[id].name == v.name))
+    ) -> impl Iterator<Item = (&'f Var, &'f Repr, &'f crate::Label)> {
+        fields(self.plan, self.role, self.reprs, touched, all)
     }
 
     fn load(&self, at: At) -> Vec<Stmt> {
         if self.role.state.is_empty() {
             return Vec::new();
         }
-        let empty = Expr::StructLit {
-            name: state_name(self.role),
-            fields: (self.role.state.iter().zip(self.reprs))
-                .map(|(v, repr)| (field(&v.name), repr.zero(at)))
-                .collect(),
-            span: at.0,
-        };
-        let mut stmts = vec![at.declare("st", empty)];
+        let held = held_state(None);
+        let mut stmts = vec![at.declare(&held, unset(at, self.role, self.reprs))];
         if self.entry.takes_state {
-            for (v, repr, label) in self.fields(&self.transition.reads, false) {
-                let reason = format!("label:{}", label.origin.name());
-                let reason = (!label.secret).then_some(reason.as_str());
-                let from = Source::State { reason };
-                let to = at.var_place(&v.name);
-                repr.decode(at, from, &v.offset.into(), to, &mut stmts);
-            }
+            let read = self.fields(&self.transition.reads, false);
+            load(at, "state", &held, read, &mut stmts);
         }
         stmts
     }
@@ -720,7 +814,7 @@ fn labeled(label: Label, len: usize) -> Type {
 }
 
 fn generated(name: &str) -> String {
-    if PARAMS.contains(&name) {
+    if PARAMS.contains(&name) || name.starts_with(ROLE_STATE) {
         name.into()
     } else {
         format!("entry::{name}")
@@ -772,7 +866,11 @@ impl At {
     }
 
     fn var(self, name: &str) -> Expr {
-        self.path(&["st", &field(name)])
+        let (role, name) = match name.split_once('.') {
+            Some((role, name)) => (Some(role), name),
+            None => (None, name),
+        };
+        self.path(&[&held_state(role), &field(name)])
     }
 
     fn index(self, array: &str, index: Expr) -> Expr {

@@ -1345,3 +1345,67 @@ fn f(b: k::prim_box, n: {label} u64) -> u64 {{ return k::steer(b, n); }}"
     assert!(found.is_empty(), "{found:?}");
     assert_eq!(through_import("secret")[0].code, codes::SECRET_IN_CALLEE);
 }
+
+#[test]
+fn aliases_and_distinct_types_are_type_arguments() {
+    let source = format!(
+        "{NEST}{ID}
+type Id = distinct u64;
+type Two = Nest<Nest<Leaf>>;
+type Ids = Nest<Id>;
+type Bytes4 = [u8; 4];
+fn unwrap<T>(n: Nest<T>) -> T {{ return n.inner; }}
+fn shadow<Id>(x: Id) -> Nest<Id> {{ return Nest {{ inner: x }}; }}
+test \"t\" {{
+    let two: Two = Nest {{ inner: Nest {{ inner: Leaf {{}} }} }};
+    let ids: Ids = Nest {{ inner: Id(7) }};
+    assert(unwrap(unwrap(two)) == Leaf {{}} && unwrap(ids).value == 7);
+    assert(id::<Bytes4>([1, 2, 3, 4])[3] == 4 && id(Id(3)) == Id(3));
+    assert(shadow(5u8).inner == 5 && Ids {{ inner: Id(1) }} == shadow(Id(1)));
+}}"
+    );
+    let checked = unified(&[("main.mb", &source)]).unwrap_or_else(|e| panic!("{e:?}"));
+    runs(&checked.program, &source);
+    let refused = |source: &str| {
+        let errors = unified(&[("main.mb", source)]).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        (errors[0].code, text(source, errors[0].span).to_string())
+    };
+    let mixed = format!(
+        "{NEST}type Id = distinct u64;
+fn f(n: Nest<u64>) -> Nest<Id> {{ return n; }}"
+    );
+    assert_eq!(refused(&mixed), (codes::TYPE_MISMATCH, "n".into()));
+    let shadowed = "type T = distinct u64;\nfn f<T>(x: T) -> T { return T(1); }";
+    assert_eq!(refused(shadowed), (codes::UNKNOWN_NAME, "T(1)".into()));
+    let unknown = "type Id = distinct u64;\nfn f(x: u64) -> Id { return Id::<u64>(x); }";
+    assert_eq!(refused(unknown), (codes::ARITY, "Id::<u64>(x)".into()));
+}
+
+#[test]
+fn an_alias_does_not_hide_a_private_type_argument() {
+    let main = "import \"p.mb\" as p;\ntest \"t\" { assert(true); }";
+    for (alias, exposes) in [
+        ("Box<Hidden>", true),
+        ("[Box<Box<Hidden>>; 2]", true),
+        ("Checked<Box<Inner>>", true),
+        ("Box<Box<u8>>", false),
+    ] {
+        let module = format!(
+            "struct Hidden {{ a: u8 }}
+type Inner = Hidden;
+pub struct Box<T> {{ value: T }}
+type Shown = {alias};
+pub fn f(b: Shown) -> u64 {{ return 1; }}"
+        );
+        let checked = unified(&[("main.mb", main), ("p.mb", &module)]);
+        if exposes {
+            let errors = checked.unwrap_err();
+            assert_eq!(errors.len(), 1, "{alias}: {errors:?}");
+            assert_eq!(errors[0].code, codes::PRIVATE_IN_PUBLIC, "{alias}");
+            assert!(errors[0].message.contains("`Hidden`"), "{errors:?}");
+        } else {
+            assert!(checked.is_ok(), "{alias}: {checked:?}");
+        }
+    }
+}

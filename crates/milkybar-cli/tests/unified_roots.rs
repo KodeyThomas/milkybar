@@ -14,7 +14,7 @@ use milkybar_core::span::Severity;
 use milkybar_core::{analyzer, lexer, parser};
 use milkybar_lang::{Diagnostic, codes, module, preview};
 use milkybar_proto::EntryKind;
-use milkybar_proto::plan::{self, Program, Sequence, legacy};
+use milkybar_proto::plan::{self, Global, Program, Sequence, legacy};
 use milkybar_source::Stage;
 
 const PAIRED: [(&str, &str); 2] = [("M0304", codes::UNKNOWN_NAME), ("M0302", codes::DUPLICATE)];
@@ -222,8 +222,29 @@ fn schedule<C>(sequence: &Sequence<C>) -> Schedule {
 fn assert_same_meaning(path: &str, source: &str, program: &Program) {
     let protocol = parser::parse_str(source).unwrap();
     let before = legacy::translate(&protocol).unwrap_or_else(|d| panic!("{path}: {}", d.message));
-    let after = &program.plan().expect("a protocol has a plan").sequence;
-    assert_eq!(schedule(after), schedule(&before.sequence), "{path}");
+    let after = program.plan().expect("a protocol has a plan");
+    assert_eq!(
+        schedule(&after.sequence),
+        schedule(&before.sequence),
+        "{path}"
+    );
+    assert_eq!(
+        whole_check(&after.sequence, after.global.as_ref()),
+        whole_check(&before.sequence, before.global.as_ref()),
+        "{path}"
+    );
+}
+
+fn whole_check<C>(
+    sequence: &Sequence<C>,
+    global: Option<&Global<C>>,
+) -> Option<(Vec<Ends>, usize)> {
+    let global = global?;
+    let reads = global.reads.iter().map(|&id| {
+        let binding = &sequence.bindings[id];
+        (sequence.roles[binding.role].clone(), binding.name.clone())
+    });
+    Some((reads.collect(), global.asserts.len()))
 }
 
 fn assert_paired(path: &str, source: &str, found: &Diagnostic) {
@@ -313,6 +334,39 @@ fn a_converted_protocol_over_booleans_keeps_its_schedule() {
         let protocol = parser::parse_str(&changed).unwrap();
         let changed = legacy::translate(&protocol).unwrap();
         assert_ne!(schedule(sequence), schedule(&changed.sequence), "{to}");
+    }
+}
+
+#[test]
+fn c113_c114_a_converted_protocol_keeps_its_verification() {
+    let shapes = [
+        "protocol P { verify {} role A { public on = true; } verify A {} role B { knows A.on; }
+            verify { assert A.on == B.on; } verify { assert B.on; assert true; } }",
+        "protocol P { role A {} role B {} verify B { assert true; } verify A {} }",
+        "protocol P { role A { secret k = true; } role B {} step s { B { let ok = true; } }
+            verify { assert A.k; } verify B {} }",
+    ];
+    for source in shapes {
+        let Unified::Accepted(program) = unified("shapes.mb", source) else {
+            panic!("the frontend refuses the converted protocol: {source}");
+        };
+        assert_same_meaning("shapes.mb", source, &program);
+    }
+
+    let Unified::Accepted(program) = unified("shapes.mb", shapes[1]) else {
+        panic!("the frontend refuses the converted protocol");
+    };
+    let sequence = &program.plan().unwrap().sequence;
+    for (from, to) in [
+        (" verify A {}", ""),
+        ("verify A {}", "verify A {} verify B {}"),
+    ] {
+        let changed = shapes[1].replace(from, to);
+        assert_ne!(changed, shapes[1]);
+        let protocol = parser::parse_str(&changed).unwrap();
+        let legacy = legacy::translate(&protocol).unwrap();
+        let same = schedule(sequence) == schedule(&legacy.sequence);
+        assert_eq!(same, !to.is_empty(), "{changed}");
     }
 }
 

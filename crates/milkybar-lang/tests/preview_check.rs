@@ -454,7 +454,7 @@ fn constructs_outside_the_preview_are_unsupported_not_accepted() {
         "fn f() -> bool { while true {} return true; }",
         "fn f(x: bool) -> bool { match x { true => return x; } }",
         "fn f() -> bool { set a = true; return a; }",
-        "type A = bool;",
+        "enum A { B, C }",
         "protocol P { role A { state x = 1; } step s { A { let x = true; } } }",
     ] {
         assert_eq!(codes_of(source), [codes::UNSUPPORTED], "{source}");
@@ -564,7 +564,7 @@ test \"index\" { let i = 2; assert path(Point { x: 0, y: [0; 2] }).tag.y[i] == 0
 #[test]
 fn malformed_modules_are_rejected() {
     for source in [
-        "protocol P { role A {} }",
+        "protocol P { role A {} step s {} }",
         "protocol P { step s { A { let x = true; } } }",
         "test \"empty\" { let x = true; }",
         "test \"a branch\" { if true { let x = true; } else {} }",

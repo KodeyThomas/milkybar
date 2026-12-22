@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use milkybar_lang::Span;
 
 use crate::EntryKind;
@@ -55,7 +57,46 @@ pub struct Sequence<C> {
     pub transitions: Vec<Transition>,
 }
 
+/// The check of a protocol as a whole, which reads the final values of several roles.
+#[derive(Debug, Clone)]
+pub struct Global<C> {
+    pub reads: Vec<usize>,
+    pub asserts: Vec<C>,
+}
+
+impl<C> Default for Global<C> {
+    fn default() -> Self {
+        Self {
+            reads: Vec::new(),
+            asserts: Vec::new(),
+        }
+    }
+}
+
+impl<C> Global<C> {
+    pub(super) fn read(&mut self, binding: usize) {
+        if !self.reads.contains(&binding) {
+            self.reads.push(binding);
+        }
+    }
+
+    /// The roles whose values it reads, in declaration order.
+    pub fn roles<D>(&self, sequence: &Sequence<D>) -> Vec<usize> {
+        let roles = self.reads.iter().map(|&id| sequence.bindings[id].role);
+        roles.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+}
+
 impl<C> Sequence<C> {
+    /// The binding a name reads for one role, or as `Role.name` where there is no single role.
+    pub(super) fn resolve(&self, reader: Option<usize>, name: &str) -> Option<usize> {
+        if let Some(role) = reader {
+            return self.binding(role, name);
+        }
+        let (role, name) = name.split_once('.')?;
+        self.binding(self.roles.iter().position(|r| r == role)?, name)
+    }
+
     pub fn binding(&self, role: usize, name: &str) -> Option<usize> {
         self.bindings
             .iter()

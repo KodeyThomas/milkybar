@@ -144,7 +144,7 @@ fn generated_run(source: &str, g: &Generated, exec: &mut dyn Executor, script: S
             delivered: session.delivered,
             aborted,
             accepted: session.accepted,
-            global: None,
+            global: (session.global).map(|outcome| outcome.map_err(|at| preview_site(source, &at))),
         },
     }
 }
@@ -246,6 +246,16 @@ fn direct_entries_are_the_generated_ones() {
              } step t { Server { let u = x; } Client { let v = x; }",
             "",
         ),
+        (
+            "Client { let x = true; let y = false; } Client -> Server: x; Client -> Server: y;
+             Server { let ok = x == y; }",
+            "verify { assert Client.x == Server.x; assert Server.ok == Client.y; } verify Client {}
+             verify {} verify Server { assert x; } verify { assert Server.y == false; }",
+        ),
+        (
+            "Client { let x = true; } Client -> Server: x; Server { let ok = x; }",
+            "verify { assert Server.ok; } verify Client { assert x; }",
+        ),
     ];
     for (body, verify) in cases {
         let source = format!(
@@ -257,6 +267,7 @@ fn direct_entries_are_the_generated_ones() {
         assert_eq!(direct.roles, g.roles, "{source}");
         assert_eq!(direct.messages, g.messages, "{source}");
         assert_eq!(direct.schedule, g.schedule, "{source}");
+        assert_eq!(direct.global_verify, g.global_verify, "{source}");
 
         let old = artifact::lower(&g, &profile).unwrap();
         let new = direct.lower(&profile).unwrap();
@@ -273,8 +284,8 @@ fn direct_entries_are_the_generated_ones() {
             manifests[1].replace(groupless, legacy),
             "{source}"
         );
-        for (old, new) in old.roles.iter().zip(&new.roles) {
-            let (old, new) = (old.as_ref().unwrap(), new.as_ref().unwrap());
+        assert_eq!(old.all().count(), new.all().count(), "{source}");
+        for (old, new) in old.all().zip(new.all()) {
             assert_same_artifact(&source, &g, old, new);
         }
 
@@ -454,6 +465,76 @@ fn a_role_without_bindings_runs() {
     assert!(artifacts.roles[1].is_none());
 }
 
+const SHAPES: &str = "field F = 251;
+struct Pair { n: i16, on: bool }
+const LEAST: i16 = -3;
+fn small(x: u64) -> bool { assert x < 100; return true; }
+fn text() -> bytes { return b\"ab\"; }
+fn last<const L: usize>(xs: [u16; L]) -> u16 where L >= 1 { return xs[L - 1]; }
+protocol P {
+    role A { secret k: u64 = 7; public p = Pair { n: LEAST, on: true }; let f: F = 250; }
+    role B { secret k: u64 = 7; knows A.p; let xs: [u16; 2] = [1, 513]; let f: F = 1; }
+    role C { let k: u64 = 1; }
+    step s { A { let x: u64 = 9; } A -> C: x; }
+    verify C { assert x == 9; }
+    verify {
+        assert A.k == B.k;
+        assert small(A.x) && B.p.n == LEAST && A.p.on;
+        assert last(B.xs) == 513 && A.f + B.f == 0;
+        assert text()[A.x - 9] == 97 && len(text()[1..2] + text()) == 3;
+    }
+}";
+
+#[test]
+fn a_global_check_reads_every_type_and_secrets_on_both_engines() {
+    let global = |source: &str, script: Script| {
+        let program = single(source);
+        let run = on_both(&program.direct().unwrap().unwrap(), script);
+        let checked = run.entries.iter().any(|e| e.symbol == "verify_global");
+        assert_eq!(run.session.global.is_some(), checked);
+        run.session
+            .global
+            .map(|outcome| outcome.map_err(|site| text(&program, site.span).to_string()))
+    };
+    assert_eq!(global(SHAPES, &[]), Some(Ok(())));
+    for (from, to, site) in [
+        ("A.k == B.k", "A.k != B.k", "assert A.k != B.k"),
+        ("small(A.x)", "small(A.x * 20)", "assert x < 100"),
+        (
+            "text()[A.x - 9] == 97",
+            "text()[A.x - 8] == 97",
+            "assert text()[A.x - 8] == 97 && len(text()[1..2] + text()) == 3",
+        ),
+        (
+            "A.f + B.f == 0",
+            "A.f == B.f",
+            "assert last(B.xs) == 513 && A.f == B.f",
+        ),
+    ] {
+        let changed = SHAPES.replace(from, to);
+        assert_eq!(global(&changed, &[]), Some(Err(site.into())), "{to}");
+    }
+    let other_role_rejects: Script = &[(1, Some(&[0; 8]))];
+    assert_eq!(global(SHAPES, other_role_rejects), Some(Ok(())));
+    let read = SHAPES.replace("assert A.k == B.k;", "assert A.k == B.k; assert C.k == 1;");
+    assert_eq!(global(&read, &[]), Some(Ok(())));
+    assert_eq!(global(&read, other_role_rejects), None);
+    assert_eq!(global(&read, &[(1, None)]), None);
+
+    let trap = single(&SHAPES.replace("A.k == B.k", "A.x / (A.x - 9) == 1"));
+    let direct = trap.direct().unwrap().unwrap();
+    let options = InterpOptions::default();
+    let stopped = direct_run(&direct, &[], |symbol, args| {
+        drive::interpret(direct.program(), &options, symbol, args)
+    });
+    assert!(stopped.unwrap_err().contains("verify_global"));
+    let profile = Profile::default_profile();
+    let artifacts = direct.lower(&profile).unwrap();
+    let mut vm = Vm::new(&artifacts, profile);
+    let stopped = direct_run(&direct, &[], |symbol, args| vm.execute(symbol, args));
+    assert!(stopped.unwrap_err().contains("verify_global"));
+}
+
 #[test]
 fn artifacts_do_not_depend_on_the_checkout() {
     let root = imported();
@@ -506,7 +587,21 @@ fn a_taken_entry_name_is_unsupported() {
         (named("Client_State"), "`Client_State`"),
         (clash.to_string(), "`A_step_x_step_y_0`"),
     ];
-    for (source, name) in cases {
+    let whole = APPROVAL.replace(
+        "verify Server {",
+        "verify { assert Server.ok; } verify Server {",
+    );
+    let global = [
+        (
+            format!("fn verify_global() {{}}\n{whole}"),
+            "`verify_global`",
+        ),
+        (
+            format!("const state_Server: u8 = 1;\n{whole}"),
+            "`state_Server`",
+        ),
+    ];
+    for (source, name) in cases.into_iter().chain(global) {
         let program = single(&source);
         let errors = program.direct().expect_err(name);
         assert_eq!(errors.len(), 1, "{errors:?}");

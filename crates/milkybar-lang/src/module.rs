@@ -380,6 +380,7 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
     let mut out = Program {
         fields: Vec::new(),
         imports: Vec::new(),
+        aliases: Vec::new(),
         structs: Vec::new(),
         consts: Vec::new(),
         funcs: Vec::new(),
@@ -911,7 +912,7 @@ impl Resolver<'_> {
     }
 }
 
-fn names_in<'a>(ty: &'a Type, names: &mut Vec<&'a str>) {
+pub(crate) fn names_in<'a>(ty: &'a Type, names: &mut Vec<&'a str>) {
     match ty {
         Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) => names_in(t, names),
         Type::Named(name) => names.push(name),

@@ -89,7 +89,7 @@ fn noun(are_types: impl Iterator<Item = bool>) -> &'static str {
     }
 }
 
-pub(super) fn no_arguments(item: &str, args: &[TypeArg], span: Span) -> Diagnostic {
+pub(crate) fn no_arguments(item: &str, args: &[TypeArg], span: Span) -> Diagnostic {
     let noun = noun(args.iter().map(|arg| matches!(arg, TypeArg::Type(..))));
     Diagnostic::error(
         codes::ARITY,
@@ -777,6 +777,12 @@ impl<'a, N: Size> Checker<'a, N> {
         if let Some(&id) = self.struct_ids.get(name) {
             return Some(id);
         }
+        if let Some(alias) = self.alias(name) {
+            return match alias {
+                Some(&Type::Struct(id)) if !self.structs[id].is_checked() => Some(id),
+                _ => None,
+            };
+        }
         let (item, args) = self.known_instance(name)?;
         let &decl = self.generic_structs.get(item)?;
         let bound = self.bind(&self.ast.structs[decl].generics, args)?;
@@ -854,11 +860,16 @@ impl<'a, N: Size> Checker<'a, N> {
         });
     }
 
-    pub(super) fn arrange_generic_structs(&mut self, order: &mut Order) -> bool {
+    pub(super) fn arrange_types(&mut self, order: &mut Order) -> bool {
         let mut decls: Vec<_> = self.generic_structs.values().copied().collect();
         decls.sort_unstable();
-        for decl in decls {
-            if let Some(cycle) = self.arrange(Item::Generic(decl), order) {
+        let distinct = (0..self.struct_decls.len()).filter(|&id| self.struct_decls[id].distinct);
+        let items: Vec<_> = (decls.into_iter().map(Item::Generic))
+            .chain((0..self.ast.aliases.len()).map(Item::Alias))
+            .chain(distinct.map(Item::Struct))
+            .collect();
+        for item in items {
+            if let Some(cycle) = self.arrange(item, order) {
                 let (name, at) = self.declared(cycle[0]);
                 let message = format!("`{name}` has a cyclic definition");
                 self.cyclic(message, &cycle, at);
