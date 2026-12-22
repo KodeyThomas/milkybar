@@ -14,7 +14,10 @@ let run = host.run(&mut RngDraws(&mut rng), &mut HonestNetwork)?;
 ```
 
 `Generated` is the in-memory protocol manifest (`milkybar-proto-manifest-5`
-is its serialisation); `Artifacts` holds the lowered roles.
+is its serialisation); `Artifacts` holds the lowered roles. For a unified
+program both come from `Program::for_replay`, which lowers its roles directly.
+Its record has no generated text, and its names are those of the engine input,
+so that a trace of the attack engine finds its draws, messages and values.
 
 ## Sessions
 

@@ -1,4 +1,5 @@
 mod recorded;
+mod replay;
 mod repr;
 mod size;
 mod stmt;

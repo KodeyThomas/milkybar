@@ -208,6 +208,9 @@ impl<'a> Translator<'a> {
             self.setup(*role, item, &mut items[*role])?;
         }
         let mut steps = Vec::with_capacity(self.protocol.steps.len());
+        let roles: Vec<_> = (self.protocol.roles.iter())
+            .map(|role| role.name.clone())
+            .collect();
         for step in &self.protocol.steps {
             let mut actions = Vec::with_capacity(step.actions.len());
             for action in &step.actions {
@@ -218,16 +221,8 @@ impl<'a> Translator<'a> {
                     preview::Action::Send(send) => self.send(send, &mut actions)?,
                 }
             }
-            let mut roles = self.protocol.roles.iter();
-            let taken = RESERVED_NAMES.contains(&step.name.as_str())
-                || roles.any(|role| role.name == step.name);
-            let name = if taken {
-                format!("{}$$", step.name)
-            } else {
-                step.name.clone()
-            };
             steps.push(ast::StepDecl {
-                name: ident(name, step.span),
+                name: ident(step_name(&step.name, &roles), step.span),
                 items: actions,
                 span: at(step.extent),
             });
@@ -1081,9 +1076,17 @@ impl<'a> Translator<'a> {
     }
 }
 
-fn engine_name(name: &str) -> String {
+pub(super) fn engine_name(name: &str) -> String {
     if RESERVED_NAMES.contains(&name) {
         format!("{name}$")
+    } else {
+        name.into()
+    }
+}
+
+pub(super) fn step_name(name: &str, roles: &[String]) -> String {
+    if RESERVED_NAMES.contains(&name) || roles.iter().any(|role| role == name) {
+        format!("{name}$$")
     } else {
         name.into()
     }
