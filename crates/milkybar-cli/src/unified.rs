@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 use std::process;
+use std::slice;
 use std::time::Instant;
 
 use milkybar_core::codes;
@@ -792,23 +793,22 @@ impl Compiler<'_> {
         &self.program.funcs[self.first_property()..][..self.checked.properties.len()]
     }
 
-    fn is_enumerable(&self, property: &ir::FuncDef) -> bool {
-        Domain::new(&property.params, &self.program.structs).is_ok()
+    fn is_enumerable(&self, inputs: &[(String, ir::Type)]) -> bool {
+        Domain::new(inputs, &self.program.structs).is_ok()
     }
 
-    fn is_sampled(&self, property: &ir::FuncDef) -> bool {
-        Sampler::new(self.program, &property.params).is_ok()
+    fn is_sampled(&self, inputs: &[(String, ir::Type)]) -> bool {
+        Sampler::new(self.program, inputs).is_ok()
     }
 
     fn with_flat_properties(
         &self,
-        has_cases: impl Fn(&ir::FuncDef) -> bool,
+        has_cases: impl Fn(&[(String, ir::Type)]) -> bool,
     ) -> Cow<'_, ir::Program> {
         let mut program = Cow::Borrowed(self.program);
         for (at, property) in (self.first_property()..).zip(self.property_functions()) {
-            if has_cases(property)
-                && let Some(flat) = flat_entry(property, self.program)
-            {
+            let is_taken = |input: &_| has_cases(slice::from_ref(input));
+            if let Some(flat) = flat_entry(property, self.program, is_taken) {
                 program.to_mut().funcs[at] = flat;
             }
         }
@@ -845,7 +845,7 @@ impl Compiler<'_> {
     fn check(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         self.protocol(&mut lowering);
-        let program = self.with_flat_properties(|property| self.is_enumerable(property));
+        let program = self.with_flat_properties(|inputs| self.is_enumerable(inputs));
         let lowerer = Lowerer::new(&program);
         for name in exported(self.checked) {
             self.function(&mut lowering, &lowerer, name);
@@ -883,17 +883,17 @@ impl Compiler<'_> {
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let sampling = samples.is_some();
-                let flat = self.with_flat_properties(|property| {
+                let flat = self.with_flat_properties(|inputs| {
                     if sampling {
-                        self.is_sampled(property)
+                        self.is_sampled(inputs)
                     } else {
-                        self.is_enumerable(property)
+                        self.is_enumerable(inputs)
                     }
                 });
                 let lowerer = Lowerer::new(&flat);
                 let tests = Self::tests(&mut lowering, &lowerer);
                 let lowered = self.properties(&mut lowering, &lowerer, |property| {
-                    !sampling || self.is_sampled(property)
+                    !sampling || self.is_sampled(&property.params)
                 });
                 if !lowering.settle(report, self.sources) {
                     leave_unchecked(report, self.checked);
