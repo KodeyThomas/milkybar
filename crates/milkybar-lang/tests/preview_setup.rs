@@ -343,6 +343,27 @@ fn a_nonce_without_a_draw_reaches_the_checked_protocol() {
 }
 
 #[test]
+fn c110_a_label_inside_a_statement_is_unsupported() {
+    let step = |body: &str| {
+        format!("protocol P {{ role A {{}} step s {{ A {{ let on = true; {body} }} }} }}")
+    };
+    for word in ["nonce", "secret", "public"] {
+        for body in [
+            format!("if on {{ {word} k = random(u8); }}"),
+            format!("if on {{ }} else {{ {word} k: u8 = 1; }}"),
+            format!("for i in 0..2 {{ {word} k = random(u8); }}"),
+            format!("{{ {word} k = random(u8); }}"),
+        ] {
+            let source = step(&body);
+            refused(&source, Stage::Parse, codes::UNSUPPORTED, word);
+        }
+    }
+    accepted(&step(
+        "if on { let mut nonce = 1u8; nonce = 2; let secret = nonce; assert secret == 2; }",
+    ));
+}
+
+#[test]
 fn only_a_supported_type_is_drawn() {
     for ty in [
         "Scalar",

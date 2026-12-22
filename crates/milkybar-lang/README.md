@@ -2470,7 +2470,8 @@ Role bodies. `Protocol::setup` holds the items of all role bodies in the order t
 They are taken in declaration order. A `knows` whose owner has not yet bound the name
 holds back the rest of its role until the next pass, as in the legacy language. A
 pass without progress is a circular setup. `secret`, `public`, `nonce` and `knows` are
-words only before a name in a role; elsewhere they are ordinary names.
+words only before a name in a role; elsewhere they are ordinary names. Before a name inside
+an `if`, a `for` or a nested block, `secret`, `public` and `nonce` are `L0460` (K2).
 
 Draws. `random(T)` is parsed as a draw where it is the complete initializer of a binding,
 unless the module declares a function `random`. In a protocol it is `M0504` in a larger
