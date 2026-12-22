@@ -42,6 +42,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
 | linear | [milkybar-proto/tests/linear.rs](../../crates/milkybar-proto/tests/linear.rs), every test and session on the interpreter and on the VM |
+| rational | [milkybar-proto/tests/rational.rs](../../crates/milkybar-proto/tests/rational.rs), every test on the interpreter and on the VM |
 | polynomial | [milkybar-proto/tests/polynomial.rs](../../crates/milkybar-proto/tests/polynomial.rs), every test and session on the interpreter and on the VM |
 | residue | [milkybar-proto/tests/residue.rs](../../crates/milkybar-proto/tests/residue.rs), every test and session on the interpreter and on the VM |
 | quotient | [milkybar-proto/tests/quotient.rs](../../crates/milkybar-proto/tests/quotient.rs), every test and session on the interpreter and on the VM |
@@ -89,6 +90,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C28 | residue `c28_a_sum_of_hours_wraps_and_two_moduli_do_not_mix` | |
 | C29 | residue `c29_a_residue_has_no_division` | |
+| C30 | rational `c30_a_fraction_has_one_form` | |
+| C31 | rational `c31_a_result_is_exact_whatever_width_it_needs` | |
 | C32 | dispatch `c13_c32_one_sum_serves_every_implementation` | |
 | C33 | linear `c33_a_matrix_applies_to_a_vector_with_one_coordinate_for_each_column` | |
 | C34 | linear `c34_an_empty_sum_is_zero_and_an_empty_shape_has_no_cells` | |
@@ -196,7 +199,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Rational numbers | A8 | C30, C31, C77 |
+| Rational numbers | A8 | C77 |
 | Groups and pairings | A13 | C65, C68, C71–C73, C78, C79 |
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |

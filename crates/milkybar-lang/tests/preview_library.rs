@@ -3,12 +3,13 @@ use milkybar_lang::{
 };
 
 /// The modules with traits, which only the unified frontend reads.
-const UNIFIED: [&str; 6] = [
+const UNIFIED: [&str; 7] = [
     "algebra.mb",
     "binary.mb",
     "linear.mb",
     "polynomial.mb",
     "quotient.mb",
+    "rational.mb",
     "residue.mb",
 ];
 

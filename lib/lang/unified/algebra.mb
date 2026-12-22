@@ -36,7 +36,10 @@ pub enum ArithmeticError {
     InvalidModulus,
     NotCanonical,
     ModulusMismatch,
-    NotInvertible
+    NotInvertible,
+    ZeroDenominator,
+    DivisionByZero,
+    OutOfRange
 }
 
 impl<const B: usize> Additive for UInt<B> {
