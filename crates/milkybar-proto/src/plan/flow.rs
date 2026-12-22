@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use milkybar_lang::ast::UnOp;
 use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt};
-use milkybar_lang::preview::{Curve, group};
+use milkybar_lang::preview::Curve;
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
+use super::algebra::Algebra;
 use super::walk::{Bound, operands, operands_mut};
 use super::{Action, Global, Lifetime, Sequence, bindings_and_result, invalid};
 use crate::{Label, Origin};
@@ -125,16 +126,22 @@ enum Use {
 type Visit<'v> = &'v mut dyn FnMut(&str, Span, Use) -> Result<(), Diagnostic>;
 
 /// How the value of a call uses each argument, for each function that only returns a value.
-struct Used<'a>(HashMap<&'a str, Vec<Use>>);
+struct Used<'a> {
+    algebra: &'a Algebra,
+    functions: HashMap<&'a str, Vec<Use>>,
+}
 
 impl<'a> Used<'a> {
-    fn new(program: &'a ir::Program) -> Result<Self, Diagnostic> {
+    fn new(program: &'a ir::Program, algebra: &'a Algebra) -> Result<Self, Diagnostic> {
         let functions = (program.funcs.iter()).filter_map(|f| match bindings_and_result(f)? {
             ([], value) => Some((f, value)),
             _ => None,
         });
         let functions: Vec<_> = functions.collect();
-        let mut used = Self(HashMap::new());
+        let mut used = Self {
+            algebra,
+            functions: HashMap::new(),
+        };
         loop {
             let mut next = HashMap::with_capacity(functions.len());
             for &(function, value) in &functions {
@@ -148,23 +155,23 @@ impl<'a> Used<'a> {
                 })?;
                 next.insert(function.name.as_str(), read);
             }
-            if next == used.0 {
+            if next == used.functions {
                 return Ok(used);
             }
-            used.0 = next;
+            used.functions = next;
         }
     }
 
     fn reads(&self, e: &Expr, by: Use, visit: Visit<'_>) -> Result<(), Diagnostic> {
-        if let Some(scalar) = group::generator_scalar(e) {
+        if let Some(scalar) = self.algebra.generator_scalar(e) {
             return self.reads(scalar, by.min(Use::PublicProduct), visit);
         }
         match e {
             Expr::Local { name, span, .. } => visit(name, *span, by),
             Expr::Unit { .. } => Ok(()),
             Expr::Declassify { value, .. } => self.reads(value, by, visit),
-            Expr::Call { name, args, .. } if self.0.contains_key(&**name) => {
-                (args.iter().zip(&self.0[&**name]))
+            Expr::Call { name, args, .. } if self.functions.contains_key(&**name) => {
+                (args.iter().zip(&self.functions[&**name]))
                     .filter(|(_, used)| **used != Use::None)
                     .try_for_each(|(arg, used)| self.reads(arg, by.min(*used), visit))
             }
@@ -180,11 +187,12 @@ impl<'a> Used<'a> {
     }
 
     fn follows(&self, e: &Expr) -> bool {
-        matches!(e, Expr::Call { name, .. } if self.0.contains_key(&**name))
+        matches!(e, Expr::Call { name, .. } if self.functions.contains_key(&**name))
     }
 }
 
 struct Tracker<'a> {
+    algebra: &'a Algebra,
     used: Used<'a>,
     sequence: &'a Sequence<Stmt>,
     global: Option<&'a Global<Stmt>>,
@@ -196,7 +204,6 @@ struct Tracker<'a> {
     secret_checks: Vec<Span>,
     released: Vec<Span>,
     scalar: Option<Type>,
-    has_groups: bool,
     uniform: Vec<bool>,
     changed: bool,
     relabelled: bool,
@@ -205,6 +212,7 @@ struct Tracker<'a> {
 pub(super) fn track(
     program: &ir::Program,
     curve: Option<Curve>,
+    algebra: &Algebra,
     declared: &Unreleased<'_>,
     sequence: &Sequence<Stmt>,
     global: Option<&Global<Stmt>>,
@@ -213,7 +221,8 @@ pub(super) fn track(
     let scalar = curve.map(|curve| curve.item("Scalar"));
     let scalar = scalar.and_then(|name| program.fields.iter().position(|f| f.name == name));
     let mut tracker = Tracker {
-        used: Used::new(program)?,
+        algebra,
+        used: Used::new(program, algebra)?,
         sequence,
         global,
         declared,
@@ -233,7 +242,6 @@ pub(super) fn track(
         secret_checks: Vec::new(),
         released: Vec::new(),
         scalar: scalar.map(Type::Field),
-        has_groups: (program.fields.iter()).any(|f| group::member(&f.name).is_some()),
         uniform: vec![false; sequence.bindings.len()],
         changed: false,
         relabelled: true,
@@ -405,13 +413,11 @@ impl Tracker<'_> {
             self.settle(reader, operand, locals)?;
             locals.arms.truncate(outer);
         }
-        if let Some(k) = group::generator_scalar(e) {
+        if let Some(k) = self.algebra.generator_scalar(e) {
             if !self.read(reader, k, locals)?.is_empty() {
                 self.release(e.span());
             }
-            if let Expr::Call { args, .. } = e {
-                *e = args.swap_remove(1);
-            }
+            self.algebra.without_scalar(e);
         } else if let Some(k) = self.inverted(e)
             && self.is_uniform(reader, k, locals)
             && !self.read(reader, k, locals)?.is_empty()
@@ -435,7 +441,7 @@ impl Tracker<'_> {
         locals: &mut Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut value = Cow::Borrowed(value);
-        if self.has_groups {
+        if self.scalar.is_some() || self.algebra.has_groups() {
             self.settle(reader, value.to_mut(), locals)?;
         }
         self.read(reader, &value, locals)

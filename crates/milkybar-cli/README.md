@@ -430,7 +430,10 @@ shortest whole number of bytes that holds `M - 1`, big-endian unless the item en
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. A `Residue<M>` of `std/residue.mb` follows the same rules, always big-endian, and
 the manifest records it as `residue-0xM-be`. A `Binary<F>` of `std/binary.mb` is an integer below 2ᵏ for
-a polynomial F of degree k, and the manifest records it as `binary-0xF-be`. Functions, tests and the steps of a role can use `const` and `table`
+a polynomial F of degree k, and the manifest records it as `binary-0xF-be`.
+Any other opaque structure needs an implementation of `Codec` from `std/algebra.mb` in its module, whose
+bytes the manifest records as `codecN`, N being their number. A delivery is rejected if `decode` returns
+`None` or if `encode` does not give the same bytes back. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
@@ -597,8 +600,9 @@ pub fn respond(k: g::Scalar, c: g::Scalar, x: g::Scalar) -> g::Scalar {
 ```
 
 `secrecy` judges a call in a role as if the body stood there. If the body has a `let`, the result is
-public only if every argument is. A role holds values of the curve of its own protocol only, and a
-`pub fn` with a `Scalar` or `Point` parameter cannot be built or checked with `--all`.
+public only if every argument is. A role can hold and send values of another curve, but `scan` decides
+no goal then, and they never mix with those of its own. A `pub fn` with a `Scalar` or `Point`
+parameter cannot be built or checked with `--all`.
 
 The other curve is `group G = Secp256k1 encoding sec1_compressed hash sha256;`, where the
 encoding and the hash are required. All lines of a protocol name the same curve.
@@ -713,9 +717,10 @@ it, not the decoder. The first component that has another value changes:
 | an array, a structure | the same with its first component changed |
 | an `enum` | a changed payload, or the next variant if the payload has no other value |
 | `Vec<T, N>` | a changed element, or another length if no element has another value |
+| another opaque type | nothing, since only its module knows its values |
 
 The legacy `run` changes its types in the same way. A fault that would change nothing is an error
-at `execute`, not a passing run: a name that no step sends, or a type with a single value.
+at `execute`, not a passing run: a name that no step sends, a type with a single value, or one whose only parts are opaque.
 
 `--trace` also prints the value of each binding at the end of its role, secrets included, in the
 bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not

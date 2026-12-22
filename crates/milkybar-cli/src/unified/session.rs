@@ -14,7 +14,7 @@ use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::plan::Direct;
-use milkybar_proto::{Backend, Channel, EntryKind, slots_len};
+use milkybar_proto::{Backend, Channel, EntryKind, Ty, slots_len};
 use milkybar_vm::outcome::TrapKind;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 use rand_core::RngCore;
@@ -72,9 +72,12 @@ impl Faults {
                 }
                 let encoding = encoding(id);
                 if !encoding.can_be_tampered() {
-                    return Err(format!(
-                        "`{name}` cannot be tampered with: its type has only one value"
-                    ));
+                    let reason = if encoding.holds_codec() {
+                        "only the module of its opaque type knows another value"
+                    } else {
+                        "its type has only one value"
+                    };
+                    return Err(format!("`{name}` cannot be tampered with: {reason}"));
                 }
                 faults.entry(id).or_insert(Interference::Tamper(encoding));
             }
@@ -163,9 +166,17 @@ impl Cause {
                 let symbol = &call.symbol;
                 let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
                 let unencodable = unencodable.filter(|_| tag.function == *symbol);
-                let sent = unencodable.map(|&id| format!("`{}`", schedule.messages[id].var));
-                if let Some(what) = sent {
-                    return unencodable_point(symbol, &what, schedule.backend);
+                if let Some(&id) = unencodable {
+                    let message = &schedule.messages[id];
+                    let var = &message.var;
+                    if message.ty == Ty::Point {
+                        return unencodable_point(symbol, &format!("`{var}`"), schedule.backend);
+                    }
+                    let message = format!(
+                        "`{symbol}` rejected: `{var}` holds an opaque value that its module does \
+                         not encode"
+                    );
+                    return (Status::Failed, codes::UNENCODABLE, message);
                 }
                 self.describe_entry(schedule.backend, profile)
             }
@@ -370,7 +381,7 @@ impl Runnable<'_> {
                 let mut bindings = direct.bindings(role, state);
                 bindings.sort_unstable();
                 for (name, value) in bindings {
-                    let value = value.map_or_else(|| "the identity point".into(), |v| hex(&v));
+                    let value = value.map_or_else(Into::into, |bytes| hex(&bytes));
                     let _ = writeln!(out, "    {name} = {value}");
                 }
             }

@@ -4,7 +4,6 @@ use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, Modulus};
 use crate::pretty::bytes_str;
-use crate::preview::group;
 use crate::types::{Label, StructDef, Type};
 use crate::u256::U256;
 use crate::value::Value;
@@ -372,7 +371,6 @@ fn sampled_words(ty: &Type, program: &ir::Program) -> Option<u64> {
             if !program.structs[*id].is_checked()
                 && !program.structs[*id].distinct
                 && !program.structs[*id].opaque
-                && group::member(&program.structs[*id].name) != Some("Point")
                 && !program.structs[*id].has_one_label() =>
         {
             (program.structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {

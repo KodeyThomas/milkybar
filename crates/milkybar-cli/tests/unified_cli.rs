@@ -2841,6 +2841,188 @@ fn c39_an_interface_property_covers_every_value_of_a_field() {
     assert_eq!(stream.sites(), [("property", "V0002", 11, 5)]);
 }
 
+const PAIRING: &str = "import \"std/algebra.mb\" as algebra;
+import \"std/curve.mb\" as curve;
+import \"std/quotient.mb\" as quotient;
+
+field Fp = 43u256;
+field Zr = 11u256;
+struct RootOfMinusOne {}
+struct Toy {}
+
+type Fp2 = quotient::Quotient<RootOfMinusOne>;
+type Point = curve::Point<Toy>;
+type Affine = curve::Coordinates<Fp>;
+
+impl quotient::Modulus for RootOfMinusOne {
+    type Base = Fp;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0]; }
+}
+
+impl curve::Curve for Toy {
+    type Base = Fp;
+    type Scalar = Zr;
+    const COFACTOR: nat = 4;
+    fn a() -> Self::Base { return 1; }
+    fn b() -> Self::Base { return 0; }
+    fn generator() -> curve::Coordinates<Self::Base> {
+        return curve::Coordinates { x: 4, y: 5 };
+    }
+}
+
+opaque struct Target { value: Fp2 }
+
+impl algebra::Equal for Target {
+    fn equal(a: Self, b: Self) -> bool { return a.value == b.value; }
+}
+impl algebra::Additive for Target {
+    fn zero() -> Self { return Target { value: Fp2::one() }; }
+    fn add(a: Self, b: Self) -> Self { return Target { value: a.value * b.value }; }
+}
+impl algebra::AdditiveGroup for Target {
+    fn neg(a: Self) -> Self { return Target { value: algebra::power(a.value, 10u256) }; }
+}
+impl algebra::Module for Target {
+    type Scalar = Zr;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return Target { value: algebra::power(x.value, Zr::value(k)) };
+    }
+}
+impl algebra::Group for Target {
+    fn generator() -> Self { return Toy::pair(Point::generator(), Point::generator()); }
+}
+
+fn affine(p: Point) -> Affine {
+    return match curve::Point::coordinates(p) {
+        Option::Some(c) => c,
+        Option::None => curve::Coordinates { x: 0, y: 0 },
+    };
+}
+
+fn line(s: Point, t: Point, at: Affine) -> Fp2 {
+    let a = affine(s);
+    let b = affine(t);
+    let mut slope: Fp = 0;
+    if a.x != b.x {
+        slope = (b.y - a.y) / (b.x - a.x);
+    } else {
+        if a.y != b.y { return Fp2::one(); }
+        slope = (3 * a.x * a.x + 1) / (2 * a.y);
+    }
+    return Fp2::from_coeffs([slope * (at.x + a.x) - a.y, at.y]);
+}
+
+fn miller(p: Point, q: Point) -> Fp2 {
+    if p == Point::zero() || q == Point::zero() { return Fp2::one(); }
+    let at = affine(q);
+    let bits = [false, true, true];
+    let mut f = Fp2::one();
+    let mut t = p;
+    for i in 0..3 {
+        f = f * f * line(t, t, at);
+        t = t + t;
+        if bits[i] {
+            f = f * line(t, p, at);
+            t = t + p;
+        }
+    }
+    return algebra::power(f, 168u256);
+}
+
+impl algebra::Pairing for Toy {
+    type Scalar = Zr;
+    type G1 = Point;
+    type G2 = Point;
+    type GT = Target;
+    fn pair(p: Self::G1, q: Self::G2) -> Self::GT { return Target { value: miller(p, q) }; }
+}
+
+fn verified<E: algebra::Pairing>(key: E::G2, hash: E::G1, signature: E::G1) -> bool {
+    return E::pair(signature, E::G2::generator()) == E::pair(hash, key);
+}
+
+test \"signature equation\" {
+    let g = Point::generator();
+    let x: Zr = 7;
+    let hash = 3 * g;
+    let key = x * g;
+    let signature = x * hash;
+    assert(verified::<Toy>(key, hash, signature));
+    assert(!verified::<Toy>(key, hash, hash));
+    assert(Toy::pair(hash, key) == 10 * Toy::pair(g, g));
+    assert(Toy::pair(hash, key) == Target { value: Fp2::from_coeffs([26, 23]) });
+}
+
+property bilinear(a: Zr, b: Zr) {
+    let g = Point::generator();
+    assert Toy::pair(a * g, b * g) == a * b * Toy::pair(g, g);
+}
+";
+
+#[test]
+fn c72_a_pairing_equation_holds_and_the_pairing_is_bilinear() {
+    let ws = Workspace::new("c72");
+    ws.write("p.mb", PAIRING);
+    ws.passes("check p.mb --unified --all --profile default");
+    for engine in ["", " --interpreter"] {
+        let passed = ws.passes(&format!("test p.mb --unified{engine}"));
+        for line in [
+            "ok: signature equation",
+            "ok: bilinear (all 121 case(s) of `a: Zr, b: Zr`)\n",
+        ] {
+            assert!(passed.contains(line), "{passed}");
+        }
+    }
+    ws.change("p.mb", "f = f * line(t, p, at);", "f = f * f;");
+    let failed = ws.stream("test p.mb --unified");
+    assert!(!failed.ok, "{failed:?}");
+    assert_eq!(failed.status("property"), "failed", "{failed:?}");
+}
+
+#[test]
+fn m25_an_opaque_message_passes_through_every_command() {
+    let start = PAIRING.find("opaque struct Target").unwrap();
+    let ws = Workspace::new("opaque");
+    let source = format!(
+        "{}protocol P {{
+    role A {{ let p = 3 * Point::generator(); }}
+    role B {{}}
+    step s {{ A -> B: p; B {{ let q = p + p; let z = 10 * q + q; }} B -> A: q; }}
+    step t {{ B -> A: z; }}
+    verify A {{ assert q == p + p; }}
+}}
+",
+        &PAIRING[..start]
+    );
+    ws.write("p.mb", &source);
+    ws.passes("check p.mb --unified --all --profile default");
+    ws.passes("build p.mb --unified --out out");
+    for run in ["run p.mb --unified --trace", "run out/P --unified"] {
+        let out = ws.run(run);
+        assert!(!out.status.success(), "{run}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        for line in [
+            "A -> B send p: 040e24",
+            "B -> A send q: ",
+            "B -> A send z: NOT SENT",
+        ] {
+            assert!(stdout.contains(line), "{stdout}");
+        }
+        let traced = "    p = 040e24\n";
+        assert_eq!(stdout.contains(traced), run.contains("trace"), "{stdout}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let reason = "`z` holds an opaque value that its module does not encode";
+        assert!(
+            stderr.contains("M0903") && stderr.contains(reason),
+            "{stderr}"
+        );
+    }
+    let out = ws.run("run p.mb --unified --tamper p");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("`p` cannot be tampered with"), "{stderr}");
+}
+
 #[test]
 fn f5_a_complete_property_says_nothing_about_another_implementation() {
     let ws = Workspace::new("implementations");

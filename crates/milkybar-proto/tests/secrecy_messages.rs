@@ -598,53 +598,79 @@ fn m21_the_generator_of_another_module_is_not_one_of_the_protocol() {
     let input = format!("{:?}", program.plan().unwrap().engine_input);
     assert!(!input.contains(milkybar_core::ast::OPAQUE), "{input}");
 
-    let errors = with_library(&root("blind", "Alice -> Bob: v;"), library).unwrap_err();
-    assert_eq!(errors.iter().map(|d| d.code).collect::<Vec<_>>(), ["M0501"]);
-    let program = with_library(&root("blind", "reveal Alice -> Bob: v;"), library).unwrap();
-    let input = format!("{:?}", program.plan().unwrap().engine_input);
+    let program = with_library(&root("blind", "Alice -> Bob: v;"), library).unwrap();
+    let plan = program.plan().unwrap();
+    let input = format!("{:?}", plan.engine_input);
     assert!(input.contains(milkybar_core::ast::OPAQUE), "{input}");
+    assert!(!plan.unrepresented.is_empty(), "no goal can be decided");
+}
+
+const RISTRETTO255: &str = "group G = Ristretto255;";
+const SECP256K1: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
+
+const OVER_SECP256K1: &str = "import \"std/groups/secp256k1.mb\" as g;
+    pub struct Box { inner: g::Scalar }
+    pub opaque struct Sealed { inner: u8 }
+    pub fn key(x: u8) -> g::Scalar { return g::Scalar::reduce(x as u256); }
+    pub fn point(x: u8) -> g::Point { return key(x) * g::Point::generator(); }
+    pub fn boxed(x: u8) -> Box { return Box { inner: key(x) }; }
+    pub fn sealed(x: u8) -> Sealed { return Sealed { inner: x }; }
+    pub fn digest(x: u8) -> Bytes<32> { return hash(\"t\", key(x)); }";
+
+fn sending(line: &str, value: &str) -> Result<Program, Vec<Diagnostic>> {
+    let root = format!(
+        "protocol P {{ {line} role A {{ let c = random(u8); let v = {value}; }} role B {{}}
+        step s {{ A -> B: v; }} }}"
+    );
+    with_library(&root, OVER_SECP256K1)
 }
 
 #[test]
-fn m21_a_role_holds_only_values_of_the_group_of_its_protocol() {
-    let library = "import \"std/groups/secp256k1.mb\" as g;
-        pub struct Box { inner: g::Scalar }
-        pub fn key(x: u8) -> g::Scalar { return g::Scalar::reduce(x as u256); }
-        pub fn boxed(x: u8) -> Box { return Box { inner: key(x) }; }
-        pub fn is_zero(x: u8) -> bool { return key(x) == 0; }";
-    let root = |line: &str, value: &str| {
-        format!(
-            "protocol P {{ {line} role A {{ let c = random(u8); let v = {value}; }} role B {{}}
-            step s {{ A -> B: v; }} }}"
-        )
-    };
-    for line in ["", "group G = Ristretto255;"] {
-        for value in ["lib::key(c)", "lib::boxed(c)"] {
-            let errors = with_library(&root(line, value), library).unwrap_err();
-            assert_eq!(errors[0].code, codes::UNSUPPORTED, "{errors:?}");
-            assert!(errors[0].message.contains("`v`"), "{errors:?}");
+fn m25_a_role_holds_and_sends_the_values_of_another_group_without_a_theory() {
+    for line in ["", RISTRETTO255] {
+        for value in ["lib::key(c)", "lib::point(c)", "lib::boxed(c)"] {
+            let program = sending(line, value).unwrap_or_else(|d| panic!("{line} {value}: {d:?}"));
+            assert!(program.direct().is_ok(), "{line} {value}");
+            let plan = program.plan().unwrap();
+            assert!(!plan.unrepresented.is_empty(), "no goal can be decided");
+            let input = format!("{:?}", plan.engine_input);
+            for name in ["Scalar", "Point"] {
+                assert!(!input.contains(name), "{line} {value}: {input}");
+            }
         }
-        let program = with_library(&root(line, "lib::is_zero(c)"), library).unwrap();
-        assert!(program.direct().is_ok());
+        let errors = sending(line, "lib::sealed(c)").unwrap_err();
+        assert_eq!(errors[0].code, codes::MISSING_IMPL, "{errors:?}");
     }
-    let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
-    let program = with_library(&root(line, "lib::key(c)"), library).unwrap();
-    assert!(program.direct().is_ok());
-
-    let nested = |line: &str| {
-        format!(
+    for line in ["", RISTRETTO255, SECP256K1] {
+        let nested = format!(
             "import \"std/groups/secp256k1.mb\" as g; protocol P {{ {line} role A {{}} role B {{}}
             step s {{ A {{ let on = true; if on {{ let v = random(g::Scalar); assert v == v; }} }}
                 A -> B: on; }} }}"
-        )
-    };
-    for line in ["", "group G = Ristretto255;"] {
-        let errors = with_library(&nested(line), library).unwrap_err();
-        assert_eq!(errors[0].code, codes::UNSUPPORTED, "{errors:?}");
-        assert!(errors[0].message.contains("`v`"), "{errors:?}");
+        );
+        let program = with_library(&nested, OVER_SECP256K1);
+        let program = program.unwrap_or_else(|d| panic!("{nested}: {d:?}"));
+        assert!(program.direct().is_ok(), "{nested}");
     }
-    let program = with_library(&nested(line), library).unwrap();
-    assert!(program.direct().is_ok());
+}
+
+#[test]
+fn m21_y2_the_values_of_another_group_are_neither_mixed_nor_hashed() {
+    for (value, code) in [
+        ("G + lib::point(c)", codes::TYPE_MISMATCH),
+        ("lib::key(c) * G", codes::FIELD_MISMATCH),
+        ("hash(\"t\", lib::key(c))", codes::HASH_ARGS),
+        ("hash(\"t\", lib::point(c))", codes::HASH_ARGS),
+        ("lib::digest(c)", codes::HASH_ARGS),
+    ] {
+        let errors = sending(RISTRETTO255, value).unwrap_err();
+        assert_eq!(errors[0].code, code, "{value}: {errors:?}");
+        if code == codes::HASH_ARGS {
+            let errors = sending("", value).unwrap_err();
+            assert_eq!(errors[0].code, code, "{value}: {errors:?}");
+        }
+        let program = sending(SECP256K1, value).unwrap_or_else(|d| panic!("{value}: {d:?}"));
+        assert!(program.direct().is_ok(), "{value}");
+    }
 }
 
 const SCREEN: &str = "protocol Screen {

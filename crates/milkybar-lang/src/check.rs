@@ -1,4 +1,5 @@
 mod bytes;
+mod codec;
 mod coherence;
 mod counter;
 mod event;
@@ -43,7 +44,7 @@ use generic::{Argument, Binding, Instance, StructInstance};
 pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
 pub(crate) use operator::Operations;
-use operator::{Choice, Equality};
+use operator::{Choice, Purpose, Supplied};
 use traits::{Definition, This, Traits};
 pub(crate) use variant::EMPTY;
 
@@ -363,8 +364,9 @@ struct Checker<'a, N> {
     traits: Traits<'a, N>,
     operations: Operations,
     operator_calls: HashSet<Span>,
-    equalities: BTreeMap<Type<N>, Equality>,
+    supplied: BTreeMap<(Type<N>, Purpose), Supplied>,
     supplied_functions: Vec<ir::FuncDef<N>>,
+    encodings: BTreeMap<usize, u64>,
     /// Whether the source of these items was checked before.
     trusted: bool,
     /// By declaration, arguments and the definition whose bounds they depend on.
@@ -401,7 +403,10 @@ struct Checker<'a, N> {
     const_budget_words: u64,
     max_integer_bits: u64,
 
+    /// Those of the catalog that this program loads.
     groups: Vec<group::Group>,
+    /// That of the `group` line, while the roles of the protocol are checked.
+    group: Option<group::Group>,
     counter: Option<usize>,
 }
 
@@ -430,7 +435,8 @@ impl<'a, N: Size> Checker<'a, N> {
             traits: Traits::default(),
             operations: Operations::new(),
             operator_calls: HashSet::new(),
-            equalities: BTreeMap::new(),
+            supplied: BTreeMap::new(),
+            encodings: BTreeMap::new(),
             supplied_functions: Vec::new(),
             trusted: false,
             instance_ids: BTreeMap::new(),
@@ -458,6 +464,7 @@ impl<'a, N: Size> Checker<'a, N> {
             call_edges: HashMap::new(),
             const_budget_words: MAX_CONST_WORDS,
             groups: Vec::new(),
+            group: None,
             counter: None,
         }
     }
@@ -511,6 +518,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 warnings: self.warnings,
                 generic: Audit::default(),
                 operator_calls: self.operator_calls,
+                encodings: self.encodings,
             };
             Ok(Mixed {
                 program,
@@ -896,7 +904,7 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
-        let has_point = self.is_point(expected) || self.is_point(actual);
+        let has_point = self.is_catalog_point(expected) || self.is_catalog_point(actual);
         let has_distinct = [expected, actual]
             .into_iter()
             .any(|ty| matches!(ty, Type::Struct(id) if self.structs[*id].distinct));
@@ -1501,10 +1509,17 @@ impl<'a, N: Size> Checker<'a, N> {
                     span: c.span,
                 });
             }
-        } else if let Some(ty) = self.resolve_type(&c.ty, c.span)
-            && let Some(v) = self.eval_const(&c.value, Some(&ty))
-            && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
-        {
+            return;
+        }
+        let trusted = self.trusted;
+        self.trusted |= crate::preview::group::is_line(&c.name);
+        let value = (self.resolve_type(&c.ty, c.span)).and_then(|ty| {
+            let value = self.eval_const(&c.value, Some(&ty))?;
+            let value = self.validate_const(value, &ty, &c.name, c.span)?;
+            Some((ty, value))
+        });
+        self.trusted = trusted;
+        if let Some((ty, v)) = value {
             self.consts.push(ir::ConstDef {
                 name: c.name.clone(),
                 ty,
@@ -2375,6 +2390,7 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Typed<N> {
+        self.enter_group(&protocol.groups);
         self.enter_counter();
         let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
@@ -2487,7 +2503,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if ty.has_bytes(&self.structs) {
                     self.unbounded(&ty, "sent", *span);
                 }
-                self.refuse_opaque_message(&ty, *span);
+                self.check_encodings(&ty, *span);
                 let info = LocalInfo {
                     ty,
                     mutable: false,
@@ -3189,6 +3205,8 @@ impl<'a, N: Size> Checker<'a, N> {
                     self.or_operand_error(operands, scope, |this| {
                         this.struct_literal(decl, fields, expected.as_ref(), scope, *span)
                     })?
+                } else if name == crate::STD_BYTES {
+                    self.bytes_of_content(fields, scope, *span)?
                 } else if let Some(id) = self.named_struct(name, *span) {
                     id
                 } else {

@@ -49,6 +49,7 @@ pub use protocol::{
 };
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
+pub use traits::{DECODED, ENCODED};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
 const TIME: &str = "now";
@@ -124,6 +125,20 @@ impl Checked {
         let name = function.declared_name();
         let item = name.strip_prefix("std::").unwrap_or(name);
         library::Function::ALL.iter().any(|f| f.name() == item) || name.starts_with('<')
+    }
+
+    /// The interface of `std/algebra.mb` and its item that each function implements, by the name of
+    /// its declaration.
+    pub fn interfaces(&self) -> HashMap<&str, (&str, &str)> {
+        let implemented = self.funcs.iter().filter_map(|f| {
+            let (interface, _) = self.impls[f.owner?].of.as_ref()?;
+            let interface = interface
+                .strip_prefix(traits::ALGEBRA)?
+                .strip_prefix("::")?;
+            let (_, item) = f.name.rsplit_once("::")?;
+            Some((f.name.as_str(), (interface, item)))
+        });
+        implemented.collect()
     }
 
     /// The names of the generic items, which the typed program has only as instances.
@@ -271,6 +286,8 @@ struct Names {
     types: HashMap<String, usize>,
     consts: HashMap<String, usize>,
     traits: HashMap<String, usize>,
+    /// Whether this module or one that it imports has a trait or an implementation.
+    has_members: bool,
 }
 
 enum Group {
@@ -397,8 +414,6 @@ struct Loader<R> {
     traits: Vec<Item>,
     /// The variants of each enum.
     variants: HashMap<usize, Vec<String>>,
-    /// Whether a module so far has a trait or an implementation.
-    has_members: bool,
     /// The calls that the checker resolves by a type.
     members: Vec<(Option<Caller>, Span)>,
     functions: Vec<Function>,
@@ -462,7 +477,6 @@ pub fn check_within(
             .map(|item| item.variant_names())
             .enumerate()
             .collect(),
-        has_members: false,
         members: Vec::new(),
         functions: Vec::new(),
         library_used: [false; library::ITEMS.len()],
@@ -546,17 +560,21 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let mut aliases = HashMap::new();
         for import in parsed.imports {
             let module = match canonical(&path, &import.path) {
-                Ok(target) if target == counter::MODULE && !path.starts_with("std/") => {
+                Ok(target)
+                    if [counter::MODULE, hash::WITHOUT_GROUP].contains(&target.as_str())
+                        && !path.starts_with("std/") =>
+                {
                     let message =
                         format!("an import of `{target}` is not supported in the Preview subset");
+                    let help = if target == counter::MODULE {
+                        "a protocol uses the type `Counter` without an import"
+                    } else {
+                        "a protocol calls `hash` without an import"
+                    };
                     self.errors.push(
-                        Diagnostic::error(codes::UNSUPPORTED, message, import.span)
-                            .with_help("a protocol uses the type `Counter` without an import"),
+                        Diagnostic::error(codes::UNSUPPORTED, message, import.span).with_help(help),
                     );
                     None
-                }
-                Ok(target) if target.starts_with(group::DIRECTORY) && !path.starts_with("std/") => {
-                    (self.load(target, import.span)).map(|module| self.only_group_types(module))
                 }
                 Ok(target) => self.load(target, import.span),
                 Err(reason) => {
@@ -639,7 +657,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 span: c.span,
             });
         }
-        self.has_members |= !parsed.traits.is_empty() || !parsed.impls.is_empty();
+        names.has_members = !parsed.traits.is_empty()
+            || !parsed.impls.is_empty()
+            || (aliases.values().flatten()).any(|&module| self.modules[module].has_members);
         let curve = group_module.map(|(curve, _)| curve);
         self.declare_traits(&path, (base, curve), &parsed.traits, &mut names, &aliases);
         for f in &parsed.funcs {
@@ -929,18 +949,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             module,
             generators,
         }
-    }
-
-    fn only_group_types(&mut self, module: usize) -> usize {
-        let all = &self.modules[module].types;
-        let types = GROUP_TYPES.into_iter();
-        let types = types.filter_map(|name| Some((name.to_string(), *all.get(name)?)));
-        let types = types.collect();
-        self.modules.push(Names {
-            types,
-            ..Names::default()
-        });
-        self.modules.len() - 1
     }
 
     fn keep_generator(&mut self, name: &str, at: Span, scope: &Scope) {
@@ -1233,8 +1241,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         };
     }
 
-    fn link_operator(&mut self, span: Span, caller: Option<&Caller>, ops: &mut Vec<Op>) {
-        if self.has_members {
+    fn link_operator(
+        &mut self,
+        span: Span,
+        scope: &Scope,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
+        if scope.names.has_members {
             ops.push(Op::Member(span));
             self.members.push((caller.cloned(), span));
         }
@@ -1308,7 +1322,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Expr::Unary { op, operand, span } => {
                 self.link_expr(operand, scope, caller, ops);
                 if *op == UnOp::Neg {
-                    self.link_operator(*span, caller, ops);
+                    self.link_operator(*span, scope, caller, ops);
                 }
             }
             Expr::Binary { op, lhs, rhs, span } => {
@@ -1318,7 +1332,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     op,
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Eq | BinOp::Ne
                 ) {
-                    self.link_operator(*span, caller, ops);
+                    self.link_operator(*span, scope, caller, ops);
                 }
             }
             Expr::ArrayRepeat { element, count, .. } => {
@@ -1471,6 +1485,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 if hashes || self.link_be_bytes(name, scope, *span) || Builtin::is_item(name) {
                     return;
                 }
+                if scope.path == traits::ALGEBRA
+                    && let Some(converted) = traits::converted_bytes(name, args, *span)
+                {
+                    *expr = converted;
+                    return;
+                }
                 if (starts_with_param(&scope.type_params, name) && name.contains("::"))
                     || self.link_member(name, scope, *span)
                 {
@@ -1565,9 +1585,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return None;
         }
         match self.kind(ty, scope)? {
-            ItemKind::Enum if !self.has_members || self.has_variant(ty, variant, scope) => {}
+            ItemKind::Enum if !scope.names.has_members || self.has_variant(ty, variant, scope) => {}
             ItemKind::Vector if variant == checker::EMPTY => {}
-            ItemKind::Vector if !self.has_members => {
+            ItemKind::Vector if !scope.names.has_members => {
                 let error = Diagnostic::error(
                     codes::UNKNOWN_NAME,
                     format!("`{ty}` has no function `{variant}`"),

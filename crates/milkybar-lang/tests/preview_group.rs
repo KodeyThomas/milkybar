@@ -345,6 +345,36 @@ fn the_group_types_need_a_group_line_or_an_import() {
     }
 }
 
+#[test]
+fn m21_an_import_and_a_group_line_name_the_same_types() {
+    let imported = |file: &str, body: &str| {
+        let head = format!("import \"std/groups/{file}.mb\" as g;");
+        format!(
+            "{head} fn f(p: g::Point) -> g::Point {{ return p; }} {}",
+            alice(body)
+        )
+    };
+    for body in [
+        "",
+        "let Z = f(X); let k: g::Scalar = x; let same = Z == X;",
+        "let Z: g::Point = g::Point::generator(); let same = Z == G;",
+        "let Z = Point::generator(); let k = Scalar::value(x);",
+    ] {
+        assert_eq!(found(&imported("ristretto255", body)), [], "{body}");
+    }
+    let other = imported("secp256k1", "let Z = f(X);");
+    assert_eq!(found(&other), [(Stage::Type, codes::TYPE_MISMATCH, "X")]);
+    for private in ["g::GENERATOR", "g::load([0; 128])", "g::decode([0; 32]).v"] {
+        let source = imported("ristretto255", &format!("let Z = {private};"));
+        let errors = errors(&source);
+        assert_eq!(
+            errors[0].1.code,
+            codes::PRIVATE_ITEM,
+            "{private}: {errors:?}"
+        );
+    }
+}
+
 const HELPERS: &str = "
 type Key = Point;
 struct Proof { commitment: Point, response: Scalar }
@@ -456,25 +486,19 @@ fn m21_a_module_without_a_protocol_imports_the_group_types() {
     let root = alice("let y = h::mask(x, 1); let Z: Point = h::shift(X, y) + G;");
     assert!(with_helpers(IMPORTED, &root).is_empty());
 
-    for member in [
-        "GENERATOR",
-        "scale(k, X)",
-        "encode(X)",
-        "Decoded { ok: true }",
-    ] {
+    for member in ["GENERATOR", "scale(k, X)", "encode(X)"] {
         let library =
             format!("{IMPORTED} fn f(X: g::Point, k: g::Scalar) {{ let y = g::{member}; }}");
         let errors = with_helpers(&library, &root);
         assert_eq!(
             errors[0].1.code,
-            codes::UNKNOWN_NAME,
+            codes::PRIVATE_ITEM,
             "{member}: {errors:?}"
         );
     }
     for (body, code) in [
         ("return X.at;", codes::PRIVATE_ITEM),
         ("return g::Point { at: X };", codes::PRIVATE_ITEM),
-        ("return inv(2) * X;", codes::TYPE_MISMATCH),
     ] {
         let library = format!("{IMPORTED} fn f(X: g::Point) -> g::Point {{ {body} }}");
         let errors = with_helpers(&library, &root);
@@ -797,10 +821,10 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
 }
 
 #[test]
-fn a_group_module_without_group_types_defines_none() {
+fn the_suites_without_a_group_cannot_be_imported() {
     let library = "import \"std/groups/none.mb\" as g;
         pub fn f(k: g::Scalar) -> bool { return true; }";
     let errors = with_helpers(library, "test \"t\" { assert true; }");
     let codes: Vec<_> = errors.iter().map(|(_, d)| d.code).collect();
-    assert_eq!(codes, [codes::UNKNOWN_NAME]);
+    assert_eq!(codes, [codes::UNSUPPORTED]);
 }

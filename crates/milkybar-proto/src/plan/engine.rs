@@ -1,6 +1,7 @@
 mod goal;
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -21,12 +22,14 @@ use milkybar_lang::preview::{
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes, draws};
 
+use super::algebra::{Algebra, Operation};
 use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut};
 use super::{Unrepresented, bindings_and_result, invalid, source_type};
 use crate::{DRAW_LEN, Ty};
 
 const DECLARED: &str = "$declared";
+const GENERATOR: &str = "GENERATOR";
 
 pub(super) struct Checked {
     pub input: ast::Protocol,
@@ -35,26 +38,50 @@ pub(super) struct Checked {
     pub warnings: Vec<Diagnostic>,
 }
 
+struct Translated {
+    input: ast::Protocol,
+    unrepresented: Vec<Unrepresented>,
+    /// Whether only `Reading::Labels` gives some values these types.
+    is_extended: bool,
+    calls: Vec<Inlined>,
+}
+
+/// Which values the translation gives a type of the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// The values of the `group` lines alone, since the engine knows no other theory.
+    Theory,
+    /// Those of every group type and every named field, to which E3 applies alike.
+    Labels,
+}
+
 pub(super) fn check(
     protocol: &Protocol,
     program: &ir::Program,
+    algebra: &Algebra,
     declared: &Unreleased<'_>,
     assignments: &Assignments,
 ) -> Result<Checked, Vec<Diagnostic>> {
-    let Translated {
-        input,
-        unrepresented,
-        mut calls,
-    } = Translator::new(protocol, program, declared, assignments)
-        .protocol()
-        .map_err(|error| vec![error])?;
-    if unrepresented.is_empty()
-        && let Some(found) = opaque_value(&input)
+    let translated = |reading| {
+        Translator::new(protocol, program, algebra, declared, assignments, reading)
+            .protocol()
+            .map_err(|error| vec![error])
+    };
+    let mut labels = translated(Reading::Labels)?;
+    let theory = if labels.is_extended {
+        Some(translated(Reading::Theory)?)
+    } else {
+        None
+    };
+    let known = theory.as_ref().unwrap_or(&labels);
+    if known.unrepresented.is_empty()
+        && let Some(found) = opaque_value(&known.input)
     {
         let at = Span::new(found.start, found.end);
         return invalid("the engine input does not hold this value", at).map_err(|e| vec![e]);
     }
-    let mut judged = Cow::Borrowed(&input);
+    let mut calls = std::mem::take(&mut labels.calls);
+    let mut judged = Cow::Borrowed(&labels.input);
     let found = loop {
         let (found, public) = analyzer::analyze_with_public_expansions(&judged);
         let (exposed, kept): (Vec<_>, Vec<_>) =
@@ -95,6 +122,11 @@ pub(super) fn check(
         }
     }
     if errors.iter().all(|error| codes::is_secrecy(error.code)) {
+        let Translated {
+            input,
+            unrepresented,
+            ..
+        } = theory.unwrap_or(labels);
         Ok(Checked {
             input,
             unrepresented,
@@ -170,12 +202,6 @@ impl Term {
         let at = Span::new(self.expr.span.start, self.expr.span.end);
         Self::opaque(Some(Ty::Bool), vec![self.expr], at).expr
     }
-}
-
-struct Translated {
-    input: ast::Protocol,
-    unrepresented: Vec<Unrepresented>,
-    calls: Vec<Inlined>,
 }
 
 struct Inlined {
@@ -262,8 +288,13 @@ impl<'s> Scope<'s> {
 
 struct Translator<'a> {
     protocol: &'a Protocol,
-    curve: Option<Curve>,
     program: &'a ir::Program,
+    algebra: &'a Algebra,
+    reading: Reading,
+    curve: Option<Curve>,
+    /// The group types without a `group` line whose generators occur.
+    generators: Vec<Type>,
+    is_extended: Cell<bool>,
     declared: &'a Unreleased<'a>,
     assignments: &'a Assignments,
     roles: Vec<HashMap<String, Held>>,
@@ -284,14 +315,20 @@ impl<'a> Translator<'a> {
     fn new(
         protocol: &'a Protocol,
         program: &'a ir::Program,
+        algebra: &'a Algebra,
         declared: &'a Unreleased<'a>,
         assignments: &'a Assignments,
+        reading: Reading,
     ) -> Self {
         let roles = protocol.roles.len();
         Self {
             protocol,
-            curve: Curve::of(&protocol.groups),
             program,
+            algebra,
+            reading,
+            curve: Curve::of(&protocol.groups),
+            generators: Vec::new(),
+            is_extended: Cell::new(false),
             declared,
             assignments,
             roles: vec![HashMap::new(); roles],
@@ -373,12 +410,22 @@ impl<'a> Translator<'a> {
                 span: at(line.span),
             })
         };
+        let further = |index| ast::GroupDecl {
+            generator: ident(further_generator(index), self.protocol.span),
+            curve: (self.protocol.groups.first()).map_or_else(
+                || ident(Curve::Ristretto255.name(), self.protocol.span),
+                |line| ident(&line.curve.0, line.curve.1),
+            ),
+            clauses: self.protocol.groups.first().and_then(clauses),
+            span: at(self.protocol.span),
+        };
+        let groups = self.protocol.groups.iter().filter_map(named);
         let mut unrepresented = self.unrepresented;
         unrepresented.sort_by_key(|u| (u.span.start, Reverse(u.span.end)));
         unrepresented.dedup_by_key(|u| u.span);
         let input = ast::Protocol {
             name: ident(&self.protocol.name, self.protocol.span),
-            groups: self.protocol.groups.iter().filter_map(named).collect(),
+            groups: (groups.chain((0..self.generators.len()).map(further))).collect(),
             group_spec: self.protocol.groups.iter().find_map(unnamed),
             prims: Vec::new(),
             psks: Vec::new(),
@@ -400,8 +447,30 @@ impl<'a> Translator<'a> {
         Ok(Translated {
             input,
             unrepresented,
+            is_extended: self.is_extended.get(),
             calls: self.calls,
         })
+    }
+
+    /// Whether only the labels of a value outside the `group` lines are read, which is noted.
+    fn extends(&self) -> bool {
+        let extends = self.reading == Reading::Labels;
+        self.is_extended.set(self.is_extended.get() || extends);
+        extends
+    }
+
+    fn is_declared(&self, name: &str, wanted: &str) -> bool {
+        (group::split_item(name))
+            .is_some_and(|(curve, member)| Some(curve) == self.curve && member == wanted)
+    }
+
+    fn operation(&self, function: &str) -> Option<Operation> {
+        if let Some((curve, _)) = group::split_item(function) {
+            let operation = Operation::of_catalog(function)?;
+            return (Some(curve) == self.curve || self.extends()).then_some(operation);
+        }
+        let (operation, ty) = self.algebra.operation(function)?;
+        self.engine_type(ty).map(|_| operation)
     }
 
     fn report(&mut self, construct: impl Into<String>, span: Span) {
@@ -519,11 +588,11 @@ impl<'a> Translator<'a> {
     }
 
     fn engine_type(&self, ty: &Type) -> Option<Ty> {
-        let member = |name: &str, wanted| self.own_group_item(name) == Some(wanted);
         match ty {
             Type::Bool => Some(Ty::Bool),
             Type::Field(id) => {
-                member(&self.program.fields[*id].name, "Scalar").then_some(Ty::Scalar)
+                let name = &self.program.fields[*id].name;
+                (self.is_declared(name, "Scalar") || self.extends()).then_some(Ty::Scalar)
             }
             Type::Struct(id) => {
                 let def = &self.program.structs[*id];
@@ -532,16 +601,12 @@ impl<'a> Translator<'a> {
                 }
                 match def.fixed_bytes() {
                     Some(width) => Some(Ty::Bytes(*width as usize)),
-                    None => member(&def.name, "Point").then_some(Ty::Point),
+                    None if self.is_declared(&def.name, "Point") => Some(Ty::Point),
+                    None => (self.algebra.is_group(ty) && self.extends()).then_some(Ty::Point),
                 }
             }
             _ => None,
         }
-    }
-
-    fn own_group_item<'n>(&self, name: &'n str) -> Option<&'n str> {
-        let (curve, item) = group::split_item(name)?;
-        (Some(curve) == self.curve).then_some(item)
     }
 
     fn setup(
@@ -1080,8 +1145,8 @@ impl<'a> Translator<'a> {
     fn value(&mut self, e: &Expr, scope: Scope) -> Result<Term, Diagnostic> {
         let term = self.expr(e, scope)?;
         let mut read = Cow::Borrowed(e);
-        if !self.protocol.groups.is_empty() {
-            without_products(read.to_mut());
+        if !self.protocol.groups.is_empty() || self.algebra.has_groups() {
+            without_products(self.algebra, read.to_mut());
         }
         let reached = self.declared.reach(&read);
         if !(reached.value || reached.control) {
@@ -1110,9 +1175,9 @@ impl<'a> Translator<'a> {
         let structs = &self.program.structs;
         match e {
             Expr::Local { name, .. } => return self.read(name, scope, span),
-            Expr::Const { name, .. } if group::is_generator(name) => {
-                if let Some(generator) = self.own_generator(name) {
-                    return engine(ExprKind::Ident(generator), Ty::Point);
+            Expr::Const { name, ty, .. } if group::is_generator(name) => {
+                if let Some(name) = self.generator(name, ty) {
+                    return engine(ExprKind::Ident(name), Ty::Point);
                 }
             }
             Expr::Const { name, ty, .. } if ty.fixed_bytes(structs).is_some() => {
@@ -1234,7 +1299,7 @@ impl<'a> Translator<'a> {
                     span: inner,
                     ..
                 } = &**operand
-                    && let (Some("equal"), [l, r]) = (self.own_group_item(name), &args[..])
+                    && let (Some(Operation::Equal), [l, r]) = (self.operation(name), &args[..])
                     && *inner == span
                 {
                     return engine(self.binary(BinaryOp::Neq, l, r, scope)?, Ty::Bool);
@@ -1282,9 +1347,19 @@ impl<'a> Translator<'a> {
                 return engine(binary(BinaryOp::Add, counted, one), Ty::Counter);
             }
             Expr::Call { name, args, .. } => {
-                if group::member(name).is_some() {
-                    match (self.own_group_item(name).unwrap_or_default(), &args[..]) {
-                        ("scale", [k, p]) => {
+                if let Some(operation) = self.operation(name) {
+                    match (operation, &args[..]) {
+                        (Operation::Generator, []) => {
+                            let ty = expr_type(e);
+                            if let Some(name) = self.generator(GENERATOR, &ty) {
+                                return engine(ExprKind::Ident(name), Ty::Point);
+                            }
+                        }
+                        (Operation::ScaleLeft, [p, k]) => {
+                            let (l, r) = (self.value(p, scope)?.expr, self.value(k, scope)?.expr);
+                            return engine(binary(BinaryOp::Mul, l, r), Ty::Point);
+                        }
+                        (Operation::Scale, [k, p]) => {
                             let (l, r) = if p.span().start < k.span().start {
                                 (p, k)
                             } else {
@@ -1294,7 +1369,7 @@ impl<'a> Translator<'a> {
                             return engine(binary(BinaryOp::Mul, l, r), Ty::Point);
                         }
                         (
-                            "add",
+                            Operation::Add,
                             [
                                 l,
                                 Expr::Call {
@@ -1304,17 +1379,17 @@ impl<'a> Translator<'a> {
                                     ..
                                 },
                             ],
-                        ) if group::member(name) == Some("neg") && *at == span => {
+                        ) if self.operation(name) == Some(Operation::Neg) && *at == span => {
                             let kind = self.binary(BinaryOp::Sub, l, &args[0], scope)?;
                             return engine(kind, Ty::Point);
                         }
-                        ("add", [l, r]) => {
+                        (Operation::Add, [l, r]) => {
                             return engine(self.binary(BinaryOp::Add, l, r, scope)?, Ty::Point);
                         }
-                        ("neg", [operand]) => {
+                        (Operation::Neg, [operand]) => {
                             return engine(self.negation(operand, scope)?, Ty::Point);
                         }
-                        ("equal", [l, r]) => {
+                        (Operation::Equal, [l, r]) => {
                             return engine(self.binary(BinaryOp::Eq, l, r, scope)?, Ty::Bool);
                         }
                         _ => {}
@@ -1383,16 +1458,31 @@ impl<'a> Translator<'a> {
         Ok(parts)
     }
 
-    fn own_generator(&self, constant: &str) -> Option<String> {
-        let mut names = self.protocol.groups.iter().flat_map(|g| &g.generator);
-        let (name, _) = if group::member(constant).is_some() {
-            names
-                .next()
-                .filter(|_| self.own_group_item(constant).is_some())
-        } else {
-            names.find(|(name, _)| group::is_derived_in_root(constant, name))
-        }?;
-        Some(engine_name(name))
+    /// The name of a generator of `ty`, if this reading knows it.
+    fn generator(&mut self, constant: &str, ty: &Type) -> Option<String> {
+        let Type::Struct(id) = ty else {
+            return None;
+        };
+        if self.is_declared(&self.program.structs[*id].name, "Point") {
+            let mut names = self.protocol.groups.iter().flat_map(|g| &g.generator);
+            let found = if group::is_line(constant) {
+                names.find(|(name, _)| group::is_derived_in_root(constant, name))
+            } else {
+                names.next()
+            };
+            if let Some((name, _)) = found {
+                return Some(engine_name(name));
+            }
+        }
+        if !self.extends() {
+            return None;
+        }
+        let known = self.generators.iter().position(|known| known == ty);
+        let index = known.unwrap_or_else(|| {
+            self.generators.push(ty.clone());
+            self.generators.len() - 1
+        });
+        Some(further_generator(index))
     }
 
     fn negation(&mut self, operand: &Expr, scope: Scope) -> Result<ExprKind, Diagnostic> {
@@ -1553,16 +1643,16 @@ fn comparison(op: BinOp) -> Option<BinaryOp> {
     })
 }
 
-fn without_products(e: &mut Expr) {
-    if group::generator_scalar(e).is_some()
-        && let Expr::Call { args, .. } = e
-    {
-        *e = args.swap_remove(1);
-    } else {
+fn without_products(algebra: &Algebra, e: &mut Expr) {
+    if !algebra.without_scalar(e) {
         for (operand, _) in operands_mut(e) {
-            without_products(operand);
+            without_products(algebra, operand);
         }
     }
+}
+
+fn further_generator(index: usize) -> String {
+    format!("$generator_{index}")
 }
 
 fn clauses(line: &GroupLine) -> Option<ast::GroupClauses> {

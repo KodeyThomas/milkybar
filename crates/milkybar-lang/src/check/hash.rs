@@ -16,8 +16,11 @@ impl<N: Size> Checker<'_, N> {
         }
     }
 
-    fn is_hashable(&self, ty: &Type<N>) -> bool {
-        let is = |name: &str, member| group::member(name) == Some(member);
+    fn is_hashable(&self, ty: &Type<N>, span: Span) -> bool {
+        if self.is_group_value(ty, span) {
+            return true;
+        }
+        let is = |name: &str, member| self.trusted && group::member(name) == Some(member);
         match ty {
             Type::Field(id) => is(&self.fields[*id].name, "Scalar"),
             Type::Struct(id) => {
@@ -41,7 +44,7 @@ impl<N: Size> Checker<'_, N> {
             let wanted = self.unsuffixed_type(operand, scalar.as_ref(), flow.scope);
             let operand = self.check_expr(operand, wanted, flow.scope, flow.edges)?;
             let ty = ir::expr_type(&operand);
-            if !self.is_hashable(&ty) {
+            if !self.is_hashable(&ty, operand.span()) {
                 let message = format!("a value of type `{}` cannot be hashed", self.type_str(&ty));
                 let error = Diagnostic::error(codes::HASH_ARGS, message, operand.span());
                 self.errors.push(error.with_help(

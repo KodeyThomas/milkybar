@@ -1,7 +1,7 @@
 use super::{Checker, ExprFlow, Scope, binop_str};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
-use crate::preview::Curve;
+use crate::preview::{Curve, GroupLine};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 use crate::{codes, ir};
@@ -38,23 +38,39 @@ impl<N: Size> Checker<'_, N> {
         self.groups = known.collect();
     }
 
-    pub(super) fn module_scalar(&self, span: Span) -> Option<Type<N>> {
+    pub(super) fn enter_group(&mut self, lines: &[GroupLine]) {
+        let curve = Curve::of(lines);
+        let mut groups = self.groups.iter().copied();
+        self.group = groups.find(|group| Some(group.curve) == curve);
+    }
+
+    fn line_group(&self, span: Span) -> Option<Group> {
         let module = self.module_of(span).checked_sub(1)?;
         let curve = self.ast.scopes[module].group_line?;
-        let group = self.groups.iter().find(|group| group.curve == curve)?;
-        Some(group.scalar())
+        (self.groups.iter().copied()).find(|group| group.curve == curve)
+    }
+
+    pub(super) fn module_scalar(&self, span: Span) -> Option<Type<N>> {
+        self.line_group(span).map(Group::scalar)
+    }
+
+    pub(super) fn is_group_value(&self, ty: &Type<N>, span: Span) -> bool {
+        let line = self.line_group(span);
+        (self.groups.iter())
+            .filter(|group| line.is_none_or(|line| line.curve == group.curve))
+            .any(|group| *ty == group.scalar() || *ty == group.point())
     }
 
     fn is_scalar(&self, ty: &Type<N>) -> bool {
         self.groups.iter().any(|group| *ty == group.scalar())
     }
 
-    fn group_of(&self, ty: &Type<N>) -> Option<Group> {
-        (self.groups.iter().copied()).find(|group| *ty == group.point())
+    pub(super) fn is_point(&self, ty: &Type<N>) -> bool {
+        self.group.is_some_and(|group| *ty == group.point())
     }
 
-    pub(super) fn is_point(&self, ty: &Type<N>) -> bool {
-        self.group_of(ty).is_some()
+    pub(super) fn is_catalog_point(&self, ty: &Type<N>) -> bool {
+        self.groups.iter().any(|group| *ty == group.point())
     }
 
     pub(super) fn is_equatable(&self, ty: &Type<N>) -> bool {
@@ -63,27 +79,27 @@ impl<N: Size> Checker<'_, N> {
             && !ty.holds(&self.structs, &|ty| self.is_point(ty) || is_opaque(ty))
     }
 
+    /// The group of the `group` line of the module around `e`, if `e` is a point of it.
     pub(super) fn point_group(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Group> {
-        if self.groups.is_empty() {
-            return None;
-        }
+        let group = self.line_group(e.span())?;
+        self.denotes_point(group, e, scope).then_some(group)
+    }
+
+    fn denotes_point(&mut self, group: Group, e: &Expr, scope: &Scope<N>) -> bool {
         match e {
             Expr::Unary {
                 op: UnOp::Neg,
                 operand,
                 ..
-            } => self.point_group(operand, scope),
+            } => self.denotes_point(group, operand, scope),
             Expr::Binary {
                 op: BinOp::Add | BinOp::Sub | BinOp::Mul,
                 lhs,
                 rhs,
                 ..
-            } => (self.point_group(lhs, scope)).or_else(|| self.point_group(rhs, scope)),
-            Expr::Unary { .. } | Expr::Binary { .. } => None,
-            _ => {
-                let ty = self.known_type(e, scope)?;
-                self.group_of(&ty)
-            }
+            } => self.denotes_point(group, lhs, scope) || self.denotes_point(group, rhs, scope),
+            Expr::Unary { .. } | Expr::Binary { .. } => false,
+            _ => (self.known_type(e, scope)).is_some_and(|ty| ty == group.point()),
         }
     }
 
@@ -208,7 +224,7 @@ impl<N: Size> Checker<'_, N> {
         };
         let name = if self.is_counter(ty) {
             "Counter"
-        } else if self.is_point(ty) {
+        } else if self.is_catalog_point(ty) {
             "Point"
         } else {
             return Some(());

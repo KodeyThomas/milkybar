@@ -4,13 +4,17 @@ use super::{
     CallEdge, Curve, Function, FunctionId, Item, ItemKind, Loader, Lookup, Names, Scope, parse,
 };
 use crate::ast::{
-    Bound, FuncDef, GenericParam, Generics, ImplDef, ItemRule, ModuleScope, ParamKind, TraitDef,
-    Type, written,
+    Bound, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemRule, ModuleScope, ParamKind,
+    TraitDef, Type, written,
 };
 use crate::span::{Diagnostic, Span};
 use crate::{SELF, codes};
 
 pub(super) const ALGEBRA: &str = "std/algebra.mb";
+
+/// The library functions that encode and decode an opaque value of a message.
+pub const ENCODED: &str = "std/algebra.mb::encoded";
+pub const DECODED: &str = "std/algebra.mb::decoded";
 
 /// The type of an implementation for every named field.
 const ALL_FIELDS: &str = "field";
@@ -61,7 +65,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     /// Links the type or trait that `name` starts with, and leaves the rest to the checker.
     pub(super) fn link_member(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
-        if !self.has_members {
+        let names_group = || {
+            let first = name.split("::").next().unwrap_or(name);
+            name.contains("::") && scope.group_types(first).is_some()
+        };
+        if !scope.names.has_members && !names_group() {
             return false;
         }
         for (end, _) in name.rmatch_indices("::") {
@@ -244,6 +252,23 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         found
+    }
+}
+
+/// What the library writes as `content(value)` and `Bytes(array)`, which no other module can.
+pub(super) fn converted_bytes(name: &str, args: &mut Vec<Expr>, span: Span) -> Option<Expr> {
+    match name {
+        "content" if args.len() == 1 => Some(Expr::Field {
+            base: Box::new(args.remove(0)),
+            field: crate::CONTENT.to_string(),
+            span,
+        }),
+        crate::BYTES if args.len() == 1 => Some(Expr::StructLit {
+            name: crate::STD_BYTES.to_string(),
+            fields: vec![(crate::CONTENT.to_string(), args.remove(0))],
+            span,
+        }),
+        _ => None,
     }
 }
 

@@ -545,6 +545,48 @@ fn a_group_works_in_handlers_with_explicit_releases() {
     ));
 }
 
+#[test]
+fn m25_a_handler_receives_and_sends_an_opaque_value_in_its_own_encoding() {
+    let source = "import \"std/algebra.mb\" as algebra;
+        opaque struct Even { v: u8 }
+        fn next(e: Even) -> Even { return Even { v: e.v + 2 }; }
+        impl algebra::Codec for Even {
+            const SIZE: usize = 2;
+            fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+                if value.v == 6 { return Option::None; }
+                return Option::Some([value.v, 255u8]);
+            }
+            fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+                if wire[0] % 2 == 1 { return Option::None; }
+                return Option::Some(Even { v: wire[0] });
+            }
+        }
+        protocol P {
+            role A { state public last: Even = Even { v: 0 };
+                on receive(e: Even) from B { set last = next(e); send next(e) to B; } }
+            role B { on receive(e: Even) from A {} } }";
+    let run = replay(source, &[delivery(1, "B", "A", "Even", &[2, 255])]);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.messages[0].payload, [4, 255]);
+    assert_eq!(state(&run, 0), [4]);
+    for payload in [[3, 255], [2, 0], [4, 255]] {
+        let run = replay(source, &[delivery(1, "B", "A", "Even", &payload)]);
+        let end = &run.end;
+        assert!(
+            matches!(
+                end,
+                End::Stopped {
+                    at: Place::Dispatch(0),
+                    cause: Cause::Rejected(_)
+                }
+            ),
+            "{payload:?}: {end:?}"
+        );
+        assert_eq!(state(&run, 0), [0]);
+        assert!(run.messages.is_empty());
+    }
+}
+
 fn refusals(source: &str) -> Vec<(&'static str, String)> {
     let found = match load(source) {
         Err(rejected) => rejected.diagnostics,
@@ -872,7 +914,7 @@ fn h18_an_entry_has_a_maximum_of_sends_and_draws() {
 }
 
 #[test]
-fn a_handler_neither_holds_nor_hashes_a_value_of_another_group() {
+fn a_handler_holds_a_value_of_another_group_but_neither_mixes_nor_hashes_it() {
     let library = |curve: &str| {
         format!(
             "import \"std/groups/{curve}.mb\" as g;
@@ -896,20 +938,41 @@ fn a_handler_neither_holds_nor_hashes_a_value_of_another_group() {
         errors.iter().flatten().map(|d| d.code).collect()
     };
     for (field, body, code) in [
-        ("let q = lib::one();", "", codes::UNSUPPORTED),
-        ("on receive(k: g::Scalar) from D {}", "", codes::UNSUPPORTED),
-        ("on receive(X: g::Point) from D {}", "", codes::UNSUPPORTED),
-        ("", "let h = lib::tag(); assert h == h;", codes::HASH_ARGS),
-        ("let h = lib::tag();", "", codes::HASH_ARGS),
+        ("let q = lib::one();", "", None),
+        ("on receive(k: g::Scalar) from D {}", "", None),
+        ("on receive(X: g::Point) from D {}", "", None),
+        (
+            "",
+            "let y = lib::one() * G; assert y == y;",
+            Some(codes::FIELD_MISMATCH),
+        ),
+        (
+            "",
+            "let h = lib::tag(); assert h == h;",
+            Some(codes::HASH_ARGS),
+        ),
+        ("let h = lib::tag();", "", Some(codes::HASH_ARGS)),
     ] {
-        assert_eq!(
-            refused_with("secp256k1", field, body),
-            [code],
-            "{field} {body}"
-        );
-        assert!(
-            refused_with("ristretto255", field, body).is_empty(),
-            "{field} {body}"
-        );
+        let expected: Vec<_> = code.into_iter().collect();
+        let found = refused_with("secp256k1", field, body);
+        assert_eq!(found, expected, "{field} {body}");
+        let found = refused_with("ristretto255", field, body);
+        assert!(found.is_empty(), "{field} {body}: {found:?}");
     }
+}
+
+#[test]
+fn m25_a_handler_sends_a_scalar_of_another_group_in_its_own_encoding() {
+    let source = "import \"std/groups/secp256k1.mb\" as g;
+        protocol P { group G = Ristretto255;
+            role A { on receive(k: g::Scalar) from B { send k + k to B; } }
+            role B { on receive(k: g::Scalar) from A {} } }";
+    let scalar = |value: u8| {
+        let mut wire = [0; 32];
+        wire[31] = value;
+        wire
+    };
+    let run = replay(source, &[delivery(1, "B", "A", "Scalar", &scalar(5))]);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.messages[0].payload, scalar(10));
 }
