@@ -316,6 +316,7 @@ impl<'a> Lifter<'a> {
             let byte = match value {
                 Tag::Clear => ByteTag::CLEAR,
                 Tag::Mixed(id) => self.mixed[id as usize][31],
+                Tag::LitChain(x) => self.stored_check(x, pc, words[words.len() - 2]),
                 t if t.small(&self.nodes) || matches!(t, Tag::Opaque(_)) => {
                     ByteTag { word: t, byte: 31 }
                 }
@@ -541,6 +542,17 @@ impl<'a> Lifter<'a> {
         let eq = matches!(self.val(window), Val::Bytes(b) if *b == lit);
         let (l, r) = if c.left { (k, window) } else { (window, k) };
         Some(self.node(Node::Eq(l, r), Val::Bool(eq)))
+    }
+
+    fn stored_check(&mut self, x: u32, pc: u32, word: U256) -> ByteTag {
+        let closed = self.close(x);
+        if closed.is_some_and(|n| self.val(n).word() != Some(word)) {
+            self.fail(pc, Reason::Mismatch);
+        }
+        ByteTag {
+            word: closed.map_or(Tag::Opaque(pc), Tag::Whole),
+            byte: 31,
+        }
     }
 
     fn alu(&mut self, op: Op, pc: u32, words: &[U256]) {

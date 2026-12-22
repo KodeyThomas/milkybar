@@ -33,7 +33,7 @@ protocol WeakFiatShamir {
             let c = hash_scalar("weak-fs", R);
             let s = k + c * x;
         }
-        Prover -> Verifier: X, R, s;
+        Prover -> Verifier: X; Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

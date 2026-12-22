@@ -1,0 +1,7 @@
+// Ground truth: agreement B accepts with A on {R, s} VIOLATED.
+// Attack: the signature covers no fresh value; with 1 A session and 2 B sessions the attacker replays
+// (R, s) to the second B session. Agreement is injective by default, so that is an attack.
+protocol P { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; }
+  step sign { A { nonce k = random(Scalar); let R = k * G; let c = hash_scalar("sig", X, R); let s = k + c * x; } A -> B: R; A -> B: s; }
+  verify B { assert s * G == R + hash_scalar("sig", X, R) * X; }
+  threat { sessions A = 1, B = 2; network active; } goal agreement B accepts with A on { R, s }; }

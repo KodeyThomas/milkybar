@@ -1,0 +1,75 @@
+// Ground truth (derived by hand):
+//   Reflection-resistant mutual confirmation with role-separated tags and mutually fresh
+//   challenges: static DH K_a = Hscalar("rbf-key", a*B) = K_b = Hscalar("rbf-key", b*A);
+//   cA fresh from Alice, cB fresh from Bob; Bob's confirmation uses tag "rbf-bob-to-alice"
+//   and Alice's uses "rbf-alice-to-bob", both binding (cA, cB, K).
+//   Expected verdict — secrecy a, b, K_a, K_b: HOLDS. Only points and keyed hashes are
+//     sent; no scalar or shared DH value is derivable.
+//   Expected verdict — agreement Alice accepts with Bob on { cA, cB, tB }: HOLDS. tB is
+//     checked against H("rbf-bob-to-alice", cA, cB, K_a); any tamper/replay of cA or cB
+//     breaks the hash binding, and distinct direction tags prevent reflecting a local tag.
+//   Expected verdict — agreement Bob accepts with Alice on { cA, cB, tA }: HOLDS. tA is
+//     checked against H("rbf-alice-to-bob", cA, cB, K_b); domain-separated tags mean Bob's
+//     own tB can never pass as tA, and fresh cA,cB bind the transcript.
+//   Threat: single honest session active; all 4^4 = 256 configurations exhaustive.
+// Expected engine: check accepts; secrecy HOLDS (x4); both agreements HOLDS.
+protocol ReflectionRoleBoundFix {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.A;
+    }
+
+    step key {
+        Alice { let K_a = hash_scalar("rbf-key", a * B); }
+        Bob { let K_b = hash_scalar("rbf-key", b * A); }
+    }
+
+    step hello_a {
+        Alice { let cA = random(Scalar); }
+        Alice -> Bob: cA;
+    }
+
+    step hello_b {
+        Bob { let cB = random(Scalar); }
+        Bob -> Alice: cB;
+    }
+
+    step confirm_b {
+        Bob { let tB = hash("rbf-bob-to-alice", cA, cB, K_b); }
+        reveal Bob -> Alice: tB;
+    }
+
+    step confirm_a {
+        Alice {
+            assert tB == hash("rbf-bob-to-alice", cA, cB, K_a);
+            let tA = hash("rbf-alice-to-bob", cA, cB, K_a);
+        }
+        reveal Alice -> Bob: tA;
+    }
+
+    verify Alice {
+        assert tB == hash("rbf-bob-to-alice", cA, cB, K_a);
+    }
+
+    verify Bob {
+        assert tA == hash("rbf-alice-to-bob", cA, cB, K_b);
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.K_a;
+    goal secrecy Bob.K_b;
+    goal agreement Alice accepts with Bob on { cA, cB, tB };
+    goal agreement Bob accepts with Alice on { cA, cB, tA };
+}

@@ -1,0 +1,8 @@
+// Ground truth: secrecy D.x VIOLATED.
+// Attack: both additive shares a and b = x - a are on the wire, so x = a + b.
+protocol P { group G = Ristretto255;
+  role D { secret x = random(Scalar); }
+  role P1 { } role P2 { }
+  step deal { D { let a = random(Scalar); let b = x - a; } D -> P1: a; D -> P2: b; }
+  threat { sessions D = 1, P1 = 1, P2 = 1; network active; }
+  goal secrecy D.x; }

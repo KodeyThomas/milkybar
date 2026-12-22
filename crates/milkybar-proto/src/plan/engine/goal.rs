@@ -7,7 +7,7 @@ use milkybar_lang::preview::{
     Claim, Compromise, Goal, HeldValue, Leak, Name, Network, RoleRef, Threat,
 };
 
-use super::{Held, Scope, Translator, at, engine_name, ident};
+use super::{Held, Scope, Translator, at, engine_name, ident, step_name};
 use crate::plan::invalid;
 
 fn value(value: &Name) -> Ident {
@@ -87,7 +87,12 @@ impl Translator<'_> {
         let declared = self.protocol.steps.iter().find(|s| s.name == step.text);
         declared.map_or_else(
             || invalid(format!("step `{}` does not exist", step.text), step.span),
-            |declared| Ok(ident(self.engine_step(declared), step.span)),
+            |declared| {
+                Ok(ident(
+                    step_name(&declared.name, &self.declared_roles()),
+                    step.span,
+                ))
+            },
         )
     }
 

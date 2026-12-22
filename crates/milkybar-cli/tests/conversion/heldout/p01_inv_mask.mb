@@ -1,0 +1,8 @@
+// Ground truth: secrecy A.x VIOLATED.
+// Attack: k and s = x * inv(k) are both on the wire, so x = s * k.
+protocol P { group G = Ristretto255;
+  role A { secret x = random(Scalar); public X = x * G; }
+  role B { knows A.X; }
+  step one { A { let k = random(Scalar); let s = x * inv(k); } A -> B: k; A -> B: s; }
+  threat { sessions A = 1, B = 1; network active; }
+  goal secrecy A.x; }

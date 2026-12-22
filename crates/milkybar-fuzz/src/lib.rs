@@ -149,7 +149,7 @@ impl<'a> Fuzzer<'a> {
             .find(|e| e.kind == EntryKind::Verify)
             .map(|e| e.symbol.as_str());
         let host = Host::new(g, artifacts, profile).memoized();
-        let secret_lines = timing::secret_lines(g, &host, verify);
+        let secret_lines = timing::secret_lines(g, verify);
         let mut fuzzer = Fuzzer {
             proto,
             g,

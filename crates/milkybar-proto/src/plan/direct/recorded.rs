@@ -3,6 +3,7 @@ use milkybar_lang::{Diagnostic, Span, codes};
 
 use super::{Drawn, Plan};
 use crate::generate;
+use crate::plan::as_written;
 use crate::{Goal, Threat};
 
 #[derive(Debug)]
@@ -59,10 +60,6 @@ fn unrecorded_draw(drawn: &Drawn) -> Option<(&'static str, Span)> {
         Drawn::Binding(_) => None,
         Drawn::Local { span, .. } => Some(("a draw inside a statement", *span)),
     }
-}
-
-fn as_written(name: &mut String) {
-    name.truncate(name.trim_end_matches('$').len());
 }
 
 fn unrecorded_settings(threat: &SourceThreat) -> impl Iterator<Item = (&'static str, Span)> {

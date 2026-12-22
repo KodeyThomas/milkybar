@@ -49,7 +49,7 @@ protocol ReflectionTagConfirmation {
             let cB = random(Scalar);
             let tB = hash("rt-confirm", cB, K_b);
         }
-        reveal Bob -> Alice: cB, tB;
+        reveal Bob -> Alice: cB; reveal Bob -> Alice: tB;
     }
 
     step respond {
