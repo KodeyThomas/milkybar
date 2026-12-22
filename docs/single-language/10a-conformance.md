@@ -37,6 +37,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | goals | [milkybar-lang/tests/preview_goals.rs](../../crates/milkybar-lang/tests/preview_goals.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | hashes | [milkybar-lang/tests/preview_hash.rs](../../crates/milkybar-lang/tests/preview_hash.rs) |
+| counters | [milkybar-lang/tests/preview_state.rs](../../crates/milkybar-lang/tests/preview_state.rs) |
+| state | [milkybar-proto/tests/state.rs](../../crates/milkybar-proto/tests/state.rs), several sessions of a protocol on the interpreter and on the VM |
 | digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
@@ -79,11 +81,14 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C07 | check `c07_a_skipped_helper_is_type_checked`, check `c07_skipped_rejecting_helper_is_checked_and_not_called`, direct `c07_a_role_skips_or_reaches_an_assertion_in_a_function`, cli `c07_a_skipped_call_does_not_reject` (both engines) | |
 | C08 | direct `c08_a_false_rule_fails_the_test_and_the_verification`, cli `c08_a_false_rule_fails_the_test_and_the_verification_separately`, script | |
 | C09 | direct `c09_an_invalid_boolean_rejects_and_an_absent_one_blocks` | |
+| C10 | state `c10_a_rejected_entry_keeps_the_last_commit_and_sends_nothing` | |
 | C11 | types `c11_a_distinct_type_is_not_another_one_with_the_same_storage`, typed `c11_a_received_distinct_value_is_not_another_type` | |
 | C12 | typed `c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero` | |
 | C13 | traits `c13_an_empty_sum_calls_zero_once`, dispatch `c13_c32_one_sum_serves_every_implementation` | |
 | C15 | cli `c15_only_a_complete_enumeration_is_exhaustive` (both engines) | |
 | C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines), cli `c16_a_false_postcondition_reports_its_input_and_return` (both engines, with and without contracts) | |
+| C17 | state `c17_the_third_session_of_quota_gets_nothing`, cli `c17_quota_passes_its_test_and_its_property_for_every_input` | |
+| C18 | counters `c18_a_module_function_reads_no_field_of_a_role` | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
@@ -124,7 +129,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C76 | quotient `c76_bytes_of_gf_256_have_an_inverse_and_not_every_modulus_gives_a_field` | |
 | C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
 | C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | The call of `Ciphertext::encode`, which needs `Codec` |
-| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message) | Handlers, the sender index of a role family, and persistent slots with the indexed `set` |
+| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions) | Handlers and the sender index of a role family |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
@@ -167,6 +172,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
 | C133 | digests `c133_a_scalar_digest_joins_two_counters` | |
 | C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
+| C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
+| C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one` (a signed message, not a ciphertext) | The forged `ct` of the `aead` |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -192,7 +199,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C164 | traits `c164_a_name_finds_the_functions_that_its_module_may_use`, traits `c164_the_signature_and_the_type_of_an_implementation_are_checked` | |
 | C165 | traits `c165_only_its_module_sees_inside_an_opaque_type` | |
 
-C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
+C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. C10, C17 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
 ## Waiting
 
@@ -203,10 +210,10 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Rational numbers | A8 | C77 |
 | Vectors and matrices | A9 | C33, C34, C42 |
 | Groups and pairings | A13 | C65, C68, C71–C73, C78, C79 |
-| State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
+| Role helpers | B5 | C20–C23, C26 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124–C126, C128, C129 |
 | Helpers | R1 | C108 |
-| Symmetric | R1 | C107, C132, C135–C140 |
+| Symmetric | R1 | C107, C132, C135–C140, C145 |
 | Asymmetric | R1 | C141–C143 |

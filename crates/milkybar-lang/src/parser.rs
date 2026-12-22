@@ -813,7 +813,12 @@ impl<'t> Parser<'t> {
             let value = self.parse_expr()?;
             let span = Span::new(span_start.start, value.span().end);
             self.expect(&TokenKind::Semicolon)?;
-            Some(Stmt::Assign { place, value, span })
+            Some(Stmt::Assign {
+                set: false,
+                place,
+                value,
+                span,
+            })
         } else {
             self.expect(&TokenKind::Semicolon)?;
             Some(Stmt::Expr(expr))

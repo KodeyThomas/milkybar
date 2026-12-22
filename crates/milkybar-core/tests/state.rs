@@ -86,6 +86,22 @@ fn rejects_bad_set() {
 }
 
 #[test]
+fn a_nonce_outlives_no_session_in_state() {
+    let kept = |value: &str| {
+        let body = format!(
+            "nonce r = random(Scalar); let copy = r; let h = hash_scalar(\"h\", r); set s = {value};"
+        );
+        codes(&proto("state secret s: Scalar = 0;", &body))
+    };
+    for value in ["r", "copy", "r + k", "r * k"] {
+        assert_eq!(kept(value), ["M0502"], "{value}");
+    }
+    for value in ["k", "h", "hash_scalar(\"n\", s, r)"] {
+        assert_eq!(kept(value), Vec::<&str>::new(), "{value}");
+    }
+}
+
+#[test]
 fn rejects_other_counter_operations() {
     for body in [
         "let d = c + 2;",

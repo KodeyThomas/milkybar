@@ -70,14 +70,11 @@ pub fn most<N: Size>(
         Stmt::For {
             start, end, body, ..
         } if body.stmts.iter().any(draws) => {
-            let bound = |e| constant(consts, e).ok_or_else(|| e.span());
-            let (start, end) = (bound(start)?, bound(end)?);
-            let count = &end - &start;
-            let count = if count.is_negative() {
-                0
-            } else {
-                count.to_u64().unwrap_or(u64::MAX)
-            };
+            let count = iterations(consts, start, end);
+            let count = count.ok_or_else(|| {
+                let start_is_known = constant(consts, start).is_some();
+                if start_is_known { end } else { start }.span()
+            })?;
             Ok(count.saturating_mul(block(body)?))
         }
         Stmt::For { .. }
@@ -86,6 +83,16 @@ pub fn most<N: Size>(
         | Stmt::Assert { .. }
         | Stmt::Return { .. } => Ok(0),
     }
+}
+
+/// How often a loop over `start..end` runs, or none if its bounds are not constant.
+pub fn iterations<N: Size>(consts: &[ConstDef<N>], start: &Expr<N>, end: &Expr<N>) -> Option<u64> {
+    let count = &constant(consts, end)? - &constant(consts, start)?;
+    Some(if count.is_negative() {
+        0
+    } else {
+        count.to_u64().unwrap_or(u64::MAX)
+    })
 }
 
 fn constant<N: Size>(consts: &[ConstDef<N>], e: &Expr<N>) -> Option<Integer> {

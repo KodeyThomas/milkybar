@@ -3200,6 +3200,56 @@ fn c15_only_a_complete_enumeration_is_exhaustive() {
 }
 
 #[test]
+fn c17_quota_passes_its_test_and_its_property_for_every_input() {
+    let ws = Workspace::new("c17");
+    let source = example("quota.mb");
+    ws.write("q.mb", &source);
+    let transcript =
+        "protocol Quota\n  [request] Desk -> Client send granted: 01\n  verify Client: PASS\n";
+    let ran = ws.passes("run q.mb --unified");
+    assert!(ran.ends_with(transcript), "{ran}");
+    ws.passes("build q.mb --unified --out built");
+    assert_eq!(ws.passes("run built/Quota --unified"), transcript);
+    let summary = "summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive";
+    for engine in ["", " --interpreter"] {
+        let passed = ws.passes(&format!("test q.mb --unified --contracts{engine}"));
+        assert!(passed.contains("ok: last available slot"), "{passed}");
+        assert!(passed.contains("ok: limit (all 256 case(s) of `used: u8`)\n"));
+        assert!(passed.contains(summary), "{passed}");
+    }
+    ws.write("q.mb", &source.replace("return used < 2;", "return true;"));
+    for contracts in ["", " --contracts"] {
+        let failed = ws.run(&format!("test q.mb --unified{contracts}"));
+        assert_eq!(failed.status.code(), Some(1));
+        let stdout = String::from_utf8(failed.stdout).unwrap();
+        assert!(stdout.contains("for used = 2,"), "{stdout}");
+    }
+}
+
+#[test]
+fn y12_a_run_names_the_counter_that_is_at_its_maximum() {
+    let ws = Workspace::new("counter");
+    let source = |first: &str| {
+        format!(
+            "protocol P {{\n    role A {{\n        state public n: Counter = {first};\n    }}\n    role B {{}}\n\
+             \n    step s {{\n        A {{\n            set n = n + 1;\n        }}\n        A -> B: n;\n    }}\n}}\n"
+        )
+    };
+    ws.write("p.mb", &source("257"));
+    let transcript = "protocol P\n  [s] A -> B send n: 0000000000000102\n";
+    assert_eq!(ws.passes("run p.mb --unified"), transcript);
+    ws.passes("build p.mb --unified --out built");
+    assert_eq!(ws.passes("run built/P --unified"), transcript);
+    ws.write("p.mb", &source("18446744073709551615"));
+    let failure = ws.fails("run p.mb --unified", 1);
+    assert!(
+        failure.contains("`A_step_s_0` rejected: a `Counter` is at its maximum"),
+        "{failure}"
+    );
+    assert!(failure.contains("p.mb:9:21"), "{failure}");
+}
+
+#[test]
 fn c16_a_false_assertion_reports_its_input_and_site() {
     let ws = Workspace::new("c16");
     let source = example("small_cap.mb");

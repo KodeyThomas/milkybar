@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::group::{self, Curve, HASH, Name};
 use super::protocol::Protocol;
-use super::{Loader, Scope, is_reserved};
+use super::{Loader, Scope, counter, is_reserved};
 use crate::ast;
 use crate::contract::each_in_block;
 use crate::ir::{
@@ -17,7 +17,7 @@ use crate::{CONTENT, codes};
 
 pub(super) const NAMES: [&str; 2] = ["hash", "hash_scalar"];
 
-pub(super) const RESERVED: [&str; 3] = [NAMES[0], NAMES[1], "be_bytes"];
+pub(super) const RESERVED: [&str; 3] = [NAMES[0], NAMES[1], counter::BYTES];
 
 pub(super) const WITHOUT_GROUP: &str = "std/groups/none.mb";
 
@@ -91,11 +91,19 @@ struct Expansion<'a> {
     suite: Suite,
     structs: &'a [StructDef],
     encoded: BTreeMap<usize, FuncDef>,
+    incremented: BTreeMap<(usize, usize), Span>,
     longest: usize,
 }
 
 impl Expansion<'_> {
     fn expand(&mut self, e: &mut Expr) {
+        if let Expr::Call { name, span, .. } = e
+            && **name == *counter::NEXT
+        {
+            *name = counter::sited(*span);
+            self.incremented.insert((span.start, span.end), *span);
+            return;
+        }
         let Expr::Builtin {
             builtin: Builtin::Hash,
             args,
@@ -155,6 +163,12 @@ impl Expansion<'_> {
                 span,
             };
             return (framed(FRAMED_BYTES.into(), content), *width as usize);
+        }
+        if matches!(ty, Type::Struct(id) if self.structs[id].name == counter::TYPE) {
+            return (
+                call(counter::ITEM.into(), vec![operand], Type::Bytes, span),
+                8,
+            );
         }
         match (&ty, self.suite.curve) {
             (Type::Struct(_), Some(Curve::Secp256k1)) => {
@@ -227,15 +241,25 @@ pub fn expand(mut program: Program, suite: Suite) -> Expanded {
         suite,
         structs: &program.structs,
         encoded: BTreeMap::new(),
+        incremented: BTreeMap::new(),
         longest: 0,
     };
     for function in &mut program.funcs {
         each_in_block(&mut function.body, &mut |e| expansion.expand(e));
     }
     let Expansion {
-        encoded, longest, ..
+        encoded,
+        incremented,
+        longest,
+        ..
     } = expansion;
-    program.funcs.extend(encoded.into_values());
+    let increments = incremented.into_values();
+    let increments: Vec<_> = increments
+        .map(|at| counter::increment(&program, at))
+        .collect();
+    program
+        .funcs
+        .extend(encoded.into_values().chain(increments));
     Expanded {
         program,
         longest_input_without_domain: longest,
