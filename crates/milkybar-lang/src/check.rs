@@ -112,7 +112,7 @@ fn const_words(v: &ConstValue) -> u64 {
         ConstValue::Int(..) | ConstValue::Field(..) | ConstValue::Bool(_) | ConstValue::Unit => 1,
         ConstValue::Bytes(b) => bytes_words(b.len()),
         ConstValue::Array(items) => 1 + items.iter().map(const_words).sum::<u64>(),
-        ConstValue::Struct(items) => 1 + items.iter().map(const_words).sum::<u64>(),
+        ConstValue::Struct(_, items) => 1 + items.iter().map(const_words).sum::<u64>(),
     }
 }
 
@@ -256,6 +256,9 @@ struct Checker<'a, N> {
     struct_decls: Vec<&'a ast::StructDef>,
     checked: Vec<(Type<N>, usize)>,
 
+    aliases: HashMap<&'a str, usize>,
+    alias_types: Vec<Option<Type<N>>>,
+
     generic_structs: HashMap<&'a str, usize>,
     generic_fns: HashMap<&'a str, &'a ast::FuncDef>,
     bound: Vec<Binding>,
@@ -299,6 +302,8 @@ impl<'a, N: Size> Checker<'a, N> {
             struct_ids: HashMap::new(),
             struct_decls: Vec::new(),
             checked: Vec::new(),
+            aliases: HashMap::new(),
+            alias_types: vec![None; ast.aliases.len()],
             generic_structs: HashMap::new(),
             generic_fns: HashMap::new(),
             bound: Vec::new(),
@@ -410,10 +415,16 @@ impl<'a, N: Size> Checker<'a, N> {
             self.struct_ids.insert(s.name.clone(), id);
             self.structs.push(ir::StructDef {
                 name: s.name.clone(),
+                distinct: s.distinct,
                 fields: Vec::new(),
                 labels: Vec::new(),
             });
             self.struct_decls.push(s);
+        }
+        for (k, alias) in self.ast.aliases.iter().enumerate() {
+            if self.claim_top(&alias.name, alias.span) {
+                self.aliases.insert(&alias.name, k);
+            }
         }
         for (k, c) in self.ast.consts.iter().enumerate() {
             self.const_ids.entry(c.name.clone()).or_insert(k);
@@ -493,6 +504,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         ir::StructDef {
             name: s.name.clone(),
+            distinct: s.distinct,
             fields,
             labels,
         }
@@ -571,9 +583,19 @@ impl<'a, N: Size> Checker<'a, N> {
         self.struct_ids.contains_key(name)
             || self.generic_structs.contains_key(name)
             || self.field_ids.contains_key(name)
+            || self.aliases.contains_key(name)
+    }
+
+    fn alias(&self, name: &str) -> Option<Option<&Type<N>>> {
+        (self.aliases.get(name)).map(|&k| self.alias_types[k].as_ref())
     }
 
     fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type<N>> {
+        if let ast::Type::Named(name) = t
+            && let Some(ty) = self.alias(name)
+        {
+            return ty.cloned();
+        }
         match t {
             ast::Type::U(b) => Some(Type::U(*b)),
             ast::Type::I(b) => Some(Type::I(*b)),
@@ -658,6 +680,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let id = self.structs.len();
         self.structs.push(ir::StructDef {
             name: format!("Checked<{}>", self.type_str(&inner)),
+            distinct: false,
             fields: vec![("ok".into(), Type::Bool), ("v".into(), inner.clone())],
             labels: vec![None, None],
         });
@@ -675,10 +698,17 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
-        if expected.is_field() || actual.is_field() {
+        let distinct: Vec<_> = [expected, actual]
+            .into_iter()
+            .filter_map(|ty| match ty {
+                Type::Struct(id) if self.structs[*id].distinct => Some(self.struct_decls[*id]),
+                _ => None,
+            })
+            .collect();
+        if distinct.is_empty() && (expected.is_field() || actual.is_field()) {
             return self.field_mismatch(expected, actual, span);
         }
-        self.errors.push(Diagnostic::error(
+        let mut error = Diagnostic::error(
             codes::TYPE_MISMATCH,
             format!(
                 "type mismatch: expected `{}`, found `{}`",
@@ -686,7 +716,16 @@ impl<'a, N: Size> Checker<'a, N> {
                 self.type_str(actual)
             ),
             span,
-        ));
+        );
+        if !distinct.is_empty() {
+            error = error.with_help(
+                "`T(x)` constructs a value of a distinct type `T`, and `x.value` reads what is inside",
+            );
+        }
+        for decl in distinct {
+            error = error.with_note(format!("`{}` is declared here", decl.name), Some(decl.span));
+        }
+        self.errors.push(error);
     }
 
     fn field_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
@@ -1184,9 +1223,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 Some(ConstValue::Array(out))
             }
-            (ConstValue::Struct(items), Type::Struct(id)) => {
-                if items.len() != self.structs[*id].fields.len() {
-                    self.const_mismatch(name, ty, span);
+            (ConstValue::Struct(actual, items), Type::Struct(id)) => {
+                if actual != id {
+                    self.type_mismatch(ty, &Type::Struct(*actual), span);
                     return None;
                 }
                 let field_types: Vec<Type<N>> = self.structs[*id]
@@ -1198,7 +1237,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 for (item, fty) in items.iter().zip(&field_types) {
                     out.push(self.validate_const(item.clone(), fty, name, span)?);
                 }
-                Some(ConstValue::Struct(out))
+                Some(ConstValue::Struct(*id, out))
             }
             _ => {
                 self.const_mismatch(name, ty, span);
@@ -1428,7 +1467,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 let items: Vec<ConstValue> = ordered.into_iter().map(|o| o.unwrap()).collect();
                 self.charge_const_size(1, *span)?;
-                Some(ConstValue::Struct(items))
+                Some(ConstValue::Struct(id, items))
             }
             ast::Expr::ArrayLit { elements, span } => {
                 let elem_expected = match expected {

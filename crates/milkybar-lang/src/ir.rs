@@ -41,7 +41,7 @@ pub enum ConstValue {
     Bytes(Vec<u8>),
     Unit,
     Array(Vec<Self>),
-    Struct(Vec<Self>),
+    Struct(usize, Vec<Self>),
     Field(U256, usize),
 }
 

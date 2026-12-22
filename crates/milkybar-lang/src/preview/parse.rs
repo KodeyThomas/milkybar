@@ -10,8 +10,8 @@ use std::ops::Range;
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{
-    BinOp, Block, ConstDef, ConstKind, ConstParam, Expr, FieldDecl, FuncDef, Generics, Import,
-    Length, Param, Predicate, Stmt, StructDef, TestDef, Type, UnOp,
+    AliasDef, BinOp, Block, ConstDef, ConstKind, ConstParam, Expr, FieldDecl, FuncDef, Generics,
+    Import, Length, Param, Predicate, Stmt, StructDef, TestDef, Type, UnOp,
 };
 use crate::int::IntType;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
@@ -26,6 +26,7 @@ const RESERVED: &[&str] = &[
 pub(super) struct Module {
     pub imports: Vec<Import>,
     pub fields: Vec<FieldDecl>,
+    pub aliases: Vec<AliasDef>,
     pub structs: Vec<StructDef>,
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
@@ -67,6 +68,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         module: Module {
             imports: Vec::new(),
             fields: Vec::new(),
+            aliases: Vec::new(),
             structs: Vec::new(),
             consts: Vec::new(),
             funcs: Vec::new(),
@@ -621,6 +623,8 @@ impl Parser<'_> {
                 self.function(public)?;
             } else if self.word("struct") {
                 self.structure(public)?;
+            } else if self.word("type") {
+                self.type_item(public)?;
             } else if self.word("field") {
                 self.field(public)?;
             } else if self.word("const") || self.word("table") {
@@ -628,7 +632,7 @@ impl Parser<'_> {
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function, a struct, a field or a constant can be `pub`",
+                    "only a function, a type, a struct, a field or a constant can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -644,7 +648,7 @@ impl Parser<'_> {
                     at,
                 ));
             } else if let TokenKind::Ident(word) = self.kind()
-                && matches!(word.as_str(), "type" | "enum" | "trait" | "impl")
+                && matches!(word.as_str(), "enum" | "trait" | "impl")
             {
                 return Err(unsupported(&format!("a `{word}` item"), at));
             } else {
@@ -739,11 +743,52 @@ impl Parser<'_> {
         self.expect(&TokenKind::RBrace, "`}`")?;
         self.module.structs.push(StructDef {
             public,
+            distinct: false,
             name,
             generics,
             fields,
             span,
         });
+        Ok(())
+    }
+
+    fn type_item(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("a type name")?;
+        if name == "bytes" || IntType::from_name(&name).is_some() {
+            self.module.redefined.push(builtin::redefined(&name, span));
+        }
+        if *self.kind() == TokenKind::Lt {
+            return Err(unsupported("a parameter of a `type`", self.span()));
+        }
+        self.expect(&TokenKind::Assign, "`=`")?;
+        let distinct = self.at_word("distinct")
+            && matches!(
+                self.tokens[self.pos + 1].kind,
+                TokenKind::Ident(_) | TokenKind::LBracket | TokenKind::LParen
+            );
+        self.pos += usize::from(distinct);
+        let start = self.span();
+        let ty = self.ty()?;
+        let ty_span = start.merge(self.previous());
+        self.expect(&TokenKind::Semicolon, "`;` after the type declaration")?;
+        if distinct {
+            self.module.structs.push(StructDef {
+                public,
+                distinct,
+                name,
+                generics: Generics::default(),
+                fields: vec![(crate::VALUE.to_string(), ty, ty_span)],
+                span,
+            });
+        } else {
+            self.module.aliases.push(AliasDef {
+                public,
+                name,
+                ty,
+                ty_span,
+                span,
+            });
+        }
         Ok(())
     }
 

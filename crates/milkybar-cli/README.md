@@ -355,8 +355,8 @@ again, so its inputs do not depend on the other properties. A larger `N` only ad
 A sampled property is `sampled` if at least one input completed and none failed, even if the
 samples happen to cover the domain. Excluded samples count towards `N` and are not replaced;
 if the filter excludes all of them, the property is `incomplete` with the reason
-`no_admissible_sample`. A `bytes` or `Checked<T>` input, or one of more than 65536 values,
-cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
+`no_admissible_sample`. A `bytes`, `Checked<T>` or `distinct` input, or one of more than 65536
+values, cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
@@ -375,6 +375,21 @@ reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` b
 functions, tests, properties and structures, not to roles. `secrecy` checks them in every
 module, and `build --entry` refuses a function whose result may be secret, because the
 manifest cannot say so.
+
+A `type` item names a type. `type Count = u64;` is another name for `u64`.
+`type OrderId = distinct u64;` is a new type that no other type can replace:
+
+```text
+type OrderId = distinct u64;
+type CustomerId = distinct u64;
+
+fn next(id: OrderId) -> OrderId { return OrderId(id.value + 1); }
+```
+
+`OrderId(7)` builds a value and `id.value` reads what is inside. `next(CustomerId(7))` and
+`next(7)` are type errors. Two values of one distinct type can be compared with `==` and
+`!=`; no other operator applies. A distinct type is sent and drawn like the type inside it, and
+the manifest names it as the type of the message.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.

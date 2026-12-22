@@ -9,7 +9,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 22] = [
+const REFUSED: [(&str, &str, &str, &str); 21] = [
     (
         "Traits and operators",
         "",
@@ -38,7 +38,6 @@ const REFUSED: [(&str, &str, &str, &str); 22] = [
         "import \"std/curve.mb\" as curve;",
         "",
     ),
-    ("Distinct types", "", "type OrderId = distinct u64;", ""),
     (
         "Variants and matching",
         "",

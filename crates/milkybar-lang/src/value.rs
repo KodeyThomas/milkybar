@@ -44,7 +44,7 @@ pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Valu
                 .map(|i| const_to_value(i, elem, structs))
                 .collect(),
         ),
-        (ConstValue::Struct(items), Type::Struct(id)) => Value::Struct(
+        (ConstValue::Struct(_, items), Type::Struct(id)) => Value::Struct(
             items
                 .iter()
                 .zip(&structs[*id].fields)

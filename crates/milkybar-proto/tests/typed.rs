@@ -1044,6 +1044,85 @@ fn fields_of_two_modules_stay_distinct_in_messages() {
     assert_eq!(mixed.diagnostics[0].code, codes::FIELD_MISMATCH);
 }
 
+const ORDERS: &str = "field F = 17u256; type Count = u16;
+    type OrderId = distinct u16; type CustomerId = distinct Count; type Paid = distinct bool;
+    type Tag = distinct [u8; 2]; type Key = distinct F; type Outer = distinct OrderId;
+    struct Order { id: OrderId, paid: Paid, tag: Tag, key: Key, lines: Count }
+    fn next(id: OrderId) -> OrderId { return OrderId(id.value + 1); }
+    const FIRST: OrderId = OrderId(258);
+    protocol P { role Shop { let base = FIRST; } role Customer {}
+      step s { Shop { let outer = Outer(base);
+          let order = Order { id: next(base), paid: Paid(true), tag: Tag([7, 8]), key: Key(16), lines: 3 }; }
+        Shop -> Customer: outer; Shop -> Customer: order;
+        Customer { let id = next(outer.value); } Customer -> Shop: id; }
+      step t { Customer { let same = order.id == id && order.key.value + 1 == 0; } }
+      verify Shop { assert id == order.id; }
+      verify Customer { assert same && order.paid.value && order.tag == Tag([7, 8]); } }
+    test \"overflow\" { let last = OrderId(65535); assert next(last) == last; }
+    test \"index\" { let mut tag = Tag([1, 2]); tag.value[1] = 3; let i = tag.value[1]; assert tag.value[i] == 0; }
+    test \"equality\" { let id = next(FIRST); assert id == OrderId(259) && id != FIRST; assert id == FIRST; }";
+
+#[test]
+fn r6_a_distinct_type_is_sent_as_what_it_holds() {
+    let program = program(ORDERS);
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [true, true]);
+    assert_eq!(run.sent(0), [1, 2]);
+    assert_eq!(run.sent(1), [1, 3, 1, 7, 8, 16, 0, 3]);
+    assert_eq!(run.sent(2), [1, 3]);
+    let malformed: [(usize, &[u8]); 6] = [
+        (0, &[1]),
+        (0, &[1, 2, 0]),
+        (1, &[1, 3, 2, 7, 8, 16, 0, 3]),
+        (1, &[1, 3, 1, 7, 8, 17, 0, 3]),
+        (1, &[1, 3, 1, 7, 8, 16, 0]),
+        (1, &[1, 3, 1, 7, 8, 16, 0, 3, 0]),
+    ];
+    for (message, bytes) in malformed {
+        let run = on_both(&program, &[(message, bytes)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(message), "{bytes:?}");
+        assert_eq!(run.session().states[1], None);
+    }
+    assert_eq!(
+        test_ends(ORDERS),
+        [
+            (Some(TrapKind::ArithmeticOverflow), "id.value + 1"),
+            (Some(TrapKind::IndexOutOfBounds), "tag.value[i]"),
+            (None, "assert id == FIRST"),
+        ]
+    );
+}
+
+#[test]
+fn c11_a_received_distinct_value_is_not_another_type() {
+    for (from, to, site) in [
+        (
+            "next(outer.value)",
+            "next(outer.value.value)",
+            "outer.value.value",
+        ),
+        ("next(outer.value)", "next(CustomerId(1))", "CustomerId(1)"),
+        (
+            "let same = order.id == id",
+            "let same = CustomerId(order.id.value) == id",
+            "id",
+        ),
+        (
+            "assert id == order.id",
+            "assert id == order.lines",
+            "order.lines",
+        ),
+    ] {
+        assert!(ORDERS.contains(from), "{from}");
+        let source = ORDERS.replacen(from, to, 1);
+        let errors = load(&source).unwrap_err().diagnostics;
+        assert_eq!(errors.len(), 1, "{to}: {errors:?}");
+        assert_eq!(errors[0].code, codes::TYPE_MISMATCH, "{to}");
+        assert_eq!(text(&source, errors[0].span), site, "{to}");
+    }
+}
+
 #[test]
 fn a_checked_value_cannot_be_bound_by_a_role() {
     let source = "field F = 17u256;
