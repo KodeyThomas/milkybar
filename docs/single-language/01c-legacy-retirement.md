@@ -154,7 +154,9 @@ While the old parser exists, the first part has an exact test. A converted root 
 
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
+No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. Until then, `unified_roots.rs` in `milkybar-cli` converts every root in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. For an accepted root the test compares entries, deliveries and draws, and the [engine input](#scan) once that exists.
+
+The first change that converts a root in place adds the full check, as a test in `milkybar-cli`:
 
 1. Replace the example in place, and keep the old text under `crates/milkybar-cli/tests/conversion/` with the same relative path. The test pairs the two files and fails if either is missing.
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.
