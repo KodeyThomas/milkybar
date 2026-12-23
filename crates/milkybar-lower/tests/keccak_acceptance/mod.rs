@@ -1,9 +1,13 @@
+#[path = "../../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
+pub use frontends::compile;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, InterpOptions, Outcome, call_function, compile, ir};
+use milkybar_lang::{CallFailure, InterpOptions, Outcome, call_function, ir};
 use milkybar_lower::{EntryShape, Lowered, lower_program_with_shape};
 use milkybar_vm::{Outcome as VmOutcome, Profile, TrapKind as VmTrapKind};
 

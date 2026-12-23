@@ -1,10 +1,11 @@
+#[path = "../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
 use std::collections::HashMap;
 
+use frontends::{compile, compile_root};
 use milkybar_lang::token::TokenKind;
-use milkybar_lang::{
-    InterpOptions, compile, compile_root, ir, lexer, module, parser, pretty_program, preview,
-    stdlib,
-};
+use milkybar_lang::{InterpOptions, ir, lexer, module, parser, pretty_program, preview, stdlib};
 use milkybar_lower::{
     LowerErrorKind, TestDifferentialRun, lower_program, lower_test_drivers, run_tests_differential,
 };
@@ -168,7 +169,7 @@ fn standalone() -> Vec<&'static str> {
         .iter()
         .map(|(f, _)| *f)
         .filter(|f| {
-            compile_root(&format!("std/{f}"), module::std_file)
+            milkybar_lang::compile_root(&format!("std/{f}"), module::std_file)
                 .program
                 .is_ok()
         })
@@ -214,6 +215,8 @@ fn artifacts(
 fn an_unused_import_changes_no_byte() {
     let standalone = standalone();
     assert!(standalone.len() >= 3, "{standalone:?}");
+    let reserved = ["counter.mb", "groups/none.mb"];
+    assert!(reserved.iter().all(|f| standalone.contains(f)));
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lang");
     let mut cases: Vec<(String, HashMap<String, String>, String)> = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -228,14 +231,17 @@ fn an_unused_import_changes_no_byte() {
     }
     let mut entries = 0;
     for (name, files, root) in cases {
-        let load = |files: &HashMap<String, String>| {
-            let loaded = compile_root(&root, |p| {
-                files.get(p).cloned().or_else(|| module::std_file(p))
-            });
+        let load = |files: &HashMap<String, String>, in_both: bool| {
+            let resolve = |p: &str| files.get(p).cloned().or_else(|| module::std_file(p));
+            let loaded = if in_both {
+                compile_root(&root, resolve)
+            } else {
+                milkybar_lang::compile_root(&root, resolve)
+            };
             let program = loaded.program.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
             (program, loaded.warnings)
         };
-        let (program, _) = load(&files);
+        let (program, _) = load(&files, true);
         let fns: Vec<String> = program
             .funcs
             .iter()
@@ -247,15 +253,20 @@ fn an_unused_import_changes_no_byte() {
             .copied()
             .filter(|f| !files.contains_key(*f))
             .collect();
-        let mut more = files.clone();
-        more.insert(root.clone(), with_imports(&files[&root], &extra));
-        let (imported, warnings) = load(&more);
-        let unused = warnings.iter().filter(|w| w.code == "L0450");
-        assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
-        assert!(imported.funcs.len() > program.funcs.len(), "{name}");
+        let importable: Vec<&str> = (extra.iter().copied())
+            .filter(|f| !reserved.contains(f))
+            .collect();
         let a = artifacts(&program, &fns);
         entries += a.0.iter().filter(|e| e.is_ok()).count();
-        assert_eq!(a, artifacts(&imported, &fns), "{name}");
+        for (extra, in_both) in [(extra, false), (importable, true)] {
+            let mut more = files.clone();
+            more.insert(root.clone(), with_imports(&files[&root], &extra));
+            let (imported, warnings) = load(&more, in_both);
+            let unused = warnings.iter().filter(|w| w.code == "L0450");
+            assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
+            assert!(imported.funcs.len() > program.funcs.len(), "{name}");
+            assert_eq!(a, artifacts(&imported, &fns), "{name}");
+        }
     }
     assert!(entries > 50, "{entries} entries lower");
 }
@@ -293,7 +304,7 @@ fn unified_and_legacy_frontends_agree_on_modules_of_types_and_statements() {
         "lib/lang/prims.mb",
     ] {
         let source = read(path).unwrap();
-        let legacy = compile_root(path, read).program.unwrap();
+        let legacy = milkybar_lang::compile_root(path, read).program.unwrap();
         let unified = preview::check(path, read).checked.unwrap().program;
         let typed = |program: &ir::Program| {
             let text = pretty_program(program);

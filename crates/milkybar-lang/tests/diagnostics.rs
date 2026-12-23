@@ -1,5 +1,10 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
+
 fn errors(src: &str) -> Vec<String> {
-    let diags = milkybar_lang::compile(src).expect_err("rejected");
+    let diags = compile(src).expect_err("rejected");
     diags.into_iter().map(|d| d.message).collect()
 }
 
@@ -58,7 +63,7 @@ fn a_failed_let_does_not_cascade() {
 #[test]
 fn every_diagnostic_has_a_code() {
     for src in ["fn f() -> u64 { return nope; }", "fn f() { @ }", "fn f( {"] {
-        for d in milkybar_lang::compile(src).expect_err("rejected") {
+        for d in compile(src).expect_err("rejected") {
             assert!(milkybar_lang::codes::ALL.contains(&d.code), "{d:?}");
         }
     }

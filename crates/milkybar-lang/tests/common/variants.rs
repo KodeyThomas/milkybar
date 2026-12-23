@@ -1,7 +1,10 @@
+mod frontends;
+
+use frontends::compile;
 use std::ops::Range;
 
 use milkybar_lang::ir::{Arm, Block, Expr, Place, Program, Stmt, StructDef, Type, Variant};
-use milkybar_lang::{bounds, compile, ir};
+use milkybar_lang::{bounds, ir};
 
 /// The name of each variant and the fields of its payload.
 pub type Variants<'a> = &'a [(&'a str, Range<usize>)];

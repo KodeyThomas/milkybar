@@ -1,5 +1,9 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lang::ir::{Bound, Expr, Program, Stmt};
-use milkybar_lang::{InterpOptions, Outcome, compile, run_tests};
+use milkybar_lang::{InterpOptions, Outcome, run_tests};
 
 fn compile_ok(src: &str) -> Program {
     compile(src).unwrap_or_else(|diags| {
@@ -392,7 +396,10 @@ impl Gen {
         g.line("return 0u64;\n}");
         for t in 0..4 {
             let args: Vec<String> = params.iter().map(|(_, w)| g.literal(*w)).collect();
-            g.line(&format!("test \"r{t}\" {{ f({}); }}", args.join(", ")));
+            g.line(&format!(
+                "test \"r{t}\" {{ f({}); assert(true); }}",
+                args.join(", ")
+            ));
         }
         (std::mem::take(&mut g.src), g)
     }

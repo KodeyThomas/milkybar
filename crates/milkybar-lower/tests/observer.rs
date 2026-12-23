@@ -1,3 +1,7 @@
+#[path = "../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lower::lower_test_drivers;
 use milkybar_vm::{Profile, TraceDigest, TraceRecorder};
 
@@ -15,7 +19,7 @@ fn observed_test_drivers_match_unobserved() {
         paths.sort();
         for path in paths {
             let source = std::fs::read_to_string(&path).expect("source");
-            let Ok(program) = milkybar_lang::compile(&source) else {
+            let Ok(program) = compile(&source) else {
                 continue;
             };
             for driver in lower_test_drivers(&program, &profile) {

@@ -1,6 +1,10 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use std::path::PathBuf;
 
-use milkybar_lang::{InterpOptions, Outcome, compile, run_tests};
+use milkybar_lang::{InterpOptions, Outcome, run_tests};
 
 fn examples_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/lang")

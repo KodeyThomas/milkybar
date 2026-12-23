@@ -3,11 +3,11 @@ mod keccak_acceptance;
 
 use keccak_acceptance::{
     AcceptanceRun, CompiledResult, CompiledRun, DECLARED_CALL_DEPTH, DECLARED_FUEL,
-    DECLARED_MEM_BYTES, HashCase, KAT_PATH, compile_library, compiled_profile, declared_options,
-    first_mismatch, hex, load_kat, load_multi_block_keccak, run_compiled_vectors, run_interpreter,
-    run_vectors_through_tests,
+    DECLARED_MEM_BYTES, HashCase, KAT_PATH, compile, compile_library, compiled_profile,
+    declared_options, first_mismatch, hex, load_kat, load_multi_block_keccak, run_compiled_vectors,
+    run_interpreter, run_vectors_through_tests,
 };
-use milkybar_lang::{InterpOptions, compile};
+use milkybar_lang::InterpOptions;
 use milkybar_vm::Profile;
 
 #[test]

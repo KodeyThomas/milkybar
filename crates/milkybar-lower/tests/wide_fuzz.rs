@@ -10,7 +10,7 @@ use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::Program;
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::Wide;
-use milkybar_lang::{TrapKind, codes, compile, preview};
+use milkybar_lang::{TrapKind, codes, preview};
 use milkybar_lower::{Lowered, lower_program};
 use milkybar_vm::Profile;
 
@@ -501,7 +501,7 @@ fn a_constant_has_the_value_of_the_same_expression_at_run_time() {
         let (program, lowered) = lowered(&run);
         let at_run_time = agree(&program, &lowered, &[], &profile);
         let constant = format!("{items}const X: {ty} = {e}; fn f() -> {ty} {{ return X; }}");
-        match compile(&constant) {
+        match common::compile(&constant) {
             Ok(program) => {
                 let lowered = lower_program(&program, "f", &profile).unwrap();
                 let value = agree(&program, &lowered, &[], &profile);

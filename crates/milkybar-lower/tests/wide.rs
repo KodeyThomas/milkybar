@@ -341,10 +341,10 @@ test \"functions\" {
     assert(select(a.ok, max, TOP) == TOP);
 }
 test \"rejects\" { assert(LOW > 0); }
-test \"traps\" { let x = TOP; let y = x + x; }
-test \"index\" { let x = at([1, 2, 3, 4], TOP); }
-test \"slice\" { let x = part(b\"abc\", TOP); }
-test \"far\" { let x = at([1, 2, 3, 4], 4); }
+test \"traps\" { let x = TOP; let y = x + x; assert(true); }
+test \"index\" { let x = at([1, 2, 3, 4], TOP); assert(true); }
+test \"slice\" { let x = part(b\"abc\", TOP); assert(true); }
+test \"far\" { let x = at([1, 2, 3, 4], 4); assert(true); }
 ";
     let passed = assert_tests_agree(source);
     let expected = [true, true, true, true, false, false, false, false, false];

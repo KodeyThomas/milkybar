@@ -1,4 +1,8 @@
-use milkybar_lang::{InterpOptions, Outcome, TrapKind, compile, run_tests, secrecy};
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
+use milkybar_lang::{InterpOptions, Outcome, TrapKind, run_tests, secrecy};
 
 const FIELDS: &str = "
 const P: u256 = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
@@ -140,8 +144,8 @@ fn zero_divisors_trap() {
     let out = run("
 fn d(a: Fe, b: Fe) -> Fe { return a / b; }
 fn i(a: Fe) -> Fe { return inv(a); }
-test \"div\" { let z: Fe = 0; let x = d(1, z); }
-test \"inv\" { let z: Fe = 0; let x = i(z); }
+test \"div\" { let z: Fe = 0; let x = d(1, z); assert(true); }
+test \"inv\" { let z: Fe = 0; let x = i(z); assert(true); }
 ");
     for (name, outcome) in out {
         assert!(

@@ -1,4 +1,7 @@
-use milkybar_lang::compile;
+#[path = "../../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
+pub use frontends::compile;
 use milkybar_lang::ir::Program;
 
 pub fn compile_ok(source: &str) -> Program {

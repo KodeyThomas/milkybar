@@ -118,7 +118,7 @@ test "a match in a loop" {
     let v = same(9u64);
     let mut sum = 0u64;
     let mut kept = [point(0u64, false); 6];
-    let mut out = b"";
+    let mut out: bytes = b"";
     for i in 0..6u64 {
         sum = sum + match_201_u64(sample(i % 3u64), p.a, i, v);
         kept[match_012_u64(sample(i % 3u64), i, i, i)] =
@@ -134,7 +134,7 @@ test "a match in a loop" {
 }
 
 test "bytes results" {
-    let s = b"ab";
+    let s: bytes = b"ab";
     let mut t = match_210_bytes(sample(2u64), s + b"c", s, b"");
     assert(t == b"abc" && text(sample(0u64), s) == b"ab" && text(sample(2u64), t) == b"abcabc");
     t = match_210_bytes(sample(1u64), s, t[1..3], t);
@@ -255,7 +255,7 @@ fn a_bytes_payload_runs_in_the_interpreter_and_is_rejected_by_type() {
 struct M { tag: u32, text: bytes }
 fn match_01_bytes(m: M, a: bytes, b: bytes) -> bytes { return a; }
 test "payload" {
-    let text = b"outer";
+    let text: bytes = b"outer";
     assert(match_01_bytes(M { tag: 1u32, text: b"in" }, text, text + b"ner") == b"inner");
     assert(match_01_bytes(M { tag: 0u32, text: b"" }, text, b"") == b"outer");
 }

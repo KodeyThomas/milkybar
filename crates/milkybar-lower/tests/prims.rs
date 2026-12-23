@@ -1,3 +1,7 @@
+#[path = "../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
 use milkybar_lower::{LoweredSet, PRIMS, RejectTag, lower_entries};
@@ -141,7 +145,7 @@ fn non_residue(m: [u64; 4]) -> Option<[u64; 4]> {
 
 #[test]
 fn prims_agree_with_the_precompiles_three_ways() {
-    let program = milkybar_lang::compile(&source()).expect("prims compile");
+    let program = compile(&source()).expect("prims compile");
     let vm = Run::new(&program);
     let interp = InterpOptions {
         fuel: u64::MAX / 2,
@@ -297,7 +301,7 @@ fn a_programs_own_prim_runs_its_body() {
     ];
     let own = bad.map(|(name, source)| (name, source, 5));
     for (name, source, expected) in own.into_iter().chain(hash.map(|(n, s)| (n, s, 0))) {
-        let program = milkybar_lang::compile(&format!("{curve}\n{source}")).expect("compiles");
+        let program = compile(&format!("{curve}\n{source}")).expect("compiles");
         let (functions, output) = run_entry(&program, 5);
         assert!(functions.iter().any(|f| f == name), "{name}");
         assert_eq!(output, Some(Word::from_u64(expected)), "{name}");
@@ -335,7 +339,7 @@ fn only_the_contract_definition_is_a_precompile() {
         return prim_fsub(7u256, a, 1u256).v + prim_fmul(7u256, a, a).v;
     }";
     for (source, ordinary) in [(lib, false), (changed, true)] {
-        let program = milkybar_lang::compile(&format!("{source}\n{entry}")).expect("compiles");
+        let program = compile(&format!("{source}\n{entry}")).expect("compiles");
         let (functions, output) = run_entry(&program, 5);
         let lowered = |name: &str| functions.iter().any(|f| f == name);
         assert_eq!(lowered("prim_fsub"), ordinary);
@@ -348,7 +352,7 @@ fn only_the_contract_definition_is_a_precompile() {
 fn target_isa_is_2_in_both_runs() {
     let source = "fn entry() -> u16 { return target_isa(); }
         test \"isa\" { assert(target_isa() == 1u16 || target_isa() == 2u16); }";
-    let program = milkybar_lang::compile(source).expect("compiles");
+    let program = compile(source).expect("compiles");
     let set =
         lower_entries(&program, &[("entry", Default::default())], &profile()).expect("lowers");
     let outcome = set
@@ -368,7 +372,7 @@ fn target_isa_is_2_in_both_runs() {
     };
     let value = call_function(&program, "entry", Vec::new(), &options).expect("runs");
     assert!(matches!(value, Value::Int(v) if v.limbs == [2, 0, 0, 0]));
-    assert!(milkybar_lang::compile("fn target_isa() -> u16 { return 3u16; }").is_err());
+    assert!(compile("fn target_isa() -> u16 { return 3u16; }").is_err());
 }
 
 #[test]
@@ -386,8 +390,7 @@ fn an_isa_test_is_resolved_before_lowering() {
     .expect("prims.mb readable");
     let guard = "if !(2u16 != target_isa()) { return prim_fmul(7u256, a, a).v; }";
     let lower = |guard: &str| {
-        let program = milkybar_lang::compile(&format!("{lib}{}", body.replace("GUARD", guard)))
-            .expect("compiles");
+        let program = compile(&format!("{lib}{}", body.replace("GUARD", guard))).expect("compiles");
         lower_entries(&program, &[("entry", Default::default())], &profile()).expect("lowers")
     };
     let functions = |set: &LoweredSet| {
@@ -513,7 +516,7 @@ fn curve_prims_agree_with_the_precompiles_three_ways() {
     ))
     .expect("prims.mb readable");
     let (source, prims) = curve_source(&base);
-    let program = milkybar_lang::compile(&source).expect("curve prims compile");
+    let program = compile(&source).expect("curve prims compile");
     let names: Vec<String> = prims.iter().map(|(name, ..)| format!("e_{name}")).collect();
     let vm = Run::entries(&program, &names);
     let interp = InterpOptions {
@@ -717,7 +720,7 @@ fn multiplication_prims_agree_three_ways(terms: usize) {
             len = 32 * (n + 1),
         ));
     }
-    let program = milkybar_lang::compile(&source).expect("multiplication prims compile");
+    let program = compile(&source).expect("multiplication prims compile");
     let names: Vec<String> = prims.iter().map(|(name, ..)| format!("e_{name}")).collect();
     let vm = Run::entries(&program, &names);
     let interp = InterpOptions {
@@ -915,7 +918,7 @@ fn hash_prims_agree_three_ways() {
             args.join(", ")
         ));
     }
-    let program = milkybar_lang::compile(&source).expect("hash libraries compile");
+    let program = compile(&source).expect("hash libraries compile");
     let names: Vec<String> = prims.iter().map(|p| format!("e_{}", p.0)).collect();
     let vm = Run::entries(&program, &names);
     let interp = InterpOptions {

@@ -569,37 +569,42 @@ fn lit_mix(i: u64) -> u64 {
     return len(b"abcd");
 }
 "#;
-    let program = compile_ok(source);
-    let shape = EntryShape::new();
-    let lowered = lower_ok(&program, "lit_len", &shape);
-    check(&lowered, &program, "lit_len", &[]);
-
-    let lowered = lower_ok(&program, "lit_mix", &shape);
-    for i in [0u64, 1, 3, 4, 9] {
-        check(
-            &lowered,
-            &program,
-            "lit_mix",
-            &[Value::Int(LangU256::from_u64(i))],
-        );
+    let typed = r#"
+fn lit_len() -> u64 { let s: bytes = b"hello"; return len(s); }
+fn lit_at(i: u64) -> u8 { let s: bytes = b"hello"; return s[i]; }
+fn lit_mix(i: u64) -> u64 {
+    let s: bytes = b"abcd";
+    if i < len(s) {
+        return (s[i] as u64) * 3u64;
     }
+    return len(s);
+}
+"#;
+    let legacy = milkybar_lang::compile(source).unwrap_or_else(|d| panic!("{d:?}"));
+    for program in [legacy, compile_ok(typed)] {
+        let shape = EntryShape::new();
+        let lowered = lower_ok(&program, "lit_len", &shape);
+        check(&lowered, &program, "lit_len", &[]);
 
-    let lowered = lower_ok(&program, "lit_at", &shape);
-    for i in [0u64, 4] {
-        check(
-            &lowered,
-            &program,
-            "lit_at",
-            &[Value::Int(LangU256::from_u64(i))],
-        );
-    }
-    for i in [5u64, 6, u64::MAX] {
-        check(
-            &lowered,
-            &program,
-            "lit_at",
-            &[Value::Int(LangU256::from_u64(i))],
-        );
+        let lowered = lower_ok(&program, "lit_mix", &shape);
+        for i in [0u64, 1, 3, 4, 9] {
+            check(
+                &lowered,
+                &program,
+                "lit_mix",
+                &[Value::Int(LangU256::from_u64(i))],
+            );
+        }
+
+        let lowered = lower_ok(&program, "lit_at", &shape);
+        for i in [0u64, 4, 5, 6, u64::MAX] {
+            check(
+                &lowered,
+                &program,
+                "lit_at",
+                &[Value::Int(LangU256::from_u64(i))],
+            );
+        }
     }
 }
 

@@ -1,4 +1,8 @@
-use milkybar_lang::{Severity, compile, secrecy};
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
+use milkybar_lang::{Severity, secrecy};
 
 fn diagnostics(src: &str) -> Vec<(&'static str, String)> {
     let program = compile(src).unwrap_or_else(|d| panic!("{src}: {d:?}"));

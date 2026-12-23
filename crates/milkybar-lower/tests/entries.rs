@@ -1,4 +1,7 @@
-use milkybar_lang::compile;
+#[path = "../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lang::u256::U256;
 use milkybar_lang::value::Value;
 use milkybar_lower::{EntryShape, LowerErrorKind, lower_entries, lower_program_with_shape};
