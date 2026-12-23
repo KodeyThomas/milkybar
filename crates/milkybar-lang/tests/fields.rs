@@ -1,7 +1,10 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::{InterpOptions, Outcome, TrapKind, run_tests, secrecy};
 
 const FIELDS: &str = "
@@ -32,11 +35,9 @@ fn passes(src: &str) {
 
 fn errors(src: &str) -> Vec<(&'static str, String)> {
     let src = format!("{FIELDS}{src}");
-    compile(&src)
-        .expect_err("rejected")
-        .into_iter()
-        .map(|d| (d.code, d.message))
-        .collect()
+    let found = compile(&unmarked(&src)).expect_err("rejected");
+    assert_places(&src, &found);
+    found.into_iter().map(|d| (d.code, d.message)).collect()
 }
 
 fn one_error(code: &str, src: &str) -> String {
@@ -51,7 +52,7 @@ fn arithmetic_is_mod_m() {
     passes(
         "
 test \"ring\" {
-    let a: Fe = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEC;
+    let a: Fe = 57896044618658097711785492504343953926634992332820282019728792003956564819948;
     assert(a + 1 == 0);
     assert(0 - a == 1);
     assert(-a == 1);
@@ -98,7 +99,7 @@ test \"conversions\" {
     assert(b[0] == 2u8 && b[1] == 1u8 && b[31] == 0u8);
     let c: [u8; 32] = to_be_bytes(Fe::reduce(0x0102u256));
     assert(c[31] == 2u8 && c[30] == 1u8);
-    assert(Fe::from_le_bytes(b).v == 0x0102 && Fe::from_be_bytes(c).ok);
+    assert(Fe::from_le_bytes(b).v == 258 && Fe::from_be_bytes(c).ok);
     let k: [u8; 2] = to_le_bytes(Zq::reduce(3328u256));
     assert(k[0] == 0x00u8 && k[1] == 0x0Du8);
     let big: [u8; 2] = [0x01u8, 0x0Du8];
@@ -201,16 +202,16 @@ fn certificates_prove_primes_above_2_64() {
 
 #[test]
 fn l0423_fields_do_not_mix() {
-    let m = one_error("L0423", "fn f(a: Fe) -> Fe { return a * 2u256; }");
+    let m = one_error("L0423", "fn f(a: Fe) -> Fe { return «a * 2u256»; }");
     assert_eq!(m, "mismatched types: `Fe` and `u256`");
-    one_error("L0423", "fn f(a: Fe, b: Scalar) -> Fe { return a + b; }");
-    one_error("L0423", "fn f(a: Fe) -> u256 { return a; }");
-    one_error("L0423", "fn f(a: u256) -> Fe { return a; }");
-    one_error("L0423", "fn f(a: Fe) -> bool { return a == 1u256; }");
-    one_error("L0423", "const X: Fe = 1u256;");
+    one_error("L0423", "fn f(a: Fe, b: Scalar) -> Fe { return «a + b»; }");
+    one_error("L0423", "fn f(a: Fe) -> u256 { return «a»; }");
+    one_error("L0423", "fn f(a: u256) -> Fe { return «a»; }");
+    one_error("L0423", "fn f(a: Fe) -> bool { return a == «1u256»; }");
+    one_error("L0423", "const «X»: Fe = 1u256;");
     one_error(
         "L0423",
-        "fn f(a: Scalar) -> Fe { return select(true, a, a); }",
+        "fn f(a: Scalar) -> Fe { return «select(true, a, a)»; }",
     );
 }
 
@@ -237,46 +238,47 @@ fn l0424_operators_fields_do_not_have() {
         };
         let m = one_error(
             "L0424",
-            &format!("fn f(a: Fe, b: Fe) -> {ty} {{ return {body}; }}"),
+            &format!("fn f(a: Fe, b: Fe) -> {ty} {{ return «{body}»; }}"),
         );
         assert!(m.contains("not defined on field types"), "{body}: {m}");
     }
-    one_error("L0424", "fn f(a: u256) -> Fe { return a as Fe; }");
+    one_error("L0424", "fn f(a: u256) -> Fe { return «a as Fe»; }");
 }
 
 #[test]
 fn l0425_literals_are_canonical() {
     let m = one_error(
         "L0425",
-        "fn f() -> Scalar { return 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EE; }",
+        "fn f() -> Scalar { return «7237005577332262213973186563042994240857116359379907606001950938285454250990»; }",
     );
     assert!(m.contains("not below the modulus of `Scalar`"), "{m}");
-    one_error("L0425", "const X: Zq = 3329;");
-    one_error("L0425", "fn f(a: Zq) -> bool { return a == 3329; }");
+    one_error("L0425", "const X: Zq = «3329»;");
+    one_error("L0425", "fn f(a: Zq) -> bool { return a == «3329»; }");
 }
 
 #[test]
 fn l0426_invalid_declarations() {
     let cases = [
-        ("field F = x;", "constant integer expression"),
-        ("field F = 3328;", "odd and at least 3"),
-        ("field F = 1;", "odd and at least 3"),
-        ("field F = 3327;", "not proven prime"),
-        ("field F = 3215031751u64;", "not proven prime"),
+        ("field «F» = x;", "constant integer expression"),
+        ("field «F» = 3328;", "odd and at least 3"),
+        ("field «F» = 1;", "odd and at least 3"),
+        ("field «F» = 3327;", "not proven prime"),
+        ("field «F» = 3215031751u64;", "not proven prime"),
         (
-            "field F = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFu256;",
+            "field «F» = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFu256;",
             "not proven prime",
         ),
         (
-            "field F = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001u256;",
+            "field «F» = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001u256;",
             "not proven prime",
         ),
-        ("field F = 3329 by { 2^4: 3 };", "not proven prime"),
-        ("field F = 3329 by { 2^8: 1 };", "not proven prime"),
-        ("field F = 3329 by { 2^8: x };", "certificate entry"),
+        ("field «F» = 3329 by { 2^4: 3 };", "not proven prime"),
+        ("field «F» = 3329 by { 2^8: 1 };", "not proven prime"),
+        ("field F = 3329 by { «2^8: x» };", "certificate entry"),
     ];
     for (src, want) in cases {
-        let e = compile(src).expect_err(src);
+        let e = compile(&unmarked(src)).expect_err(src);
+        assert_places(src, &e);
         assert_eq!(e.len(), 1, "{src}: {e:?}");
         assert_eq!(e[0].code, "L0426", "{src}");
         assert!(e[0].message.contains(want), "{src}: {}", e[0].message);
@@ -301,11 +303,12 @@ fn l0426_invalid_declarations() {
 fn l0427_secret_zero_tests() {
     let warnings = |body: &str| -> Vec<&'static str> {
         let src = format!("{FIELDS}fn f(k: secret Fe, p: Fe) -> secret Fe {{ {body} }}");
-        let program = compile(&src).unwrap();
-        secrecy::check(&program).iter().map(|d| d.code).collect()
+        let found = secrecy::check(&compile(&unmarked(&src)).unwrap());
+        assert_places(&src, &found);
+        found.iter().map(|d| d.code).collect()
     };
-    assert_eq!(warnings("return p / k;"), ["L0427"]);
-    assert_eq!(warnings("return inv(k);"), ["L0427"]);
+    assert_eq!(warnings("return p / «k»;"), ["L0427"]);
+    assert_eq!(warnings("return inv(«k»);"), ["L0427"]);
     assert_eq!(
         warnings(
             "let t = try_inv(k); let s = sqrt(k); return k / p + k * k - pow(k, 3u256) + select(t.ok, k, s.v) + -k;"
@@ -317,9 +320,11 @@ fn l0427_secret_zero_tests() {
 #[test]
 fn built_in_names_are_reserved() {
     for name in ["inv", "select", "pow", "to_u256"] {
-        let e = compile(&format!("fn {name}() -> u8 {{ return 1u8; }}")).expect_err(name);
+        let src = format!("fn «{name}»() -> u8 {{ return 1u8; }}");
+        let e = compile(&unmarked(&src)).expect_err(name);
+        assert_places(&src, &e);
         assert!(e[0].message.contains("built-in"), "{name}");
     }
-    let e = errors("fn f() -> Fe { return Fe::nope(1u256); }");
+    let e = errors("fn f() -> Fe { return «Fe::nope(1u256)»; }");
     assert_eq!(e[0].1, "no built-in `nope` on field `Fe`");
 }

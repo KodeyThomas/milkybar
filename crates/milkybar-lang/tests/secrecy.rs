@@ -1,10 +1,13 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
-use milkybar_lang::{Severity, secrecy};
+use marks::{assert_places, unmarked};
+use milkybar_lang::{Diagnostic, Severity, secrecy};
 
-fn diagnostics(src: &str) -> Vec<(&'static str, String)> {
+fn diagnostics(src: &str) -> Vec<Diagnostic> {
     let program = compile(src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
     secrecy::check(&program)
         .into_iter()
@@ -15,14 +18,15 @@ fn diagnostics(src: &str) -> Vec<(&'static str, String)> {
             };
             assert_eq!(d.severity, severity, "{d:?}");
         })
-        .map(|d| (d.code, d.message))
         .collect()
 }
 
 fn one(src: &str) -> (&'static str, String) {
-    let w = diagnostics(src);
+    let w = diagnostics(&unmarked(src));
+    assert_places(src, &w);
     assert_eq!(w.len(), 1, "{src}: {w:?}");
-    w.into_iter().next().unwrap()
+    let d = w.into_iter().next().unwrap();
+    (d.code, d.message)
 }
 
 const PRIMS: &str = "
@@ -34,46 +38,50 @@ fn prim_sha256_block(h: u256, w: u256) -> u256 { return h ^ w; }
 #[test]
 fn every_sink_is_reported_with_its_code() {
     let cases: &[(&str, &str, &str)] = &[
-        ("if k == 1u256 { return 1u256; }", "L0401", "`if` condition"),
-        ("for i in 0u64..(k as u64) { }", "L0401", "loop bound"),
         (
-            "if k == 1u256 && p == 1u256 { return 1u256; }",
+            "if «k == 1u256» { return 1u256; }",
+            "L0401",
+            "`if` condition",
+        ),
+        ("for i in 0u64..«(k as u64)» { }", "L0401", "loop bound"),
+        (
+            "if «k == 1u256 && p == 1u256» { return 1u256; }",
             "L0401",
             "`if` condition",
         ),
         (
-            "let b = k == 1u256 || p == 1u256;",
+            "let b = «k == 1u256» || p == 1u256;",
             "L0401",
             "left operand of `&&`/`||`",
         ),
-        ("assert(k != 0u256);", "L0408", "`assert` condition"),
+        ("assert«(k != 0u256)»;", "L0408", "`assert` condition"),
         (
-            "let a = [0u8; 4]; let x = a[k as u64];",
+            "let a = [0u8; 4]; let x = a[«k as u64»];",
             "L0403",
             "array or `bytes` index",
         ),
         (
-            "let mut a = [0u8; 4]; a[k as u64] = 1u8;",
+            "let mut a = [0u8; 4]; a[«k as u64»] = 1u8;",
             "L0403",
             "array or `bytes` index",
         ),
-        ("let s = bs[0u64..(k as u64)];", "L0403", "slice bound"),
-        ("let x = k / p;", "L0404", "dividend of `/` or `%`"),
-        ("let x = p % k;", "L0404", "divisor of `/` or `%`"),
-        ("let x = p << k;", "L0405", "shift amount"),
-        ("let x = k < p;", "L0405", "operand of `<`"),
-        ("let x = sb == bs;", "L0406", "`==` on `bytes`"),
+        ("let s = bs[0u64..«(k as u64)»];", "L0403", "slice bound"),
+        ("let x = «k» / p;", "L0404", "dividend of `/` or `%`"),
+        ("let x = p % «k»;", "L0404", "divisor of `/` or `%`"),
+        ("let x = p << «k»;", "L0405", "shift amount"),
+        ("let x = «k < p»;", "L0405", "operand of `<`"),
+        ("let x = «sb == bs»;", "L0406", "`==` on `bytes`"),
         (
-            "let x = prim_fmul(k, p, p);",
+            "let x = «prim_fmul(k, p, p)»;",
             "L0407",
             "modulus or descriptor",
         ),
         (
-            "let x = prim_sw_smul_vt(p, k, p);",
+            "let x = «prim_sw_smul_vt(p, k, p)»;",
             "L0407",
             "variable-time precompile",
         ),
-        ("let x: public u256 = k +% p;", "L0409", "`public` value"),
+        ("let x: public u256 = «k +% p»;", "L0409", "`public` value"),
     ];
     for (body, code, message) in cases {
         let src = format!(
@@ -108,9 +116,9 @@ fn a_bool_cast_keeps_the_label() {
         return (k & m) | (p & ~m);
     }";
     assert_eq!(diagnostics(select), []);
-    let leak = "fn f(k: secret u256) -> public u8 { return (k == 0u256) as u8; }";
+    let leak = "fn f(k: secret u256) -> public u8 { return «(k == 0u256) as u8»; }";
     assert_eq!(one(leak).0, "L0409");
-    let branch = "fn f(k: secret u256) -> u256 { if (k == 0u256) as u8 == 1u8 { return 1u256; } return 0u256; }";
+    let branch = "fn f(k: secret u256) -> u256 { if «(k == 0u256) as u8 == 1u8» { return 1u256; } return 0u256; }";
     assert_eq!(one(branch).0, "L0401");
 }
 
@@ -122,11 +130,13 @@ fn unannotated_programs_have_no_secrets() {
 
 #[test]
 fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
-    let src = "fn leaf(b: u256) -> u256 { if b == 0u256 { return 1u256; } return b; }
+    let marked = "fn leaf(b: u256) -> u256 { if b == 0u256 { return 1u256; } return b; }
         fn mid(a: u256, b: u256) -> u256 { return leaf(b) +% a; }
-        fn top(k: secret u256) -> u256 { return mid(k, 1u256) +% mid(1u256, k); }";
-    let program = compile(src).unwrap();
+        fn top(k: secret u256) -> u256 { return mid(k, 1u256) +% «mid(1u256, k)»; }";
+    let src = unmarked(marked);
+    let program = compile(&src).unwrap();
     let diags = secrecy::check(&program);
+    assert_places(marked, &diags);
     assert_eq!(diags.len(), 1, "{diags:?}");
     let d = &diags[0];
     assert_eq!(d.code, "L0402");
@@ -139,7 +149,7 @@ fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
         d.notes[0].0,
         "mid(b) -> leaf(b) -> the `if` condition in `leaf`"
     );
-    let rendered = d.render("f.mb", src);
+    let rendered = d.render("f.mb", &src);
     assert!(rendered.contains("error[L0402]"), "{rendered}");
     assert!(rendered.contains("(f.mb:1:31)"), "{rendered}");
 }
@@ -151,7 +161,7 @@ fn polymorphic_callees_follow_their_arguments() {
             let public_only = sel(p, 1u256);
             if public_only == 0u256 { return 0u256; }
             let s = sel(k, p);
-            if s == 0u256 { return 1u256; }
+            if «s == 0u256» { return 1u256; }
             return 2u256;
         }";
     let (code, message) = one(src);
@@ -163,7 +173,7 @@ fn polymorphic_callees_follow_their_arguments() {
 fn declassify_ends_the_taint_and_warns_when_redundant() {
     let src = "fn f(k: secret u256, p: u256) -> public u256 {
         if declassify(k == 0u256, \"the zero key is rejected\") { return 0u256; }
-        let q = declassify(p + 7u256, \"a constant is already public\") ^ declassify(7u256, \"already public\");
+        let q = declassify(p + 7u256, \"a constant is already public\") ^ «declassify(7u256, \"already public\")»;
         return declassify(k ^ q, \"test\");
     }";
     let (code, message) = one(src);
@@ -176,23 +186,23 @@ fn qualified_results_fields_and_parameters() {
     let structs = "struct Out { state: secret u256, outbox: public u256 }";
     let cases: &[(&str, Option<&str>)] = &[
         (
-            "fn f(k: secret u256) -> public u256 { return k; }",
+            "fn f(k: secret u256) -> public u256 { return «k»; }",
             Some("L0409"),
         ),
         (
-            "fn s() -> secret u256 { return 1u256; } fn f() -> u256 { if s() == 1u256 { return 1u256; } return 0u256; }",
+            "fn s() -> secret u256 { return 1u256; } fn f() -> u256 { if «s() == 1u256» { return 1u256; } return 0u256; }",
             Some("L0401"),
         ),
         (
-            "fn f(o: Out) -> u256 { if o.outbox == 0u256 { return 1u256; } if o.state == 0u256 { return 2u256; } return 0u256; }",
+            "fn f(o: Out) -> u256 { if o.outbox == 0u256 { return 1u256; } if «o.state == 0u256» { return 2u256; } return 0u256; }",
             Some("L0401"),
         ),
         (
-            "fn f(k: secret u256) -> Out { return Out { state: k, outbox: k }; }",
+            "fn f(k: secret u256) -> Out { return Out { state: k, outbox: «k» }; }",
             Some("L0409"),
         ),
         (
-            "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.outbox = k; return p; }",
+            "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.outbox = «k»; return p; }",
             Some("L0409"),
         ),
         (
@@ -200,11 +210,11 @@ fn qualified_results_fields_and_parameters() {
             None,
         ),
         (
-            "fn f(k: secret u256) -> u256 { let mut x: public u256 = 0u256; x = k; return 0u256; }",
+            "fn f(k: secret u256) -> u256 { let mut x: public u256 = 0u256; x = «k»; return 0u256; }",
             Some("L0409"),
         ),
         (
-            "fn g(x: public u256) -> u256 { return x; } fn f(k: secret u256) -> u256 { return g(k); }",
+            "fn g(x: public u256) -> u256 { return x; } fn f(k: secret u256) -> u256 { return «g(k)»; }",
             Some("L0402"),
         ),
         (
@@ -214,7 +224,9 @@ fn qualified_results_fields_and_parameters() {
     ];
     for (src, code) in cases {
         let src = format!("{structs}\n{src}");
-        let codes: Vec<_> = diagnostics(&src).into_iter().map(|w| w.0).collect();
+        let found = diagnostics(&unmarked(&src));
+        assert_places(&src, &found);
+        let codes: Vec<_> = found.iter().map(|w| w.code).collect();
         assert_eq!(codes, code.iter().copied().collect::<Vec<_>>(), "{src}");
     }
 }
@@ -222,7 +234,7 @@ fn qualified_results_fields_and_parameters() {
 #[test]
 fn one_report_per_statement() {
     let src = "fn f(a: secret u256, b: secret u256) -> u256 {
-        if a >= 7u256 || b >= 7u256 { return 1u256; }
+        if «a >= 7u256 || b >= 7u256» { return 1u256; }
         return 0u256;
     }";
     let (code, message) = one(src);
@@ -240,10 +252,10 @@ fn precompile_references_meet_their_contract() {
 #[test]
 fn unproven_checks_on_secrets_are_l0422() {
     for body in [
-        "return k + p;",
-        "return p - k;",
-        "return k * p;",
-        "return (k as u8) as u64;",
+        "return «k + p»;",
+        "return «p - k»;",
+        "return «k * p»;",
+        "return «(k as u8)» as u64;",
     ] {
         let src = format!("fn f(k: secret u64, p: u64) -> u64 {{ {body} }}");
         let (code, _) = one(&src);
@@ -272,7 +284,7 @@ fn checked_and_saturating_builtins_are_not_sinks() {
         let c = checked_mul(k, p);
         return saturating_add(c.v, k) +% saturating_sub(p, k);
     }
-    fn g(k: secret u64) -> public bool { return checked_add(k, 1u64).ok; }";
+    fn g(k: secret u64) -> public bool { return «checked_add(k, 1u64).ok»; }";
     assert_eq!(one(src).0, "L0409");
 }
 
@@ -288,7 +300,7 @@ fn an_inner_binding_leaves_the_outer_label_in_place() {
             "fn f(k: secret u64, n: u64) -> u64 {{
                 let mut x: public u64 = 0u64;
                 {inner}
-                x = k;
+                x = «k»;
                 return x;
             }}"
         ));
@@ -298,7 +310,7 @@ fn an_inner_binding_leaves_the_outer_label_in_place() {
         fn f(k: secret u64) -> u64 {
             let mut x = P { a: 0u64, b: 0u64 };
             { let x = 1u64; }
-            x.b = k;
+            x.b = «k»;
             return 0u64;
         }");
     assert_eq!(code, "L0409");
@@ -324,13 +336,11 @@ fn f(k: secret u256) -> u256 {{
         )
     };
     for (body, noun) in [
-        ("return p::prim_sw_smul_vt(c, k, g).p.x;", "scalar"),
-        ("return p::prim_fmul(k, 1u256, 1u256).v;", "modulus"),
+        ("return «p::prim_sw_smul_vt(c, k, g)».p.x;", "scalar"),
+        ("return «p::prim_fmul(k, 1u256, 1u256)».v;", "modulus"),
     ] {
-        let source = program(body);
-        let errors = diagnostics(&source);
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].0, "L0407", "{noun}: {errors:?}");
+        let (code, message) = one(&program(body));
+        assert_eq!(code, "L0407", "{noun}: {message}");
     }
     let allowed = program("return p::prim_sw_smul(c, k, g).p.x;");
     assert_eq!(diagnostics(&allowed), []);
@@ -344,7 +354,7 @@ fn a_declared_secret_leaves_a_primitive() {
     ] {
         let source = format!(
             "fn prim_fmul(m: u256, a: u256, b: u256) {body}
-            fn f(p: u256) -> bool {{ return prim_fmul(p, p, p) != 0u256 && p == 1u256; }}"
+            fn f(p: u256) -> bool {{ return «prim_fmul(p, p, p) != 0u256» && p == 1u256; }}"
         );
         assert_eq!(one(&source).0, "L0401");
     }
@@ -355,7 +365,7 @@ fn a_released_structure_keeps_its_secret_fields() {
     let released = |value: &str| {
         format!(
             "struct Key {{ bytes: secret u64, id: u64 }}
-            fn f(k: Key) -> u64 {{ let v = {value}; if v {{ return 1u64; }} return k.id; }}"
+            fn f(k: Key) -> u64 {{ let v = {value}; if «v» {{ return 1u64; }} return k.id; }}"
         )
     };
     for value in [
@@ -369,7 +379,7 @@ fn a_released_structure_keeps_its_secret_fields() {
         "declassify(k == k, \"the comparison\")",
         "declassify(k, \"the identifier\").id == 1u64",
     ] {
-        assert_eq!(diagnostics(&released(value)), []);
+        assert_eq!(diagnostics(&unmarked(&released(value))), []);
     }
 }
 
@@ -393,9 +403,9 @@ fn a_name_reused_for_another_structure_keeps_the_secret() {
         { let x = Three { a: 1u8, b: 2u8, c: 3u8 }; }";
     for inner in ["", empty, sizes, &format!("{sizes} {empty}")] {
         for (rest, code) in [
-            ("return x;", "L0409"),
-            ("return t[x & 3u64];", "L0403"),
-            ("if x == 1u64 { return 1u64; } return 0u64;", "L0401"),
+            ("return «x»;", "L0409"),
+            ("return t[«x & 3u64»];", "L0403"),
+            ("if «x == 1u64» { return 1u64; } return 0u64;", "L0401"),
         ] {
             assert_eq!(one(&program(inner, rest)).0, code, "{inner}");
         }

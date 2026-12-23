@@ -304,6 +304,7 @@ name = "milkybar-lower"
 version = "0.1.0"
 dependencies = [
  "milkybar-lang",
+ "milkybar-source",
  "milkybar-vm",
 ]
 

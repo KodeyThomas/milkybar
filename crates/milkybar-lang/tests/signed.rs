@@ -1,7 +1,10 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::ir::{Bound, Expr, Stmt};
 use milkybar_lang::property::{Case, Domain, End, describe};
 use milkybar_lang::value::Value;
@@ -11,10 +14,9 @@ use milkybar_lang::{
 };
 
 fn errors(src: &str) -> Vec<(&'static str, String)> {
-    compile(src).map_or_else(
-        |errors| errors.into_iter().map(|d| (d.code, d.message)).collect(),
-        |_| Vec::new(),
-    )
+    let found = compile(&unmarked(src)).err().unwrap_or_default();
+    assert_places(src, &found);
+    found.into_iter().map(|d| (d.code, d.message)).collect()
 }
 
 fn only_error(src: &str) -> (&'static str, String) {
@@ -62,12 +64,12 @@ fn every_width_has_the_same_edges_in_constants_and_at_run_time() {
             (format!("-{min} / -1"), "return min / -1;"),
             (format!("-{min} * -1"), "return min * -1;"),
         ] {
-            let found = only_error(&format!("const C: {ty} = {constant};"));
+            let found = only_error(&format!("const C: {ty} = «{constant}»;"));
             assert_eq!(found.0, "L0420", "{constant}: {found:?}");
             let body = format!("let min = -{min}{ty}; let max = {max}{ty}; {body}");
             assert_eq!(result(ty, &body), Err(TrapKind::ArithmeticOverflow));
         }
-        let cast = format!("const C: {unsigned} = -1{ty} as {unsigned};");
+        let cast = format!("const C: {unsigned} = «-1{ty} as {unsigned}»;");
         assert_eq!(only_error(&cast).0, "L0421");
         let cast = format!("let x = -1{ty}; return x as {unsigned};");
         assert_eq!(result(&unsigned, &cast), Err(TrapKind::ArithmeticOverflow));
@@ -96,10 +98,10 @@ fn a_literal_covers_exactly_the_range_of_its_type() {
         ] {
             assert_eq!(result(ty, &format!("return {literal};")), Ok(shown));
         }
-        let (code, message) = only_error(&format!("fn f() -> {ty} {{ return {min}; }}"));
+        let (code, message) = only_error(&format!("fn f() -> {ty} {{ return «{min}»; }}"));
         assert_eq!(code, "L0205", "{message}");
         let above = format!("{}9", &min[..min.len() - 1]);
-        let src = format!("fn f() -> {ty} {{ return -{above}; }}");
+        let src = format!("fn f() -> {ty} {{ return «-{above}»; }}");
         assert_eq!(
             only_error(&src),
             (
@@ -125,13 +127,13 @@ fn an_unsuffixed_literal_takes_its_sign_from_the_context() {
     }
     let field = "field F = 17; fn f(y: F) -> bool { return -3 + y == -4 * y; }";
     assert_eq!(errors(field), []);
-    let (code, message) = only_error("fn f() -> bool { let x = -5; return true; }");
+    let (code, message) = only_error("fn f() -> bool { let x = «-5»; return true; }");
     assert_eq!(code, "L0204");
     assert_eq!(
         message,
         "unary `-` requires a signed integer or a field operand"
     );
-    let (code, _) = only_error("fn f(x: u8) -> bool { return x == -5; }");
+    let (code, _) = only_error("fn f(x: u8) -> bool { return x == «-5»; }");
     assert_eq!(code, "L0204");
 }
 
@@ -139,39 +141,39 @@ fn an_unsuffixed_literal_takes_its_sign_from_the_context() {
 fn the_operators_of_other_types_are_refused() {
     let signed = |op: &str| format!("`{op}` is not defined on the signed type `i8`");
     for (expression, message) in [
-        ("x << 1u8", signed("<<")),
-        ("x >> 1u8", signed(">>")),
-        ("x & x", signed("&")),
-        ("x | x", signed("|")),
-        ("1 ^ x", signed("^")),
-        ("~x", signed("~")),
+        ("«x << 1u8»", signed("<<")),
+        ("«x >> 1u8»", signed(">>")),
+        ("«x & x»", signed("&")),
+        ("«x | x»", signed("|")),
+        ("«1 ^ x»", signed("^")),
+        ("«~x»", signed("~")),
         (
-            "1u8 << x",
+            "«1u8 << x»",
             "shift amount must be an unsigned integer".into(),
         ),
-        ("[1u8][x]", "index must be an unsigned integer".into()),
+        ("[1u8][«x»]", "index must be an unsigned integer".into()),
         (
-            "x + 1u8",
+            "«x + 1u8»",
             "type mismatch: `+` operands are `i8` and `u8`".into(),
         ),
         (
-            "x + 1i16",
+            "«x + 1i16»",
             "type mismatch: `+` operands are `i8` and `i16`".into(),
         ),
         (
-            "x == 1u8",
+            "x == «1u8»",
             "type mismatch: expected `i8`, found `u8`".into(),
         ),
         (
-            "checked_add(x, x)",
+            "«checked_add(x, x)»",
             "`checked_add` takes unsigned integers, found `i8`".into(),
         ),
         (
-            "saturating_sub(x, x)",
+            "«saturating_sub(x, x)»",
             "`saturating_sub` takes unsigned integers, found `i8`".into(),
         ),
         (
-            "select(true, x, x)",
+            "«select(true, x, x)»",
             "`select` chooses between unsigned integers, `bool` values or field values, found `i8`"
                 .into(),
         ),
@@ -179,7 +181,7 @@ fn the_operators_of_other_types_are_refused() {
         let src = format!("fn f(x: i8) -> bool {{ let y = {expression}; return true; }}");
         assert_eq!(only_error(&src), ("L0204", message), "{expression}");
     }
-    let field = "field F = 17; fn f(x: i8, y: F) -> bool { let z = y + x; return true; }";
+    let field = "field F = 17; fn f(x: i8, y: F) -> bool { let z = «y + x»; return true; }";
     assert_eq!(only_error(field).0, "L0423");
 }
 
@@ -229,7 +231,7 @@ fn a_constant_is_folded_with_the_rules_of_execution() {
         ("i8", "1 << 2", "L0204", "`<<` is not defined on the signed"),
         ("i8", "~1", "L0204", "`~` is not defined on the signed"),
     ] {
-        let found = only_error(&format!("const C: {ty} = {expression};"));
+        let found = only_error(&format!("const C: {ty} = «{expression}»;"));
         assert_eq!(found.0, code, "{expression}: {found:?}");
         assert!(found.1.starts_with(message), "{expression}: {found:?}");
     }
@@ -237,13 +239,13 @@ fn a_constant_is_folded_with_the_rules_of_execution() {
 
 #[test]
 fn a_signed_constant_is_no_size_and_no_modulus() {
-    let (code, message) = only_error("const N: i8 = 4; fn f(x: [u8; N]) -> u8 { return x[0]; }");
+    let (code, message) = only_error("const N: i8 = 4; fn f(x: [u8; «N»]) -> u8 { return x[0]; }");
     assert_eq!(code, "L0204");
     assert_eq!(
         message,
         "array length must be an unsigned integer, found an `i8`"
     );
-    let found = errors("const M: i16 = 17; field F = M; fn f(x: F) -> F { return x; }");
+    let found = errors("const M: i16 = 17; field «F» = M; fn f(x: F) -> F { return x; }");
     assert_eq!(found[0].0, "L0426", "{found:?}");
 }
 
@@ -251,21 +253,23 @@ fn a_signed_constant_is_no_size_and_no_modulus() {
 fn a_secret_reaches_no_trap() {
     let codes = |body: &str| -> Vec<_> {
         let src = format!("fn f(x: secret i8, y: secret u8) -> bool {{ {body} return true; }}");
-        let program = compile(&src).unwrap_or_else(|errors| panic!("{src}: {errors:?}"));
-        secrecy::check(&program).iter().map(|d| d.code).collect()
+        let program = compile(&unmarked(&src)).unwrap_or_else(|errors| panic!("{src}: {errors:?}"));
+        let found = secrecy::check(&program);
+        assert_places(&src, &found);
+        found.iter().map(|d| d.code).collect()
     };
     for (body, code) in [
-        ("let z = x + 1;", "L0422"),
-        ("let z = x - 1;", "L0422"),
-        ("let z = x * 1;", "L0422"),
-        ("let z = -x;", "L0422"),
-        ("let z = x as u8;", "L0422"),
-        ("let z = x as u256;", "L0422"),
-        ("let z = (x as i16) as i8;", "L0422"),
-        ("let z = y as i8;", "L0422"),
-        ("let z = x / 2;", "L0404"),
-        ("let z = 2 % x;", "L0404"),
-        ("let z = x < 0;", "L0405"),
+        ("let z = «x + 1»;", "L0422"),
+        ("let z = «x - 1»;", "L0422"),
+        ("let z = «x * 1»;", "L0422"),
+        ("let z = «-x»;", "L0422"),
+        ("let z = «x as u8»;", "L0422"),
+        ("let z = «x as u256»;", "L0422"),
+        ("let z = «(x as i16) as i8»;", "L0422"),
+        ("let z = «y as i8»;", "L0422"),
+        ("let z = «x» / 2;", "L0404"),
+        ("let z = 2 % «x»;", "L0404"),
+        ("let z = «x < 0»;", "L0405"),
     ] {
         assert_eq!(codes(body), [code], "{body}");
     }

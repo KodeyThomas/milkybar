@@ -1,7 +1,7 @@
 mod common;
 
 use common::compile_ok;
-use milkybar_lang::ir::Program;
+use milkybar_lang::ir::{Expr, Program, Stmt};
 use milkybar_lang::{Type, codes, preview};
 use milkybar_lower::{LowerError, LowerErrorKind, lower_program};
 use milkybar_vm::Profile;
@@ -111,20 +111,34 @@ fn bytes_result_without_a_capacity_is_rejected() {
 }
 
 #[test]
+fn a_unit_value_is_refused_before_lowering() {
+    for source in [
+        "fn f() { return (); }",
+        "fn f() { let x = (); return; }",
+        "fn f() -> () { return; }",
+    ] {
+        let checked = preview::check("m.mb", |_| Some(source.to_string())).checked;
+        let errors = checked.unwrap_err();
+        assert_eq!((errors.len(), errors[0].code), (1, codes::UNSUPPORTED));
+    }
+}
+
+#[test]
 fn unit_expression_is_rejected() {
-    let source = "fn f() -> () { return (); }";
-    assert!(has_expression(&reject_legacy(source, "f"), "unit literal"));
-    let unified = source.replace(" -> ()", "");
-    let errors = preview::check("m.mb", |_| Some(unified.clone())).checked;
-    assert_eq!(errors.unwrap_err()[0].code, codes::UNSUPPORTED);
+    let mut program = compile_ok("fn f() { return; }");
+    let Stmt::Return { value, span } = &mut program.funcs[0].body.stmts[0] else {
+        panic!("a return");
+    };
+    *value = Some(Expr::Unit { span: *span });
+    let legacy = "fn f() -> () { return (); }";
+    for errors in [reject_legacy(legacy, "f"), refused(&program, "f")] {
+        assert!(has_expression(&errors, "unit literal"));
+    }
 }
 
 #[test]
 fn unit_local_is_rejected() {
-    let errors = reject(
-        "fn g() -> () { return; }\nfn f() -> () { let x = g(); return; }",
-        "f",
-    );
+    let errors = reject("fn g() { return; }\nfn f() { let x = g(); return; }", "f");
     assert!(has_type(&errors, "local type"));
 }
 
@@ -169,7 +183,7 @@ test "aggregate test" {
 
 #[test]
 fn unit_call_in_operand_position_is_rejected_before_emission() {
-    let source = "fn g() -> () { return; }\nfn f() -> bool { return g() == g(); }";
+    let source = "fn g() { return; }\nfn f() -> bool { return g() == g(); }";
     let program = compile_ok(source);
     let errors = match lower_program(&program, "f", &profile()) {
         Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),

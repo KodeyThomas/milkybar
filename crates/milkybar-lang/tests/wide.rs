@@ -1,7 +1,10 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::field::certificates_checked;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Bound, Expr, Program, Stmt};
@@ -33,10 +36,8 @@ fn only_error(src: &str) -> Diagnostic {
 }
 
 fn programs(src: &str) -> [Program; 2] {
-    let source = |path: &str| (path == "m.mb").then(|| src.to_string());
-    let unified = preview::check("m.mb", source).checked;
-    let unified = unified.map(|checked| checked.program);
-    [compile(src), unified].map(|p| p.unwrap_or_else(|errors| panic!("{src}: {errors:?}")))
+    [milkybar_lang::compile(src), compile(src)]
+        .map(|p| p.unwrap_or_else(|errors| panic!("{src}: {errors:?}")))
 }
 
 fn result(items: &str, ty: &str, body: &str) -> Result<String, TrapKind> {
@@ -121,26 +122,30 @@ fn c43_a_native_width_is_an_alias_and_other_widths_are_checked() {
 #[test]
 fn a_width_is_a_public_constant_expression() {
     for (src, code) in [
-        ("fn f(n: u64) -> UInt<n> { return 0; }", codes::NOT_CONSTANT),
         (
-            "fn f(x: UInt<256 - 512>) -> bool { return true; }",
+            "fn f(n: u64) -> UInt<«n»> { return 0; }",
+            codes::NOT_CONSTANT,
+        ),
+        (
+            "fn f(x: UInt<«256 - 512»>) -> bool { return true; }",
             codes::CONST_OVERFLOW,
         ),
         (
-            "fn f(x: UInt<true>) -> bool { return true; }",
-            codes::SYNTAX,
-        ),
-        (
-            "fn f(x: UInt) -> bool { return true; }",
+            "fn f(x: UInt<«true»>) -> bool { return true; }",
             codes::UNKNOWN_NAME,
         ),
         (
-            "fn UInt(x: u8) -> u8 { return x; }",
+            "fn f(«x»: UInt) -> bool { return true; }",
+            codes::UNKNOWN_NAME,
+        ),
+        (
+            "fn «UInt»(x: u8) -> u8 { return x; }",
             codes::BUILTIN_REDEFINED,
         ),
-        ("struct Int { a: u8 }", codes::BUILTIN_REDEFINED),
+        ("struct «Int» { a: u8 }", codes::BUILTIN_REDEFINED),
     ] {
-        let errors = compile(src).expect_err(src);
+        let errors = compile(&unmarked(src)).expect_err(src);
+        assert_places(src, &errors);
         assert_eq!(errors[0].code, code, "{src}: {errors:?}");
     }
     let unknown = only_error("fn f(x: UInt<W>) -> bool { return true; }");
@@ -446,13 +451,14 @@ fn a_width_is_inferred_and_every_instance_is_checked() {
     );
     let generic = "fn twice<const B: usize>(x: UInt<B>) -> UInt<B> { return x + x; }";
     for (call, code) in [
-        ("twice::<257>(1)", codes::OUT_OF_RANGE),
-        ("twice::<4352>(1)", codes::LIMIT),
-        ("twice::<512>(1u8)", codes::TYPE_MISMATCH),
-        ("twice(1i8)", codes::CANNOT_INFER),
+        ("«twice::<257>(1)»", codes::OUT_OF_RANGE),
+        ("«twice::<4352>(1)»", codes::LIMIT),
+        ("twice::<512>(«1u8»)", codes::TYPE_MISMATCH),
+        ("«twice(1i8)»", codes::CANNOT_INFER),
     ] {
         let src = format!("{generic} fn f() -> bool {{ let y = {call}; return true; }}");
-        let errors = compile(&src).expect_err(&src);
+        let errors = compile(&unmarked(&src)).expect_err(&src);
+        assert_places(&src, &errors);
         assert_eq!(errors[0].code, code, "{src}: {errors:?}");
     }
 }
@@ -526,6 +532,7 @@ fn a_wide_type_argument_has_the_limits_and_errors_of_the_type() {
          }}"
     );
     let errors = errors_within(DEFAULT_INTEGER_BITS, &src);
+    assert!(!errors.is_empty());
     assert!(errors.iter().all(|e| e.code == codes::LIMIT), "{errors:?}");
     let source = |path: &str| (path == "m.mb").then(|| src.clone());
     assert!(

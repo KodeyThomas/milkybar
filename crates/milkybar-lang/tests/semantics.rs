@@ -1,7 +1,10 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, U256, call_function, run_tests};
 
@@ -27,14 +30,16 @@ fn assert_tests_pass(src: &str) {
     }
 }
 
-fn compile_errors(src: &str) -> String {
-    match compile(src) {
+fn compile_errors(marked: &str) -> String {
+    let src = unmarked(marked);
+    match compile(&src) {
         Ok(_) => panic!("expected a compile error for:\n{src}"),
         Err(diags) => {
             assert!(!diags.is_empty());
+            assert_places(marked, &diags);
             diags
                 .iter()
-                .map(|d| d.render("<src>", src))
+                .map(|d| d.render("<src>", &src))
                 .collect::<Vec<_>>()
                 .join("\n")
         }
@@ -165,13 +170,13 @@ fn wrapping_operators_share_precedence_with_plain_arithmetic() {
 #[test]
 fn wrapping_operators_reject_bytes_and_bools() {
     for src in [
-        "fn f(a: bytes, b: bytes) -> bytes { return a +% b; }",
-        "fn f(a: bool, b: bool) -> bool { return a -% b; }",
-        "fn f(a: u8, b: u16) -> u8 { return a *% b; }",
+        "fn f(a: bytes, b: bytes) -> bytes { return «a +% b»; }",
+        "fn f(a: bool, b: bool) -> bool { return «a -% b»; }",
+        "fn f(a: u8, b: u16) -> u8 { return «a *% b»; }",
     ] {
         assert!(!compile_errors(src).is_empty(), "{src}");
     }
-    assert!(!compile_errors("fn f(a: u8, b: u8) -> u8 { return a + %b; }").is_empty());
+    assert!(!compile_errors("fn f(a: u8, b: u8) -> u8 { return a + «%»b; }").is_empty());
 }
 
 #[test]
@@ -192,7 +197,7 @@ fn division_and_remainder_by_zero_trap() {
             other => panic!("expected a division trap from `{f}`, got {other:?}"),
         }
     }
-    let err = compile_errors("const Z: u8 = 0u8; const BAD: u8 = 1u8 % Z;");
+    let err = compile_errors("const Z: u8 = 0u8; const BAD: u8 = «1u8 % Z»;");
     assert!(
         err.contains("division by zero in a constant expression"),
         "{err}"
@@ -203,19 +208,19 @@ fn division_and_remainder_by_zero_trap() {
 fn constant_out_of_bounds_indices_and_shifts_are_rejected() {
     for (src, message) in [
         (
-            "fn f() -> u8 { let a: [u8; 2] = [1u8, 2u8]; return a[2]; }",
+            "fn f() -> u8 { let a: [u8; 2] = [1u8, 2u8]; return a[«2»]; }",
             "index 2 is out of bounds for `[u8; 2]`",
         ),
         (
-            "const I: u64 = 9u64; fn f() -> u8 { let mut a = [0u8; 4]; a[I] = 1u8; return a[0]; }",
+            "const I: u64 = 9u64; fn f() -> u8 { let mut a = [0u8; 4]; a[«I»] = 1u8; return a[0]; }",
             "index 9 is out of bounds for `[u8; 4]`",
         ),
         (
-            "fn f() -> u8 { return 1u8 << 9; }",
+            "fn f() -> u8 { return 1u8 << «9»; }",
             "shift amount 9 is not below the width of `u8`",
         ),
         (
-            "fn f(x: u64) -> u64 { return x >> 64u32; }",
+            "fn f(x: u64) -> u64 { return x >> «64u32»; }",
             "shift amount 64 is not below the width of `u64`",
         ),
     ] {
@@ -303,10 +308,10 @@ fn bools_cast_to_zero_or_one() {
     assert_eq!(call_int(src, "mask", &[u(7), u(8)]), U256::ZERO);
     assert_eq!(call_int(src, "consts", &[]), u(2));
     for bad in [
-        "fn f(b: bytes) -> u8 { return b as u8; }",
-        "fn f(a: u8) -> bool { return a as bool; }",
-        "fn f(b: bool) -> bool { return b as bool; }",
-        "const C: bool = 1u8 as bool;",
+        "fn f(b: bytes) -> u8 { return «b as u8»; }",
+        "fn f(a: u8) -> bool { return «a as bool»; }",
+        "fn f(b: bool) -> bool { return «b as bool»; }",
+        "const C: bool = «1u8 as bool»;",
     ] {
         compile_errors(bad);
     }
@@ -527,7 +532,7 @@ fn constants_and_tables_fold() {
 
 #[test]
 fn constant_width_is_checked() {
-    let err = compile_errors("const BAD: u8 = 300;");
+    let err = compile_errors("const BAD: u8 = «300»;");
     assert!(
         err.contains("does not fit") || err.contains("type mismatch"),
         "{err}"
@@ -551,7 +556,7 @@ fn constant_arithmetic_matches_runtime_wrapping() {
         }
     "#,
     );
-    let err = compile_errors("const WIDE: u8 = 1u64 + 2u64;");
+    let err = compile_errors("const «WIDE»: u8 = 1u64 + 2u64;");
     assert!(err.contains("expected `u8`, found `u64`"), "{err}");
 }
 
@@ -559,22 +564,22 @@ fn constant_arithmetic_matches_runtime_wrapping() {
 fn constant_overflow_and_narrowing_are_compile_errors() {
     for (src, code, text) in [
         (
-            "const A: u8 = 255u8 + 1u8;",
+            "const A: u8 = «255u8 + 1u8»;",
             "L0420",
             "`255 + 1` overflows `u8`",
         ),
         (
-            "const B: u8 = 0u8 - 1u8;",
+            "const B: u8 = «0u8 - 1u8»;",
             "L0420",
             "`0 - 1` overflows `u8`",
         ),
         (
-            "const C: u64 = 0xFFFFFFFFFFFFFFFFu64 * 2u64;",
+            "const C: u64 = «0xFFFFFFFFFFFFFFFFu64 * 2u64»;",
             "L0420",
             "overflows `u64`",
         ),
         (
-            "const D: u8 = 256u16 as u8;",
+            "const D: u8 = «256u16 as u8»;",
             "L0421",
             "`256 as u8` does not fit",
         ),
@@ -595,7 +600,7 @@ fn constant_overflow_and_narrowing_are_compile_errors() {
 
 #[test]
 fn unknown_name_error_points_at_the_name() {
-    let src = "fn f() -> u8 {\n    return missing;\n}\n";
+    let src = "fn f() -> u8 {\n    return «missing»;\n}\n";
     let err = compile_errors(src);
     assert!(
         err.contains("unknown variable or constant `missing`"),
@@ -611,78 +616,81 @@ fn unknown_name_error_points_at_the_name() {
 fn rejected_programs_report_the_expected_diagnostic() {
     let cases = [
         (
-            "fn f(a: u8) -> u16 { return a; }",
+            "fn f(a: u8) -> u16 { return «a»; }",
             "expected `u16`, found `u8`",
         ),
         (
-            "fn f(a: u8, b: u16) -> u16 { return (a + b) as u16; }",
+            "fn f(a: u8, b: u16) -> u16 { return «(a + b)» as u16; }",
             "type mismatch",
         ),
-        ("fn f() -> u8 { return 300; }", "does not fit"),
+        ("fn f() -> u8 { return «300»; }", "does not fit"),
         (
-            "fn f() -> u8 {\n    let x = 1u8;\n    x = 2u8;\n    return x;\n}",
+            "fn f() -> u8 {\n    let x = 1u8;\n    «x» = 2u8;\n    return x;\n}",
             "immutable",
         ),
         (
-            "fn f(n: u64) -> u64 { return f(n - 1u64); }",
+            "fn «f»(n: u64) -> u64 { return f(n - 1u64); }",
             "recursion is not supported",
         ),
         (
-            "fn a(n: u64) -> u64 { return b(n); }\nfn b(n: u64) -> u64 { return a(n); }",
+            "fn «a»(n: u64) -> u64 { return b(n); }\nfn b(n: u64) -> u64 { return a(n); }",
             "recursion is not supported",
         ),
         (
-            "fn f(n: u8) -> u8 {\n    if n == 0u8 { return 1u8; }\n}",
+            "fn «f»(n: u8) -> u8 {\n    if n == 0u8 { return 1u8; }\n}",
             "must return a value",
         ),
         (
-            "fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }",
-            "duplicate definition",
+            "fn f() -> u8 { return 1u8; }\nfn «f»() -> u8 { return 2u8; }",
+            "duplicate item `f`",
         ),
         (
-            "fn f(a: Widget) -> u8 { return 1u8; }",
+            "fn f(«a»: Widget) -> u8 { return 1u8; }",
             "unknown type `Widget`",
         ),
         (
-            "struct P { a: u8, b: u8 }\nfn f() -> u8 { let p = P { a: 1u8 }; return p.a; }",
+            "struct P { a: u8, b: u8 }\nfn f() -> u8 { let p = «P { a: 1u8 }»; return p.a; }",
             "missing field",
         ),
         (
-            "struct P { a: u8 }\nfn f() -> u8 { let p = P { a: 1u8, c: 2u8 }; return p.a; }",
+            "struct P { a: u8 }\nfn f() -> u8 { let p = «P { a: 1u8, c: 2u8 }»; return p.a; }",
             "no field `c`",
         ),
         (
-            "struct Node { next: Node }\nfn f() -> u8 { return 1u8; }",
+            "struct «Node» { next: Node }\nfn f() -> u8 { return 1u8; }",
             "recursive struct",
         ),
         (
-            "fn g(a: u8) -> u8 { return a; }\nfn f() -> u8 { return g(); }",
+            "fn g(a: u8) -> u8 { return a; }\nfn f() -> u8 { return «g()»; }",
             "expects 1 argument",
         ),
         (
-            "fn f() -> u8 { return nope(1u8); }",
-            "unknown function `nope`",
+            "fn f() -> u8 { return «nope(1u8)»; }",
+            "unresolved function `nope`",
         ),
         (
-            "fn f(a: u8) -> u8 { if a { return 1u8; } return 0u8; }",
+            "fn f(a: u8) -> u8 { if «a» { return 1u8; } return 0u8; }",
             "expected `bool`",
         ),
-        ("fn f() -> u8 { 1u8 + 2u8; return 3u8; }", "no effect"),
         (
-            "fn f(a: u64) -> u8 { return a[0]; }",
+            "fn f() -> u8 { «1u8» + 2u8; return 3u8; }",
+            "expected a statement",
+        ),
+        (
+            "fn f(a: u64) -> u8 { return «a[0]»; }",
             "cannot index into `u64`",
         ),
         (
-            "fn g() -> u8 { return 1u8; }\nconst K: u8 = g();",
+            "fn g() -> u8 { return 1u8; }\nconst K: u8 = «g()»;",
             "not allowed in a constant",
         ),
         (
-            "struct S { xs: [S; 0] }\nfn f() -> u8 { return 1u8; }",
+            "struct «S» { xs: [S; 0] }\nfn f() -> u8 { return 1u8; }",
             "recursive struct",
         ),
         (
-            "test \"a\" { assert(true); }\ntest \"b\" { a(); assert(true); }",
-            "unknown function `a`",
+            "test \"a\" { assert(true); }\ntest \"b\" { «a()»; assert(true); }",
+            "unresolved function `a`",
         ),
     ];
     for (src, want) in cases {
@@ -851,7 +859,7 @@ fn non_ascii_input_yields_diagnostics_not_panics() {
 
 #[test]
 fn comment_with_non_ascii_does_not_shift_later_spans() {
-    let src = "// \u{00E9}\nfn f() -> u8 {\n    return missing;\n}\n";
+    let src = "// \u{00E9}\nfn f() -> u8 {\n    return «missing»;\n}\n";
     let err = compile_errors(src);
     assert!(
         err.contains("<src>:3:12"),
@@ -908,8 +916,8 @@ fn slice_with_reversed_bounds_traps() {
 #[test]
 fn duplicate_struct_is_a_diagnostic_not_a_panic() {
     let err =
-        compile_errors("struct S { a: u8 }\nstruct S { b: u8 }\nfn f() -> u8 { return 1u8; }");
-    assert!(err.contains("duplicate definition of `S`"), "{err}");
+        compile_errors("struct S { a: u8 }\nstruct «S» { b: u8 }\nfn f() -> u8 { return 1u8; }");
+    assert!(err.contains("duplicate item `S`"), "{err}");
     assert_tests_pass(
         r#"
         struct S { a: u8 }
@@ -920,11 +928,11 @@ fn duplicate_struct_is_a_diagnostic_not_a_panic() {
 
 #[test]
 fn duplicate_const_and_fn_are_diagnostics_not_panics() {
-    let err = compile_errors("const K: u8 = 1;\nconst K: u8 = 2;");
-    assert!(err.contains("duplicate definition of `K`"), "{err}");
-    let err = compile_errors("fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }");
-    assert!(err.contains("duplicate definition of `f`"), "{err}");
-    let err = compile_errors("struct P { a: u8, a: u8 }\nfn f() -> u8 { return 1u8; }");
+    let err = compile_errors("const K: u8 = 1;\nconst «K»: u8 = 2;");
+    assert!(err.contains("duplicate item `K`"), "{err}");
+    let err = compile_errors("fn f() -> u8 { return 1u8; }\nfn «f»() -> u8 { return 2u8; }");
+    assert!(err.contains("duplicate item `f`"), "{err}");
+    let err = compile_errors("struct P { a: u8, «a»: u8 }\nfn f() -> u8 { return 1u8; }");
     assert!(err.contains("duplicate field `a`"), "{err}");
 }
 
@@ -1048,7 +1056,7 @@ fn aggregate_reads_are_charged_exactly_once_per_copy() {
 fn const_shift_amounts_are_mathematical_not_host_truncated() {
     for amount in ["4294967296u64", "4294967297u64", "8u64"] {
         for op in ["<<", ">>"] {
-            let err = compile_errors(&format!("const A: u8 = 1u8 {op} {amount};"));
+            let err = compile_errors(&format!("const A: u8 = «1u8 {op} {amount}»;"));
             assert!(err.contains("is not below the width of `u8`"), "{err}");
         }
     }
@@ -1145,10 +1153,10 @@ fn const_operand_width_is_learned_from_the_right_operand() {
 
 #[test]
 fn constant_references_are_charged_against_the_budget() {
-    let alias = "const A: [u8; 40000] = [0u8; 40000];\nconst B: [u8; 40000] = A;\nfn f() -> u8 { return 1u8; }";
+    let alias = "const A: [u8; 40000] = [0u8; 40000];\nconst B: [u8; 40000] = «A»;\nfn f() -> u8 { return 1u8; }";
     let err = compile_errors(alias);
     assert!(err.contains("too large to fold"), "{err}");
-    let literal = "const H: [u8; 30000] = [0u8; 30000];\nconst P: [[u8; 30000]; 3] = [H, H, H];\nfn f() -> u8 { return 1u8; }";
+    let literal = "const H: [u8; 30000] = [0u8; 30000];\nconst P: [[u8; 30000]; 3] = [H, «H», H];\nfn f() -> u8 { return 1u8; }";
     let err = compile_errors(literal);
     assert!(err.contains("too large to fold"), "{err}");
     assert_tests_pass(
@@ -1163,13 +1171,13 @@ fn constant_references_are_charged_against_the_budget() {
 #[test]
 fn duplicate_field_in_a_constant_struct_literal_is_rejected() {
     let err =
-        compile_errors("struct P { a: u8, b: u8 }\nconst Q: P = P { a: 1u8, b: 2u8, a: 3u8 };\n");
+        compile_errors("struct P { a: u8, b: u8 }\nconst Q: P = «P { a: 1u8, b: 2u8, a: 3u8 }»;\n");
     assert!(err.contains("field `a` specified more than once"), "{err}");
 }
 
 #[test]
 fn constant_len_of_a_non_aggregate_is_rejected() {
-    let err = compile_errors("const K: u64 = len(1u8);");
+    let err = compile_errors("const K: u64 = «len(1u8)»;");
     assert!(err.contains("`len` requires bytes or an array"), "{err}");
 }
 
@@ -1230,19 +1238,19 @@ fn const_arithmetic_wraps_exactly_as_runtime_does() {
         }
     "#,
     );
-    let err = compile_errors("const Q: u8 = 300u8;");
+    let err = compile_errors("const Q: u8 = «300u8»;");
     assert!(err.contains("does not fit `u8`"), "{err}");
-    let err = compile_errors("const R: u8 = 1u16;");
+    let err = compile_errors("const «R»: u8 = 1u16;");
     assert!(err.contains("expected `u8`, found `u16`"), "{err}");
 }
 
 #[test]
 fn huge_constant_is_rejected_without_allocating() {
-    let err = compile_errors("const A: [u8; 2000000000] = [0u8; 2000000000];");
+    let err = compile_errors("const A: [u8; 2000000000] = «[0u8; 2000000000]»;");
     assert!(err.contains("too large to fold"), "{err}");
     let budget = milkybar_lang::check::MAX_CONST_WORDS;
     let over = format!(
-        "const A: [u8; {}] = [0u8; {}];\nfn f() -> u8 {{ return 1u8; }}",
+        "const A: [u8; {}] = «[0u8; {}]»;\nfn f() -> u8 {{ return 1u8; }}",
         budget - 1,
         budget - 1
     );
@@ -1260,10 +1268,10 @@ fn huge_constant_is_rejected_without_allocating() {
 #[test]
 fn a_repeat_whose_count_overflows_the_budget_is_a_diagnostic() {
     for count in ["18446744073709551615", "9223372036854775808", "4294967296"] {
-        let src = format!("const A: [u8; 1] = [0u8; {count}];");
+        let src = format!("const A: [u8; 1] = «[0u8; {count}]»;");
         let err = compile_errors(&src);
         assert!(err.contains("too large to fold"), "{count}: {err}");
-        let src = format!("const A: [[u8; 2]; {count}] = [[0u8, 0u8]; {count}];");
+        let src = format!("const A: [[u8; 2]; {count}] = «[[0u8, 0u8]; {count}]»;");
         let err = compile_errors(&src);
         assert!(err.contains("too large to fold"), "{count}: {err}");
     }
@@ -1472,7 +1480,7 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
 fn checked_and_saturating_builtins() {
     assert_tests_pass(
         r#"
-const MAX: u256 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff;
+const MAX: u256 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffu256;
 fn add(a: u256, b: u256) -> Checked<u256> { return checked_add(a, b); }
 test "u256" {
     let r = add(MAX, 2u256);
@@ -1498,18 +1506,21 @@ test "u8" {
 }
 "#,
     );
+    let redefined = compile_errors("fn «checked_add»(a: u8) -> u8 { return a; }");
+    assert!(
+        redefined.contains("`checked_add` is a built-in and cannot be redefined"),
+        "{redefined}"
+    );
     let errors = compile_errors(
-        "fn checked_add(a: u8) -> u8 { return a; }
-fn f(a: u8, b: u16, c: bool) -> u8 {
-    let x = checked_sub(a, b);
-    let y = saturating_mul(c, c);
-    let z = checked_mul(a);
-    let w: u8 = checked_add(a, a);
-    return saturating_sub(a, 300);
+        "fn f(a: u8, b: u16, c: bool) -> u8 {
+    let x = checked_sub(a, «b»);
+    let y = «saturating_mul(c, c)»;
+    let z = «checked_mul(a)»;
+    let w: u8 = «checked_add(a, a)»;
+    return saturating_sub(a, «300»);
 }",
     );
     for message in [
-        "`checked_add` is a built-in and cannot be redefined",
         "expected `u8`, found `u16`",
         "`saturating_mul` takes unsigned integers, found `bool`",
         "`checked_mul` expects 2 argument(s), found 1",
@@ -1523,8 +1534,9 @@ fn f(a: u8, b: u16, c: bool) -> u8 {
 #[test]
 fn a_constant_slice_with_a_bound_above_64_bits_is_out_of_bounds() {
     for bounds in ["0..(1u256 << 64)", "(1u256 << 64)..(1u256 << 64)"] {
-        let source = format!("const A: bytes = b\"abc\"; const X: bytes = A[{bounds}];");
-        let errors = compile(&source).expect_err(bounds);
+        let source = format!("const A: bytes = b\"abc\"; const X: bytes = «A[{bounds}]»;");
+        let errors = compile(&unmarked(&source)).expect_err(bounds);
+        assert_places(&source, &errors);
         assert_eq!(errors.len(), 1, "{bounds}: {errors:?}");
         assert_eq!(errors[0].message, "constant slice out of bounds");
     }

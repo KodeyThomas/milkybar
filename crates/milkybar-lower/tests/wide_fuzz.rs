@@ -10,7 +10,7 @@ use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::Program;
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::Wide;
-use milkybar_lang::{TrapKind, codes, preview};
+use milkybar_lang::{TrapKind, codes};
 use milkybar_lower::{Lowered, lower_program};
 use milkybar_vm::Profile;
 
@@ -531,10 +531,9 @@ fn lowered(source: &str) -> (Program, Lowered) {
     let profile = Profile::default_profile();
     let program = compile_ok(source);
     let lowered = lower_program(&program, "f", &profile).unwrap();
-    let file = |path: &str| (path == "m.mb").then(|| source.to_string());
-    let unified = preview::check("m.mb", file).checked.unwrap().program;
-    let unified = lower_program(&unified, "f", &profile).unwrap();
-    assert_eq!(unified.bytes, lowered.bytes);
+    let legacy = milkybar_lang::compile(source).unwrap();
+    let legacy = lower_program(&legacy, "f", &profile).unwrap();
+    assert_eq!(legacy.bytes, lowered.bytes);
     (program, lowered)
 }
 

@@ -1,24 +1,26 @@
-use std::fmt::Debug;
-use std::fmt::Write;
+use std::fmt::{Debug, Write};
 
 use milkybar_lang::ir::Program;
 use milkybar_lang::token::TokenKind;
-use milkybar_lang::{Diagnostic, Loaded, SourceMap, codes, lexer, module, preview, secrecy};
+use milkybar_lang::{Diagnostic, SourceMap, codes, lexer, module, preview, secrecy};
 
-/// What `milkybar_lang::compile` returns, if the unified frontend reads the same from `source`.
+/// The program that the unified frontend reads from `source`, whose imports are library modules,
+/// if the legacy frontend reads the same.
 pub fn compile(source: &str) -> Result<Program, Vec<Diagnostic>> {
-    compile_root(module::SOURCE, |path| match path {
+    let loaded = check(module::SOURCE, |path| match path {
         module::SOURCE => Some(source.to_string()),
         _ => module::std_file(path),
-    })
-    .program
+    });
+    loaded.checked.map(|checked| checked.program)
 }
 
-/// What `milkybar_lang::compile_root` returns, if the unified frontend reads the same from `root`:
-/// a typed program with the same secrecy diagnostics, or errors with the same codes.
-pub fn compile_root(root: &str, resolve: impl Fn(&str) -> Option<String>) -> Loaded {
-    let legacy = milkybar_lang::compile_root(root, &resolve);
-    let unified = preview::check(root, |path| resolve(path).map(|text| respelled(&text)));
+/// What `preview::check` returns, if the legacy frontend reads the same from `root`: a typed
+/// program with the same secrecy diagnostics, or errors with the same codes.
+pub fn check(root: &str, resolve: impl Fn(&str) -> Option<String>) -> preview::Loaded {
+    let legacy = milkybar_lang::compile_root(root, |path| {
+        resolve(path).map(|text| with_unit_results(&text))
+    });
+    let unified = preview::check(root, &resolve);
     let sites = [&legacy.sources, &unified.sources].map(Sites::new);
     match (&legacy.program, &unified.checked) {
         (Ok(old), Ok(new)) => {
@@ -35,17 +37,17 @@ pub fn compile_root(root: &str, resolve: impl Fn(&str) -> Option<String>) -> Loa
             };
             let old = lints(&legacy.warnings, &legacy.sources, &sites[0]);
             let new = lints(&new.program.warnings, &unified.sources, &sites[1]);
-            assert_eq!(old, new, "legacy and unified lints of\n{}", sites[0].text);
+            assert_eq!(old, new, "legacy and unified lints of\n{}", sites[1].text);
         }
         (Err(old), Err(new)) => same_errors([old, new], &sites),
         (old, new) => panic!(
             "only one frontend accepts this: {:?}, {:?}\n{}",
             old.as_ref().err(),
             new.as_ref().err(),
-            sites[0].text
+            sites[1].text
         ),
     }
-    legacy
+    unified
 }
 
 /// Whether the legacy loader gives this warning, which it keeps apart from those of the checker.
@@ -88,7 +90,7 @@ fn same_errors([old, new]: [&[Diagnostic]; 2], sites: &[Sites; 2]) {
             && all(old).starts_with(&all(new))
             && sites[0].line(old[0].span.start) == sites[1].line(new[0].span.start),
         "legacy: {old:?}\nunified: {new:?}\n{}",
-        sites[0].text
+        sites[1].text
     );
 }
 
@@ -102,7 +104,7 @@ fn same_program(programs: [&Program; 2], sites: &[Sites; 2]) {
                 let end = text.len().min(from + 400);
                 String::from_utf8_lossy(&text.as_bytes()[from.min(end)..end]).into_owned()
             });
-            let source = &sites[0].text;
+            let source = &sites[1].text;
             panic!("the {part} differ\nlegacy: ..{old}\nunified: ..{new}\n{source}");
         }
     }
@@ -171,19 +173,27 @@ impl Sites {
     }
 }
 
-/// `text` without the two spellings that the unified frontend refuses: `-> ()`, which it leaves
-/// out, and a hexadecimal integer without a suffix, which becomes decimal.
-fn respelled(text: &str) -> String {
-    let mut out = text.replace("-> ()", "     ");
-    for token in lexer::lex(text).unwrap_or_default().iter().rev() {
-        let at = token.span.start..token.span.end;
-        if let TokenKind::Int {
-            value,
-            suffix: None,
-        } = &token.kind
-            && text[at.clone()].starts_with("0x")
+/// `text` with the `-> ()` that only the legacy frontend needs for a function without a result.
+fn with_unit_results(text: &str) -> String {
+    let tokens = lexer::lex(text).unwrap_or_default();
+    let mut out = text.to_string();
+    for start in (0..tokens.len()).rev() {
+        if tokens[start].kind != TokenKind::Fn {
+            continue;
+        }
+        let mut open = 0;
+        let close = (start..tokens.len()).find(|k| {
+            open += match tokens[*k].kind {
+                TokenKind::LParen => 1,
+                TokenKind::RParen => -1,
+                _ => return false,
+            };
+            open == 0
+        });
+        if let Some(close) = close
+            && tokens[close + 1].kind != TokenKind::Arrow
         {
-            out.replace_range(at, &value.to_string());
+            out.insert_str(tokens[close].span.end, " -> ()");
         }
     }
     out

@@ -151,7 +151,7 @@ fn a_zero_divisor_traps_at_the_operation() {
 const BLS_ORDER: &str = "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001u256";
 
 #[test]
-fn a_modulus_is_validated_as_in_an_implementation_module() {
+fn a_modulus_is_a_proven_prime() {
     let nested =
         "field P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffu256 by {
         2: 3, 3: 2, 5^2: 2, 17: 2, 257: 2, 641: 2, 1531: 2, 65537: 2, 490463: 2, 6700417: 2,
@@ -165,37 +165,92 @@ fn a_modulus_is_validated_as_in_an_implementation_module() {
     let certified = format!(
         "field R = {BLS_ORDER} by {{ 2^32: 5, 3: 2, 11: 2, 19: 2, 10177: 2, 125527: 2, 859267: 2, 906349^2: 2 }};"
     );
-    for source in [
-        "field F = 3;",
-        "field F = 17u8;",
-        "field F = 2 * 8 + 1;",
-        "field F = 18446744073709551557;",
-        "field F = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;",
-        nested,
-        &certified,
+    for (source, name, modulus) in [
+        ("field F = 3;", "F", "3"),
+        ("field F = 17u8;", "F", "17"),
+        ("field F = 2 * 8 + 1;", "F", "17"),
+        (
+            "field F = 18446744073709551557;",
+            "F",
+            "18446744073709551557",
+        ),
+        (
+            "field F = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;",
+            "F",
+            "57896044618658097711785492504343953926634992332820282019728792003956564819949",
+        ),
+        (
+            nested,
+            "P",
+            "115792089210356248762697446949407573530086143415290314195533631308867097853951",
+        ),
+        (
+            &certified,
+            "R",
+            "52435875175126190479447740508185965837690552500527637822603658699938581184513",
+        ),
     ] {
-        let expected = milkybar_lang::compile(source).expect(source).fields;
-        assert_eq!(single(source).program.fields, expected, "{source}");
+        let program = single(source).program;
+        let [field] = &program.fields[..] else {
+            panic!("{source}: {:?}", program.fields);
+        };
+        assert_eq!(field.name, name, "{source}");
+        assert_eq!(field.modulus().to_string(), modulus, "{source}");
+        assert_eq!(field.encoding, ByteOrder::Big, "{source}");
+        let legacy = milkybar_lang::compile(source).expect(source).fields;
+        assert_eq!(program.fields, legacy, "{source}");
     }
     let uncertified = format!("field F = {BLS_ORDER};");
-    for source in [
-        "field F = x;",
-        "field F = true;",
-        "field F = 1;",
-        "field F = 3328;",
-        "field F = 3327;",
-        &uncertified,
-        "field F = 3329 by { 2^4: 3 };",
-        "field F = 3329 by { 2^8: 1 };",
-        "field F = 3329 by { 2^8: x };",
+    let no_integer = "the modulus of `F` must be a constant integer expression";
+    let even_or_small = "the modulus of `F` must be odd and at least 3";
+    let unproven = "the modulus of `F` is not proven prime";
+    for (source, message, note, site) in [
+        ("field F = x;", no_integer, None, "F"),
+        ("field F = true;", no_integer, None, "F"),
+        ("field F = 1;", even_or_small, Some("it is 0x1"), "F"),
+        ("field F = 3328;", even_or_small, Some("it is 0xd00"), "F"),
+        (
+            "field F = 3327;",
+            unproven,
+            Some("it is composite: 0x2 is a Miller-Rabin witness"),
+            "F",
+        ),
+        (
+            &uncertified,
+            unproven,
+            Some(
+                "it is above 2^64, not a built-in standard prime, and has no certificate (`by { q^e: a, ... }`)",
+            ),
+            "F",
+        ),
+        (
+            "field F = 3329 by { 2^4: 3 };",
+            unproven,
+            Some("the factors' product 0x10 is not above the square root of 0xd01"),
+            "F",
+        ),
+        (
+            "field F = 3329 by { 2^8: 1 };",
+            unproven,
+            Some("witness 0x1 for factor 0x2: gcd(a^((m - 1) / q) - 1, 0xd01) is not 1"),
+            "F",
+        ),
+        (
+            "field F = 3329 by { 2^8: x };",
+            "a certificate entry must be constant integers",
+            None,
+            "2^8: x",
+        ),
     ] {
-        let expected = &milkybar_lang::compile(source).expect_err(source)[0];
         let error = one_error(source);
         assert_eq!(error.code, codes::FIELD_DECL, "{source}");
-        assert_eq!(error.message, expected.message, "{source}");
-        assert_eq!(error.notes, expected.notes, "{source}");
-        let site = &source[error.span.start..error.span.end];
-        assert!(["F", "2^8: x"].contains(&site), "{source}: {site}");
+        assert_eq!(error.message, message, "{source}");
+        let notes: Vec<_> = note.map(|n| (n.to_string(), None)).into_iter().collect();
+        assert_eq!(error.notes, notes, "{source}");
+        assert_eq!(&source[error.span.start..error.span.end], site, "{source}");
+        let legacy = &milkybar_lang::compile(source).expect_err(source)[0];
+        assert_eq!(error.message, legacy.message, "{source}");
+        assert_eq!(error.notes, legacy.notes, "{source}");
     }
 }
 

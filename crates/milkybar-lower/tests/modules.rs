@@ -3,12 +3,14 @@ mod frontends;
 
 use std::collections::HashMap;
 
-use frontends::{compile, compile_root};
-use milkybar_lang::token::TokenKind;
-use milkybar_lang::{InterpOptions, ir, lexer, module, parser, pretty_program, preview, stdlib};
+use frontends::compile;
+use milkybar_lang::{
+    Diagnostic, InterpOptions, codes, ir, module, pretty_program, preview, stdlib,
+};
 use milkybar_lower::{
     LowerErrorKind, TestDifferentialRun, lower_program, lower_test_drivers, run_tests_differential,
 };
+use milkybar_source::scan::{Token, TokenKind, scan};
 use milkybar_vm::Profile;
 
 const LIB_ROOTS: &[(&str, &str)] = &[
@@ -40,26 +42,32 @@ fn concatenate(files: &[&str]) -> String {
     out
 }
 
+fn declares(token: &Token<'_>) -> bool {
+    ["fn", "struct", "const", "table"].contains(&token.text)
+}
+
 fn items(text: &str) -> Vec<String> {
-    let ast = parser::parse(&lexer::lex(text).unwrap()).unwrap();
-    ast.structs
-        .into_iter()
-        .map(|s| s.name)
-        .chain(ast.consts.into_iter().map(|c| c.name))
-        .chain(ast.funcs.into_iter().map(|f| f.name))
+    let tokens = scan(text).unwrap();
+    let begins_item = |k: usize| {
+        k == 0
+            || tokens[k - 1].text == "pub"
+            || matches!(tokens[k - 1].kind, TokenKind::RBrace | TokenKind::Semicolon)
+    };
+    let names = tokens.iter().enumerate().zip(tokens.iter().skip(1));
+    names
+        .filter(|((k, token), _)| declares(token) && begins_item(*k))
+        .map(|(_, name)| name.text.to_string())
         .collect()
 }
 
 fn edits(text: &str) -> Vec<(usize, Option<String>)> {
-    let tokens = lexer::lex(text).unwrap();
+    let tokens = scan(text).unwrap();
     let kind = |k: Option<usize>| k.and_then(|k| tokens.get(k)).map(|t| &t.kind);
     let mut out = Vec::new();
     for (k, t) in tokens.iter().enumerate() {
         let start = t.span.start;
         match &t.kind {
-            TokenKind::Fn | TokenKind::Struct | TokenKind::Const | TokenKind::Table
-                if start == 0 || text.as_bytes()[start - 1] == b'\n' =>
-            {
+            _ if declares(t) && (start == 0 || text.as_bytes()[start - 1] == b'\n') => {
                 out.push((start, None));
             }
             TokenKind::Ident(name)
@@ -147,15 +155,17 @@ fn every_bundle_lowers_as_its_concatenation() {
         let joined = compile(&concatenate(&files)).expect("the library compiles");
         let (modules, root) = split(&files);
         assert_eq!(modules.len(), files.len(), "{name}");
-        let loaded = compile_root(&root, |p| modules.get(p).cloned());
-        let split = loaded.program.unwrap_or_else(|ds| {
+        let loaded = frontends::check(&root, |p| modules.get(p).cloned());
+        let split = loaded.checked.unwrap_or_else(|ds| {
             let ds: Vec<_> = ds.iter().map(|d| loaded.sources.render(d)).collect();
             panic!("library {name} as modules:\n{}", ds.concat())
         });
+        let split = split.program;
         assert!(
-            loaded.warnings.iter().all(|w| w.code == "L0450"),
+            (split.warnings.iter())
+                .all(|w| [codes::UNUSED_IMPORT, codes::NEEDLESS_WRAP].contains(&w.code)),
             "{name}: {:?}",
-            loaded.warnings
+            split.warnings
         );
         assert_eq!(split.funcs.len(), joined.funcs.len(), "{name}");
         let a = drivers(&joined);
@@ -234,8 +244,11 @@ fn an_unused_import_changes_no_byte() {
         let find = |files: &HashMap<String, String>, p: &str| {
             files.get(p).cloned().or_else(|| module::std_file(p))
         };
-        let loaded = compile_root(&root, |p| find(&files, p));
-        let program = loaded.program.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
+        let checked = |loaded: preview::Loaded| {
+            let checked = loaded.checked.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
+            checked.program
+        };
+        let program = checked(frontends::check(&root, |p| find(&files, p)));
         let fns: Vec<String> = program
             .funcs
             .iter()
@@ -257,16 +270,18 @@ fn an_unused_import_changes_no_byte() {
             more.insert(root.clone(), with_imports(&files[&root], extra));
             more
         };
+        let reports_unused = |warnings: &[Diagnostic], extra: &[&str]| {
+            let unused = warnings.iter().filter(|w| w.code == codes::UNUSED_IMPORT);
+            assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
+        };
         let more = with(&extra);
         let legacy = milkybar_lang::compile_root(&root, |p| find(&more, p));
-        let warnings = legacy.warnings;
-        let unused = warnings.iter().filter(|w| w.code == "L0450");
-        assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
+        reports_unused(&legacy.warnings, &extra);
         let legacy = (legacy.program).unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
         let more = with(&importable);
-        let unified = preview::check(&root, |p| find(&more, p)).checked;
-        let unified = unified.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
-        for imported in [&legacy, &unified.program] {
+        let unified = checked(preview::check(&root, |p| find(&more, p)));
+        reports_unused(&unified.warnings, &importable);
+        for imported in [&legacy, &unified] {
             assert!(imported.funcs.len() > program.funcs.len(), "{name}");
             assert_eq!(a, artifacts(imported, &fns), "{name}");
         }
@@ -283,11 +298,10 @@ fn an_imported_function_is_not_an_entry() {
         ),
         ("a.mb", "pub fn g() -> u8 { return 1; }"),
     ]);
-    let program = compile_root("m.mb", |p| {
+    let loaded = frontends::check("m.mb", |p| {
         files.get(p).map(std::string::ToString::to_string)
-    })
-    .program
-    .expect("checks");
+    });
+    let program = loaded.checked.expect("checks").program;
     assert!(lower_program(&program, "f", &profile()).is_ok());
     let err = lower_program(&program, "a.mb::g", &profile()).unwrap_err();
     assert_eq!(err[0].kind, LowerErrorKind::ImportedEntry("a.mb::g".into()));
