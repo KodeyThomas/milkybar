@@ -383,8 +383,8 @@ fn every_converted_root_builds_or_is_refused_for_a_listed_reason() {
     report(&roots, inspect);
 }
 
-/// The statement of a legacy protocol behind each secrecy error in the code generated for it.
-fn generated_leaks(old: &str) -> Vec<String> {
+/// Each secrecy error in the code generated for a legacy protocol, with the statement behind it.
+fn generated_leaks(old: &str) -> Vec<(String, String)> {
     let protocol = parser::parse_str(old).expect("a protocol");
     let generated = generate(&protocol).expect("generated code");
     let prepared = prepare(&generated).expect("typed code");
@@ -396,7 +396,8 @@ fn generated_leaks(old: &str) -> Vec<String> {
                 .span_at(line)
                 .expect("a statement of the protocol");
             let line = old.lines().nth(at.line_col(old).0 - 1);
-            line.expect("a line of the protocol").trim().to_string()
+            let statement = line.expect("a line of the protocol").trim();
+            (statement.to_string(), d.message.clone())
         })
         .collect()
 }
@@ -409,15 +410,21 @@ fn only_a_sent_nonce_or_a_signed_product_stopped_compile() {
         "let e = es * G",
         "public e = es * G",
     );
-    for (root, _) in RELEASED {
+    for (root, reason) in RELEASED {
         let is_signed = root == "primitives/signed_dh_bip340.mb";
         let (stopped, from, to) = if is_signed { product } else { nonce };
         let path = repo_root().join(OLD_TEXTS).join(root);
         let old = fs::read_to_string(path).expect("an old text");
-        assert_eq!(generated_leaks(&old), [stopped], "{root}");
+        let leaks = generated_leaks(&old);
+        let (statement, message) = &leaks[0];
+        assert_eq!((statement.as_str(), message.as_str()), (stopped, reason));
+        let challenge = "in `std/bip340.mb::bip340_challenge`";
+        let is_same = |(at, why): &(String, String)| at == stopped && why.ends_with(challenge);
+        assert_eq!(leaks.len(), if is_signed { 2 } else { 1 }, "{leaks:?}");
+        assert!(leaks[1..].iter().all(is_same), "{leaks:?}");
         assert_eq!(old.matches(from).count(), 1, "{root}");
         let public = old.replace(from, to);
-        assert_eq!(generated_leaks(&public), [""; 0], "{root}");
+        assert_eq!(generated_leaks(&public), [], "{root}");
     }
 }
 
