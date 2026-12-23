@@ -1,8 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fmt::{self, Debug, Display};
-use std::num::NonZero;
-use std::thread;
+use std::slice;
 
 use milkybar_convert::{expression, print};
 use milkybar_core::ast::{Protocol, StepItem};
@@ -11,7 +10,7 @@ use milkybar_core::{analyzer, lexer, parser, span};
 use milkybar_lang::{Diagnostic, InterpOptions, Severity, Span, codes};
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, Stop, interpret};
-use milkybar_proto::plan::{Direct, Global, Program, Sequence, legacy};
+use milkybar_proto::plan::{Direct, Global, Program, Sequence, Site, legacy};
 use milkybar_proto::{
     AssertKind, AssertSite, Channel, DRAW_LEN, Draw, EntryKind, Message, Role, generate,
 };
@@ -72,6 +71,32 @@ pub struct Schedule {
     draws: Vec<Ends>,
 }
 
+impl Schedule {
+    fn lines(&self) -> Vec<String> {
+        let entries = self.entries.iter().map(|(role, kind, receives, draws)| {
+            format!("entry of {role}: {kind:?}, receives {receives}, draws {draws}")
+        });
+        let messages = self.messages.iter().map(|(step, reveal, from, to)| {
+            let step = step.as_ref().map_or_else(
+                || "known before the steps".into(),
+                |step| format!("step {step}"),
+            );
+            let revealed = if *reveal { ", revealed" } else { "" };
+            format!(
+                "message {} to {}: {step}{revealed}",
+                dotted(from),
+                dotted(to)
+            )
+        });
+        let draws = (self.draws.iter()).map(|draw| format!("draw {}", dotted(draw)));
+        entries.chain(messages).chain(draws).collect()
+    }
+}
+
+fn dotted((role, name): &Ends) -> String {
+    format!("{role}.{name}")
+}
+
 pub fn schedule<C>(sequence: &Sequence<C>) -> Schedule {
     let ends = |binding: usize| {
         let binding = &sequence.bindings[binding];
@@ -93,16 +118,28 @@ pub fn schedule<C>(sequence: &Sequence<C>) -> Schedule {
     }
 }
 
-fn whole_check<C>(
-    sequence: &Sequence<C>,
-    global: Option<&Global<C>>,
-) -> Option<(Vec<Ends>, usize)> {
-    let global = global?;
+fn whole_check<C>(sequence: &Sequence<C>, global: Option<&Global<C>>) -> String {
+    let Some(global) = global else {
+        return "check over all roles: none".into();
+    };
     let reads = global.reads.iter().map(|&id| {
         let binding = &sequence.bindings[id];
-        (sequence.roles[binding.role].clone(), binding.name.clone())
+        format!("{}.{}", sequence.roles[binding.role], binding.name)
     });
-    Some((reads.collect(), global.asserts.len()))
+    format!(
+        "check over all roles: {} assertion(s), reads {}",
+        global.asserts.len(),
+        reads.collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// The order in which the entries run, the messages are sent and the values are drawn.
+fn order<C>(sequence: &Sequence<C>, global: Option<&Global<C>>, draws: &[Draw]) -> Vec<String> {
+    let mut lines = schedule(sequence).lines();
+    lines.push(whole_check(sequence, global));
+    let drawn = (draws.iter()).map(|d| format!("random bytes of {}.{}: {}", d.role, d.var, d.len));
+    lines.extend(drawn);
+    lines
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -257,7 +294,7 @@ fn transcript<S>(
     session: Session<S>,
     messages: &[Message],
     roles: &[Role],
-    site: impl Fn(S) -> String,
+    site: &impl Fn(S) -> String,
 ) -> Vec<String> {
     let deliveries = messages.iter().zip(session.delivered).map(|(m, value)| {
         let value = value.map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
@@ -350,33 +387,103 @@ impl<F: FnMut(&str, &[&[u8]]) -> Called<usize>> Executor for Remembered<F, usize
     }
 }
 
-struct Recording {
-    network: Network,
-    what: String,
-    lines: Vec<String>,
+const SESSION: &str = "session ";
+
+/// Runs a protocol with an honest network, and for each message of a step with one that changes
+/// its first bit and one that withholds it. `line` gets the transcript of the honest session, and
+/// of any other session each line that differs from it, with its number.
+fn sessions<S>(
+    messages: &[Message],
+    roles: &[Role],
+    site: impl Fn(S) -> String,
+    mut run: impl FnMut(&mut drive::Network) -> Result<Session<S>, String>,
+    line: &mut dyn FnMut(String) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut ran = |network: Network, what: &str| {
+        let session = run(&mut network.deliver());
+        let session = session.map_err(|fault| format!("{what} is a fault: {fault}"))?;
+        Ok::<_, String>(transcript(session, messages, roles, &site))
+    };
+    let what = format!("{SESSION}without a fault");
+    let honest = ran(Network::Honest, &what)?;
+    line(what)?;
+    honest.iter().cloned().try_for_each(&mut *line)?;
+    let sent = (messages.iter().enumerate()).filter(|(_, m)| m.channel != Channel::Known);
+    for (id, message) in sent {
+        for (network, fault) in [
+            (Network::Changes(id), "changed"),
+            (Network::Withholds(id), "withheld"),
+        ] {
+            let what = format!("{SESSION}with message {id}, `{}`, {fault}", message.var);
+            let lines = ran(network, &what)?;
+            line(what)?;
+            for (at, (before, after)) in honest.iter().zip(lines).enumerate() {
+                if *before != after {
+                    line(format!("{at} {after}"))?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
-struct Recorded {
-    schedule: Schedule,
-    whole_check: Option<(Vec<Ends>, usize)>,
-    sessions: Vec<Recording>,
+/// The lines of a record that a run has yet to give.
+struct Expected<'a> {
+    lines: slice::Iter<'a, String>,
+    session: &'a str,
 }
 
-/// Both languages refuse to run a protocol whose scheme has no implementation for the VM.
-fn same_refusal(protocol: &Protocol, new: &str, missing: &Diagnostic) -> Result<(), String> {
-    let scheme = &new[missing.span.start..missing.span.end];
-    match generate(protocol) {
-        Err(d) if d.code == missing.code && d.message.contains(scheme) => Ok(()),
-        Err(d) => Err(format!("`{scheme}` was refused with: {}", d.message)),
-        Ok(_) => Err(format!("`{scheme}` was run and is refused")),
+impl<'a> Expected<'a> {
+    fn new(recorded: &'a [String]) -> Self {
+        Self {
+            lines: recorded.iter(),
+            session: "the order",
+        }
+    }
+
+    fn next(&mut self, after: &str) -> Result<(), String> {
+        let before = self.lines.next();
+        match before {
+            Some(before) if before == after => {
+                if before.starts_with(SESSION) {
+                    self.session = before;
+                }
+                Ok(())
+            }
+            _ => Err(format!("{}: was {before:?} and is {after:?}", self.session)),
+        }
+    }
+
+    fn finish(mut self) -> Result<(), String> {
+        match self.lines.next() {
+            Some(before) => Err(format!("{}: `{before}` is missing", self.session)),
+            None => Ok(()),
+        }
     }
 }
 
-/// Runs the legacy protocol with an honest network, and for each message with one that changes its
-/// first bit and one that withholds it.
-fn record(old: &str, protocol: &Protocol) -> Result<Recorded, String> {
+const REFUSED: &str = "refused";
+
+/// Both languages refuse to run a protocol whose scheme has no implementation for the VM.
+fn same_refusal(recorded: &[String], new: &str, missing: &Diagnostic) -> Result<(), String> {
+    let scheme = &new[missing.span.start..missing.span.end];
+    let refusal = format!("{REFUSED} {}: ", missing.code);
+    match recorded {
+        [line] if line.starts_with(&refusal) && line.contains(scheme) => Ok(()),
+        _ => Err(format!(
+            "`{scheme}` is refused and was not: {:?}",
+            recorded.first()
+        )),
+    }
+}
+
+/// The order and the sessions of the legacy protocol, or why it was not run.
+fn record(old: &str, protocol: &Protocol) -> Result<Vec<String>, String> {
+    let generated = match generate(protocol) {
+        Ok(generated) => generated,
+        Err(d) => return Ok(vec![format!("{REFUSED} {}: {}", d.code, d.message)]),
+    };
     let plan = legacy::translate(protocol).map_err(|d| d.message)?;
-    let generated = generate(protocol).map_err(|d| d.message)?;
     let sent: Vec<_> = (protocol.steps.iter().flat_map(|step| &step.items))
         .filter_map(|item| match item {
             StepItem::Send(send) => Some(&send.vars),
@@ -397,95 +504,64 @@ fn record(old: &str, protocol: &Protocol) -> Result<Recorded, String> {
     let mut interp = Interp::new(&generated, options())?;
     let mut exec = Remembered::new(|symbol: &str, args: &[&[u8]]| interp.call(symbol, args));
     let slots = slots(&generated.draws);
-    let sent_by_a_step =
-        (generated.messages.iter().enumerate()).filter(|(_, m)| m.channel != Channel::Known);
-    let faults = sent_by_a_step.flat_map(|(id, m)| {
-        [
-            (
-                Network::Changes(id),
-                format!("the session with another `{}`", m.var),
-            ),
-            (
-                Network::Withholds(id),
-                format!("the session without `{}`", m.var),
-            ),
-        ]
-    });
-    let sessions = [(Network::Honest, "the session".to_string())]
-        .into_iter()
-        .chain(faults)
-        .map(|(network, what)| {
-            let session = drive::run(&generated, &mut exec, &slots, &mut network.deliver())
-                .map_err(|fault| format!("{what} was a fault: {fault}"))?;
-            let lines = transcript(session, &generated.messages, &generated.roles, old_site);
-            Ok(Recording {
-                network,
-                what,
-                lines,
-            })
-        });
-    Ok(Recorded {
-        schedule: schedule(&plan.sequence),
-        whole_check: whole_check(&plan.sequence, plan.global.as_ref()),
-        sessions: sessions.collect::<Result<_, String>>()?,
-    })
+    let mut lines = order(&plan.sequence, plan.global.as_ref(), &generated.draws);
+    sessions(
+        &generated.messages,
+        &generated.roles,
+        old_site,
+        |network| drive::run(&generated, &mut exec, &slots, network),
+        &mut |line| {
+            lines.push(line);
+            Ok(())
+        },
+    )?;
+    Ok(lines)
 }
 
 fn same_sessions(
-    recorded: &Recorded,
+    recorded: &[String],
     new: &str,
+    program: &Program,
     direct: &Direct,
     exec: impl FnMut(&str, &[&[u8]]) -> Called<Span>,
 ) -> Result<(), String> {
+    let plan = program.plan().expect("a protocol has a plan");
+    let mut expected = Expected::new(recorded);
+    (order(&plan.sequence, plan.global.as_ref(), &direct.draws).iter())
+        .try_for_each(|line| expected.next(line))?;
     let mut exec = Remembered::new(exec);
     let slots = slots(&direct.draws);
-    for Recording {
-        network,
-        what,
-        lines,
-    } in &recorded.sessions
-    {
-        let session = direct
-            .run_with(
+    sessions(
+        &direct.messages,
+        &direct.roles,
+        |site: Site| format!("{:?} at {}", site.kind, statement(new, site.span.start)),
+        |network| {
+            direct.run_with(
                 |symbol, args| exec.get(symbol, args),
                 &mut |draw| Ok(slots[draw]),
-                &mut network.deliver(),
+                network,
             )
-            .map_err(|fault| format!("{what} is a fault: {fault}"))?;
-        let after = transcript(session, &direct.messages, &direct.roles, |site| {
-            format!("{:?} at {}", site.kind, statement(new, site.span.start))
-        });
-        same_lines(what, lines, &after)?;
-    }
-    Ok(())
+        },
+        &mut |line| expected.next(&line),
+    )?;
+    expected.finish()
 }
 
-fn same_run(recorded: &Recorded, new: &str, program: &Program) -> Result<(), String> {
-    let plan = program.plan().expect("a protocol has a plan");
-    same(
-        "the schedule",
-        &recorded.schedule,
-        &schedule(&plan.sequence),
-    )?;
-    same(
-        "the check over all roles",
-        &recorded.whole_check,
-        &whole_check(&plan.sequence, plan.global.as_ref()),
-    )?;
+fn same_run(recorded: &[String], new: &str, program: &Program) -> Result<(), String> {
     let direct = program.direct().ok().flatten().expect("a settled protocol");
     let options = options();
-    same_sessions(recorded, new, &direct, |symbol, args| {
+    same_sessions(recorded, new, program, &direct, |symbol, args| {
         interpret(direct.program(), &options, symbol, args)
     })
 }
 
-fn same_vm_run(recorded: &Recorded, new: &str, program: &Program) -> Result<(), String> {
+fn same_vm_run(recorded: &[String], new: &str, program: &Program) -> Result<(), String> {
     let direct = program.direct().ok().flatten().expect("a settled protocol");
     let profile = Profile::default_profile();
     let artifacts =
         (direct.lower(&profile)).map_err(|errors| format!("not lowered: {errors:?}"))?;
     let mut vm = Vm::new(&artifacts, profile);
-    same_sessions(recorded, new, &direct, |symbol, args| {
+    same_sessions(recorded, new, program, &direct, |symbol, args| {
         vm.execute(symbol, args)
     })
 }
@@ -501,29 +577,12 @@ fn same_engine_input(protocol: &Protocol, program: &Program) -> Result<(), Strin
     same_lines("the engine input", &before, &after)
 }
 
-/// What `judge` finds in each of `roots`, which are shared out over all cores.
-pub fn judge_all<T: Sync, F: Send>(roots: &[T], judge: impl Fn(&T) -> F + Sync) -> Vec<F> {
-    let workers = thread::available_parallelism().map_or(1, NonZero::get);
-    let share = |worker| {
-        let roots = roots.iter().skip(worker).step_by(workers);
-        roots.map(&judge).collect::<Vec<_>>()
-    };
-    thread::scope(|scope| {
-        let running: Vec<_> = (0..workers)
-            .map(|worker| scope.spawn(move || share(worker)))
-            .collect();
-        (running.into_iter())
-            .flat_map(|worker| worker.join().expect("a judge does not panic"))
-            .collect()
-    })
-}
-
 /// A legacy protocol, analysed and run once for all texts that are compared with it.
 pub struct Legacy {
     source: String,
     protocol: Option<Protocol>,
     findings: Vec<Finding>,
-    recorded: OnceCell<Result<Recorded, String>>,
+    recorded: OnceCell<Result<Vec<String>, String>>,
 }
 
 impl Legacy {
@@ -549,10 +608,36 @@ impl Legacy {
         }
     }
 
+    /// The same protocol, whose texts are compared with `recorded` instead of a new run.
+    #[allow(dead_code)]
+    pub fn with_sessions(self, recorded: Vec<String>) -> Self {
+        Self {
+            recorded: Ok(recorded).into(),
+            ..self
+        }
+    }
+
     /// The code of the first error, if one of them is not about secrecy.
     #[allow(dead_code)]
     pub fn refusal(&self) -> Option<&'static str> {
         error(&self.findings, false).map(|found| found.code)
+    }
+
+    /// Runs the protocol and compares its order and its sessions with `kept`. A protocol with
+    /// errors has none.
+    #[allow(dead_code)]
+    pub fn same_as_kept(&self, kept: Option<&[String]>) -> Result<(), String> {
+        match (self.accepted(), kept) {
+            (Some(protocol), Some(kept)) => {
+                let mut expected = Expected::new(kept);
+                (record(&self.source, protocol)?.iter())
+                    .try_for_each(|line| expected.next(line))?;
+                expected.finish()
+            }
+            (None, None) => Ok(()),
+            (Some(_), None) => Err("it runs and has no kept sessions".into()),
+            (None, Some(_)) => Err("it has errors and kept sessions".into()),
+        }
     }
 
     /// The protocol, if it has no errors.
@@ -615,16 +700,16 @@ pub fn compare(root: &str, old: &Legacy, new: &str, settled: &Settled) -> Vec<Di
         ("secrecy", same_secrecy(&old.findings, &after)),
     ];
     if let (Some(protocol), Ok(program)) = (old.accepted(), settled) {
-        if let Some(missing) = unavailable(program) {
-            stages.push(("run", same_refusal(protocol, new, &missing)));
-        } else {
-            match (old.recorded).get_or_init(|| record(&old.source, protocol)) {
-                Ok(recorded) => stages.extend([
-                    ("run", same_run(recorded, new, program)),
-                    ("vm", same_vm_run(recorded, new, program)),
-                ]),
-                Err(reason) => stages.push(("run", Err(reason.clone()))),
+        let recorded = (old.recorded).get_or_init(|| record(&old.source, protocol));
+        match (recorded, unavailable(program)) {
+            (Ok(recorded), Some(missing)) => {
+                stages.push(("run", same_refusal(recorded, new, &missing)));
             }
+            (Ok(recorded), None) => stages.extend([
+                ("run", same_run(recorded, new, program)),
+                ("vm", same_vm_run(recorded, new, program)),
+            ]),
+            (Err(reason), _) => stages.push(("run", Err(reason.clone()))),
         }
         stages.push(("scan", same_engine_input(protocol, program)));
     }

@@ -6,6 +6,8 @@ mod frozen;
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
 mod json;
+#[path = "common/judge.rs"]
+mod judge;
 #[path = "common/meaning.rs"]
 mod meaning;
 
@@ -16,7 +18,9 @@ use common::{protocol_files, repo_root, run_at_repo_root};
 use frontend::settle;
 use frozen::{Frozen, Record};
 use json::Json;
-use meaning::{Difference, Legacy, compare, judge_all};
+use judge::judge_all;
+use meaning::{Difference, Legacy, compare};
+use milkybar_proto::manifest::sha256_hex;
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
@@ -30,9 +34,14 @@ fn read(path: PathBuf) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn pair(name: &str) -> (Legacy, String) {
+fn pair(sessions: &Frozen, name: &str) -> (Legacy, String) {
     let new = repo_root().join("examples").join(name);
-    (Legacy::new(read(old_texts().join(name))), read(new))
+    let mut old = Legacy::new(read(old_texts().join(name)));
+    if old.accepted().is_some() {
+        let kept = sessions.get(name).unwrap_or_else(|e| panic!("{e}"));
+        old = old.with_sessions(kept.lines.clone());
+    }
+    (old, read(new))
 }
 
 fn check(name: &str, old: &Legacy, new: &str) -> Vec<Difference> {
@@ -68,13 +77,63 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
 
 #[test]
 fn a_converted_example_keeps_its_meaning() {
+    let sessions = Frozen::read("sessions");
     let differences = judge_all(&protocol_files(&old_texts()), |name| {
-        let (old, new) = pair(name);
+        let (old, new) = pair(&sessions, name);
         check(name, &old, &new)
     });
     let differences = differences.iter().flatten();
     let failures: Vec<_> = differences.map(Difference::to_string).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn every_legacy_protocol_without_errors_has_its_kept_sessions() {
+    let (sessions, compiled) = (Frozen::read("sessions"), Frozen::read("compile"));
+    let expected: BTreeSet<_> = (compiled.records.iter())
+        .filter(|(_, record)| record.lines != ["rejected"])
+        .map(|(name, record)| (name, i32::from(record.lines == ["unavailable"])))
+        .collect();
+    let kept: BTreeSet<_> = (sessions.records.iter())
+        .filter(|(name, _)| !name.starts_with("inline/"))
+        .map(|(name, record)| (name, record.exit))
+        .collect();
+    assert!(!kept.is_empty());
+    assert_eq!(kept, expected);
+}
+
+#[test]
+fn the_legacy_generator_still_gives_the_kept_sessions() {
+    let sessions = Frozen::read("sessions");
+    let failures = judge_all(&protocol_files(&old_texts()), |name| {
+        let old = Legacy::new(read(old_texts().join(name)));
+        old.same_as_kept(sessions.records.get(name).map(|kept| &kept.lines[..]))
+            .err()
+            .map(|difference| format!("{name}: {difference}"))
+    });
+    let failures: Vec<_> = failures.into_iter().flatten().collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn the_frozen_results_have_their_recorded_digests() {
+    let dir = repo_root().join("crates/milkybar-cli/tests/frozen");
+    let provenance = read(dir.join("provenance.txt"));
+    let listed: BTreeSet<(String, String)> = (provenance.lines())
+        .filter_map(|line| line.trim_start().split_once("  "))
+        .filter(|(digest, file)| digest.len() == 64 && file.ends_with(".txt"))
+        .map(|(digest, file)| (file.into(), digest.into()))
+        .collect();
+    let found: BTreeSet<_> = (std::fs::read_dir(&dir).expect("the frozen results"))
+        .map(|entry| entry.expect("a frozen result").path())
+        .filter(|path| !path.ends_with("provenance.txt"))
+        .map(|path| {
+            let bytes = std::fs::read(&path).expect("a frozen result");
+            let name = path.file_name().expect("a name").to_string_lossy();
+            (name.into_owned(), sha256_hex(&bytes))
+        })
+        .collect();
+    assert_eq!(found, listed);
 }
 
 /// What a scan reports for each goal, and what it prints beside them.
@@ -411,8 +470,9 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
             "{ X, R, c, s1 }",
         ),
     ];
+    let sessions = Frozen::read("sessions");
     let missed = judge_all(&changes, |&(name, stage, from, to)| {
-        let (old, new) = pair(name);
+        let (old, new) = pair(&sessions, name);
         let once = new.matches(from).count() == 1;
         let differences = check(name, &old, &new.replace(from, to));
         let stages: Vec<_> = differences.iter().map(|d| d.stage).collect();
