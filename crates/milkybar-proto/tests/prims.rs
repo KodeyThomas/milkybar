@@ -1,17 +1,46 @@
+mod common;
+
+use common::replay::{Frontend, Root, on_both};
 use milkybar_core::attack::Schemes;
 use milkybar_lang::InterpOptions;
-use milkybar_proto::drive::{self, Abort, Interp};
+use milkybar_proto::drive::{self, Abort, Network, Session};
 use milkybar_proto::schemes::LangSchemes;
 use milkybar_proto::{AssertKind, Channel, Generated, Ty};
+use milkybar_vm::Profile;
 
-fn generate(name: &str) -> Generated {
+fn isa_2() -> Profile {
+    Profile {
+        gas_schedule_id: 2,
+        ..Profile::default_profile()
+    }
+}
+
+fn example(frontend: Frontend, name: &str) -> Root {
     let path = format!(
         "{}/../../examples/primitives/{name}",
         env!("CARGO_MANIFEST_DIR")
     );
     let source = std::fs::read_to_string(path).unwrap();
-    let proto = milkybar_core::parser::parse_str(&source).unwrap();
-    milkybar_proto::generate(&proto).unwrap_or_else(|d| panic!("{name}: {}", d.message))
+    (frontend.read(&source)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn generate(root: &Root) -> Generated {
+    let (record, _) = root.numbered(&isa_2()).unwrap_or_else(|e| panic!("{e}"));
+    root.interpreted(&record).unwrap()
+}
+
+/// Whether the roles compute the primitive `name` with the library module `file`.
+fn uses_module(root: &Root, g: &Generated, name: &str, kind: &str, file: &str) -> bool {
+    let is_imported = match root {
+        Root::Legacy(_) => {
+            let import = format!("import \"std/{file}.mb\" as {kind}_{name};");
+            g.imports.contains(&import)
+        }
+        Root::Unified(_) => g.imports.is_empty(),
+    };
+    let module = format!("std/{file}.mb");
+    let mut declared = g.primitives.iter().filter(|p| p.name == name);
+    is_imported && declared.any(|p| (p.kind, &p.module) == (kind, &module))
 }
 
 fn draws(g: &Generated) -> Vec<[u8; 64]> {
@@ -20,13 +49,20 @@ fn draws(g: &Generated) -> Vec<[u8; 64]> {
         .collect()
 }
 
-fn interp(g: &Generated) -> Interp {
+fn run(root: &Root, g: &Generated, network: &mut Network) -> Session {
     let options = InterpOptions {
         fuel: u64::MAX / 2,
         mem_bytes: 1 << 32,
         ..InterpOptions::default()
     };
-    Interp::new(g, options).unwrap()
+    let mut interp = root.interpreter(g, options).unwrap();
+    drive::run(g, interp.as_mut(), &draws(g), network).unwrap()
+}
+
+fn honest(root: &Root, g: &Generated) -> Session {
+    let s = run(root, g, &mut |_, b| Some(b.to_vec()));
+    assert!(s.all_accepted(g), "{:?}", s.aborted);
+    s
 }
 
 fn var<'s>(g: &Generated, s: &'s drive::Session, role: &str, var: &str) -> &'s [u8] {
@@ -38,11 +74,13 @@ fn var<'s>(g: &Generated, s: &'s drive::Session, role: &str, var: &str) -> &'s [
 
 #[test]
 fn psk_channel_runs_and_matches_the_engine_schemes() {
-    let g = generate("psk_channel.mb");
-    assert!(
-        g.imports
-            .contains("import \"std/chacha20_poly1305.mb\" as aead_E;")
-    );
+    on_both(psk_channel_matches_the_engine_schemes);
+}
+
+fn psk_channel_matches_the_engine_schemes(frontend: Frontend) {
+    let root = example(frontend, "psk_channel.mb");
+    let g = generate(&root);
+    assert!(uses_module(&root, &g, "E", "aead", "chacha20_poly1305"));
     let psk = g.messages.iter().find(|m| m.var == "k").unwrap();
     assert_eq!((psk.channel.clone(), psk.ty), (Channel::Known, Ty::BYTES));
     let wire = |v: &str| g.messages.iter().find(|m| m.var == v).unwrap().ty;
@@ -51,11 +89,7 @@ fn psk_channel_runs_and_matches_the_engine_schemes() {
         (Ty::Bytes(12), Ty::Bytes(1 + 32 + 16))
     );
 
-    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
-        Some(b.to_vec())
-    })
-    .unwrap();
-    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    let s = honest(&root, &g);
     let (k, n, m) = (
         var(&g, &s, "Client", "k"),
         var(&g, &s, "Client", "n"),
@@ -71,7 +105,12 @@ fn psk_channel_runs_and_matches_the_engine_schemes() {
 
 #[test]
 fn a_tampered_ciphertext_is_a_decrypt_rejection() {
-    let g = generate("psk_channel.mb");
+    on_both(a_tampered_ciphertext_is_rejected);
+}
+
+fn a_tampered_ciphertext_is_rejected(frontend: Frontend) {
+    let root = example(frontend, "psk_channel.mb");
+    let g = generate(&root);
     let c = g.messages.iter().position(|m| m.var == "c").unwrap();
     let mut flip = |m: usize, b: &[u8]| {
         let mut b = b.to_vec();
@@ -80,7 +119,7 @@ fn a_tampered_ciphertext_is_a_decrypt_rejection() {
         }
         Some(b)
     };
-    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut flip).unwrap();
+    let s = run(&root, &g, &mut flip);
     let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
     assert!(
         matches!(&s.aborted[server], Some(Abort::Rejected(site)) if site.kind == AssertKind::Decrypt),
@@ -91,12 +130,13 @@ fn a_tampered_ciphertext_is_a_decrypt_rejection() {
 
 #[test]
 fn kdf_labels_derives_both_keys_and_verifies_the_mac() {
-    let g = generate("kdf_labels.mb");
-    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
-        Some(b.to_vec())
-    })
-    .unwrap();
-    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    on_both(kdf_labels_derives_both_keys);
+}
+
+fn kdf_labels_derives_both_keys(frontend: Frontend) {
+    let root = example(frontend, "kdf_labels.mb");
+    let g = generate(&root);
+    let s = honest(&root, &g);
     let (ek, mk) = (var(&g, &s, "Client", "ek"), var(&g, &s, "Client", "mk"));
     assert_ne!(ek, mk);
     assert_eq!(var(&g, &s, "Server", "ek"), ek);
@@ -110,15 +150,16 @@ fn kdf_labels_derives_both_keys_and_verifies_the_mac() {
 
 #[test]
 fn a_groupless_hash_uses_the_no_group_domain() {
+    on_both(a_groupless_hash_has_no_group_domain);
+}
+
+fn a_groupless_hash_has_no_group_domain(frontend: Frontend) {
     use milkybar_core::group::Profile;
     use milkybar_core::term::{Value, hash};
-    let g = generate("hash_commit.mb");
+    let root = example(frontend, "hash_commit.mb");
+    let g = generate(&root);
     assert_eq!(g.backend.profile, Profile::NONE);
-    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
-        Some(b.to_vec())
-    })
-    .unwrap();
-    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    let s = honest(&root, &g);
     let items = ["choice", "blind"].map(|v| Value::Bytes(var(&g, &s, "Alice", v).to_vec()));
     let digest = |p: Profile| match hash(p, false, "commit", &items) {
         Some(Value::Bytes(b)) => b,
@@ -131,21 +172,19 @@ fn a_groupless_hash_uses_the_no_group_domain() {
 
 #[test]
 fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
-    let g = generate("signed_dh.mb");
-    assert!(
-        g.imports
-            .contains("import \"std/mbs_ed25519.mb\" as sig_S;")
-    );
+    on_both(an_ed25519_signature_matches_the_engine_scheme);
+}
+
+fn an_ed25519_signature_matches_the_engine_scheme(frontend: Frontend) {
+    let root = example(frontend, "signed_dh.mb");
+    let g = generate(&root);
+    assert!(uses_module(&root, &g, "S", "sig", "mbs_ed25519"));
     assert!(g.libraries.is_empty());
     assert_eq!(
         g.messages.iter().find(|m| m.var == "t").unwrap().ty,
         Ty::Bytes(64)
     );
-    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
-        Some(b.to_vec())
-    })
-    .unwrap();
-    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    let s = honest(&root, &g);
     let schemes = LangSchemes::new().unwrap();
     let ssk = var(&g, &s, "Server", "ssk");
     let vk = var(&g, &s, "Server", "vk");
@@ -163,11 +202,15 @@ fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
 
 #[test]
 fn signatures_the_vm_cannot_run_are_refused() {
-    let refuse = |src: &str, why: &str| {
-        let proto = milkybar_core::parser::parse_str(src).unwrap();
-        let err = milkybar_proto::generate(&proto).unwrap_err();
-        assert!(err.message.contains(why), "{}", err.message);
-    };
+    on_both(only_signatures_without_an_implementation_are_refused);
+}
+
+fn is_refused(root: &Root, why: &str) {
+    let err = root.lower(&isa_2()).map(|_| ()).unwrap_err();
+    assert!(err.contains(why), "{err}");
+}
+
+fn only_signatures_without_an_implementation_are_refused(frontend: Frontend) {
     let body = |group: &str, scheme: &str| {
         format!(
             "protocol P {{ group G = {group}; sig S = {scheme};
@@ -177,26 +220,20 @@ fn signatures_the_vm_cannot_run_are_refused() {
                goal secrecy A.sk; }}"
         )
     };
-    refuse(
-        &body("Ristretto255", "ecdsa_secp256k1"),
-        "DER signatures have no fixed length",
-    );
+    let der = frontend.read(&body("Ristretto255", "ecdsa_secp256k1"));
+    let why = match frontend {
+        Frontend::Legacy => "DER signatures have no fixed length",
+        Frontend::Unified => "`ecdsa_secp256k1` has no implementation for the VM",
+    };
+    is_refused(&der.unwrap(), why);
     let secp = "Secp256k1 encoding sec1_compressed hash sha256";
     for (group, scheme) in [(secp, "ed25519"), ("Ristretto255", "bip340")] {
-        let proto = milkybar_core::parser::parse_str(&body(group, scheme)).unwrap();
-        let g = milkybar_proto::generate(&proto)
-            .unwrap_or_else(|e| panic!("{group} + {scheme}: {}", e.message));
-        assert!(
-            g.imports
-                .contains(&format!("import \"std/mbs_{scheme}.mb\" as sig_S;"))
-        );
+        let root = frontend.read(&body(group, scheme)).unwrap();
+        let (g, _) =
+            (root.lower(&isa_2())).unwrap_or_else(|e| panic!("{group} + {scheme} lower: {e}"));
+        let module = format!("mbs_{scheme}");
+        assert!(uses_module(&root, &g, "S", "sig", &module));
         assert!(g.libraries.is_empty());
-        let profile = milkybar_vm::Profile {
-            gas_schedule_id: 2,
-            ..milkybar_vm::Profile::default_profile()
-        };
-        milkybar_proto::artifact::lower(&g, &profile)
-            .unwrap_or_else(|e| panic!("{group} + {scheme} lower: {e}"));
     }
     let two_sigs = "protocol P {
         group G = Ristretto255;
@@ -214,37 +251,24 @@ fn signatures_the_vm_cannot_run_are_refused() {
         }
         goal secrecy A.sk1;
     }";
-    let proto = milkybar_core::parser::parse_str(two_sigs).unwrap();
-    let g = milkybar_proto::generate(&proto).unwrap_or_else(|e| panic!("{}", e.message));
-    assert!(
-        g.imports
-            .contains("import \"std/mbs_ed25519.mb\" as sig_S1;")
-    );
-    assert!(
-        g.imports
-            .contains("import \"std/mbs_bip340.mb\" as sig_S2;")
-    );
+    let root = frontend.read(two_sigs).unwrap();
+    let (g, _) = (root.lower(&isa_2())).unwrap_or_else(|e| panic!("ed25519 + bip340 lower: {e}"));
+    assert!(uses_module(&root, &g, "S1", "sig", "mbs_ed25519"));
+    assert!(uses_module(&root, &g, "S2", "sig", "mbs_bip340"));
     assert!(g.libraries.is_empty());
-    let profile = milkybar_vm::Profile {
-        gas_schedule_id: 2,
-        ..milkybar_vm::Profile::default_profile()
-    };
-    milkybar_proto::artifact::lower(&g, &profile)
-        .unwrap_or_else(|e| panic!("ed25519 + bip340 lower: {e}"));
 }
 
 #[test]
 fn a_dhkem_session_agrees_with_the_engine_scheme() {
-    let g = generate("kem_static.mb");
-    assert!(
-        g.imports
-            .contains("import \"std/dhkem_x25519_hkdf_sha256.mb\" as kem_Q;")
-    );
-    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
-        Some(b.to_vec())
-    })
-    .unwrap();
-    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    on_both(a_dhkem_session_matches_the_engine_scheme);
+}
+
+fn a_dhkem_session_matches_the_engine_scheme(frontend: Frontend) {
+    let root = example(frontend, "kem_static.mb");
+    let g = generate(&root);
+    let module = "dhkem_x25519_hkdf_sha256";
+    assert!(uses_module(&root, &g, "Q", "kem", module));
+    let s = honest(&root, &g);
     let k = var(&g, &s, "Client", "k");
     assert_eq!(var(&g, &s, "Server", "k"), k);
     let schemes = LangSchemes::new().unwrap();
@@ -269,7 +293,7 @@ fn a_dhkem_session_agrees_with_the_engine_scheme() {
             b.to_vec()
         })
     };
-    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut zero).unwrap();
+    let s = run(&root, &g, &mut zero);
     let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
     let site = match &s.aborted[server] {
         Some(Abort::Rejected(site)) => site,
@@ -280,15 +304,11 @@ fn a_dhkem_session_agrees_with_the_engine_scheme() {
 
 #[test]
 fn ml_kem_is_refused() {
-    let path = format!(
-        "{}/../../examples/primitives/kem_static_mlkem.mb",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let proto = milkybar_core::parser::parse_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let err = milkybar_proto::generate(&proto).unwrap_err();
-    assert!(
-        err.message.contains("ML-KEM stays symbolic"),
-        "{}",
-        err.message
-    );
+    on_both(|frontend| {
+        let why = match frontend {
+            Frontend::Legacy => "ML-KEM stays symbolic",
+            Frontend::Unified => "`ml_kem_768` has no implementation for the VM",
+        };
+        is_refused(&example(frontend, "kem_static_mlkem.mb"), why);
+    });
 }

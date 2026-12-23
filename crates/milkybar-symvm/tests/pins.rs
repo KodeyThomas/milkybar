@@ -1,18 +1,18 @@
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use milkybar_core::codes;
 use milkybar_core::group::{self, twin};
-use milkybar_lang::module::std_file;
 use milkybar_lower::LoweredSet;
-use milkybar_proto::artifact::{self, Artifacts};
-use milkybar_proto::plan;
+use milkybar_proto::artifact::Artifacts;
 use milkybar_symvm::pin::{BindError, Group, Meaning, PINS, Pin, bind};
 use milkybar_vm::Profile;
+use replay::Frontend;
 
 fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -37,33 +37,10 @@ fn pin_group(name: &str, profile: group::Profile) -> Group {
     }
 }
 
-fn generated(name: &str, text: &str) -> Option<(Group, Artifacts)> {
-    let proto = milkybar_core::parser::parse_str(text).ok()?;
-    let g = milkybar_proto::generate(&proto).ok()?;
-    let artifacts = artifact::lower(&g, &Profile::default_profile())
-        .unwrap_or_else(|e| panic!("{name}: generates but does not lower: {e}"));
+fn lowered(frontend: Frontend, name: &str, text: &str) -> Option<(Group, Artifacts)> {
+    let root = frontend.read(text).ok()?;
+    let (g, artifacts) = root.lowered(&Profile::default_profile())?;
     Some((pin_group(name, g.backend.profile), artifacts))
-}
-
-fn direct(name: &str, text: &str) -> Option<(Group, Artifacts)> {
-    let source = |path: &str| {
-        if path == "main.mb" {
-            Some(text.to_string())
-        } else {
-            std_file(path)
-        }
-    };
-    let program = plan::compile("main.mb", source).ok()?;
-    program.plan()?;
-    match program.for_replay(&Profile::default_profile()) {
-        Ok((g, artifacts)) => Some((pin_group(name, g.backend.profile), artifacts)),
-        Err(e) => {
-            let refused = program.direct().err().unwrap_or_default();
-            let is_unavailable = refused.iter().any(|d| d.code == codes::NOT_COMPILABLE);
-            assert!(is_unavailable, "{name}: compiles but does not lower: {e}");
-            None
-        }
-    }
 }
 
 struct Lowered {
@@ -82,27 +59,24 @@ fn protocols() -> Vec<Lowered> {
         let text = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
         let name = path.strip_prefix(root()).unwrap().display().to_string();
         if let Some(t) = twin(&text, group::Profile::SECP256K1).filter(|t| *t != text) {
-            sources.push((format!("{name}@secp256k1"), t));
+            sources.push((Frontend::Legacy, format!("{name}@secp256k1"), t));
         }
-        sources.push((name, text));
+        sources.push((Frontend::Legacy, name, text));
     }
+    let unified = replay::examples().into_iter().chain(replay::twins());
+    sources.extend(unified.map(|(name, text)| (Frontend::Unified, name, text)));
     thread::scope(|s| {
         let handles: Vec<_> = sources
             .iter()
-            .map(|(name, text)| {
+            .map(|(frontend, name, text)| {
                 s.spawn(move || {
-                    let lowered = [generated(name, text), direct(name, text)];
-                    (lowered.into_iter().zip([false, true]))
-                        .filter_map(|(lowered, is_direct)| {
-                            let (group, artifacts) = lowered?;
-                            Some(Lowered {
-                                name: name.clone(),
-                                group,
-                                is_direct,
-                                artifacts,
-                            })
-                        })
-                        .collect::<Vec<_>>()
+                    let (group, artifacts) = lowered(*frontend, name, text)?;
+                    Some(Lowered {
+                        name: name.clone(),
+                        group,
+                        is_direct: *frontend == Frontend::Unified,
+                        artifacts,
+                    })
                 })
             })
             .collect();
@@ -127,7 +101,7 @@ fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
     for group in [Group::Ristretto255, Group::Secp256k1] {
         let (generated, direct) = (count(false, group), count(true, group));
         assert!(generated >= 100, "{group:?}: only {generated} generated");
-        assert!(direct >= 15, "{group:?}: only {direct} direct");
+        assert!(direct >= 100, "{group:?}: only {direct} direct");
     }
     let mut seen = vec![(BTreeSet::new(), None); PINS.len()];
     for p in &protocols {

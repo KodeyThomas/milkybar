@@ -1,5 +1,7 @@
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,6 +14,7 @@ use milkybar_proto::drive::{self, Executor, Stop};
 use milkybar_symvm::pin::PINS;
 use milkybar_symvm::{Group, Input, Intrinsic, Reason, lift};
 use milkybar_vm::{Outcome, Profile, U256};
+use replay::Frontend;
 
 fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -143,11 +146,13 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
         .collect()
 }
 
-fn session(name: &Path) -> Option<Tally> {
-    let source = std::fs::read_to_string(old_text::legacy_form(name)).unwrap();
-    let proto = milkybar_core::parser::parse_str(&source).ok()?;
-    let g = milkybar_proto::generate(&proto).ok()?;
-    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");
+fn session(frontend: Frontend, name: &Path) -> Option<Tally> {
+    let path = match frontend {
+        Frontend::Legacy => old_text::legacy_form(name),
+        Frontend::Unified => name.to_path_buf(),
+    };
+    let root = (frontend.read(&std::fs::read_to_string(path).unwrap())).ok()?;
+    let (g, artifacts) = root.lowered(&profile())?;
     let c = &g.curve;
     let generators: Vec<[U256; 2]> = c.generators.iter().map(|g| g.affine.map(word)).collect();
     let group = Group::new(word(c.order), c.descriptor.map(word), &generators);
@@ -178,6 +183,15 @@ fn session(name: &Path) -> Option<Tally> {
 
 #[test]
 fn corpus_entries_lift_or_fail_closed() {
+    entries_lift_or_fail_closed(Frontend::Legacy);
+}
+
+#[test]
+fn unified_corpus_entries_lift_or_fail_closed() {
+    entries_lift_or_fail_closed(Frontend::Unified);
+}
+
+fn entries_lift_or_fail_closed(frontend: Frontend) {
     let mut files = Vec::new();
     mb_files(&root().join("examples"), &mut files);
     files.sort();
@@ -186,7 +200,10 @@ fn corpus_entries_lift_or_fail_closed() {
     let chunk = files.len().div_ceil(workers);
     let tallies: Vec<Tally> = thread::scope(|s| {
         let handles: Vec<_> = (files.chunks(chunk))
-            .map(|c| s.spawn(move || c.iter().filter_map(|f| session(f)).collect::<Vec<_>>()))
+            .map(|c| {
+                let sessions = c.iter().filter_map(move |f| session(frontend, f));
+                s.spawn(move || sessions.collect::<Vec<_>>())
+            })
             .collect();
         handles
             .into_iter()
@@ -220,6 +237,7 @@ fn corpus_entries_lift_or_fail_closed() {
         wall.elapsed().as_secs_f64(),
     );
     assert!(all.calls > 0);
+    assert!(tallies.len() >= 130, "only {} protocols", tallies.len());
     assert!(
         100 * all.lifted >= 85 * all.calls,
         "only {} of {} entry calls lift whole",

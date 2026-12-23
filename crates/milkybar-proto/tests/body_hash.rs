@@ -3,7 +3,9 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 
+use common::replay::{self, Frontend};
 use milkybar_core::group::{Profile as Group, twin};
+use milkybar_lang::Span;
 use milkybar_lower::{LoweredFunction, TEST_DRIVER_PREFIX};
 use milkybar_vm::{Profile, VerifiedArtifact};
 
@@ -40,21 +42,23 @@ fn library() -> Vec<LibFile> {
         .collect()
 }
 
-fn bodies(
+fn included_in<'l>(source: &str, lib: &'l [LibFile]) -> Vec<&'l LibFile> {
+    lib.iter()
+        .filter(|f| source.contains(&f.bare) || source.contains(&f.full))
+        .collect()
+}
+
+fn bodies<'s>(
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
-    source: &str,
-    lib: &[LibFile],
+    text_at: impl Fn(Span) -> Option<&'s str>,
+    included: &[&LibFile],
 ) -> Bodies {
-    let included: Vec<&LibFile> = lib
-        .iter()
-        .filter(|f| source.contains(&f.bare) || source.contains(&f.full))
-        .collect();
     functions
         .iter()
         .filter(|f| !f.is_wrapper && !f.name.starts_with(TEST_DRIVER_PREFIX))
         .filter_map(|f| {
-            let text = source.get(f.span.start..f.span.end)?;
+            let text = text_at(f.span)?;
             let files: Vec<&str> = included
                 .iter()
                 .filter(|l| !text.is_empty() && l.full.contains(text))
@@ -86,6 +90,8 @@ fn isa_2(base: Profile) -> Profile {
 
 fn test_blocks(label: &str, files: &[String], lib: &[LibFile]) -> Vec<(String, Bodies)> {
     let (program, source) = common::bundle(files);
+    let included = included_in(&source, lib);
+    let text_at = |span: Span| source.get(span.start..span.end);
     let profile = isa_2(Profile::researcher(1_000_000_000_000));
     milkybar_lower::lower_test_drivers(&program, &profile)
         .into_iter()
@@ -94,27 +100,43 @@ fn test_blocks(label: &str, files: &[String], lib: &[LibFile]) -> Vec<(String, B
             let l = t
                 .driver
                 .unwrap_or_else(|e| panic!("{label}: does not lower: {}", e[0].kind));
-            let b = bodies(&l.artifact, &l.functions, &source, lib);
+            let b = bodies(&l.artifact, &l.functions, text_at, &included);
             (label, b)
         })
         .collect()
 }
 
-fn protocol(name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies)> {
-    let Ok(proto) = milkybar_core::parser::parse_str(text) else {
+fn protocol(frontend: Frontend, name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies)> {
+    let lowered = (frontend.read(text).ok())
+        .and_then(|root| root.lowered(&isa_2(Profile::default_profile())));
+    let Some((_, artifacts)) = lowered else {
         return Vec::new();
     };
-    let Ok(g) = milkybar_proto::generate(&proto) else {
-        return Vec::new();
+    let sources = &artifacts.sources;
+    let included = match frontend {
+        Frontend::Legacy => included_in(&artifacts.source, lib),
+        Frontend::Unified => {
+            let is_loaded = |f: &&LibFile| {
+                let path = format!("std/{}", f.name);
+                sources.paths().any(|loaded| loaded == path)
+            };
+            lib.iter().filter(is_loaded).collect()
+        }
     };
-    let artifacts = milkybar_proto::artifact::lower(&g, &isa_2(Profile::default_profile()))
-        .unwrap_or_else(|e| panic!("{name}: generates but does not lower: {e}"));
+    let text_at = |span: Span| match frontend {
+        Frontend::Legacy => artifacts.source.get(span.start..span.end),
+        Frontend::Unified => {
+            let (start, path, text) = sources.file(span.start);
+            let is_library = path.starts_with("std/");
+            is_library.then(|| text.get(span.start - start..span.end - start))?
+        }
+    };
     artifacts
         .all()
         .enumerate()
         .map(|(i, set)| {
-            let label = format!("{name} artifact {i}");
-            let b = bodies(&set.artifact, &set.functions, &artifacts.source, lib);
+            let label = format!("{name} ({frontend:?}) artifact {i}");
+            let b = bodies(&set.artifact, &set.functions, text_at, &included);
             (label, b)
         })
         .collect()
@@ -124,13 +146,15 @@ fn protocol(name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies)> {
 fn every_library_function_has_one_body_hash() {
     let lib = library();
     let programs = common::programs();
-    let mut protocols: Vec<(String, String)> = Vec::new();
+    let mut protocols: Vec<(Frontend, String, String)> = Vec::new();
     for (name, text) in common::sources() {
         if let Some(t) = twin(&text, Group::SECP256K1).filter(|t| *t != text) {
-            protocols.push((format!("{name}@secp256k1"), t));
+            protocols.push((Frontend::Legacy, format!("{name}@secp256k1"), t));
         }
-        protocols.push((name, text));
+        protocols.push((Frontend::Legacy, name, text));
     }
+    let unified = replay::examples().into_iter().chain(replay::twins());
+    protocols.extend(unified.map(|(name, text)| (Frontend::Unified, name, text)));
     let (tests, protos): (Vec<_>, Vec<_>) = thread::scope(|s| {
         let lib = &lib;
         let tests: Vec<_> = programs
@@ -139,18 +163,25 @@ fn every_library_function_has_one_body_hash() {
             .collect();
         let protos: Vec<_> = protocols
             .iter()
-            .map(|(n, t)| s.spawn(move || protocol(n, t, lib)))
+            .map(|(frontend, n, t)| s.spawn(move || protocol(*frontend, n, t, lib)))
             .collect();
         let join = |h: Vec<thread::ScopedJoinHandle<'_, _>>| -> Vec<(String, Bodies)> {
             h.into_iter().flat_map(|h| h.join().unwrap()).collect()
         };
         (join(tests), join(protos))
     });
-    let protocol_count = protos
-        .iter()
-        .map(|(l, _)| l.split(" artifact ").next().unwrap())
-        .collect::<BTreeSet<_>>()
-        .len();
+    let count = |frontend: Frontend| {
+        let suffix = format!(" ({frontend:?})");
+        let names = (protos.iter()).filter_map(|(l, _)| l.split(" artifact ").next());
+        let lowered: BTreeSet<_> = names.filter(|name| name.ends_with(&suffix)).collect();
+        lowered.len()
+    };
+    let protocol_count = count(Frontend::Legacy);
+    let unified_count = count(Frontend::Unified);
+    assert!(
+        unified_count >= 200,
+        "only {unified_count} unified protocols lowered"
+    );
     assert!(
         tests.len() >= 100,
         "only {} test blocks lowered",

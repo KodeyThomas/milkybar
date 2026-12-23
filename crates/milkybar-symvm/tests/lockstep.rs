@@ -1,5 +1,7 @@
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -7,11 +9,13 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use milkybar_core::group::{self, twin};
-use milkybar_lang::U256;
 use milkybar_lang::value::Value;
+use milkybar_lang::{U256, ir, module, preview};
 use milkybar_lower::{LoweredSet, Manifest};
+use milkybar_proto::Generated;
 use milkybar_proto::drive::{self, Executor, Stop};
 use milkybar_vm::{Event, HostError, Observer, Outcome, Profile, U256 as Word, VerifiedArtifact};
+use replay::{Frontend, on_both};
 
 const OOG_GAS: u64 = 1_000_000;
 
@@ -164,8 +168,24 @@ fn programs() -> Vec<(String, Vec<String>)> {
     out
 }
 
-fn test_blocks(label: &str, files: &[String]) -> usize {
-    let program = milkybar_lang::compile(&bundle(files)).expect("compiles");
+/// The module `file` of the library or the examples with its tests, as the unified frontend reads it.
+fn unified_program(file: &str) -> ir::Program {
+    let path = (file.strip_prefix("lib/lang/"))
+        .map_or_else(|| file.to_string(), |name| format!("std/{name}"));
+    let loaded = preview::check(&path, |wanted| {
+        module::std_file(wanted).or_else(|| std::fs::read_to_string(root().join(wanted)).ok())
+    });
+    let checked = loaded.checked;
+    checked
+        .unwrap_or_else(|errors| panic!("{file}: {errors:?}"))
+        .program
+}
+
+fn test_blocks(frontend: Frontend, label: &str, files: &[String]) -> usize {
+    let program = match frontend {
+        Frontend::Legacy => milkybar_lang::compile(&bundle(files)).expect("compiles"),
+        Frontend::Unified => unified_program(label),
+    };
     let drivers = milkybar_lower::lower_test_drivers(&program, &profile());
     let calls = drivers.iter().map(|test| {
         let l = test.driver.as_ref().expect("lowers");
@@ -196,7 +216,7 @@ fn protocols() -> Vec<(String, String)> {
 
 struct Both<'a> {
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
-    source: &'a str,
+    record: &'a Generated,
     profile: Profile,
     runs: usize,
 }
@@ -215,8 +235,9 @@ impl Executor for Both<'_> {
         match compare(symbol, &set.artifact, entry, &words, p).expect("runs") {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
-                match manifest.rejection_tag_from_output(origin, &output) {
-                    Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
+                let tag = manifest.rejection_tag_from_output(origin, &output);
+                match tag.and_then(|tag| self.record.rejected(symbol, tag)) {
+                    Some(site) => Err(Stop::Reject(self.record.program_line(site.line))),
                     None => Err(Stop::Fault("REVERT without a tag".into())),
                 }
             }
@@ -225,14 +246,13 @@ impl Executor for Both<'_> {
     }
 }
 
-fn sessions(name: &str, source: &str) -> usize {
-    let Ok(proto) = milkybar_core::parser::parse_str(source) else {
+fn sessions(frontend: Frontend, name: &str, source: &str) -> usize {
+    let Ok(root) = frontend.read(source) else {
         return 0;
     };
-    let Ok(g) = milkybar_proto::generate(&proto) else {
+    let Some((g, artifacts)) = root.lowered(&profile()) else {
         return 0;
     };
-    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");
     let mut exec = Both {
         entries: artifacts
             .all()
@@ -242,7 +262,7 @@ fn sessions(name: &str, source: &str) -> usize {
                     .map(move |m| (m.symbol.as_str(), (set, m)))
             })
             .collect(),
-        source: &artifacts.source,
+        record: &g,
         profile: profile(),
         runs: 0,
     };
@@ -269,13 +289,23 @@ fn sessions(name: &str, source: &str) -> usize {
 
 #[test]
 fn every_artifact_runs_identically_on_both_loops() {
-    let (programs, protocols) = (programs(), protocols());
+    every_artifact_runs_identically(Frontend::Legacy, &protocols());
+}
+
+#[test]
+fn every_unified_artifact_runs_identically_on_both_loops() {
+    let protocols = [replay::examples(), replay::twins()].concat();
+    every_artifact_runs_identically(Frontend::Unified, &protocols);
+}
+
+fn every_artifact_runs_identically(frontend: Frontend, protocols: &[(String, String)]) {
+    let programs = programs();
     let (tests, runs): (Vec<usize>, Vec<usize>) = thread::scope(|s| {
         let tests: Vec<_> = (programs.iter())
-            .map(|(l, f)| s.spawn(move || test_blocks(l, f)))
+            .map(|(l, f)| s.spawn(move || test_blocks(frontend, l, f)))
             .collect();
         let runs: Vec<_> = (protocols.iter())
-            .map(|(n, src)| s.spawn(move || sessions(n, src)))
+            .map(|(n, src)| s.spawn(move || sessions(frontend, n, src)))
             .collect();
         let join = |h: Vec<thread::ScopedJoinHandle<usize>>| {
             h.into_iter().map(|h| h.join().unwrap()).collect()
@@ -294,12 +324,23 @@ fn every_artifact_runs_identically_on_both_loops() {
         tests.iter().all(|&n| n > 0),
         "a program without test blocks"
     );
-    assert!(generated > 0, "no protocol generated");
+    assert!(generated >= 200, "only {generated} protocols run");
 }
 
 #[test]
 fn host_errors_match() {
-    let program = milkybar_lang::compile("fn f(x: u256) -> u256 { return x; }").expect("compiles");
+    on_both(host_errors_match_for);
+}
+
+fn host_errors_match_for(frontend: Frontend) {
+    let source = "fn f(x: u256) -> u256 { return x; }";
+    let program = match frontend {
+        Frontend::Legacy => milkybar_lang::compile(source).expect("compiles"),
+        Frontend::Unified => {
+            let loaded = preview::check("main.mb", |_| Some(source.to_string()));
+            loaded.checked.expect("compiles").program
+        }
+    };
     let l = milkybar_lower::lower_program(&program, "f", &profile()).expect("lowers");
     let args = vec![Word::ONE; l.artifact.funcs()[l.entry].nargs.into()];
     let extra = vec![Word::ONE; args.len() + 1];

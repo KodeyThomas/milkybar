@@ -1,13 +1,15 @@
 mod common;
 
+use common::replay::{self, Frontend, Root};
 use common::{APPROVAL, RULES, imported};
 use milkybar_core::ast::Protocol;
 use milkybar_core::parser::parse_str;
-use milkybar_lang::codes;
 use milkybar_lang::ir::Stmt;
+use milkybar_lang::{codes, preview};
 use milkybar_proto::plan::legacy::{Legacy, translate};
 use milkybar_proto::plan::{Action, Lifetime, Plan, Program, Rejected, Sequence, compile};
 use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, generate};
+use milkybar_vm::Profile;
 
 const DUMP: &str = r#"function 0 accepted(enabled: bool) -> bool at approval.mb:1:4
   return enabled at approval.mb:2:5
@@ -313,11 +315,71 @@ fn assert_global(name: &str, plan: &Legacy<'_>, g: &Generated) {
     assert_eq!(roles, expected, "{name}");
 }
 
+/// Whether only the engine input and the record of a replay have this binding.
+fn is_part_of_a_call(binding: &str) -> bool {
+    binding.starts_with('$')
+}
+
+#[test]
+fn unified_records_match_their_plans() {
+    let compared = replay::in_parallel(&replay::examples(), |(name, source)| {
+        let root = Frontend::Unified.read(source).ok()?;
+        let (g, _) = root.lowered(&Profile::default_profile())?;
+        let Root::Unified(program) = &root else {
+            unreachable!("a unified root")
+        };
+        let plan = program.plan().unwrap();
+        let s = &plan.sequence;
+        if (s.bindings.iter()).any(|b| preview::is_misplaced_draw(&b.name)) {
+            return None;
+        }
+        let mut recorded = generated(&g);
+        for state in &mut recorded.state {
+            state.retain(|(binding, _)| !is_part_of_a_call(binding));
+        }
+        assert_eq!(planned(s), recorded, "{name}");
+        assert_eq!(plan.engine_input.goals.len(), g.goals.len(), "{name}");
+        let declared = plan.engine_input.threat.is_some();
+        assert_eq!(declared, g.threat.is_some(), "{name}");
+        let reads = plan.global.as_ref().map(|global| global.roles(s));
+        let expected = g.global_verify.as_ref().map(|v| v.roles.clone());
+        assert_eq!(reads, expected, "{name}");
+        let checks = plan.global.iter().flat_map(|global| &global.asserts);
+        let spans: Vec<_> = (s.computations.iter().chain(checks))
+            .map(Stmt::span)
+            .collect();
+        for site in g.asserts.iter().filter(|a| a.kind == AssertKind::Protocol) {
+            let held = (spans.iter()).any(|s| s.start <= site.span.start && site.span.end <= s.end);
+            assert!(held, "{name}: {:?}", site.span);
+        }
+        Some(())
+    });
+    let compared = compared.into_iter().flatten().count();
+    assert!(compared >= 130, "only {compared} records");
+}
+
+const SEQUENCE: &str = include_str!("../../../examples/state/sequence.mb");
+
 #[test]
 fn a_persistent_update_is_visible_to_the_send_after_it() {
-    let source = include_str!("../../../examples/state/sequence.mb");
-    let proto = parse_str(source).unwrap();
+    let proto = parse_str(SEQUENCE).unwrap();
     let s = translate(&proto).unwrap().sequence;
+    let set = SEQUENCE.find("set seq").unwrap();
+    updates_before_it_sends(&s, |computation| computation.start == set);
+}
+
+#[test]
+fn a_unified_persistent_update_is_visible_to_the_send_after_it() {
+    let program = replay::load(SEQUENCE, milkybar_lang::module::std_file).unwrap();
+    let s = &program.plan().unwrap().sequence;
+    let set = SEQUENCE.find("set seq").unwrap();
+    let statement = set..set + "set seq = seq + 1;".len();
+    updates_before_it_sends(s, |computation| {
+        statement.contains(&computation.span().start)
+    });
+}
+
+fn updates_before_it_sends<C>(s: &Sequence<C>, is_update: impl Fn(&C) -> bool) {
     let seq = s.binding(0, "seq").unwrap();
     assert_eq!(s.bindings[seq].lifetime, Lifetime::Persistent);
     let client = s
@@ -326,11 +388,10 @@ fn a_persistent_update_is_visible_to_the_send_after_it() {
         .find(|t| s.symbol(t) == "Client_step_send_0")
         .unwrap();
     assert!(client.reads.contains(&seq) && client.writes.contains(&seq));
-    let set = source.find("set seq").unwrap();
     let set = client
         .body
         .iter()
-        .position(|a| matches!(a, Action::Compute(id) if s.computations[*id].start == set));
+        .position(|a| matches!(a, Action::Compute(id) if is_update(&s.computations[*id])));
     let send = client
         .body
         .iter()

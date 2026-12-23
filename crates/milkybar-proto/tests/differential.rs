@@ -3,14 +3,16 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use common::passing::passing;
+use common::replay::{self, Frontend, Root, on_both};
 use milkybar_core::ast::Protocol;
-use milkybar_core::group::{Elem, Fq, GroupId};
+use milkybar_core::group::{self, Elem, Fq, GroupId};
 use milkybar_core::runtime::{self, Fault, Replay};
 use milkybar_core::term::Value;
 use milkybar_host::oracle::{RunOptions, RunReport};
 use milkybar_lang::InterpOptions;
-use milkybar_proto::artifact::{self, Vm};
-use milkybar_proto::drive::{self, Abort, Executor, Interp, Network, Session};
+use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::drive::{self, Abort, Executor, Network, Session};
 use milkybar_proto::{AssertKind, Channel, Generated, Ty};
 use milkybar_vm::Profile;
 use rand_core::{CryptoRng, RngCore};
@@ -105,9 +107,16 @@ struct Case<'a> {
     proto: &'a Protocol,
     g: &'a Generated,
     group: GroupId,
-    vm: Option<Vm<'a>>,
-    interp: Interp,
+    vm: Option<Box<dyn Executor + 'a>>,
+    interp: Box<dyn Executor + 'a>,
+    encoder: Encoder<'a>,
     seed: u64,
+}
+
+/// What encodes a point that a role holds.
+enum Encoder<'a> {
+    GeneratedText,
+    Artifacts(&'a Artifacts),
 }
 
 impl Case<'_> {
@@ -145,11 +154,20 @@ impl Case<'_> {
     }
 
     fn session(&mut self, draws: &[[u8; 64]], network: &mut Network) -> Result<Session, String> {
-        let exec: &mut dyn Executor = match &mut self.vm {
-            Some(vm) => vm,
-            None => &mut self.interp,
-        };
-        drive::run(self.g, exec, draws, network)
+        let exec = self.vm.as_mut().unwrap_or(&mut self.interp);
+        drive::run(self.g, exec.as_mut(), draws, network)
+    }
+
+    fn point_wire(&mut self, raw: &[u8]) -> Result<Vec<u8>, String> {
+        match self.encoder {
+            Encoder::GeneratedText => {
+                (self.interp.call("mbp_point_wire", &[raw])).map_err(|e| format!("{e:?}"))
+            }
+            Encoder::Artifacts(artifacts) => {
+                let unencodable = |_| vec![0; self.g.backend.wire_len(Ty::Point)];
+                Ok(artifacts.point_wire(raw).unwrap_or_else(unencodable))
+            }
+        }
     }
 
     fn honest(&mut self) -> Result<Vec<[u8; 64]>, String> {
@@ -200,15 +218,13 @@ impl Case<'_> {
                 return Err(format!("wire {w} ({}): bytes differ", m.var));
             }
         }
-        for (ri, role) in self.g.roles.iter().enumerate() {
+        let g = self.g;
+        for (ri, role) in g.roles.iter().enumerate() {
             let Some(state) = &s.states[ri] else { continue };
             for v in &role.state {
-                let raw = &state[v.offset..v.offset + self.g.backend.state_len(v.ty)];
+                let raw = &state[v.offset..v.offset + g.backend.state_len(v.ty)];
                 let ours = match v.ty {
-                    Ty::Point => self
-                        .interp
-                        .call("mbp_point_wire", &[raw])
-                        .map_err(|e| format!("{e:?}"))?,
+                    Ty::Point => self.point_wire(raw)?,
                     _ => raw.to_vec(),
                 };
                 let theirs = &report.roles[&role.name][&v.name];
@@ -349,27 +365,33 @@ impl Case<'_> {
     }
 }
 
-fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> Result<(), String> {
-    let g = milkybar_proto::generate(proto).map_err(|d| d.message)?;
+fn check(name: &str, root: &Root, vm: Option<&Profile>, n: &mut Flips) -> Result<(), String> {
+    let profile = vm.cloned().unwrap_or_else(Profile::default_profile);
+    let (recorded, artifacts) = root.numbered(&profile)?;
+    let g = if vm.is_some() {
+        recorded
+    } else {
+        root.interpreted(&recorded)?
+    };
     let options = InterpOptions {
         fuel: u64::MAX / 2,
         mem_bytes: 1 << 32,
         call_depth: 64,
         ..InterpOptions::default()
     };
-    let artifacts = vm.map(|p| artifact::lower(&g, p)).transpose()?;
     let seed = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
     let mut case = Case {
-        proto,
+        proto: root.protocol(),
         g: &g,
         group: g.backend.profile.group,
-        vm: artifacts
-            .as_ref()
-            .zip(vm)
-            .map(|(a, p)| Vm::new(a, p.clone())),
-        interp: Interp::new(&g, options)?,
+        vm: vm.map(|_| root.vm(&g, &artifacts, profile)),
+        interp: root.interpreter(&g, options)?,
+        encoder: match root {
+            Root::Legacy(_) => Encoder::GeneratedText,
+            Root::Unified(_) => Encoder::Artifacts(&artifacts),
+        },
         seed,
     };
     let draws = case.honest()?;
@@ -396,6 +418,17 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
 }
 
 fn sweep(examples: Vec<(String, String, Protocol)>, vm: Option<&Profile>) {
+    sweep_over(&examples, |(name, _, proto), flips| {
+        let root = Root::Legacy(Box::new(proto.clone()));
+        Some(check(name, &root, vm, flips).map_err(|error| format!("{name}: {error}")))
+    });
+}
+
+/// Checks the examples that `judge` does not skip, and returns their number.
+fn sweep_over<T: Sync>(
+    examples: &[T],
+    judge: impl Fn(&T, &mut Flips) -> Option<Result<(), String>> + Sync,
+) -> usize {
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let next = AtomicUsize::new(0);
     let results: Vec<_> = std::thread::scope(|scope| {
@@ -404,14 +437,14 @@ fn sweep(examples: Vec<(String, String, Protocol)>, vm: Option<&Profile>) {
                 scope.spawn(|| {
                     let mut flips = Flips::default();
                     let mut failures = Vec::new();
-                    while let Some((name, _, proto)) =
-                        examples.get(next.fetch_add(1, Ordering::Relaxed))
-                    {
-                        if let Err(error) = check(name, proto, vm, &mut flips) {
-                            failures.push(format!("{name}: {error}"));
+                    let mut checked = 0;
+                    while let Some(example) = examples.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if let Some(result) = judge(example, &mut flips) {
+                            failures.extend(result.err());
+                            checked += 1;
                         }
                     }
-                    (failures, flips)
+                    (failures, flips, checked)
                 })
             })
             .collect();
@@ -419,25 +452,25 @@ fn sweep(examples: Vec<(String, String, Protocol)>, vm: Option<&Profile>) {
     });
     let mut failures: Vec<_> = results
         .iter()
-        .flat_map(|(f, _)| f)
+        .flat_map(|(f, ..)| f)
         .map(String::as_str)
         .collect();
     failures.sort_unstable();
-    let sum = |f: fn(&Flips) -> usize| results.iter().map(|(_, n)| f(n)).sum::<usize>();
+    let sum = |f: fn(&Flips) -> usize| results.iter().map(|(_, n, _)| f(n)).sum::<usize>();
+    let checked: usize = results.iter().map(|(.., checked)| checked).sum();
     println!(
-        "{} examples; flipped wire bits: {} rejected as malformed, {} replayed (equal acceptance), {} replayed with a blocked role (subset)",
-        examples.len(),
+        "{checked} examples; flipped wire bits: {} rejected as malformed, {} replayed (equal acceptance), {} replayed with a blocked role (subset)",
         sum(|n| n.invalid),
         sum(|n| n.replayed),
         sum(|n| n.blocked)
     );
     assert!(
         failures.is_empty(),
-        "{} of {} examples differ:\n{}",
+        "{} of {checked} examples differ:\n{}",
         failures.len(),
-        examples.len(),
         failures.join("\n")
     );
+    checked
 }
 
 #[test]
@@ -460,6 +493,14 @@ fn compiled_secp256k1_roles_match_the_runtime() {
     sweep(common::secp256k1(), Some(&Profile::default_profile()));
 }
 
+fn unlimited() -> InterpOptions {
+    InterpOptions {
+        fuel: u64::MAX / 2,
+        mem_bytes: 1 << 32,
+        ..InterpOptions::default()
+    }
+}
+
 fn isa_2() -> Profile {
     Profile {
         gas_schedule_id: 2,
@@ -477,26 +518,70 @@ fn compiled_secp256k1_roles_match_the_runtime_on_vm_isa_2() {
     sweep(common::secp256k1(), Some(&isa_2()));
 }
 
+/// Checks the roles of every unified root over `group` on the interpreter and on both ISAs.
+fn sweep_unified(examples: &[(String, String)], group: group::Profile) {
+    let engines = [None, Some(Profile::default_profile()), Some(isa_2())];
+    let checked = sweep_over(examples, |(name, source), flips| {
+        let root = passing(Frontend::Unified, source, group)?;
+        let failure = engines.iter().find_map(|vm| {
+            let error = check(name, &root, vm.as_ref(), flips).err()?;
+            let isa = vm.as_ref().map(|profile| profile.gas_schedule_id);
+            Some(format!("{name}, VM ISA {isa:?}: {error}"))
+        });
+        Some(failure.map_or(Ok(()), Err))
+    });
+    assert!(checked >= 90, "only {checked} examples run");
+}
+
+#[test]
+fn unified_roles_match_the_runtime() {
+    sweep_unified(&replay::examples(), group::Profile::LEGACY);
+}
+
+#[test]
+fn unified_secp256k1_roles_match_the_runtime() {
+    let examples = [replay::examples(), replay::twins()].concat();
+    sweep_unified(&examples, group::Profile::SECP256K1);
+}
+
 #[test]
 fn inverse_of_zero_traps() {
-    let src = "protocol T { role A { secret x = random(Scalar); let y = inv(x - x); } }";
-    let proto = milkybar_core::parser::parse_str(src).unwrap();
-    assert!(
-        milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1)).is_err()
-    );
-    let g = milkybar_proto::generate(&proto).unwrap();
-    let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
-    let mut interp = Interp::new(&g, InterpOptions::default()).unwrap();
-    let err = drive::run(&g, &mut interp, &[[7; 64]], honest).unwrap_err();
-    assert!(err.contains("IndexOutOfBounds"), "{err}");
-    let profile = Profile::researcher(1 << 40);
-    let artifacts = artifact::lower(&g, &profile).unwrap();
-    let err = drive::run(&g, &mut Vm::new(&artifacts, profile), &[[7; 64]], honest).unwrap_err();
-    assert!(err.contains("Trap"), "{err}");
+    on_both(|frontend| {
+        let src = match frontend {
+            Frontend::Legacy => {
+                "protocol T { role A { secret x = random(Scalar); let y = inv(x - x); } }"
+            }
+            Frontend::Unified => {
+                "protocol T { group G = Ristretto255;
+                 role A { public x = random(Scalar); let y = inv(x - x); } }"
+            }
+        };
+        let root = frontend.read(src).unwrap();
+        let options = RunOptions::default();
+        let run = milkybar_host::oracle::run(root.protocol(), &options, &mut Recorder::new(1));
+        assert!(run.is_err());
+        let profile = Profile::researcher(1 << 40);
+        let (g, artifacts) = root.numbered(&profile).unwrap();
+        let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
+        let mut interp = root.interpreter(&g, InterpOptions::default()).unwrap();
+        let err = drive::run(&g, interp.as_mut(), &[[7; 64]], honest).unwrap_err();
+        let trap = match frontend {
+            Frontend::Legacy => "IndexOutOfBounds",
+            Frontend::Unified => "DivisionByZero",
+        };
+        assert!(err.contains(trap), "{err}");
+        let mut vm = root.vm(&g, &artifacts, profile);
+        let err = drive::run(&g, vm.as_mut(), &[[7; 64]], honest).unwrap_err();
+        assert!(err.contains("Trap"), "{err}");
+    });
 }
 
 #[test]
 fn secp256k1_identity_is_the_senders_revert() {
+    on_both(secp256k1_identity_reverts);
+}
+
+fn secp256k1_identity_reverts(frontend: Frontend) {
     let sources = [
         ("send", "A { let Z = X - X; } A -> B: Z;"),
         (
@@ -510,9 +595,10 @@ fn secp256k1_identity_is_the_senders_revert() {
              role A {{ secret x = random(Scalar); let X = x * G; }} role B {{ }} \
              step s {{ {step} }} verify A {{ assert X == X; }} verify B {{ assert true; }} }}"
         );
-        let proto = milkybar_core::parser::parse_str(&src).unwrap();
+        let root = frontend.read(&src).unwrap();
+        let proto = root.protocol();
         assert!(
-            milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1))
+            milkybar_host::oracle::run(proto, &RunOptions::default(), &mut Recorder::new(1))
                 .is_err()
         );
         let x = Value::Scalar(Fq::from_u64(GroupId::Secp256k1, 5));
@@ -521,19 +607,17 @@ fn secp256k1_identity_is_the_senders_revert() {
             draws: vec![("A.x".into(), x)],
             deliveries: BTreeMap::new(),
         };
-        let replay = runtime::replay(&proto, &plan).unwrap();
+        let replay = runtime::replay(proto, &plan).unwrap();
         assert_eq!(
             replay.accepted[0],
             BTreeSet::from(["B".to_string()]),
             "{what}"
         );
 
-        let g = milkybar_proto::generate(&proto).unwrap();
         let profile = Profile::researcher(1 << 40);
-        let artifacts = artifact::lower(&g, &profile).unwrap();
-        let interp = Interp::new(&g, InterpOptions::default()).unwrap();
-        let execs: [Box<dyn Executor>; 2] =
-            [Box::new(interp), Box::new(Vm::new(&artifacts, profile))];
+        let (g, artifacts) = root.numbered(&profile).unwrap();
+        let interp = root.interpreter(&g, unlimited()).unwrap();
+        let execs = [interp, root.vm(&g, &artifacts, profile)];
         let mut draw = [0u8; 64];
         draw[47] = 5;
         for mut exec in execs {
@@ -552,13 +636,18 @@ fn secp256k1_identity_is_the_senders_revert() {
 
 #[test]
 fn secp256k1_knows_of_the_identity_aborts_the_owner() {
+    on_both(secp256k1_import_of_the_identity_aborts);
+}
+
+fn secp256k1_import_of_the_identity_aborts(frontend: Frontend) {
     let src = "protocol T { group G = Secp256k1 encoding sec1_compressed hash sha256; \
-               role A { secret a = random(Scalar); let Z = a * G - a * G; } role B { knows A.Z; } \
-               role C { secret c = random(Scalar); } \
+               role A { secret a = random(Scalar); public Z = a * G - a * G; } role B { knows A.Z; } \
+               role C { let c = random(Scalar); } \
                step s { C { let d = c; } C -> B: d; } \
                verify B { assert true; } verify C { assert true; } }";
-    let proto = milkybar_core::parser::parse_str(src).unwrap();
-    let err = milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1))
+    let root = frontend.read(src).unwrap();
+    let proto = root.protocol();
+    let err = milkybar_host::oracle::run(proto, &RunOptions::default(), &mut Recorder::new(1))
         .unwrap_err();
     assert!(err.message.contains("cannot encode"), "{}", err.message);
     let scalar = |n| Value::Scalar(Fq::from_u64(GroupId::Secp256k1, n));
@@ -567,14 +656,13 @@ fn secp256k1_knows_of_the_identity_aborts_the_owner() {
         draws: vec![("A.a".into(), scalar(3)), ("C.c".into(), scalar(4))],
         deliveries: BTreeMap::new(),
     };
-    let replay = runtime::replay(&proto, &plan).unwrap();
+    let replay = runtime::replay(proto, &plan).unwrap();
     assert_eq!(replay.accepted[0], BTreeSet::from(["C".to_string()]));
 
-    let g = milkybar_proto::generate(&proto).unwrap();
     let profile = Profile::researcher(1 << 40);
-    let artifacts = artifact::lower(&g, &profile).unwrap();
-    let interp = Interp::new(&g, InterpOptions::default()).unwrap();
-    let execs: [Box<dyn Executor>; 2] = [Box::new(interp), Box::new(Vm::new(&artifacts, profile))];
+    let (g, artifacts) = root.numbered(&profile).unwrap();
+    let interp = root.interpreter(&g, unlimited()).unwrap();
+    let execs = [interp, root.vm(&g, &artifacts, profile)];
     let (mut a, mut c) = ([0u8; 64], [0u8; 64]);
     (a[47], c[47]) = (3, 4);
     for mut exec in execs {

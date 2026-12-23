@@ -1,3 +1,9 @@
+mod common;
+
+use common::replay::{Frontend, on_both};
+use milkybar_lang::{codes, module};
+use milkybar_proto::plan;
+
 fn rejects(body: &str, message: &str, at: &str) {
     let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
     let proto = milkybar_core::parser::parse_str(&src).expect("parses");
@@ -125,6 +131,14 @@ fn unsupported_group() {
     let d = milkybar_proto::generate(&proto).unwrap_err();
     assert!(d.message.contains("needs an explicit encoding and hash"));
     assert_eq!(&src[d.span.start..d.span.end], "Secp256k1");
+
+    let unified = plan::compile("main.mb", |path| match path {
+        "main.mb" => Some(src.to_string()),
+        _ => module::std_file(path),
+    });
+    let d = &unified.map(|_| ()).unwrap_err().diagnostics[0];
+    assert!(d.message.contains("needs an explicit encoding and hash"));
+    assert_eq!(&src[d.span.start..d.span.end], "Secp256k1");
 }
 
 #[test]
@@ -174,23 +188,136 @@ fn generated_names_collide() {
     );
 }
 
+/// What the generator refuses, the unified frontend refuses before it makes a record of the roles.
+#[test]
+fn the_unified_frontend_rejects_what_the_generator_rejects() {
+    for (body, code, at) in [
+        (
+            r#"role A { let b = true; let h = hash("t", b); }"#,
+            codes::HASH_ARGS,
+            "b",
+        ),
+        (r#"role A { let s = "x"; }"#, codes::UNSUPPORTED, "\"x\""),
+        (
+            r"role A { secret x = random(Scalar); let h = hash_scalar(x, x); }",
+            codes::HASH_ARGS,
+            "x",
+        ),
+        (
+            r#"role A { secret x = random(Scalar); let h = hash_scalar("t", "s", x); }"#,
+            codes::HASH_ARGS,
+            "\"s\"",
+        ),
+        (
+            r#"role A { secret x = random(Scalar); } verify A { assert "x" == "x"; }"#,
+            codes::UNSUPPORTED,
+            "\"x\"",
+        ),
+        (
+            "role A { secret x = random(Scalar); } role B { let y = A.x; }",
+            codes::EFFECT,
+            "A.x",
+        ),
+        (
+            "role A { secret x = random(Scalar); } step s { A { assert random(Scalar) == x; } }",
+            codes::RANDOM_PLACEMENT,
+            "random(Scalar) == x",
+        ),
+        (
+            "role A { let y = random(Scalar) + x; knows B.x; } role B { public x = random(Scalar); }",
+            codes::UNKNOWN_NAME,
+            "x",
+        ),
+        (
+            "role A { knows B.y; public x = 1; } role B { knows A.x; public y = 2; }",
+            codes::RECURSION,
+            "y",
+        ),
+        (
+            "role A { let v = 1; } step s { A { let v = G; } }",
+            codes::DUPLICATE,
+            "let v = G",
+        ),
+        (
+            "role A { secret x = random(Scalar); let x = 1; }",
+            codes::DUPLICATE,
+            "let x = 1",
+        ),
+        (
+            "role A { secret x = random(Scalar); } step s { A -> A: x; }",
+            codes::DUPLICATE,
+            "x",
+        ),
+        (
+            "role A { } role B { } step s { A -> B: z; }",
+            codes::UNKNOWN_NAME,
+            "z",
+        ),
+        (
+            "role A { secret x = random(Scalar); } verify { assert x == x; }",
+            codes::UNKNOWN_NAME,
+            "x",
+        ),
+    ] {
+        let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
+        let rejected = plan::compile("main.mb", |path| match path {
+            "main.mb" => Some(src.clone()),
+            _ => module::std_file(path),
+        });
+        let errors = rejected.map(|_| ()).expect_err(body).diagnostics;
+        let found = (errors.iter())
+            .map(|d| (d.code, src[d.span.start..d.span.end].trim_end_matches(';')))
+            .collect::<Vec<_>>();
+        assert!(found.contains(&(code, at)), "{body}: {found:?}");
+    }
+}
+
+#[test]
+fn a_unified_role_without_state_may_act_and_a_taken_entry_name_is_refused() {
+    let lowered = |body: &str| {
+        let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
+        let root = Frontend::Unified.read(&src).unwrap();
+        root.lower(&milkybar_vm::Profile::default_profile())
+    };
+    let (g, _) = lowered("role A { } step s { A { assert G == G; } }").unwrap();
+    assert_eq!((g.roles[0].state_len, g.asserts.len()), (0, 1));
+    let clash = lowered(
+        "role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } \
+         step y { A_step_x { let c = b + b; } } step x_step_y { A { let d = a + a; } }",
+    );
+    let why = clash.map(|_| ()).unwrap_err();
+    assert!(why.contains("`A_step_x_step_y_0`"), "{why}");
+}
+
 #[test]
 fn secp256k1_profile_uses_its_backend() {
     let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
-    let src = format!(
-        "protocol T {{ {line} role A {{ secret x = random(Scalar); let X = x * G; }} \
-         role B {{ knows A.X; }} }}"
-    );
-    let proto = milkybar_core::parser::parse_str(&src).expect("parses");
-    let g = milkybar_proto::generate(&proto).expect("secp256k1 generates");
-    assert!(std::ptr::eq(g.backend, &milkybar_proto::SECP256K1));
-    assert_eq!(g.roles[0].state_len, 32 + 65);
-    assert_eq!(g.roles[0].entries[0].outbox_len, 33);
-    assert!(
-        g.program()
-            .contains(r#"g::mbg_encodable(declassify(st.v_X, "knows export"))"#)
-    );
-    assert!(g.imports.contains("import \"std/secp256k1.mb\" as secp;"));
+    on_both(|frontend| {
+        let kind = match frontend {
+            Frontend::Legacy => "let",
+            Frontend::Unified => "public",
+        };
+        let src = format!(
+            "protocol T {{ {line} role A {{ secret x = random(Scalar); {kind} X = x * G; }} \
+             role B {{ knows A.X; }} }}"
+        );
+        let root = frontend.read(&src).unwrap();
+        let (g, _) = root
+            .lower(&milkybar_vm::Profile::default_profile())
+            .unwrap();
+        assert!(std::ptr::eq(g.backend, &milkybar_proto::SECP256K1));
+        assert_eq!(g.roles[0].state_len, 32 + 65);
+        assert_eq!(g.roles[0].entries[0].outbox_len, 33);
+        let encodes = milkybar_proto::AssertKind::Encode(Some(0));
+        assert!(g.asserts_of("A_setup").any(|site| site.kind == encodes));
+        if frontend == Frontend::Legacy {
+            assert!(
+                g.program()
+                    .contains(r#"g::mbg_encodable(declassify(st.v_X, "knows export"))"#)
+            );
+            assert!(g.imports.contains("import \"std/secp256k1.mb\" as secp;"));
+        }
+    });
 }
 
 #[test]
