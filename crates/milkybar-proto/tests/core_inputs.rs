@@ -11,6 +11,8 @@ mod input;
 mod inverses;
 #[path = "../../milkybar-cli/tests/common/judge.rs"]
 mod judge;
+#[path = "common/kept.rs"]
+mod kept;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/meaning.rs"]
 mod meaning;
@@ -23,6 +25,7 @@ use std::path::Path;
 
 use frontend::{Settled, settle};
 use judge::judge_all;
+use kept::Pair;
 use meaning::{Finding, compare_analysis, unified_findings};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
@@ -58,8 +61,19 @@ fn analysed(text: &str) -> Option<Program> {
     program.plan().is_some().then_some(program)
 }
 
-fn is_parsed(source: &str) -> bool {
-    lexer::lex(source).is_ok_and(|tokens| parser::parse_raw(&tokens).is_ok())
+/// What the legacy parser and the converter make of `source`, or nothing if that parser cannot
+/// read it.
+fn converted(source: &str) -> Option<Pair> {
+    let tokens = lexer::lex(source).ok()?;
+    parser::parse_raw(&tokens).ok()?;
+    let text = milkybar_convert::convert(source).map_err(|error| match error {
+        milkybar_convert::Error::Unconvertible(missing) => missing.construct,
+        milkybar_convert::Error::Source(errors) => panic!("{errors:?}\n{source}"),
+    });
+    Some(Pair {
+        old: parsed::legacy(source.into()),
+        text,
+    })
 }
 
 /// Parts of the recorded protocols that have no unified form, and what replaces them so that the
@@ -317,6 +331,13 @@ fn verdicts(protocol: &Protocol) -> Result<Vec<(String, &'static str)>, &'static
     Ok(verdicts.collect())
 }
 
+/// Where the legacy tree and the unified text of a protocol come from.
+#[derive(Clone, Copy)]
+enum Origin {
+    Kept,
+    Converter,
+}
+
 /// The operands of `inv` in a protocol that only the unified frontend refuses.
 type Inverses = fn(&Protocol) -> Vec<Span>;
 
@@ -350,11 +371,15 @@ fn expect_same_answers(source: &str, text: &str, settled: &Settled, program: Opt
     }
 }
 
-/// Compares what the engine reads of a legacy protocol with what it reads of its converted text.
+/// Compares what the engine reads of a legacy protocol with what it reads of its unified text.
 /// Where the legacy frontend has no error, the unified one must refuse exactly the operands that
 /// `inverses` names (E10), and everything else is compared as if it had not.
-fn judge(source: &str, inverses: Inverses) -> Judged {
-    if !is_parsed(source) {
+fn judge(source: &str, origin: Origin, inverses: Inverses) -> Judged {
+    let pair = match origin {
+        Origin::Kept => kept::pair(source),
+        Origin::Converter => converted(source),
+    };
+    let Some(Pair { old, text }) = pair else {
         let declares = |program: &Program| program.checked().protocol.is_some();
         return match settle(ROOT, source) {
             Ok(Ok(program)) if declares(&program) => Judged::Differs(Difference {
@@ -364,8 +389,7 @@ fn judge(source: &str, inverses: Inverses) -> Judged {
             }),
             _ => Judged::BothRefuse,
         };
-    }
-    let old = parsed::legacy(source.into());
+    };
     let legacy = old.refusal();
     let differs = |unified, what| {
         Judged::Differs(Difference {
@@ -374,16 +398,18 @@ fn judge(source: &str, inverses: Inverses) -> Judged {
             what,
         })
     };
-    let text = match milkybar_convert::convert(source) {
+    let text = match text {
         Ok(text) => text,
-        Err(error) => return differs(Some("unconvertible"), format!("{error:?}")),
+        Err(construct) => return differs(Some("unconvertible"), construct),
     };
     let mut settled = match settle(ROOT, &text) {
         Ok(settled) => settled,
         Err(missing) => return differs(Some(missing.code), missing.message),
     };
     let program = analysed(&text);
-    expect_same_answers(source, &text, &settled, program.as_ref());
+    if matches!(origin, Origin::Converter) {
+        expect_same_answers(source, &text, &settled, program.as_ref());
+    }
     let unrepresented = (program.iter())
         .filter_map(Program::plan)
         .find_map(|plan| plan.unrepresented.first());
@@ -410,16 +436,14 @@ fn judge(source: &str, inverses: Inverses) -> Judged {
         let unified = settled.err().and_then(|errors| first_refusal(&errors));
         return differs(unified, lines.join("\n"));
     }
-    let (Some(plan), Ok(protocol)) = (
-        program.as_ref().and_then(Program::plan),
-        parser::parse_str(source),
-    ) else {
+    let (Some(plan), Some(protocol)) = (program.as_ref().and_then(Program::plan), old.tree())
+    else {
         return match legacy {
             Some(_) => Judged::BothRefuse,
             None => differs(None, "no engine input".into()),
         };
     };
-    let (before, after) = (verdicts(&protocol), verdicts(&plan.engine_input));
+    let (before, after) = (verdicts(protocol), verdicts(&plan.engine_input));
     if before == after {
         Judged::SameInput
     } else {
@@ -434,10 +458,13 @@ fn judge(source: &str, inverses: Inverses) -> Judged {
 /// the others that the frontends do not both refuse with one error.
 fn judge_every(
     sources: &[(String, String)],
+    origin: Origin,
     inverses: Inverses,
 ) -> (usize, Vec<(&str, &str, Difference)>) {
     let positions: Vec<_> = (0..sources.len()).collect();
-    let judged = judge_all(&positions, |&at| (at, judge(&sources[at].1, inverses)));
+    let judged = judge_all(&positions, |&at| {
+        (at, judge(&sources[at].1, origin, inverses))
+    });
     let mut same = 0;
     let mut differences = Vec::new();
     for (at, judged) in judged {
@@ -468,20 +495,24 @@ fn expect_none(differences: &[&(&str, &str, Difference)]) {
     assert!(lines.is_empty(), "{count} differ\n\n{}", lines.join("\n\n"));
 }
 
-#[test]
-fn the_protocols_of_the_core_tests_have_the_same_engine_input() {
-    for (part, _) in RESPELLED {
-        assert!(INPUTS.contains(part), "{part}");
-    }
-    let sources: Vec<_> = (INPUTS.split_terminator(END).enumerate())
+fn recorded() -> Vec<(String, String)> {
+    (INPUTS.split_terminator(END).enumerate())
         .map(|(at, source)| {
             let respelled = (RESPELLED.iter()).fold(source.to_string(), |text, (from, to)| {
                 text.replace(from, to)
             });
             (format!("input {at}"), respelled)
         })
-        .collect();
-    let (same, differences) = judge_every(&sources, no_inverses);
+        .collect()
+}
+
+#[test]
+fn the_protocols_of_the_core_tests_have_the_same_engine_input() {
+    for (part, _) in RESPELLED {
+        assert!(INPUTS.contains(part), "{part}");
+    }
+    let sources = recorded();
+    let (same, differences) = judge_every(&sources, Origin::Kept, no_inverses);
     let unexplained: Vec<_> = (differences.iter())
         .filter(|(_, source, difference)| {
             let listed = |row| difference.is_listed(source, row);
@@ -513,17 +544,48 @@ fn old_texts(directory: &Path, found: &mut Vec<(String, String)>) {
     }
 }
 
-#[test]
-fn the_secp256k1_twins_of_the_examples_have_the_same_engine_input() {
+fn twins() -> Vec<(String, String)> {
     let mut examples = Vec::new();
     let kept = common::repo_root().join("crates/milkybar-cli/tests/conversion");
     old_texts(&kept, &mut examples);
-    let twins: Vec<_> = (examples.into_iter())
+    (examples.into_iter())
         .filter_map(|(name, text)| Some((name, twin(&text, Profile::SECP256K1)?)))
-        .collect();
-    let (same, differences) = judge_every(&twins, no_inverses);
+        .collect()
+}
+
+#[test]
+fn the_secp256k1_twins_of_the_examples_have_the_same_engine_input() {
+    let twins = twins();
+    let (same, differences) = judge_every(&twins, Origin::Kept, no_inverses);
     expect_none(&differences.iter().collect::<Vec<_>>());
     assert!(same >= 165, "only {same} of {}", twins.len());
+}
+
+fn parts(pair: &Pair) -> (&[Finding], &Result<String, String>, Option<&Protocol>) {
+    (pair.old.findings(), &pair.text, pair.old.tree())
+}
+
+#[test]
+fn the_kept_results_are_those_of_the_legacy_parser_and_the_converter() {
+    let sources: Vec<_> = recorded().into_iter().chain(twins()).collect();
+    kept::expect_only(sources.iter().map(|(_, source)| source.as_str()));
+    let differences = judge_all(&sources, |(name, source)| {
+        let (kept, now) = (kept::pair(source), converted(source));
+        if let Some(Ok(text)) = now.as_ref().map(|pair| &pair.text)
+            && let Ok(settled) = settle(ROOT, text)
+        {
+            expect_same_answers(source, text, &settled, analysed(text).as_ref());
+        }
+        let (kept, now) = (kept.as_ref().map(parts), now.as_ref().map(parts));
+        (kept != now).then(|| format!("{name}: kept {kept:?}, now {now:?}\n{source}"))
+    });
+    let differences: Vec<_> = differences.into_iter().flatten().collect();
+    assert!(
+        differences.is_empty(),
+        "{} differ. Explain them, and never replace an entry to remove a difference.\n{}",
+        differences.len(),
+        differences.join("\n")
+    );
 }
 
 #[test]
@@ -538,7 +600,7 @@ fn the_generated_protocols_have_the_same_engine_input() {
             (name, text)
         })
         .collect();
-    let (same, differences) = judge_every(&sources, inverses::refused);
+    let (same, differences) = judge_every(&sources, Origin::Converter, inverses::refused);
     expect_none(&differences.iter().collect::<Vec<_>>());
     assert_eq!(same, sources.len());
 }
@@ -576,7 +638,7 @@ fn elsewhere(protocol: &Protocol) -> Vec<Span> {
 }
 
 fn expect_same(source: &str) {
-    match judge(source, inverses::refused) {
+    match judge(source, Origin::Converter, inverses::refused) {
         Judged::SameInput => {}
         Judged::BothRefuse => panic!("both refuse {source}"),
         Judged::Differs(difference) => panic!("{}\n{source}", difference.what),
@@ -592,7 +654,10 @@ fn a_generated_inverse_of_a_secret_is_refused_at_its_operand() {
     assert_eq!(operands(&last), ["0 - k0 + x0 + 4 * x1"]);
     expect_same(&last);
     for inverses in [no_inverses as Inverses, elsewhere] {
-        assert!(matches!(judge(&secret, inverses), Judged::Differs(_)));
+        assert!(matches!(
+            judge(&secret, Origin::Converter, inverses),
+            Judged::Differs(_)
+        ));
     }
 }
 
@@ -601,5 +666,8 @@ fn a_generated_inverse_of_a_public_scalar_is_accepted() {
     let public = with_public_scalar("let t = 4 * inv(c) * inv(c) * inv(0 - c + 4 * c);");
     assert_eq!(operands(&public), [""; 0]);
     expect_same(&public);
-    assert!(matches!(judge(&public, elsewhere), Judged::Differs(_)));
+    assert!(matches!(
+        judge(&public, Origin::Converter, elsewhere),
+        Judged::Differs(_)
+    ));
 }

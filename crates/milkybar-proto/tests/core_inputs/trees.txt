@@ -1,0 +1,104 @@
+== input a78a99b63574c4abefeeb89420e8752d32d729653f2e6def9d352776dabf2f63
+"AbortedSenderTempRebind" 9:32
+["G" 53:54 "Ristretto255" 57:69 - 47:70]
+-
+[]
+[]
+[]
+["Prover" 88:94 [Binding Secret false "x" 104:105 - Call "random" 108:114 [Ident "Scalar" 115:121] 108:122 97:123 Binding Public false "X" 131:132 - Binary Mul Ident "x" 135:136 Ident "G" 139:140 135:140 124:141] 83:143 "Verifier" 161:169 [Knows "Prover" 178:184 "X" 185:186 172:187] 156:189]
+["s1" 207:209 [RoleBlock "Prover" 228:234 [Binding Let false "m" 261:262 - Call "random" 265:271 [Ident "Scalar" 272:278] 265:279 257:280 Assert Binary Eq Ident "G" 308:309 Binary Add Ident "G" 313:314 Ident "G" 317:318 313:318 308:318 301:319 Binding Let false "tmp" 344:347 - Binary Mul Call "random" 350:356 [Ident "Scalar" 357:363] 350:364 Ident "G" 367:368 350:368 340:369 Binding Let false "m" 394:395 - Ident "tmp" 398:401 390:402] 228:420 Send false "Prover" 437:443 "Verifier" 447:455 ["m" 457:458] 437:459 RoleBlock "Verifier" 476:484 [Binding Let false "n" 491:492 - Binary Add Ident "m" 495:496 Ident "G" 499:500 495:500 487:501] 476:503] 202:517]
+[+"Verifier" 537:545 [Binary Eq Ident "n" 555:556 Ident "n" 560:561 555:561 548:562] 530:564]
+-
+[Secrecy "Prover" 590:596 "x" 597:598 false - 577:599]
+0:609
+== input d692651b41e7242effdd5d6b49a09f81d02070d16f8f96c070410ceeebeeb632
+"AbortedSenderTypeMismatch" 9:34
+["G" 55:56 "Ristretto255" 59:71 - 49:72]
+-
+[]
+[]
+[]
+["Prover" 90:96 [Binding Secret false "x" 106:107 - Call "random" 110:116 [Ident "Scalar" 117:123] 110:124 99:125 Binding Public false "X" 133:134 - Binary Mul Ident "x" 137:138 Ident "G" 141:142 137:142 126:143] 85:145 "Verifier" 163:171 [Knows "Prover" 180:186 "X" 187:188 174:189] 158:191]
+["s1" 209:211 [RoleBlock "Prover" 230:236 [Binding Let false "m" 243:244 - Call "random" 247:253 [Ident "Scalar" 254:260] 247:261 239:262 Assert Binary Eq Ident "G" 270:271 Binary Add Ident "G" 275:276 Ident "G" 279:280 275:280 270:280 263:281 Binding Let false "m" 286:287 - Binary Mul Call "random" 290:296 [Ident "Scalar" 297:303] 290:304 Ident "G" 307:308 290:308 282:309] 230:311 Send false "Prover" 328:334 "Verifier" 338:346 ["m" 348:349] 328:350 RoleBlock "Verifier" 367:375 [Binding Let false "n" 382:383 - Binary Add Ident "m" 386:387 Ident "G" 390:391 386:391 378:392] 367:394] 204:408]
+[+"Verifier" 428:436 [Binary Eq Ident "n" 446:447 Ident "n" 451:452 446:452 439:453] 421:455]
+-
+[Secrecy "Prover" 481:487 "x" 488:489 false - 468:490]
+0:500
+== input 986de5a8722c6407606a8d12cbe310808afebfdb8fc38915f5219dc6b23d942b
+"InjectiveConflictDirect" 9:32
+["G" 49:50 "Ristretto255" 53:65 - 43:66]
+-
+[]
+[]
+[]
+["Prover" 80:86 [Binding Secret false "x" 96:97 - Call "random" 100:106 [Ident "Scalar" 107:113] 100:114 89:115 Binding Public false "X" 123:124 - Binary Mul Ident "x" 127:128 Ident "G" 131:132 127:132 116:133] 75:135 "Verifier" 149:157 [Knows "Prover" 166:172 "X" 173:174 160:175] 144:177]
+["s1" 191:193 [RoleBlock "Prover" 196:202 [Binding Let false "tag" 209:212 - Call "random" 215:221 [Ident "Scalar" 222:228] 215:229 205:230] 196:232 Send false "Prover" 233:239 "Verifier" 243:251 ["tag" 253:256] 233:257] 186:259]
+[+"Verifier" 275:283 [Binary Eq Ident "G" 293:294 Ident "G" 298:299 293:299 286:300] 268:302]
++["Prover" 329:335 2 "Verifier" 341:349 2] - false [] [] [] false false 311:356
+[Agreement "Verifier" 380:388 "Prover" 402:408 ["tag" 414:417] true 365:420]
+0:426
+== input 22ee390acd28eb953264bd77723ca1051864d87085cbe67414f7b8b2ef72c3a9
+"InjectiveFalseConfirm3Sess" 9:35
+["G" 52:53 "Ristretto255" 56:68 - 46:69]
+-
+[]
+[]
+[]
+["Prover" 83:89 [] 78:92 "Verifier" 106:114 [] 101:117]
+["s1" 131:133 [RoleBlock "Verifier" 136:144 [Binding Let false "c" 151:152 - Int 0 155:156 147:157] 136:159 Send false "Verifier" 160:168 "Prover" 172:178 ["c" 180:181] 160:182] 126:184 "s2" 198:200 [RoleBlock "Prover" 203:209 [Binding Let false "tag" 216:219 - Ident "c" 222:223 212:224 Binding Let false "m" 229:230 - Ident "c" 233:234 225:235] 203:237 Send false "Prover" 238:244 "Verifier" 248:256 ["m" 258:259] 238:260] 193:262 "s3" 276:278 [RoleBlock "Verifier" 281:289 [Binding Let false "tag" 296:299 - Binary Sub Int 1 302:303 Ident "m" 306:307 302:307 292:308] 281:310] 271:312]
+[+"Verifier" 328:336 [Binary Eq Ident "G" 346:347 Ident "G" 351:352 346:352 339:353] 321:355]
++["Prover" 382:388 3 "Verifier" 394:402 3] - false [] [] [] false false 364:409
+[Agreement "Verifier" 433:441 "Prover" 455:461 ["tag" 467:470] true 418:473]
+0:479
+== input 38f6a560dc5c55f37408e4e4bfa64672d1dd2b54984fc9d827035ad9a7575961
+"StepPublicShadowsRoleSecret" 9:36
+["G" 53:54 "Ristretto255" 57:69 - 47:70]
+-
+[]
+[]
+[]
+["Alice" 84:89 [Binding Secret false "x" 99:100 - Call "random" 103:109 [Ident "Scalar" 110:116] 103:117 92:118] 79:120 "Bob" 134:137 [] 129:140]
+["s1" 154:156 [RoleBlock "Alice" 159:164 [Assert Binary Eq Ident "G" 174:175 Binary Add Ident "G" 179:180 Ident "G" 183:184 179:184 174:184 167:185 Binding Public false "x" 193:194 - Ident "G" 197:198 186:199] 159:201] 149:203]
+[]
+-
+[Secrecy "Alice" 225:230 "x" 231:232 false - 212:233]
+0:239
+== input e01017ce43f621ebba38b6e3d7ba90ba7a776b683f4556c21bf68fa1153450d6
+"T" 9:10
+["G" 19:20 "Ristretto255" 23:35 - 13:36]
+-
+[]
+[]
+[]
+["A" 44:45 [Binding Secret false "a" 55:56 - Call "random" 59:65 [Ident "Scalar" 66:72] 59:73 48:74 Binding Public false "PA" 82:84 - Binary Mul Ident "a" 87:88 Ident "G" 91:92 87:92 75:93 Knows "B" 100:101 "PB" 102:104 94:105] 39:107 "B" 115:116 [Binding Secret false "b" 126:127 - Call "random" 130:136 [Ident "Scalar" 137:143] 130:144 119:145 Binding Public false "PB" 153:155 - Binary Mul Ident "b" 158:159 Ident "G" 162:163 158:163 146:164] 110:166]
+["share" 172:177 [Send false "A" 180:181 "B" 185:186 ["PA" 188:190] 180:191] 167:193 "key" 201:204 [RoleBlock "A" 207:208 [Binding Let false "K" 215:216 - Call "hash_scalar" 219:230 [String "k" 231:234 Binary Mul Ident "a" 236:237 Ident "PB" 240:242 236:242] 219:243 211:244] 207:246 RoleBlock "B" 247:248 [Binding Let false "K" 255:256 - Call "hash_scalar" 259:270 [String "k" 271:274 Binary Mul Ident "b" 276:277 Ident "PA" 280:282 276:282] 259:283 251:284] 247:286] 196:288 "msg" 296:299 [RoleBlock "A" 306:307 [Binding Let false "m" 314:315 - Call "random" 318:324 [Ident "Scalar" 325:331] 318:332 310:333 Binding Let false "n" 338:339 - Call "random" 342:348 [Ident "Scalar" 349:355] 342:356 334:357 Binding Let false "t" 362:363 - Call "hash" 366:370 [String "mac" 371:376 Ident "m" 378:379 Ident "K" 381:382] 366:383 358:384] 306:386 Send false "A" 391:392 "B" 396:397 ["m" 399:400] 391:401 Send false "A" 402:403 "B" 407:408 ["n" 410:411] 402:412 Send true "A" 420:421 "B" 425:426 ["t" 428:429] 413:430] 291:434]
+[+"B" 444:445 [Binary Eq Ident "t" 455:456 Call "hash" 460:464 [String "mac" 465:470 Ident "m" 472:473 Ident "K" 475:476] 460:477 455:477 448:478] 437:480]
++["A" 501:502 1 "B" 508:509 1] +"active" 523:529 false [] [] [] false false 483:532
+[Agreement "B" 550:551 "A" 565:566 ["m" 572:573 "t" 575:576] true 535:579]
+0:581
+== input fbd60cbe9dc8dbe00f434a8ab00d5bfbe80c593946efb4b834756b25da75327d
+"T" 9:10
+["G" 19:20 "Ristretto255" 23:35 - 13:36]
+-
+[]
+[]
+[]
+["Alice" 42:47 [] 37:50 "Bob" 56:59 [Binding Secret false "x" 69:70 - Call "random" 73:79 [Ident "Scalar" 80:86] 73:87 62:88] 51:90]
+["pad" 96:99 [Send false "Alice" 102:107 "Bob" 111:114 ["w" 116:117] 102:118] 91:120 "answer" 126:132 [RoleBlock "Bob" 135:138 [Binding Secret false "r" 148:149 - Call "random" 152:158 [Ident "Scalar" 159:165] 152:166 141:167 Binding Let false "d1" 172:174 - Call "random" 177:183 [Ident "Bytes<1>" 184:192] 177:193 168:194 Binding Let false "d2" 199:201 - Call "random" 204:210 [Ident "Bytes<1>" 211:219] 204:220 195:221 Binding Let false "s1" 226:228 - Binary Add Ident "r" 231:232 Binary Mul Call "hash_scalar" 235:246 [String "c" 247:250 Binary Concat Ident "d1" 252:254 Ident "w" 258:259 252:259] 235:260 Ident "x" 263:264 235:264 231:264 222:265 Binding Let false "s2" 270:272 - Binary Add Ident "r" 275:276 Binary Mul Call "hash_scalar" 279:290 [String "c" 291:294 Binary Concat Ident "d2" 296:298 Ident "w" 302:303 296:303] 279:304 Ident "x" 307:308 279:308 275:308 266:309] 135:311 Send false "Bob" 312:315 "Alice" 319:324 ["d1" 326:328] 312:329 Send false "Bob" 330:333 "Alice" 337:342 ["d2" 344:346] 330:347 Send true "Bob" 355:358 "Alice" 362:367 ["s1" 369:371] 348:372 Send true "Bob" 380:383 "Alice" 387:392 ["s2" 394:396] 373:397] 121:399]
+[]
++["Alice" 418:423 1 "Bob" 429:432 1] +"passive" 446:453 true [] [] [] false false 400:456
+[Secrecy "Bob" 470:473 "x" 474:475 false - 457:476]
+0:478
+== input b4e2c20be0e3b5fab23b25f39801f2e7ad5f6f6dc1195459ab7311220de2fd5e
+"UnknownRoleInVerifyPanic" 9:33
+["G" 54:55 "Ristretto255" 58:70 - 48:71]
+-
+[]
+[]
+[]
+["A" 89:90 [Binding Secret false "x" 100:101 - Call "random" 104:110 [Ident "Scalar" 111:117] 104:118 93:119] 84:121]
+["s" 139:140 [RoleBlock "A" 143:144 [Binding Let false "y" 151:152 - Ident "x" 155:156 147:157] 143:159] 134:161]
+[+"Ghost" 181:186 [Binary Eq Ident "G" 196:197 Ident "G" 201:202 196:202 189:203] 174:205]
+-
+[Secrecy "A" 231:232 "x" 233:234 false - 218:235]
+0:245
