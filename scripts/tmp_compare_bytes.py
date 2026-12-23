@@ -61,25 +61,26 @@ for name, params in [("fadd", "mab"), ("fsub", "mab"), ("fneg", "ma"), ("fmul", 
               "assert(r.ok); return r.v; }\n")
 for curve, struct, coords in [("sw", "PrimSw", "xyz"), ("te", "PrimTe", "xyzt")]:
     n = len(coords)
-    points = f"c: [u256; 3], ks: [u256; 2], u: [u256; {n}], w: [u256; {n}]"
-    lets = "let d = PrimCurve { p: c[0], a: c[1], b: c[2] }; "
+    scalars = ["m", "a", "b", "k"] + [f"{v}{i}" for v in "uw" for i in range(n)]
+    points = ", ".join(f"{name}: u256" for name in scalars)
+    lets = "let d = PrimCurve { p: m, a: a, b: b }; "
     for var, arg in [("p", "u"), ("q", "w")]:
-        fields = ", ".join(f"{f}: {arg}[{i}]" for i, f in enumerate(coords))
+        fields = ", ".join(f"{f}: {arg}{i}" for i, f in enumerate(coords))
         lets += f"let {var} = {struct} {{ {fields} }}; "
     for name, args in [("add", "d, p, q"), ("dbl", "d, p"), ("neg", "d, p"), ("to_affine", "d, p"),
-                       ("smul", "d, ks[0], p"), ("smul_vt", "d, ks[0], p"),
-                       ("msm2", "d, ks, [p, q]"), ("msm_vt2", "d, ks, [p, q]")]:
+                       ("smul", "d, k, p"), ("smul_vt", "d, k, p"),
+                       ("msm2", "d, [k, m], [p, q]"), ("msm_vt2", "d, [k, m], [p, q]")]:
         prims += (f"pub fn e_{curve}_{name}({points}) -> u256 {{ {lets}let r = prim_{curve}_{name}({args}); "
                   "assert(r.ok); return r.p.x ^ r.p.y ^ r.p.z; }\n")
     for name, args in [("eq", "d, p, q"), ("on_curve", "d, p")]:
         prims += f"pub fn e_{curve}_{name}({points}) -> bool {{ {lets}return prim_{curve}_{name}({args}); }}\n"
 module("prims", prims)
 for name, file, sig, args, ret in [
-        ("sha256_block", "sha256", "h: [u32; 8], w: [u32; 16]", "h, w", "[u32; 8]"),
-        ("sha512_block", "sha512", "h: [u64; 8], w: [u64; 16]", "h, w", "[u64; 8]"),
-        ("keccak_f1600", "keccak", "a: [u64; 25]", "a", "[u64; 25]")]:
+        ("sha256_block", "sha256", "h: u32, w: u32", "[h; 8], [w; 16]", "u32"),
+        ("sha512_block", "sha512", "h: u64, w: u64", "[h; 8], [w; 16]", "u64"),
+        ("keccak_f1600", "keccak", "a: u64", "[a; 25]", "u64")]:
     module(file, (lib / f"{file}.mb").read_text()
-           + f"\npub fn e_{name}({sig}) -> {ret} {{ return prim_{name}({args}); }}\n")
+           + f"\npub fn e_{name}({sig}) -> {ret} {{ let r = prim_{name}({args}); return r[0] ^ r[7]; }}\n")
 module("library", '''import "std/ed25519.mb" as ed;
 import "std/secp256k1.mb" as secp;
 import "std/sha256.mb" as sha256;
@@ -108,17 +109,18 @@ def build(variant):
         found[name] = (ran.returncode, ran.stdout, ran.stderr,
                        {str(p.relative_to(out / name)): p.read_bytes() for p in tree})
         if required and ran.returncode:
-            print(f"BUILD FAILED {variant} {name}\n{ran.stdout}{ran.stderr}")
+            errors = re.findall(r"^error.*", ran.stdout + ran.stderr, re.M)
+            print("BUILD FAILED", variant, name, *errors, sep="\n  ")
     return found
 
 
 order = ["old", "old_low", "new", "control_uint", "control_word"]
-results = {variant: build(variant) for variant in order}
 failed = False
-old = results["old"]
+old = build("old")
 broken = [n for n, _, _, required in cases if required and old[n][0]]
 if broken:
     sys.exit(f"{len(broken)} required builds failed")
+results = {"old": old, **{variant: build(variant) for variant in order[1:]}}
 
 artifacts = {}
 for variant in ["old", "new"]:
