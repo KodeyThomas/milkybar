@@ -454,7 +454,7 @@ pub(super) fn summary_special_soundness<F: Field>(
     witness: &str,
 ) -> Option<String> {
     if verifier == owner
-        || is_compromised(proto)
+        || (proto.threat.as_ref()).is_some_and(|t| !t.corrupt.is_empty() || !t.leaks.is_empty())
         || summary.gap.is_some()
         || summary.has_branches()
         || run.accepted.iter().any(|a| !a.contains(verifier))
