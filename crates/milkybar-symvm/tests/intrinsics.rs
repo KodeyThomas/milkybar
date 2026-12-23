@@ -1,3 +1,5 @@
+#[path = "common/adapter.rs"]
+mod adapter;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
 
@@ -7,9 +9,10 @@ use std::path::Path;
 use milkybar_lang::value::Value;
 use milkybar_lower::{LoweredSet, Manifest};
 use milkybar_proto::drive::{self, Executor, Stop};
-use milkybar_symvm::pin::PINS;
+use milkybar_proto::{Generated, artifact::Artifacts};
+use milkybar_symvm::pin::{self, PINS};
 use milkybar_symvm::{Codec, Group, Input, Intrinsic, Lift, Node, Reason, Unknown, lift};
-use milkybar_vm::{Outcome, Profile, U256};
+use milkybar_vm::{Outcome, Profile, TrapKind, U256};
 use replay::{Frontend, on_both};
 
 fn profile() -> Profile {
@@ -63,17 +66,24 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
         .collect()
 }
 
+fn example(frontend: Frontend, name: &str) -> (Generated, Artifacts) {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let source = std::fs::read_to_string(examples.join(name)).unwrap();
+    (frontend.read(&source).unwrap()).lower(&profile()).unwrap()
+}
+
+fn reference_group(g: &Generated) -> Group {
+    let c = &g.curve;
+    let generators: Vec<[U256; 2]> = c.generators.iter().map(|g| g.affine.map(word)).collect();
+    Group::new(word(c.order), c.descriptor.map(word), &generators).unwrap()
+}
+
 fn lifts(
     frontend: Frontend,
     bind: impl Fn(&LoweredSet, &Group) -> Vec<Intrinsic>,
 ) -> Vec<(String, Result<Lift, Unknown>)> {
-    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-    let source = std::fs::read_to_string(root.join("examples/corpus/schnorr_fiat_shamir.mb"));
-    let root = frontend.read(&source.unwrap()).unwrap();
-    let (g, artifacts) = root.lower(&profile()).unwrap();
-    let c = &g.curve;
-    let generators: Vec<[U256; 2]> = c.generators.iter().map(|g| g.affine.map(word)).collect();
-    let group = Group::new(word(c.order), c.descriptor.map(word), &generators).unwrap();
+    let (g, artifacts) = example(frontend, "corpus/schnorr_fiat_shamir.mb");
+    let group = reference_group(&g);
     let entries: HashMap<_, _> = artifacts
         .all()
         .flat_map(|set| {
@@ -186,6 +196,49 @@ fn unbound(lifts: &[(String, Result<Lift, Unknown>)]) {
         "{:?}",
         prove.1
     );
+}
+
+#[test]
+fn the_adapter_functions_that_no_role_calls_lift_whole() {
+    for of in adapter::GROUPS {
+        let (g, _) = example(
+            Frontend::Unified,
+            match of {
+                pin::Group::Ristretto255 => "schnorr.mb",
+                pin::Group::Secp256k1 => "groups/schnorr_secp256k1.mb",
+            },
+        );
+        let group = reference_group(&g);
+        assert_eq!(group.pin_group(), of);
+        let set = adapter::lowered(of, &profile());
+        let bound = intrinsics(&set, &group);
+        for (function, args) in adapter::CALLS {
+            let (manifest, _) = adapter::call(&set, function, args);
+            let inputs: Vec<Input> = args.iter().map(|a| Input::Bytes(a.to_vec())).collect();
+            let entry = manifest.function_index;
+            let lifted = lift(&set.artifact, entry, &inputs, &group, &bound, &profile());
+            let l = (lifted.expect("runs")).unwrap_or_else(|u| panic!("{of:?} {function}: {u:?}"));
+            let has = |kind: fn(&Node) -> bool| l.nodes.iter().any(|(n, _)| kind(n));
+            let is_modelled = match function {
+                "draws" => has(|n| matches!(n, Node::Wide(_))),
+                "decodes" => has(|n| matches!(n, Node::Valid(Codec::Scalar, _))),
+                "adds" => has(|n| matches!(n, Node::Add(..))),
+                "subtracts" => has(|n| matches!(n, Node::Sub(..))),
+                "multiplies" => has(|n| matches!(n, Node::Msm(_))),
+                _ if args[0][0] == 0 => !has(|n| matches!(n, Node::Inv(_))),
+                _ => has(|n| matches!(n, Node::Inv(_))),
+            };
+            assert!(is_modelled, "{of:?} {function}: {:?}", l.nodes);
+            let traps = matches!(
+                l.outcome,
+                Outcome::Trap {
+                    kind: TrapKind::User(_),
+                    ..
+                }
+            );
+            assert_eq!(traps, args[0][0] == 0, "{of:?} {function}: {:?}", l.outcome);
+        }
+    }
 }
 
 #[test]

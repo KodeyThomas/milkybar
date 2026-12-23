@@ -1,11 +1,15 @@
+#[path = "common/kept.rs"]
+mod kept;
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use kept::{GENERATED, Kept};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::summary::Summary;
 use milkybar_core::attack::{
@@ -254,6 +258,22 @@ struct Subject {
     generated: Lifted,
 }
 
+/// Requires the kept result of `name` to be what the generator still gives.
+fn expect_kept(name: &str, is_refused: bool, generated: &Lifted) -> Result<(), String> {
+    let kept: &Kept = GENERATED.get(name).ok_or("no kept result")?;
+    let found = (
+        is_refused,
+        generated.gap.is_none(),
+        generated.run_gap.is_none(),
+    );
+    if found != (kept.is_refused, kept.has_summary, kept.has_runs)
+        || generated.verdicts != kept.verdicts
+    {
+        return Err("the kept result is not that of the generator".to_string());
+    }
+    Ok(())
+}
+
 fn subject(source: &Source, options: &AttackOptions) -> Result<Option<Subject>, String> {
     let parsed = parse_str(&source.legacy);
     let Some(program) = compile(&source.unified) else {
@@ -278,11 +298,13 @@ fn subject(source: &Source, options: &AttackOptions) -> Result<Option<Subject>, 
         return Err(format!("no direct or no generated record: {refused:?}"));
     }
     let report = attack(input, options, &mut random()).map_err(|error| error.message)?;
+    let generated = lifted(&parsed, &from_text, options)?;
+    expect_kept(&source.name, from_text.is_err(), &generated)?;
     Ok(Some(Subject {
         name: source.name.clone(),
         syntax: verdicts(&report),
         direct: lifted(input, &from_plan, options)?,
-        generated: lifted(&parsed, &from_text, options)?,
+        generated,
     }))
 }
 
@@ -321,6 +343,9 @@ fn subjects() -> (Vec<Subject>, Vec<String>) {
 #[test]
 fn a_unified_program_decides_what_its_generated_text_decides() {
     let (subjects, mut failures) = subjects();
+    let judged: BTreeSet<&str> = subjects.iter().map(|s| s.name.as_str()).collect();
+    let unread = GENERATED.keys().filter(|name| !judged.contains(*name));
+    failures.extend(unread.map(|name| format!("{name}: only its kept result")));
     for Subject {
         name,
         syntax,

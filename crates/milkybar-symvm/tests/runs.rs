@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use milkybar_core::ast::Protocol;
-use milkybar_core::attack::summary::{Node, Summary};
+use milkybar_core::ast::{Protocol, StepItem};
+use milkybar_core::attack::summary::{Check, Message, Node, NodeId, Part, Summary};
 use milkybar_core::attack::{
     AttackOptions, AttackReport, RuleOutcome, Verdict, attack, attack_with_summary, compare_rules,
 };
@@ -477,6 +477,73 @@ fn overwritable_imports_are_not_pinned(frontend: Frontend) {
     }
     let r = tag_rule(&summarized_src(frontend, &overwritten));
     assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
+}
+
+/// Makes `from` also send `var`, which `to` already has from `knows`. The unified frontend refuses
+/// the text of such a protocol. The summary is the one that the code of the legacy generator had.
+fn send_import(subject: &mut Subject, [from, to, var]: [&str; 3], is_decoded: bool) {
+    let sends = |item: &StepItem| matches!(item, StepItem::Send(send) if send.from.name == from && send.to.name == to);
+    let step = (subject.proto.steps.iter_mut())
+        .find(|step| step.items.iter().any(sends))
+        .expect("a message");
+    let last = step.items.iter().rposition(sends).unwrap();
+    let mut again = step.items[last].clone();
+    if let StepItem::Send(send) = &mut again {
+        send.vars[0].name = var.to_string();
+        send.is_reveal = false;
+    }
+    step.items.insert(last + 1, again);
+    let summary = &mut subject.summary;
+    let import = Message {
+        from: from.to_string(),
+        to: to.to_string(),
+        var: var.to_string(),
+        known: true,
+    };
+    assert!(summary.messages.contains(&import));
+    summary.messages.push(Message {
+        known: false,
+        ..import
+    });
+    let part = Part::Step(step.name.name.clone());
+    let receives = (summary.entries.iter_mut())
+        .find(|entry| entry.role == to && entry.part == part)
+        .expect("an entry that receives");
+    for leaf in &mut receives.paths {
+        leaf.writes
+            .push((var.to_string(), leaf.nodes.len() as NodeId));
+        leaf.nodes.push(Node::Inbox(var.to_string()));
+        if is_decoded {
+            let valid = (leaf.nodes.len() as NodeId, true, Check::Decode);
+            leaf.constraints.push(valid);
+            leaf.nodes.push(Node::True);
+        }
+    }
+}
+
+#[test]
+fn an_import_that_is_also_sent_is_not_pinned() {
+    let mut subject = summarized(Frontend::Unified, "corpus/commit_reveal_trusted_ok.mb");
+    let r = tag_rule(&subject);
+    assert!(r.vm.is_some() && r.vm == r.ast, "{r:?}");
+    send_import(&mut subject, ["Alice", "Bob", "commitment"], false);
+    let r = tag_rule(&subject);
+    assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
+}
+
+#[test]
+fn a_statement_that_is_also_sent_has_no_special_soundness() {
+    let mut subject = summarized_src(Frontend::Unified, INTERACTIVE);
+    send_import(&mut subject, ["P", "V", "X"], true);
+    let rules = compare_rules(&subject.proto, &subject.summary);
+    let rule = rules.iter().find(|r| r.rule == "special_soundness");
+    let rule = rule.expect("a soundness goal");
+    assert!(rule.vm.is_none() && rule.ast.is_none(), "{rule:?}");
+    let options = AttackOptions::default();
+    let Subject { proto, summary, .. } = &subject;
+    let report = attack_with_summary(proto, summary, None, &options, &mut OsRng).unwrap();
+    let v = verdict_of(&report, "soundness");
+    assert!(matches!(v, Verdict::Unknown(_)), "{v:?}");
 }
 
 /// Whether the unified frontend refuses a program because it binds a name twice.

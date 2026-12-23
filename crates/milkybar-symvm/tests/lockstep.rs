@@ -1,3 +1,5 @@
+#[path = "common/adapter.rs"]
+mod adapter;
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
@@ -13,7 +15,9 @@ use milkybar_lang::value::Value;
 use milkybar_lang::{U256, ir, module, preview};
 use milkybar_lower::{LoweredSet, Manifest};
 use milkybar_proto::drive::{self, Executor, Rejection, Stop};
-use milkybar_vm::{Event, HostError, Observer, Outcome, Profile, U256 as Word, VerifiedArtifact};
+use milkybar_vm::{
+    Event, HostError, Observer, Outcome, Profile, TrapKind, U256 as Word, VerifiedArtifact,
+};
 use replay::{Frontend, on_both};
 
 const OOG_GAS: u64 = 1_000_000;
@@ -321,6 +325,27 @@ fn every_artifact_runs_identically(frontend: Frontend, protocols: &[(String, Str
         "a program without test blocks"
     );
     assert!(generated >= 200, "only {generated} protocols run");
+}
+
+#[test]
+fn the_adapter_functions_that_no_role_calls_run_identically_on_both_loops() {
+    for group in adapter::GROUPS {
+        let set = adapter::lowered(group, &profile());
+        for (function, args) in adapter::CALLS {
+            let (manifest, words) = adapter::call(&set, function, args);
+            let (label, entry) = (format!("{group:?} {function}"), manifest.function_index);
+            compare_limits(&label, &set.artifact, entry, &words, &profile());
+            let outcome = compare(&label, &set.artifact, entry, &words, &profile());
+            let traps = matches!(
+                outcome,
+                Ok(Outcome::Trap {
+                    kind: TrapKind::User(_),
+                    ..
+                })
+            );
+            assert_eq!(traps, args[0][0] == 0, "{label}: {outcome:?}");
+        }
+    }
 }
 
 #[test]
