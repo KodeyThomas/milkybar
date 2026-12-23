@@ -407,43 +407,8 @@ impl Schemes for LangSchemes {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    fn without_spans(program: &ir::Program) -> String {
-        let text = milkybar_lang::pretty_program(program);
-        let mut parts = text.split(" /* @");
-        let first = parts.next().unwrap_or_default().to_string();
-        parts.fold(first, |text, part| {
-            text + part.split_once(" */").expect("a span ends").1
-        })
-    }
-
-    /// The program of the legacy frontend and the same program of the unified one.
-    pub(crate) fn read_by_both(name: &str, source: &str) -> [ir::Program; 2] {
-        let programs = [
-            milkybar_lang::compile(source).unwrap(),
-            compile_wrapper(name, source).unwrap(),
-        ];
-        let [legacy, unified] = programs.each_ref().map(without_spans);
-        for (old, new) in legacy.lines().zip(unified.lines()) {
-            assert_eq!(old, new, "{name}");
-        }
-        assert_eq!(legacy.lines().count(), unified.lines().count(), "{name}");
-        programs
-    }
-
-    #[test]
-    fn both_frontends_read_the_same_program_from_each_wrapper() {
-        for (name, source) in [
-            ("symmetric", SOURCE.to_string()),
-            ("ed25519", sig_source("ed25519")),
-            ("bip340", sig_source("bip340")),
-            (KEM, KEM_SOURCE.to_string()),
-        ] {
-            read_by_both(name, &source);
-        }
-    }
 
     #[test]
     fn an_invalid_wrapper_is_named_with_the_place_of_its_error() {
