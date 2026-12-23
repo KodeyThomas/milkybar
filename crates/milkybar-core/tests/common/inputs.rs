@@ -1,3 +1,5 @@
+#[path = "errors.rs"]
+mod errors;
 #[path = "trees.rs"]
 mod trees;
 
@@ -12,18 +14,23 @@ use trees::Entry;
 
 use super::ast::{self, Protocol};
 use super::group::{Profile, twin};
-use super::parser;
 use super::span::{self, Diagnostic};
 
 const INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/inputs.txt");
 const END: &str = "\n%%%%\n";
 const SAVED: &str = include_str!("../trees/legacy.txt");
+const ERRORS: &str = include_str!("../kept/errors.txt");
 
-static TREES: LazyLock<HashMap<&str, Entry<'static>>> = LazyLock::new(|| {
-    (trees::entries(SAVED).into_iter())
+type Saved = LazyLock<HashMap<&'static str, Entry<'static>>>;
+
+fn by_digest(saved: &'static str) -> HashMap<&'static str, Entry<'static>> {
+    (trees::entries(saved).into_iter())
         .map(|entry| (entry.sha256, entry))
         .collect()
-});
+}
+
+static TREES: Saved = LazyLock::new(|| by_digest(SAVED));
+static REFUSALS: Saved = LazyLock::new(|| by_digest(ERRORS));
 
 static RECORDED: LazyLock<HashSet<String>> = LazyLock::new(|| {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -64,7 +71,8 @@ pub fn recorded(source: &str) -> &str {
     source
 }
 
-/// The tree of `source` in `tests/trees`. The parser reads a text that it refuses, for its errors.
+/// The tree of `source` in `tests/trees`, or its errors in `tests/kept` if the legacy parser refused
+/// it.
 pub fn saved_tree(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
     let digest = Sha256::digest(source);
     let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -74,11 +82,8 @@ pub fn saved_tree(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
             "tests/trees/legacy.txt lacks this protocol; tests/saved_trees.rs prints its entry:\n{source}"
         );
     };
-    (entry.tree()).ok_or_else(|| parser::parse_str(source).expect_err("a refused text"))
-}
-
-/// For the tests of the parser itself.
-#[allow(dead_code)]
-pub fn parse_str(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
-    parser::parse_str(recorded(source))
+    (entry.tree()).ok_or_else(|| {
+        let refusal = REFUSALS.get(entry.sha256);
+        errors::read(refusal.expect("the errors of a refused text").text)
+    })
 }

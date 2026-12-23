@@ -532,14 +532,14 @@ fn a_leak_of_a_value_the_role_never_holds_is_an_error() {
 }
 
 #[test]
-fn goals_syntax_roundtrips_through_parser() {
+fn a_saved_tree_has_the_threat_and_the_goals_of_its_text() {
     let src = r"protocol T { role A { secret x = random(Scalar); } role B {}
         threat { sessions A = 2, B = 3; network passive; corrupt B; leak A.x after step s; }
         goal secrecy A.x forward;
         goal zero_knowledge A.x;
         goal never { true };
     }";
-    let p = crate::inputs::parse_str(src).unwrap();
+    let p = crate::inputs::saved_tree(src).unwrap();
     let t = p.threat.unwrap();
     assert_eq!(t.sessions.len(), 2);
     assert!(t.passive);

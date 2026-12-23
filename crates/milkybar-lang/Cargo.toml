@@ -10,8 +10,5 @@ build = "build/main.rs"
 [dependencies]
 milkybar-source = { path = "../milkybar-source" }
 
-[dev-dependencies]
-milkybar-core = { path = "../milkybar-core" }
-
 [lints]
 workspace = true

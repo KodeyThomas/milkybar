@@ -1,5 +1,5 @@
-use milkybar_core::ast::{BinaryOp, ExprKind, UnaryOp};
-use milkybar_core::parser::parse_raw as core_parse_raw;
+use std::ops::Range;
+
 use milkybar_lang::ast::{BinOp, Expr, Length, Type, TypeArg, UnOp};
 use milkybar_lang::lexer::lex as lang_lex;
 use milkybar_lang::parser::parse as lang_parse;
@@ -10,8 +10,7 @@ use milkybar_source::scan::{
 
 const LANG_PREFIX: &str = "fn f(a: u64, b: u64) -> u64 { return ";
 const LANG_SUFFIX: &str = "; }";
-const CORE_PREFIX: &str = "protocol P { fn f(a: Scalar) -> Scalar { ";
-const CORE_SUFFIX: &str = " } }";
+const CORE: &str = include_str!("../../milkybar-core/tests/kept/expressions.txt");
 
 fn lang_expr(src: &str) -> Result<Expr, Vec<milkybar_lang::Diagnostic>> {
     let program = lang_parse(&lang_lex(&format!("{LANG_PREFIX}{src}{LANG_SUFFIX}")).unwrap())?;
@@ -31,10 +30,18 @@ fn lang_expr(src: &str) -> Result<Expr, Vec<milkybar_lang::Diagnostic>> {
     Ok(expr)
 }
 
-fn core_expr(src: &str) -> Result<milkybar_core::ast::Expr, Vec<milkybar_core::span::Diagnostic>> {
-    let tokens = milkybar_core::lexer::lex(&format!("{CORE_PREFIX}{src}{CORE_SUFFIX}"))?;
-    let protocol = core_parse_raw(&tokens).map_err(|diag| vec![diag])?;
-    Ok(protocol.fns[0].body.clone())
+/// What the parser of `milkybar-core` read, with its bytes in `src`, or where each error starts.
+fn core_expr(src: &str) -> Result<(&'static str, Range<usize>), Vec<usize>> {
+    let mut lines = CORE.lines();
+    let kept = lines.find_map(|line| line.strip_prefix(src)?.strip_prefix(" => "));
+    let (shown, at) = (kept.and_then(|kept| kept.rsplit_once(" at ")))
+        .unwrap_or_else(|| panic!("no kept reading of `{src}`"));
+    let offset = |at: &str| at.parse::<usize>().expect("an offset");
+    if shown == "error" {
+        return Err(at.split(' ').map(offset).collect());
+    }
+    let (start, end) = at.split_once(':').expect("a span");
+    Ok((shown, offset(start)..offset(end)))
 }
 
 fn shared_expr(
@@ -163,40 +170,9 @@ fn lang_type(ty: &Type) -> String {
     }
 }
 
-fn core_show(expr: &milkybar_core::ast::Expr) -> String {
-    match &expr.kind {
-        ExprKind::Ident(name) => format!("name:{name}"),
-        ExprKind::Qualified { role, var } => format!("field:{}.{}", role.name, var.name),
-        ExprKind::Int(value) => format!("int:10:{value}"),
-        ExprKind::String(value) => format!("str:{value:?}"),
-        ExprKind::Bytes(value) => format!("bytes:{value:?}"),
-        ExprKind::Bool(value) => format!("bool:{value}"),
-        ExprKind::Slice { expr, start, end } => {
-            format!("slice:{}[int:10:{start}..int:10:{end}]", core_show(expr))
-        }
-        ExprKind::Unary { op, expr } => {
-            let symbol = match op {
-                UnaryOp::Neg => "-",
-            };
-            format!("({symbol} {})", core_show(expr))
-        }
-        ExprKind::Binary { op, left, right } => {
-            format!(
-                "({} {} {})",
-                core_symbol(*op),
-                core_show(left),
-                core_show(right)
-            )
-        }
-        ExprKind::Call { callee, args } => {
-            let args: Vec<_> = args.iter().map(core_show).collect();
-            format!("call:{}({})", callee.name, args.join(", "))
-        }
-    }
-}
-
-fn core_symbol(op: BinaryOp) -> &'static str {
-    op.symbol()
+fn core_show(src: &str) -> &'static str {
+    let read = core_expr(src).unwrap_or_else(|starts| panic!("{src}: errors at {starts:?}"));
+    read.0
 }
 
 fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
@@ -311,11 +287,7 @@ fn agrees_on_the_shared_subset() {
             shared,
             "{src}"
         );
-        assert_eq!(
-            core_show(&core_expr(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))),
-            shared,
-            "{src}"
-        );
+        assert_eq!(core_show(src), shared, "{src}");
     }
 }
 
@@ -323,16 +295,10 @@ fn agrees_on_the_shared_subset() {
 fn hex_literal_meaning_diverges_but_span_agrees() {
     assert_eq!(scan_show(&shared_expr("0x01").unwrap()), "hex:01");
     assert_eq!(lang_show(&lang_expr("0x01").unwrap()), "int:10:1");
-    assert_eq!(core_show(&core_expr("0x01").unwrap()), "bytes:[1]");
+    assert_eq!(core_expr("0x01"), Ok(("bytes:[1]", 0..4)));
 
     let lang = lang_lex("0x01").unwrap();
     assert_eq!(lang[0].span, milkybar_lang::Span::new(0, 4));
-    let core = milkybar_core::lexer::lex("0x01").unwrap();
-    assert_eq!(core[0].span, milkybar_core::span::Span::new(0, 4));
-    assert!(matches!(
-        core[0].kind,
-        milkybar_core::token::TokenKind::Bytes(_)
-    ));
 
     assert!(core_expr("0x100").is_err());
     assert_eq!(lang_show(&lang_expr("0x100").unwrap()), "int:10:256");
@@ -344,7 +310,7 @@ fn comparison_and_equality_levels_diverge_in_core() {
     assert_eq!(lang_show(&lang_expr("1 == 2 < 3").unwrap()), expected);
     assert_eq!(scan_show(&shared_expr("1 == 2 < 3").unwrap()), expected);
     assert_eq!(
-        core_show(&core_expr("1 == 2 < 3").unwrap()),
+        core_show("1 == 2 < 3"),
         "(< (== int:10:1 int:10:2) int:10:3)"
     );
 }
@@ -382,7 +348,7 @@ fn lang_only_operators_agree_with_shared_and_core_rejects_them() {
 fn core_only_forms_agree_with_shared_and_lang_rejects_them() {
     for src in ["a ++ b", "a.b(1)"] {
         assert_eq!(
-            core_show(&core_expr(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))),
+            core_show(src),
             scan_show(&shared_expr(src).unwrap_or_else(|d| panic!("{src}: {d:?}"))),
             "{src}"
         );
@@ -417,13 +383,7 @@ fn first_error_span_agrees_and_recovery_shape_is_preserved() {
             shared.span.start,
             "{src}"
         );
-        let core = core_expr(src).unwrap_err();
-        assert_eq!(core.len(), 1, "{src}");
-        assert_eq!(
-            core[0].span.start - CORE_PREFIX.len(),
-            shared.span.start + 1,
-            "{src}"
-        );
+        assert_eq!(core_expr(src), Err(vec![shared.span.start + 1]), "{src}");
     }
 }
 

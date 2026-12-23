@@ -10,7 +10,7 @@ use milkybar_core::runtime::{OsRng, Replay, RunOptions, replay, run};
 use milkybar_core::span::{Diagnostic, Severity};
 use milkybar_core::term::Value;
 use milkybar_core::token::TokenKind;
-use milkybar_core::{ast, group, parser, span};
+use milkybar_core::{ast, group, span};
 
 fn proto(body: &str) -> String {
     format!(
