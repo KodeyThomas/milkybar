@@ -181,6 +181,8 @@ fn trace(t: &AttackTrace) -> Json {
 mod tests {
     use milkybar_core::attack::{AttackOptions, attack};
     use milkybar_core::drbg::Sha256CtrDrbg;
+    use milkybar_lang::{module, preview};
+    use milkybar_proto::plan::Program;
 
     use crate::json::Json;
 
@@ -190,10 +192,14 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../examples/goals/bad_nonce_reuse.mb"
         );
-        let source = std::fs::read_to_string(path).unwrap();
-        let ast = milkybar_core::parser::parse_str(&source).unwrap();
+        let loaded = preview::check(path, |path| match path.strip_prefix("std/") {
+            Some(_) => module::std_file(path),
+            None => std::fs::read_to_string(path).ok(),
+        });
+        let program = Program::with_leaks(path, loaded.sources, loaded.checked.unwrap()).unwrap();
+        let input = &program.plan().unwrap().engine_input;
         let mut rng = Sha256CtrDrbg::new([7; 32]);
-        let report = attack(&ast, &AttackOptions::default(), &mut rng).unwrap();
+        let report = attack(input, &AttackOptions::default(), &mut rng).unwrap();
         let r = &report.results[0];
         let json = Json::parse(&super::goal(40, r, None).to_string()).unwrap();
         assert_eq!(json.get("verdict").unwrap().str(), Ok("VIOLATED"));
