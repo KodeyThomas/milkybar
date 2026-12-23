@@ -14,6 +14,10 @@ HOLDS rules onto summaries one module per PR; `bind`'s tag rule, special
 soundness, the soundness gate, the fragment and coverage checks, the oracle's slots and the declared counts' re-check are done (§8). The CLI has the engine column (M11); the differential script, its CI job and the default flip (M12) are still to come. §4.9 rule 5's line trigger fired at
 M8a; see there.
 
+The design and the measurements below name a generator that wrote implementation text for each
+protocol. It is deleted. [Direct lowering](../milkybar-proto/README.md#direct-lowering-unified-language-p8)
+does its work.
+
 Owner direction (2026-12-19): "I'd like the VM to do attacks as well. It should
 be a general purpose compiled language for security protocols. Everything
 should go through the VM."

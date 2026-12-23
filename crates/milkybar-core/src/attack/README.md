@@ -291,12 +291,12 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
 - **Concrete values.** `AttackOptions::schemes` supplies the real schemes
   (`Schemes`: HMAC-SHA-256, HKDF-Expand, ChaCha20-Poly1305 seal and open). The
   CLI passes `milkybar_proto::schemes::LangSchemes`, which runs the `lib/lang`
-  modules the generated code imports on the reference interpreter (part a
+  modules that the code of a role calls on the reference interpreter (part a
   decision 5: the semantics live in `lib/lang` only, core has no crypto
   dependency), so a trace's bytes are the VM's and the replay compares them
   exactly. Items are framed `tag || LE32(len) || encoding` (proto README,
   *Primitives*). A key or nonce of the wrong length fails the step, as the
-  generated code cannot hold it. Without `schemes` (the core API and its
+  code of a role cannot hold it. Without `schemes` (the core API and its
   tests) `eval` computes ideal stand-ins over the protocol's hash (a keystream
   and tag keyed by `(k, n)`, plaintext framed by its sort), which only give the
   closure values to confirm.

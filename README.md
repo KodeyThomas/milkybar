@@ -134,7 +134,7 @@ On a terminal, output is coloured and laid out for reading; piped output and `--
 | [`milkybar-lang`](crates/milkybar-lang/README.md) | Implementation language, interpreter, secrecy analysis |
 | [`milkybar-lower`](crates/milkybar-lower/README.md) | Lowering to `vm-isa-2` |
 | [`milkybar-vm`](crates/milkybar-vm/README.md) | Deterministic, gas-metered 256-bit stack VM |
-| [`milkybar-proto`](crates/milkybar-proto/README.md) | Protocol-to-implementation code generation |
+| [`milkybar-proto`](crates/milkybar-proto/README.md) | Protocol plans and their lowering to one artifact per role |
 | [`milkybar-symvm`](crates/milkybar-symvm/README.md) | Symbolic VM for attacks on lowered artifacts |
 | [`milkybar-host`](crates/milkybar-host/README.md), [`milkybar-fuzz`](crates/milkybar-fuzz/README.md) | Host runner and fuzzer |
 | [`milkybar-convert`](crates/milkybar-convert/README.md) | Development tool that converts legacy protocols to the unified language |
