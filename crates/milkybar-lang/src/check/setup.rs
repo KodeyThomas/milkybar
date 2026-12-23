@@ -136,7 +136,10 @@ impl<N: Size> Checker<'_, N> {
                 annotation,
                 stmt,
             } => {
-                let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges)?;
+                self.annotation = *annotation;
+                let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges);
+                self.annotation = None;
+                let stmt = stmt?;
                 Some(Declaration::Value {
                     kind: *kind,
                     persistent: *persistent,
@@ -195,6 +198,7 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn check_drawn(&mut self, ty: &ir::Type<N>, span: Span) {
+        self.refuse_derived_draw(ty, span);
         if self.is_counter(ty) {
             let message = "a `Counter` cannot be drawn";
             let error = Diagnostic::error(codes::COUNTER_OP, message, span);

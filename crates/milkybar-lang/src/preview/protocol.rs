@@ -1,6 +1,8 @@
 use std::fmt::Display;
 
-use super::{Declaration, Goal, GroupLine, HashLine, Instance, SetupItem, Threat};
+use super::{
+    Declaration, Goal, GroupLine, HashLine, Instance, PrimitiveLine, Psk, SetupItem, Threat,
+};
 use crate::ir;
 use crate::span::Span;
 
@@ -141,6 +143,8 @@ pub struct Protocol<S = ir::Stmt, T = ir::Type, I = u64> {
     pub span: Span,
     pub groups: Vec<GroupLine>,
     pub hashes: Vec<HashLine>,
+    pub primitives: Vec<PrimitiveLine>,
+    pub psks: Vec<Psk<T>>,
     pub roles: Vec<Role>,
     /// The roles that a template defines. Checking puts what it declares into `setup` and
     /// `handlers`, so a checked protocol has none.

@@ -403,6 +403,95 @@ fn c107_a_hash_of_a_secret_is_a_warning() {
     );
 }
 
+fn sealed(setup: &str, steps: &str) -> String {
+    format!(
+        "protocol P {{ group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice {{ secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key); {setup} }}
+            role Bob {{}} {steps} }}"
+    )
+}
+
+#[test]
+fn c107_a_nonce_encrypts_once_in_a_block() {
+    let c = "let c = E.enc(k, n, \"a\", x);";
+    let d = "let d = E.enc(k, n, \"b\", 7);";
+    let block = |body: &str| format!("Alice {{ {body} }}");
+    let send = "Alice -> Bob: n; Alice -> Bob: c; Alice -> Bob: d;";
+    let step = |body: &str| format!("step s {{ {body} {send} }}");
+    for (setup, steps, expected) in [
+        ("", step(&block(&format!("{c} {d}"))), &[("M0502", "n")][..]),
+        ("", step(&(block(c) + &block(d))), &[]),
+        (&*format!("{c} {d}"), step(""), &[("M0502", "n")]),
+        (c, step(&block(d)), &[]),
+    ] {
+        both(&sealed(setup, &steps), true, expected);
+    }
+}
+
+#[test]
+fn e3_a_primitive_with_a_secret_key_gives_a_public_result() {
+    for (block, reveal, expected) in [
+        ("let v = E.enc(k, n, \"a\", x);", "", None),
+        ("let v = M.mac(open, G);", "", None),
+        ("let v = M.mac(open, x);", "", Some("M0501")),
+        ("let v = M.mac(open, x);", "reveal", None),
+        ("let v = M.mac(open, k);", "", Some("M0501")),
+        ("let v = K.extract(\"salt\", k);", "", Some("M0501")),
+        ("let v = K.extract(k, G);", "", Some("M0501")),
+        ("let v = K.extract(\"salt\", open);", "", None),
+        (
+            "let p = K.extract(\"salt\", k); let v: M.Key = K.expand(p, \"a\");",
+            "",
+            Some("M0501"),
+        ),
+        (
+            "let p = K.extract(\"salt\", k); let q: M.Key = K.expand(p, \"a\"); let v = M.mac(q, x);",
+            "",
+            None,
+        ),
+        (
+            "let c = E.enc(k, n, \"a\", G); let v: Point = E.dec(k, n, \"a\", c);",
+            "",
+            Some("M0501"),
+        ),
+        ("let v = k;", "", Some("M0501")),
+    ] {
+        let steps = format!("step s {{ Alice {{ {block} }} {reveal} Alice -> Bob: v; }}");
+        let expected: Vec<_> = expected.into_iter().map(|code| (code, "v")).collect();
+        both(&sealed("", &steps), expected.is_empty(), &expected);
+    }
+}
+
+#[test]
+fn e3_an_operand_with_a_declared_label_is_judged_like_a_secret() {
+    let source = |block: &str| {
+        let steps = format!("step s {{ Alice {{ {block} }} Alice -> Bob: v; }}");
+        let function = "fn hidden(b: Bytes<2>) -> secret Bytes<2> { return b; }";
+        format!("{function} {}", sealed("", &steps))
+    };
+    for (block, is_secret) in [
+        ("let v = E.enc(k, n, \"a\", hidden(b\"ab\"));", false),
+        ("let v = M.mac(open, hidden(b\"ab\"));", true),
+        ("let v = K.extract(\"a\", hidden(b\"ab\"));", true),
+        (
+            "let c = E.enc(k, n, \"a\", G); let v = c == E.enc(k, n, hidden(b\"ab\"), G);",
+            false,
+        ),
+        (
+            "let t = M.mac(open, G); let v = t == M.mac(open, hidden(b\"ab\"));",
+            true,
+        ),
+    ] {
+        let source = source(block);
+        let (accepted, mut found) = found(&source);
+        found.retain(|(code, _)| *code != "M0502");
+        let expected: &[Found] = if is_secret { &[("M0501", "v")] } else { &[] };
+        assert_eq!((accepted, &*found), (!is_secret, expected), "{block}");
+    }
+}
+
 #[test]
 fn a_function_that_returns_a_commitment_is_judged_as_its_body() {
     let source = |function: &str, call: &str, sends: &str| {

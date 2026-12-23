@@ -34,6 +34,7 @@ lib/lang/keccak.mb: keccak_f zero state via load/store: 104088
 lib/lang/keccak.mb: keccak_f is the permutation: 4083
 lib/lang/keccak.mb: load_state/store_state round trip: 199095
 lib/lang/keccak.mb: sha3_256 135-byte message (suffix and 0x80 share a byte): 97491
+lib/lang/mb_sealed.mb: a sealed value opens under its own key, nonce, data and sort: 2481714
 lib/lang/mb_wire.mb: wire layout: 45782
 lib/lang/prims.mb: invalid descriptors and non-canonical elements: 36631
 lib/lang/prims.mb: small moduli: 63906

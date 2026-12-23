@@ -647,7 +647,7 @@ let e = hash_scalar("challenge", R, X, m);
 ```
 
 The first argument is the tag, a string that is not empty. The others are values of type `Scalar`,
-`Point` or `Bytes<N>`. Anything else is `M0404`: convert a value of another type first. The digest
+`Point` or `Bytes<N>`, or of a declared primitive. Anything else is `M0404`: convert a value of another type first. The digest
 is SHA-256 over the tag and the framed operands, as in the legacy language, and depends on the
 `group` line. A protocol without a group writes `hash H = sha256;` in its place and has no
 `hash_scalar` (`M0201`). With that line `H.hash(..)` is the same as `hash(..)`. A function can call
@@ -655,6 +655,63 @@ is SHA-256 over the tag and the framed operands, as in the legacy language, and 
 reaches such a function is `L0464`, and a `pub fn` that does cannot be built by itself. A function that
 hashes a `Scalar` or a `Point` can be called only from a protocol of the same group (`M0404`), and
 `hash_scalar` only from a protocol.
+
+A `sig` or `kem` line declares a signature scheme or a key encapsulation, with its own types:
+
+```text
+sig S = ed25519;
+kem Q = dhkem_x25519_hkdf_sha256;
+role Server { secret sk = random(S.Sk); public vk = S.pk(sk); secret d = random(Q.Sk); }
+```
+
+| Line | Schemes | Types | Operations |
+|---|---|---|---|
+| `sig` | `ed25519`, `bip340`, `ecdsa_secp256k1` | `Sk`, `Pk`, `Sig` | `S.pk(sk)`, `S.sign(sk, x, ..)`, `S.verify(pk, x, .., sig)` |
+| `kem` | `dhkem_x25519_hkdf_sha256`, `ml_kem_512`, `ml_kem_768`, `ml_kem_1024` | `Sk`, `Pk`, `Coins`, `Ct`, `Key` | `Q.pk(sk)`, `Q.encaps(pk, r)`, `Q.key(pk, r)`, `Q.decaps(sk, c)` |
+
+These types are not `Bytes<N>`, and those of two declarations differ. A wrong type is `M0206`, a
+wrong operation or number of operands `M0208` and a wrong operand `M0209`. A signed value is
+anything that `hash` takes or a string literal, and `"dh"` is another message than `b"dh"`.
+`S.verify` returns false for a bad signature, so write `assert S.verify(..)`. `Q.key` and
+`Q.decaps` are each the whole right side of a binding (`M0210`) and reject the role for a public key
+or a ciphertext that gives no shared key. Only a role computes with a primitive, not a function or
+a check over all roles.
+
+Public keys, ciphertexts and the results of `S.verify` need no `reveal`. A signature needs one only
+if something that it signs is secret. The time of `S.verify` depends on its operands, also when one
+is secret, and `audit` lists each such operand.
+
+The VM has no ECDSA and no ML-KEM. A protocol that declares one passes `check`. `check --all`,
+`run` and `build` stop at the scheme with `M1001` and `lower` is `unsupported`.
+
+A protocol can declare a MAC, a key derivation and authenticated encryption, and keys that its
+roles share from the start:
+
+```text
+mac M = hmac_sha256;
+kdf K = hkdf_sha256;
+aead E = chacha20_poly1305;
+psk k: E.Key shared Client, Server;
+```
+
+`setup` draws `k` once, before the draws of the roles. It is a secret of both roles and is on no
+channel. An error in the line is `M0205`.
+
+| Operation | Result |
+|---|---|
+| `M.mac(key, x, ..)` | `M.Tag`. Check a tag with `assert t == M.mac(key, x, ..);`. |
+| `K.extract(salt, x, ..)` | `K.Prk`. The salt is a string, a `Bytes<N>` or a declared value. |
+| `let k: E.Key = K.expand(prk, info);` | The type of the binding, a declared key, nonce or `Prk`, or `Bytes<32>` |
+| `E.enc(key, nonce, ad, m)` | `E.Ct`, 17 bytes longer than `m` |
+| `let m: Bytes<32> = E.dec(key, nonce, ad, c);` | The type of the binding |
+
+`info` and `ad` are one value or a string. `"a"` and `b"a"` differ. A declared primitive takes no
+`Counter`, so pass `be_bytes(c)`. If decryption fails, the role is
+rejected at `E.dec`, as at a failed assertion: nothing is bound, and the role takes no further part.
+Two `expand` calls with the same `info` give the same bytes, so use another `info` for each key. A
+nonce comes from `random(E.Nonce)`, and one that encrypts twice in a block is the warning `M0502`.
+`expand` or `dec` without the type of the binding, or into a type that it cannot give, is `M0210`,
+and into a `Bytes<N>` of another width than 32 it is `L0460`.
 
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every
@@ -814,7 +871,7 @@ role Worker {
   public, or be released there with `declassify(value, "reason")`.
 - `verify Role { .. }` reads the committed state of the role after the last event.
 
-`nonce` is not available with handlers yet.
+`psk` and `nonce` are not available with handlers yet.
 `threat` and `goal` are checked but no command decides them, and `scan` refuses the protocol (`L0460`).
 
 `run` needs the events, in the shape of

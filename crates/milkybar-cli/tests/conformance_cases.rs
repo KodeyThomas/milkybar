@@ -5,25 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use common::repo_root;
-use milkybar_lang::module::std_file;
-use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
-
-const REFUSED: &[(&str, &str, &str, &str)] = &[
-    (
-        "Symmetric",
-        "protocol P { ",
-        "mac M = hmac_sha256;",
-        " role A {} role B {} }",
-    ),
-    (
-        "Asymmetric",
-        "protocol P { ",
-        "kem K = ml_kem_768;",
-        " role A {} role B {} }",
-    ),
-];
 
 type Test = (String, String);
 
@@ -178,24 +161,9 @@ fn every_listed_test_exists_and_every_named_test_is_listed() {
 #[test]
 fn what_a_case_waits_for_is_still_refused() {
     let page = page(PAGE);
-    let waiting: BTreeSet<_> = table(&page, "Waiting").map(|row| row[0]).collect();
-    let refused: BTreeSet<_> = REFUSED.iter().map(|(name, ..)| *name).collect();
-    assert_eq!(waiting, refused);
-    for &(name, before, construct, after) in REFUSED {
-        let source = format!("{before}{construct}{after}");
-        let result = compile("main.mb", |path| {
-            (path == "main.mb")
-                .then(|| source.clone())
-                .or_else(|| std_file(path))
-        });
-        let Err(rejected) = result else {
-            panic!("{name} is accepted; cover its cases as {PAGE} describes: {source}")
-        };
-        let at = rejected.diagnostics[0].span.start;
-        assert!(
-            (before.len()..before.len() + construct.len()).contains(&at),
-            "{name} is no longer what is refused: {source}\n{:?}",
-            rejected.diagnostics
-        );
-    }
+    let waiting: Vec<_> = table(&page, "Waiting").map(|row| row[0]).collect();
+    assert!(
+        waiting.is_empty(),
+        "check here that the compiler still refuses what {PAGE} waits for: {waiting:?}"
+    );
 }

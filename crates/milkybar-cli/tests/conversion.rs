@@ -142,6 +142,59 @@ fn a_converted_example_keeps_its_verdicts() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The exit of a scan, and each goal with its verdict. The reasons of the VM engine quote the
+/// program that it reads.
+#[derive(Debug, PartialEq)]
+struct Decided {
+    exit: Option<i32>,
+    goals: Vec<[Option<Json>; 2]>,
+}
+
+fn decided(report: &Report) -> Result<Decided, String> {
+    let goals = report.goals.lines().map(|goal| match Json::parse(goal)? {
+        Json::Obj(mut goal) => Ok(["goal", "verdict"].map(|field| goal.remove(field))),
+        other => Err(format!("{other} is not a goal")),
+    });
+    Ok(Decided {
+        exit: report.exit,
+        goals: goals.collect::<Result<_, String>>()?,
+    })
+}
+
+#[test]
+fn declared_primitives_keep_their_verdicts_on_every_engine() {
+    for name in [
+        "kdf_confusion",
+        "kdf_labels",
+        "kem_static",
+        "kem_static_mlkem",
+        "kem_unsigned",
+        "nonce_reuse",
+        "psk_channel",
+        "psk_corrupt",
+        "signed_dh",
+        "signed_dh_bip340",
+        "signed_kem",
+        "signed_kem_ecdsa",
+        "unbound_dh",
+        "unbound_dh_bip340",
+    ] {
+        for engine in ["ast", "vm", "both"] {
+            let old = format!("{OLD_TEXTS}/primitives/{name}.mb");
+            let new = format!("examples/primitives/{name}.mb");
+            let old = scan(&old, &["--engine", engine]).and_then(|old| decided(&old));
+            let new = scan(&new, &["--unified", "--engine", engine]).and_then(|new| decided(&new));
+            let goals = &old.as_ref().expect("a scan").goals;
+            assert!(!goals.is_empty(), "{name}: {engine}");
+            assert!(
+                goals.iter().flatten().all(Option::is_some),
+                "{name}: {engine}"
+            );
+            assert_eq!(old, new, "{name}: {engine}");
+        }
+    }
+}
+
 #[test]
 fn only_a_position_and_the_replayed_program_may_change_in_a_verdict() {
     let holds = r#"{"goal":"secrecy A.x","line":4,"reason":"masked","verdict":"HOLDS"}"#;
@@ -318,6 +371,37 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
         ("goals/schnorr.mb", "scan", "goal secrecy Prover.x;", ""),
         ("goals/schnorr.mb", "scan", " };\n}", " } non_injective;\n}"),
         ("docs/corrupt_goal.mb", "scan", "corrupt Alice; ", ""),
+        (
+            "primitives/signed_kem.mb",
+            "run",
+            "S.sign(ssk, \"offer\", epk)",
+            "S.sign(ssk, b\"offer\", epk)",
+        ),
+        (
+            "primitives/kem_static_mlkem.mb",
+            "scan",
+            "goal secrecy Client.k;",
+            "goal secrecy Client.r;",
+        ),
+        (
+            "primitives/psk_corrupt.mb",
+            "check",
+            "Client -> Server: c;",
+            "Client -> Server: c; Client -> Server: k;",
+        ),
+        (
+            "primitives/psk_corrupt.mb",
+            "secrecy",
+            "Client -> Server: c;",
+            "reveal Client -> Server: c;",
+        ),
+        ("primitives/psk_corrupt.mb", "scan", " corrupt Server;", ""),
+        (
+            "primitives/kdf_labels.mb",
+            "run",
+            "E.enc(ek, n, \"data\", m)",
+            "E.enc(ek, n, \"date\", m)",
+        ),
         (
             "corpus/okamoto.mb",
             "scan",

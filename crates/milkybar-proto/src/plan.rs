@@ -14,7 +14,7 @@ use milkybar_lang::draws;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{
-    self, BindingKind, Checked, Curve, Declaration, Protocol, SetupItem, Suite, group,
+    self, BindingKind, Checked, Curve, Declaration, Protocol, Psk, SetupItem, Suite, group,
     refuse_operand_of_another_group,
 };
 use milkybar_lang::secrecy::Unreleased;
@@ -289,6 +289,10 @@ impl Plan {
         let mut builder = Builder::new(roles);
         let mut reprs = Vec::new();
         let mut origins = Vec::new();
+        for psk in &protocol.psks {
+            share(types, &mut builder, &mut reprs, psk)?;
+            origins.resize(builder.sequence.bindings.len(), Origin::Psk);
+        }
         for pass in &protocol.setup {
             builder.begin(Phase::Setup);
             for (role, item) in pass {
@@ -584,10 +588,10 @@ fn declare(
     } else {
         builder.lifetime()
     };
-    let kind = match declaration {
+    let (kind, drawn) = match declaration {
         Declaration::Value { kind, stmt, .. } => {
             compute(types, builder, reprs, role, stmt, lifetime)?;
-            kind
+            (kind, None)
         }
         Declaration::Draw {
             kind,
@@ -600,15 +604,35 @@ fn declare(
             let entry = builder.entry(role, *span);
             let binding = builder.bind(entry, name, lifetime, *span);
             builder.draw(entry, binding);
-            kind
+            (kind, Some(ty))
         }
     };
+    let is_aead_nonce = |ty: &Type| {
+        matches!(ty, Type::Struct(id)
+            if types.program.structs[*id].declared().is_some_and(|(_, name)| name == "Nonce"))
+    };
     Ok(match kind {
+        BindingKind::Nonce if drawn.is_some_and(is_aead_nonce) => Origin::Public,
         BindingKind::Let => Origin::Let,
         BindingKind::Secret => Origin::Secret,
         BindingKind::Nonce => Origin::Nonce,
         BindingKind::Public => Origin::Public,
     })
+}
+
+fn share(
+    types: Types,
+    builder: &mut Builder<Stmt>,
+    reprs: &mut Vec<Repr>,
+    psk: &Psk,
+) -> Result<(), Diagnostic> {
+    let ((name, at), repr) = (&psk.name, repr(types, &psk.ty, psk.ty_span)?);
+    let holders = psk.holders.iter().map(|holder| (holder.id, holder.span));
+    if !builder.share(name, *at, holders) {
+        return invalid(format!("`{name}` has no role"), *at);
+    }
+    reprs.extend(psk.holders.iter().map(|_| repr.clone()));
+    Ok(())
 }
 
 struct Check<'a> {

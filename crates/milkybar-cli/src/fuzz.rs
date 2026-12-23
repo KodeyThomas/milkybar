@@ -11,7 +11,7 @@ use milkybar_vm::Profile;
 use crate::style::{ALERT, BOLD, CYAN, DIM, GREEN, RED, Style};
 use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
-const ERROR: i32 = 1;
+pub(crate) const ERROR: i32 = 1;
 const FINDINGS: i32 = 2;
 pub(crate) const CANNOT_FUZZ: i32 = 3;
 

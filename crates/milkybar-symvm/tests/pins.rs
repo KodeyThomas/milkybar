@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use milkybar_core::codes;
 use milkybar_core::group::{self, twin};
 use milkybar_lang::module::std_file;
 use milkybar_lower::LoweredSet;
@@ -54,10 +55,15 @@ fn direct(name: &str, text: &str) -> Option<(Group, Artifacts)> {
     };
     let program = plan::compile("main.mb", source).ok()?;
     program.plan()?;
-    let (g, artifacts) = program
-        .for_replay(&Profile::default_profile())
-        .unwrap_or_else(|e| panic!("{name}: compiles but does not lower: {e}"));
-    Some((pin_group(name, g.backend.profile), artifacts))
+    match program.for_replay(&Profile::default_profile()) {
+        Ok((g, artifacts)) => Some((pin_group(name, g.backend.profile), artifacts)),
+        Err(e) => {
+            let refused = program.direct().err().unwrap_or_default();
+            let is_unavailable = refused.iter().any(|d| d.code == codes::NOT_COMPILABLE);
+            assert!(is_unavailable, "{name}: compiles but does not lower: {e}");
+            None
+        }
+    }
 }
 
 struct Lowered {

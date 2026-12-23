@@ -251,6 +251,45 @@ fn c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds() {
     assert_eq!(Scan::unified(&equal, &[]).kinds()[2], "HOLDS");
 }
 
+const NOTICE: &str = "protocol Notice {
+    mac M = hmac_sha256;
+    psk key: M.Key shared Sender, Reader;
+
+    role Sender {}
+    role Reader {}
+
+    step notify {
+        Sender {
+            let note = random(Bytes<32>);
+            let tag = M.mac(key, note);
+        }
+        Sender -> Reader: note;
+        Sender -> Reader: tag;
+    }
+
+    verify Reader { assert tag == M.mac(key, note); }
+
+    threat { sessions Sender = 2, Reader = 2; network active; }
+
+    goal agreement Reader accepts with Sender on { note };
+}
+";
+
+#[test]
+fn c121_a_replayed_notice_violates_only_the_injective_agreement() {
+    let scan = Scan::unified(NOTICE, &[]);
+    assert_eq!(scan.kinds(), ["VIOLATED"], "{}", scan.stdout);
+    assert_eq!((scan.code, scan.confirmed()), (Some(2), 1));
+    assert!(
+        scan.stdout.contains("REPLAYED from session 0"),
+        "{}",
+        scan.stdout
+    );
+    let loose = NOTICE.replace("{ note };", "{ note } non_injective;");
+    let scan = Scan::unified(&loose, &[]);
+    assert_eq!(scan.kinds(), ["UNKNOWN"], "{}", scan.stdout);
+}
+
 #[test]
 fn c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place() {
     let goals = "goal zero_knowledge Prover.x; goal never { Prover.x == Verifier.c };";

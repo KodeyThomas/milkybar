@@ -59,8 +59,13 @@ fn const_bytes(value: &[u8]) -> ConstValue {
 }
 
 impl<N: Size> Checker<'_, N> {
+    /// The width of a `Bytes<N>`. A type of a declared primitive is not one.
     pub(super) fn width_of(&self, ty: &Type<N>) -> Option<&N> {
-        ty.fixed_bytes(&self.structs)
+        let Type::Struct(id) = ty else {
+            return None;
+        };
+        let def = &self.structs[*id];
+        def.fixed_bytes().filter(|_| def.declared().is_none())
     }
 
     pub(super) fn is_fixed_bytes(&self, ty: &Type<N>) -> bool {
@@ -118,10 +123,10 @@ impl<N: Size> Checker<'_, N> {
     /// The `Bytes<N>` that the typed program calls `name`, which no source can write.
     pub(super) fn named_bytes(&mut self, name: &str, span: Span) -> Option<usize> {
         let (item, width) = name.strip_suffix('>')?.split_once('<')?;
-        if ![crate::BYTES, crate::STD_BYTES].contains(&item) {
-            return None;
-        }
         let width = width.parse::<u64>().ok()?;
+        if ![crate::BYTES, crate::STD_BYTES].contains(&item) {
+            return self.named_ciphertext(item, width);
+        }
         self.fixed_bytes(width.into(), span)
     }
 

@@ -7,7 +7,7 @@ use milkybar_core::runtime::Fault;
 use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
-use milkybar_lang::preview::{counter::is_increment, encodes_operand};
+use milkybar_lang::preview::{counter::is_increment, encodes_operand, failing_operation};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Diagnostic, SourceMap, Span, U256};
 use milkybar_lower::{Manifest, RejectTag, Sites, source_trap};
@@ -224,6 +224,10 @@ impl Cause {
                 let symbol = &call.symbol;
                 if encodes_operand(&tag.function) {
                     return unencodable_point(symbol, "a hash input", backend);
+                }
+                if let Some(operation) = failing_operation(&tag.function) {
+                    let message = format!("`{symbol}` rejected: `{operation}` failed");
+                    return (Status::Failed, codes::ENTRY_REJECTED, message);
                 }
                 if is_increment(&tag.function) {
                     let message = format!("`{symbol}` rejected: a `Counter` is at its maximum");

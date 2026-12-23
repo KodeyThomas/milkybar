@@ -11,11 +11,11 @@ Every case in the specification is covered by tests, waits for a stage, or both.
 - The two tables together list every case of the specification once.
 - Every test named here and in the [release criteria](10-release.md#preview-evidence) exists.
 - A test whose name starts with a case, such as `c12_`, is listed for that case.
-- Everything a case waits for is still refused, at that construct.
+- No case waits for something without a check that the compiler still refuses it.
 
 ## Land a stage
 
-The last check fails as soon as the compiler accepts a construct from the second table. In that change add a test for each case it unlocks, name it after the case and move the case to the first table. If only a part of the construct has landed, replace the sample in the check with a part that has not.
+A stage that adds a case to the specification adds its test, names it after the case and lists it in the first table. If the case has to wait, list it in the second table with `| Waits for | Stage | Cases |`, and add to the last check that the compiler refuses the construct. That check then fails as soon as the construct is accepted, which is when the case moves to the first table.
 
 Assert what the case expects, on the interpreter and the VM if the program runs. A test of the legacy frontend does not cover a case.
 
@@ -41,6 +41,9 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | counters | [milkybar-lang/tests/preview_state.rs](../../crates/milkybar-lang/tests/preview_state.rs) |
 | state | [milkybar-proto/tests/state.rs](../../crates/milkybar-proto/tests/state.rs), several sessions of a protocol on the interpreter and on the VM |
 | digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
+| sealed | [milkybar-lang/tests/preview_symmetric.rs](../../crates/milkybar-lang/tests/preview_symmetric.rs) |
+| symmetric | [milkybar-proto/tests/symmetric.rs](../../crates/milkybar-proto/tests/symmetric.rs), every session on the interpreter and on the VM under two profiles |
+| keys | [milkybar-proto/tests/asymmetric.rs](../../crates/milkybar-proto/tests/asymmetric.rs), every session on the interpreter and on the VM under two profiles |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
@@ -165,7 +168,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C84 | events `c84_a_rejected_handler_keeps_only_the_draws_it_made` | |
 | C85 | families `c85_only_the_party_that_ran_accepts`, families `c85_a_run_accepts_only_if_nothing_is_left_at_the_limit` | |
 | C86 | families `c86_a_protocol_with_steps_has_no_family` | |
-| C87 | families `c87_the_limits_bound_what_an_entry_sends_and_a_run_dispatches` (no command takes a custom profile yet, so the limits are given in process) | |
+| C87 | families `c87_a_profile_limits_what_an_entry_sends` (no command takes a custom profile yet, so the limits are given in process), families `c87_seventy_parties_finish_within_the_default_limit`, families `c87_seventy_one_parties_reach_the_default_limit` | |
 | C88 | families `c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run` | |
 | C89 | families `c89_an_early_or_wrong_opening_stops_the_replay`, families `c89_fifo_delivers_what_a_replay_is_supplied_with_by_hand` | |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
@@ -185,7 +188,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C104 | releases `c104_a_reveal_never_opens_a_mask`, releases `c104_a_reveal_never_opens_another_nonce` | |
 | C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names`, scan `c105_a_misplaced_draw_is_analysed_where_it_is_written` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
-| C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning` | The AEAD nonce |
+| C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning`, releases `c107_a_nonce_encrypts_once_in_a_block` | |
 | C108 | releases `c108_a_refused_value_is_refused_at_each_send` | |
 | C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only`, scan `c109_a_construct_without_an_engine_input_is_named_and_decides_no_goal` | |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
@@ -199,7 +202,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C118 | goals `c118_a_goal_that_cannot_be_checked_is_an_error_of_check` | |
 | C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7`, scan `c119_login_and_its_changes_have_the_verdicts_of_j7` | |
 | C120 | scan `c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent` | |
-| C121 | scan `c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds` | Notice, which needs `mac` and `psk` |
+| C121 | scan `c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds`, scan `c121_a_replayed_notice_violates_only_the_injective_agreement` | |
 | C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts`, scan `c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place` | |
 | C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
 | C124 | cli `c124_goals_change_no_run_and_a_build_records_them`, scan `c124_a_protocol_without_goals_gets_no_verdict_and_no_success` | |
@@ -210,11 +213,20 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C129 | engine `c129_healing_is_undecided_when_sessions_overlap`, cli `a_build_refuses_a_declaration_that_its_manifest_cannot_record`, scan `c129_healing_is_unknown_when_sessions_overlap` | |
 | C130 | digests `c130_the_suite_of_a_protocol_gives_its_digest` | |
 | C131 | hashes `c131_a_wrong_call_or_declaration_is_an_error_at_the_part_at_fault` | |
-| C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
+| C132 | digests `c132_a_join_is_one_operand`, symmetric `c132_a_declared_value_is_hashed_as_its_bytes` | |
 | C133 | digests `c133_a_scalar_digest_joins_two_counters` | |
 | C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
+| C135 | sealed `c135_a_declared_type_has_no_conversion` | |
+| C136 | symmetric `c136_the_receiver_decrypts_under_a_key_that_no_channel_carries`, sealed `c136_a_shared_key_names_its_holders_and_a_key_type` (the four errors), cli `c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run` | |
+| C137 | symmetric `c137_the_channel_has_the_values_of_the_specification` | |
+| C138 | symmetric `c138_an_expansion_takes_the_length_of_its_type`, sealed `c138_the_annotation_of_an_expansion_fixes_its_length` (16 bytes are unsupported) | |
+| C139 | symmetric `c139_a_second_use_of_a_nonce_leaves_the_secrecy_unknown` | |
+| C140 | symmetric `c140_a_failed_decryption_ends_the_role_at_its_site`, cli `c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run` | |
+| C141 | keys `c141_both_schemes_sign_the_message_of_the_specification` | |
+| C142 | keys `c142_both_ends_derive_the_key_of_the_specification`, keys `c142_a_zero_ciphertext_or_key_rejects_the_entry_at_the_operation` | |
+| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check`, cli `c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well` | |
 | C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
-| C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one` (a signed message, not a ciphertext) | The forged `ct` of the `aead` |
+| C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one`, state `c145_a_forged_ciphertext_leaves_the_counter_for_a_genuine_one` | |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -253,7 +265,4 @@ C09 and C19 replace a delivery in process, because the preview `run` has no opti
 
 A case is listed once, at the first thing it needs. The stages are those of the [algebra plan](02-algebra.md#rules-and-stages) (A), the protocol plans [05](05-effects.md), [06](06-transitions.md) and [07](07-types.md) (B) and the families of the [retirement plan](01c-legacy-retirement.md#protocols) (R1).
 
-| Waits for | Stage | Cases |
-|---|---|---|
-| Symmetric | R1 | C107, C121, C132, C135–C140, C145 |
-| Asymmetric | R1 | C141–C143 |
+No case is waiting.

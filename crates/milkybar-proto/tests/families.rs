@@ -512,7 +512,7 @@ fn c85_a_run_accepts_only_if_nothing_is_left_at_the_limit() {
 }
 
 #[test]
-fn c87_the_limits_bound_what_an_entry_sends_and_a_run_dispatches() {
+fn c87_a_profile_limits_what_an_entry_sends() {
     let source = program(COMMIT_REVEAL);
     let events = events(&source);
     let with = |max_entry_sends| {
@@ -529,25 +529,34 @@ fn c87_the_limits_bound_what_an_entry_sends_and_a_run_dispatches() {
     let message = "this entry can send 4 messages, but the `custom` profile allows 3";
     assert_eq!(error.message, message);
     assert!(with(4).is_empty());
+}
 
-    for (parties, end) in [(70, None), (71, Some(10_000))] {
-        let source =
-            COMMIT_REVEAL.replace("PARTIES: usize = 3", &format!("PARTIES: usize = {parties}"));
-        let program = program(&source);
-        let starts: Vec<_> = (0..parties)
-            .map(|member| timeout(0, &format!("Party[{member}]")))
-            .collect();
-        let supply = supply(Policy::Fifo, &starts, DEFAULT_EVENT_LIMIT);
-        let run = run_on_vm(&common::events::events(&program), &supply);
-        let most = 2 * parties * parties - parties;
-        assert_eq!(run.dispatches.len(), end.unwrap_or(most), "{:?}", run.end);
-        assert_eq!(matches!(run.end, End::Complete), end.is_none());
-        assert_eq!(run.is_accepting(), end.is_none());
-        assert_eq!(
-            matches!(run.end, End::Incomplete { tick: 0, .. }),
-            end.is_some()
-        );
-    }
+/// Runs `CommitReveal` for this many parties from a timeout to each, at the default limit.
+fn revealed(parties: usize) -> Run<Span> {
+    let source =
+        COMMIT_REVEAL.replace("PARTIES: usize = 3", &format!("PARTIES: usize = {parties}"));
+    let program = program(&source);
+    let starts: Vec<_> = (0..parties)
+        .map(|member| timeout(0, &format!("Party[{member}]")))
+        .collect();
+    let supply = supply(Policy::Fifo, &starts, DEFAULT_EVENT_LIMIT);
+    run_on_vm(&events(&program), &supply)
+}
+
+#[test]
+fn c87_seventy_parties_finish_within_the_default_limit() {
+    let run = revealed(70);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.dispatches.len(), 9_730);
+    assert!(run.is_accepting());
+}
+
+#[test]
+fn c87_seventy_one_parties_reach_the_default_limit() {
+    let run = revealed(71);
+    assert!(matches!(run.end, End::Incomplete { tick: 0, .. }));
+    assert_eq!(run.dispatches.len(), 10_000);
+    assert!(!run.is_accepting());
 }
 
 #[test]

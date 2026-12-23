@@ -586,6 +586,38 @@ fn a_group_works_in_handlers_with_explicit_releases() {
 }
 
 #[test]
+fn y5_a_handler_signs_and_verifies_and_a_scheme_without_an_implementation_is_refused() {
+    let source = "protocol P { sig S = ed25519;
+        role A { secret sk = random(S.Sk); public vk = declassify(S.pk(sk), \"public key\");
+            state public seen: u8 = 0;
+            on timeout { send declassify(S.sign(sk, \"dh\", b\"abc\"), \"signature\") to B; }
+            on receive(t: S.Sig) from B {
+                assert S.verify(vk, \"dh\", b\"abc\", t);
+                set seen = seen + 1;
+            } }
+        role B { on receive(t: S.Sig) from A {} } }";
+    let run = replay(source, &[timeout(1, "A")]);
+    assert_eq!(run.end, End::Complete);
+    let mut signature = run.messages[0].payload.to_vec();
+    assert_eq!(signature.len(), 64);
+    let run = replay(source, &[delivery(1, "B", "A", "S.Sig", &signature)]);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(state(&run, 0)[64..], [1]);
+    signature[0] ^= 1;
+    let run = replay(source, &[delivery(1, "B", "A", "S.Sig", &signature)]);
+    assert!(matches!(
+        run.end,
+        End::Stopped {
+            cause: Cause::Rejected(_),
+            ..
+        }
+    ));
+    assert_eq!(state(&run, 0)[64..], [0]);
+    let scheme = "ecdsa_secp256k1";
+    refused(&source.replace("ed25519", scheme), "M1001", scheme);
+}
+
+#[test]
 fn m25_a_handler_receives_and_sends_an_opaque_value_in_its_own_encoding() {
     let source = "import \"std/algebra.mb\" as algebra;
         opaque struct Even { v: u8 }

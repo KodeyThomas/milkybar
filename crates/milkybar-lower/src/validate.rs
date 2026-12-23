@@ -9,7 +9,7 @@ use milkybar_lang::types::{Bits, Type};
 
 use crate::abi::{EntryShape, entry_plan};
 use crate::contract::Precompiles;
-use crate::error::{HASH_WITHOUT_SUITE, LowerError, LowerErrorKind};
+use crate::error::{LowerError, LowerErrorKind, WITHOUT_PROTOCOL};
 use crate::layout::Layout;
 use crate::runtime;
 
@@ -413,10 +413,10 @@ fn check_expr(
             ty,
             span,
         } => {
-            if *builtin == Builtin::Hash {
+            if matches!(builtin, Builtin::Hash | Builtin::Primitive(_)) {
                 errors.push(LowerError {
                     span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression(HASH_WITHOUT_SUITE),
+                    kind: LowerErrorKind::UnsupportedExpression(WITHOUT_PROTOCOL),
                 });
             }
             let is_buffer = *builtin == Builtin::Reinterpret;

@@ -1,0 +1,45 @@
+// Ground truth (derived by hand):
+//   Client encrypts two 32-byte values under the pre-shared key k and one
+//   nonce n: c1 = enc(k, n, "a", m1) with m1 public (sent in the clear), and
+//   c2 = enc(k, n, "a", m2) with m2 secret. ChaCha20 under one (k, n) uses
+//   one keystream, so c1 XOR c2 = frame(m1) XOR frame(m2) on the bodies, and
+//   m1 gives m2.
+//   secrecy Client.m2: VIOLATED (keystream reuse).
+//   secrecy Client.k: HOLDS. Nonce reuse forges Poly1305 tags; it does not
+//     reveal the ChaCha20 key.
+// The symbolic AEAD theory knows nothing of keystream reuse, so a reused
+// nonce takes every secrecy goal out of its complete fragment (WS20 part a
+// §3.3 item 2): milkybar must not answer HOLDS for m2, and is conservative
+// for k.
+// Expected milkybar: UNKNOWN, UNKNOWN.
+protocol NonceReuse {
+    group G = Ristretto255;
+    aead E = chacha20_poly1305;
+    psk k: E.Key shared Client, Server;
+
+    role Client {}
+    role Server {}
+
+    step send {
+        Client {
+            let m1 = random(Bytes);
+            secret m2 = random(Bytes);
+            nonce n = random(E.Nonce);
+            let c1 = E.enc(k, n, "a", m1);
+            let c2 = E.enc(k, n, "a", m2);
+        }
+        Client -> Server: n;
+        Client -> Server: m1;
+        Client -> Server: c1;
+        Client -> Server: c2;
+    }
+
+    step open {
+        Server { let p: Bytes = E.dec(k, n, "a", c2); }
+    }
+
+    threat { sessions Client = 1, Server = 1; network active; }
+
+    goal secrecy Client.m2;
+    goal secrecy Client.k;
+}

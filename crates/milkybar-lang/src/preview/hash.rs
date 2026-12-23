@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use super::group::{self, Curve, HASH, Name};
+use super::primitive::PrimitiveLine;
 use super::protocol::Protocol;
 use super::{Loader, Scope, counter, is_reserved};
 use crate::ast;
@@ -24,7 +25,7 @@ pub(super) const WITHOUT_GROUP: &str = "std/groups/none.mb";
 const FRAMED_BYTES: &str = "std/mb_wire.mb::mb_item_bytes";
 const ENCODED: &str = "$encoded_";
 const IDENTITY: &str = "the identity is k = 0 mod N, which every protocol rejects";
-const FRAME_LEN: usize = 5;
+pub(super) const FRAME_LEN: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashLine {
@@ -60,7 +61,7 @@ impl Suite {
     pub fn of<S, T, I>(protocol: &Protocol<S, T, I>) -> Self {
         Self {
             curve: Curve::of(&protocol.groups),
-            declared: !protocol.hashes.is_empty(),
+            declared: !(protocol.hashes.is_empty() && protocol.primitives.is_empty()),
         }
     }
 
@@ -69,7 +70,7 @@ impl Suite {
         self.curve.or(default)
     }
 
-    fn function(self, name: &str) -> Arc<str> {
+    pub(super) fn function(self, name: &str) -> Arc<str> {
         match self.curve {
             Some(curve) => curve.item(name).into(),
             None if self.declared => format!("{WITHOUT_GROUP}::{name}").into(),
@@ -78,13 +79,48 @@ impl Suite {
     }
 }
 
-fn call(name: Arc<str>, args: Vec<Expr>, ret: Type, span: Span) -> Expr {
+pub(super) fn call(name: Arc<str>, args: Vec<Expr>, ret: Type, span: Span) -> Expr {
     Expr::Call {
         name,
         args,
         ret,
         span,
     }
+}
+
+pub(super) fn wrapped(value: Expr, ty: &Type, structs: &[StructDef], span: Span) -> Expr {
+    let &Type::Struct(id) = ty else {
+        unreachable!("only a struct holds bytes")
+    };
+    Expr::StructLit {
+        name: structs[id].name.clone(),
+        id,
+        fields: vec![(0, CONTENT.to_string(), value)],
+        span,
+    }
+}
+
+/// The bytes of a `Bytes<N>` or a declared type as `bytes`.
+pub(super) fn buffer(value: Expr) -> Expr {
+    let span = value.span();
+    Expr::Builtin {
+        builtin: Builtin::Reinterpret,
+        args: vec![value],
+        ty: Type::Bytes,
+        span,
+    }
+}
+
+pub(super) fn joined(items: impl IntoIterator<Item = Expr>, span: Span) -> Expr {
+    let joined = items.into_iter().reduce(|lhs, rhs| Expr::Binary {
+        op: BinOp::Add,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+        ty: Type::Bytes,
+        bound: Bound::UNKNOWN,
+        span,
+    });
+    joined.expect("a hash or a message has an operand")
 }
 
 fn curve_of(ty: &Type, fields: &[FieldDef], structs: &[StructDef]) -> Option<Curve> {
@@ -96,13 +132,17 @@ fn curve_of(ty: &Type, fields: &[FieldDef], structs: &[StructDef]) -> Option<Cur
     group::split_item(name).map(|(curve, _)| curve)
 }
 
-struct Expansion<'a> {
-    suite: Suite,
+pub(super) struct Expansion<'a> {
+    pub(super) suite: Suite,
+    pub(super) primitives: &'a [PrimitiveLine],
     fields: &'a [FieldDef],
-    structs: &'a [StructDef],
+    pub(super) structs: &'a [StructDef],
+    pub(super) returns: HashMap<String, Type>,
     encoded: BTreeMap<usize, FuncDef>,
+    pub(super) made: Vec<FuncDef>,
     incremented: BTreeMap<(usize, usize), Span>,
-    longest: usize,
+    longest_hashed: usize,
+    pub(super) longest_message: usize,
 }
 
 impl Expansion<'_> {
@@ -115,7 +155,7 @@ impl Expansion<'_> {
             return;
         }
         let Expr::Builtin {
-            builtin: Builtin::Hash,
+            builtin: builtin @ (Builtin::Hash | Builtin::Primitive(_)),
             args,
             ty,
             span,
@@ -132,70 +172,65 @@ impl Expansion<'_> {
         {
             return;
         }
-        let (span, ty) = (*span, ty.clone());
-        let mut args = std::mem::take(args).into_iter();
+        let (args, ty, span) = (std::mem::take(args), ty.clone(), *span);
+        *e = match *builtin {
+            Builtin::Primitive(primitive) => self.primitive(primitive, args, ty, span),
+            _ => self.digest(args, ty, span),
+        };
+    }
+
+    fn digest(&mut self, args: Vec<Expr>, ty: Type, span: Span) -> Expr {
+        let mut args = args.into_iter();
         let tag = args.next().expect("a hash has a tag");
         let mut len = FRAME_LEN;
         if let Expr::Bytes { value, .. } = &tag {
             len += value.len();
         }
-        let items = args.map(|operand| {
-            let (item, item_len) = self.item(operand);
-            len += FRAME_LEN + item_len;
-            item
-        });
-        let payload = items
-            .reduce(|lhs, rhs| Expr::Binary {
-                op: BinOp::Add,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                ty: Type::Bytes,
-                bound: Bound::UNKNOWN,
-                span,
+        let items: Vec<_> = args
+            .map(|operand| {
+                let (item, item_len) = self.item(operand);
+                len += item_len;
+                item
             })
-            .expect("a hash has an operand");
-        self.longest = self.longest.max(len);
-        *e = if let Type::Struct(id) = ty {
-            let def = &self.structs[id];
+            .collect();
+        let payload = joined(items, span);
+        self.longest_hashed = self.longest_hashed.max(len);
+        if let Type::Struct(id) = ty {
             let name = self.suite.function("digest");
-            let content = call(name, vec![tag, payload], def.fields[0].1.clone(), span);
-            Expr::StructLit {
-                name: def.name.clone(),
-                id,
-                fields: vec![(0, CONTENT.to_string(), content)],
-                span,
-            }
+            let content = self.structs[id].fields[0].1.clone();
+            let content = call(name, vec![tag, payload], content, span);
+            wrapped(content, &ty, self.structs, span)
         } else {
             let name = self.suite.function("digest_scalar");
             call(name, vec![tag, payload], ty, span)
-        };
+        }
     }
 
-    fn item(&mut self, operand: Expr) -> (Expr, usize) {
+    /// The item of `operand` (Y3) and its length.
+    pub(super) fn item(&mut self, operand: Expr) -> (Expr, usize) {
         let (ty, span) = (expr_type(&operand), operand.span());
         let framed = |name, operand| call(name, vec![operand], Type::Bytes, span);
         if let Some(width) = ty.fixed_bytes(self.structs) {
-            let content = Expr::Builtin {
-                builtin: Builtin::Reinterpret,
-                args: vec![operand],
-                ty: Type::Bytes,
-                span,
-            };
-            return (framed(FRAMED_BYTES.into(), content), *width as usize);
+            let item = framed(FRAMED_BYTES.into(), buffer(operand));
+            return (item, FRAME_LEN + *width as usize);
         }
         if matches!(ty, Type::Struct(id) if self.structs[id].name == counter::TYPE) {
-            return (
-                call(counter::ITEM.into(), vec![operand], Type::Bytes, span),
-                8,
-            );
+            let item = framed(counter::ITEM.into(), operand);
+            return (item, FRAME_LEN + 8);
         }
         match (&ty, self.suite.curve) {
             (Type::Struct(_), Some(Curve::Secp256k1)) => {
                 let name = self.encoded(ty, span);
-                (framed(name, operand), 33)
+                (framed(name, operand), FRAME_LEN + 33)
             }
-            (Type::Struct(_), _) => (framed(self.suite.function("point_item"), operand), 32),
-            _ => (framed(self.suite.function("scalar_item"), operand), 32),
+            (Type::Struct(_), _) => {
+                let name = self.suite.function("point_item");
+                (framed(name, operand), FRAME_LEN + 32)
+            }
+            _ => {
+                let name = self.suite.function("scalar_item");
+                (framed(name, operand), FRAME_LEN + 32)
+            }
         }
     }
 
@@ -252,37 +287,50 @@ impl Expansion<'_> {
 
 pub struct Expanded {
     pub program: Program,
-    pub longest_input_without_domain: usize,
+    /// The longest input of a hash without the domain, or 0 if nothing is hashed.
+    pub longest_hashed: usize,
+    /// The longest input of a hash inside a declared primitive.
+    pub longest_message: usize,
 }
 
-pub fn expand(mut program: Program, suite: Suite) -> Expanded {
+/// Replaces every hash and every operation of a declared primitive with calls to the library.
+pub fn expand<S, T>(mut program: Program, protocol: &Protocol<S, T>) -> Expanded {
+    let returns = program.funcs.iter();
     let mut expansion = Expansion {
-        suite,
+        suite: Suite::of(protocol),
+        primitives: &protocol.primitives,
         fields: &program.fields,
         structs: &program.structs,
+        returns: (returns.filter(|_| !protocol.primitives.is_empty()))
+            .map(|f| (f.name.clone(), f.ret.clone()))
+            .collect(),
         encoded: BTreeMap::new(),
+        made: Vec::new(),
         incremented: BTreeMap::new(),
-        longest: 0,
+        longest_hashed: 0,
+        longest_message: 0,
     };
     for function in &mut program.funcs {
         each_in_block(&mut function.body, &mut |e| expansion.expand(e));
     }
     let Expansion {
         encoded,
+        made,
         incremented,
-        longest,
+        longest_hashed,
+        longest_message,
         ..
     } = expansion;
     let increments = incremented.into_values();
     let increments: Vec<_> = increments
         .map(|at| counter::increment(&program, at))
         .collect();
-    program
-        .funcs
-        .extend(encoded.into_values().chain(increments));
+    let made = encoded.into_values().chain(made).chain(increments);
+    program.funcs.extend(made);
     Expanded {
         program,
-        longest_input_without_domain: longest,
+        longest_hashed,
+        longest_message,
     }
 }
 
@@ -340,7 +388,8 @@ pub fn hashing_functions(program: &Program) -> HashSet<String> {
 #[derive(Default)]
 struct Reached {
     functions: Vec<Arc<str>>,
-    foreign: Option<Span>,
+    /// What takes a value of another group, with that value and the code for it.
+    foreign: Option<(&'static str, &'static str, Span)>,
 }
 
 impl Reached {
@@ -350,15 +399,19 @@ impl Reached {
                 self.functions.push(name.clone());
             }
             Expr::Builtin {
-                builtin: Builtin::Hash,
+                builtin: builtin @ (Builtin::Hash | Builtin::Primitive(_)),
                 args,
                 ..
             } if self.foreign.is_none() => {
+                let code = match builtin {
+                    Builtin::Hash => codes::HASH_ARGS,
+                    _ => codes::PRIMITIVE_OPERAND,
+                };
                 let foreign = args.iter().find(|arg| {
                     curve_of(&expr_type(arg), &program.fields, &program.structs)
                         .is_some_and(|curve| Some(curve) != suite.curve)
                 });
-                self.foreign = foreign.map(Expr::span);
+                self.foreign = foreign.map(|arg| (builtin.name(), code, arg.span()));
             }
             _ => {}
         }
@@ -381,10 +434,11 @@ pub fn refuse_operand_of_another_group<'a>(
         }
         next += 1;
     }
-    reached.foreign.map_or(Ok(()), |at| {
-        let message =
-            "a protocol cannot hash a value of a group that its `group` line does not name";
-        Err(Diagnostic::error(codes::HASH_ARGS, message, at))
+    reached.foreign.map_or(Ok(()), |(does, code, at)| {
+        let message = format!(
+            "a protocol cannot {does} a value of a group that its `group` line does not name"
+        );
+        Err(Diagnostic::error(code, message, at))
     })
 }
 
@@ -440,21 +494,35 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         scope: &Scope,
     ) -> Option<String> {
         let (name, at) = &protocol.hashes.first()?.name;
-        if is_reserved(name) {
-            self.errors.push(Diagnostic::error(
-                codes::BUILTIN_REDEFINED,
-                format!("`{name}` is a built-in and cannot name a hash"),
-                *at,
-            ));
-        } else if scope.declares(name) || scope.generator(name).is_some() || protocol.declares(name)
-        {
-            self.errors.push(Diagnostic::error(
-                codes::DUPLICATE,
-                format!("`{name}` is already defined"),
-                *at,
-            ));
-        }
+        self.claim_declared(name, *at, "a hash", false, protocol, scope);
         Some(name.clone())
+    }
+
+    /// Refuses `name` for a declaration of a protocol if it already means something there.
+    pub(super) fn claim_declared(
+        &mut self,
+        name: &str,
+        at: Span,
+        what: &str,
+        is_taken: bool,
+        protocol: &Protocol<ast::Stmt, ast::Type, ast::Expr>,
+        scope: &Scope,
+    ) -> bool {
+        let error = if is_reserved(name) {
+            let message = format!("`{name}` is a built-in and cannot name {what}");
+            Diagnostic::error(codes::BUILTIN_REDEFINED, message, at)
+        } else if is_taken
+            || scope.declares(name)
+            || scope.generator(name).is_some()
+            || protocol.declares(name)
+        {
+            let message = format!("`{name}` is already defined");
+            Diagnostic::error(codes::DUPLICATE, message, at)
+        } else {
+            return true;
+        };
+        self.errors.push(error);
+        false
     }
 
     pub(super) fn link_hash(

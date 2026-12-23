@@ -281,7 +281,9 @@ fn unrecorded(protocol: &Protocol) -> Vec<Diagnostic> {
         .iter()
         .map(|t| ("a `threat` block", t.extent));
     let goals = protocol.goals.iter().map(|g| ("a `goal`", g.extent));
-    (threat.chain(goals))
+    let primitives = protocol.primitives.iter();
+    let primitives = primitives.map(|p| ("a declared primitive", p.span));
+    (primitives.chain(threat).chain(goals))
         .map(|(what, at)| {
             let message = format!("the manifest of an event protocol cannot record {what}");
             Diagnostic::error(codes::UNSUPPORTED, message, at)

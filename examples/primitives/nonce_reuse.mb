@@ -22,8 +22,8 @@ protocol NonceReuse {
 
     step send {
         Client {
-            let m1 = random(Bytes);
-            secret m2 = random(Bytes);
+            let m1 = random(Bytes<32>);
+            secret m2 = random(Bytes<32>);
             nonce n = random(E.Nonce);
             let c1 = E.enc(k, n, "a", m1);
             let c2 = E.enc(k, n, "a", m2);
@@ -35,7 +35,7 @@ protocol NonceReuse {
     }
 
     step open {
-        Server { let p: Bytes = E.dec(k, n, "a", c2); }
+        Server { let p: Bytes<32> = E.dec(k, n, "a", c2); }
     }
 
     threat { sessions Client = 1, Server = 1; network active; }

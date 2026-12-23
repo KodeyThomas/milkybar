@@ -699,6 +699,179 @@ fn hashes_pass_through_all_four_commands_and_never_take_the_identity() {
     }
 }
 
+const SEALED: &str = "protocol Sealed {
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role A { secret sk = random(S.Sk); public vk = S.pk(sk); secret d = random(Q.Sk); }
+  role B { knows A.vk; secret r = random(Q.Coins); }
+  step s { A { let e = Q.pk(d); let t = S.sign(sk, \"key\", e); } A -> B: e; A -> B: t; }
+  step k { B { let c = Q.encaps(e, r); let k = Q.key(e, r); } B -> A: c; A { let k = Q.decaps(d, c); } }
+  verify B { assert S.verify(vk, \"key\", e, t); }
+}
+";
+
+#[test]
+fn signatures_and_encapsulation_pass_through_all_four_commands() {
+    let ws = Workspace::new("sealed");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("sealed.mb", SEALED);
+    let checked = ws.passes("check sealed.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    ws.passes("build sealed.mb --unified --out o");
+    let honest = ws.passes(&format!("run sealed.mb --unified {seed}"));
+    assert!(honest.ends_with("  verify B: PASS\n"), "{honest}");
+    assert_eq!(ws.passes(&format!("run o/Sealed --unified {seed}")), honest);
+    let audit = ws.passes("audit sealed.mb --unified");
+    let released = "releases its result";
+    assert_eq!(audit.matches(released).count(), 4, "{audit}");
+    ws.passes("fmt sealed.mb --unified");
+    ws.passes("fmt sealed.mb --unified --check");
+    assert_eq!(
+        ws.passes(&format!("run sealed.mb --unified {seed}")),
+        honest
+    );
+}
+
+const SCANNED: &str = "protocol Sealed {
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role A { secret sk = random(S.Sk); public vk = S.pk(sk); secret d = random(Q.Sk); }
+  role B { knows A.vk; }
+  step s { A { let e = Q.pk(d); let t = S.sign(sk, \"key\", e); } A -> B: e; A -> B: t; }
+  step k {
+    B { assert S.verify(vk, \"key\", e, t); secret r = random(Q.Coins); let c = Q.encaps(e, r); let k = Q.key(e, r); }
+    B -> A: c;
+    A { let k = Q.decaps(d, c); }
+  }
+  threat { sessions A = 1, B = 1; network active; }
+  goal secrecy B.k;
+  goal secrecy A.k;
+}
+";
+
+#[test]
+fn c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well() {
+    let ws = Workspace::new("scan-unavailable");
+    let ecdsa = SCANNED.replace("ed25519;", "ecdsa_secp256k1;");
+    let ml_kem = SCANNED.replace("dhkem_x25519_hkdf_sha256", "ml_kem_768");
+    for (source, code, expected) in [
+        (SCANNED, 2, ["HOLDS", "VIOLATED"]),
+        (&ecdsa, 3, ["UNKNOWN", "UNKNOWN"]),
+        (&ml_kem, 3, ["HOLDS", "UNKNOWN"]),
+    ] {
+        ws.write("p.mb", source);
+        let out = ws.run("scan p.mb --unified --json");
+        assert_eq!(out.status.code(), Some(code), "{source}: {}", text(&out));
+        let goals = String::from_utf8(out.stdout).unwrap();
+        let verdicts: Vec<_> = (goals.lines())
+            .map(|goal| {
+                let (_, rest) = goal.split_once("\"verdict\":\"").expect("a verdict");
+                rest.split_once('"').expect("a string").0
+            })
+            .collect();
+        assert_eq!(verdicts, expected, "{source}");
+    }
+}
+
+#[test]
+fn c143_a_scheme_without_an_implementation_passes_only_check() {
+    let ws = Workspace::new("unavailable");
+    let without_kem = SEALED.lines().filter(|line| !line.contains("Q."));
+    let declared_only: String = without_kem.map(|line| format!("{line}\n")).collect();
+    let declared_only = declared_only
+        .replace("sig S = ed25519", "sig T = ecdsa_secp256k1")
+        .replace(
+            "  verify B",
+            "  role A { let on = true; } role B {} step s { A -> B: on; }\n  verify B",
+        )
+        .replace("S.verify(vk, \"key\", e, t)", "on");
+    for (source, scheme, line) in [
+        (
+            SEALED.replace("dhkem_x25519_hkdf_sha256", "ml_kem_768"),
+            "ml_kem_768",
+            3,
+        ),
+        (
+            SEALED.replace("ed25519;", "ecdsa_secp256k1;"),
+            "ecdsa_secp256k1",
+            2,
+        ),
+        (declared_only, "ecdsa_secp256k1", 2),
+    ] {
+        ws.write("p.mb", &source);
+        let checked = ws.stream("check p.mb --unified");
+        assert!(checked.ok, "{source}: {checked:?}");
+        for command in [
+            "check p.mb --unified --all",
+            "run p.mb --unified",
+            "build p.mb --unified --out o",
+        ] {
+            let stream = ws.stream(command);
+            assert!(!stream.ok, "{command}");
+            let own: Vec<_> = (stream.sites().into_iter())
+                .filter(|(stage, ..)| *stage == "lower")
+                .collect();
+            assert_eq!(own, [("lower", "M1001", line, 11)], "{command}: {scheme}");
+            let after = statuses(&stream).into_iter().skip_while(|s| *s == "passed");
+            let mut after = after.collect::<Vec<_>>().into_iter();
+            assert_eq!(after.next(), Some("unsupported"), "{command}: {stream:?}");
+            assert!(
+                after.all(|status| status == "skipped"),
+                "{command}: {stream:?}"
+            );
+        }
+        assert!(!ws.0.join("o").exists(), "{scheme} was published");
+    }
+}
+
+const SHARED_KEYS: &str = r#"protocol Keys {
+  mac M = hmac_sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared A, B;
+  psk j: M.Key shared A, B;
+  role A { secret m = random(Bytes<32>); nonce n = random(E.Nonce); }
+  role B {}
+  step s { A { let c = E.enc(k, n, "ad", m); } A -> B: n; A -> B: c; }
+  step t { B { let got: Bytes<32> = E.dec(k, n, "ad", c); let t = M.mac(j, got); } B -> A: t; }
+  verify A { assert t == M.mac(j, m); }
+}
+"#;
+
+#[test]
+fn c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run() {
+    let ws = Workspace::new("shared-keys");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("keys.mb", SHARED_KEYS);
+    let checked = ws.passes("check keys.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    ws.passes("build keys.mb --unified --out o");
+    let honest = ws.passes(&format!("run keys.mb --unified {seed}"));
+    assert!(honest.ends_with("  verify A: PASS\n"));
+    assert!(!honest.contains(" k:") && !honest.contains(" j:"));
+    assert_eq!(ws.passes(&format!("run o/Keys --unified {seed}")), honest);
+
+    for root in ["keys.mb", "o/Keys"] {
+        let out = ws.run(&format!("run {root} --unified --tamper c {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let rejected = "`B_step_t_0` rejected: `dec` failed";
+        assert!(text(&out).contains(rejected), "{root}: {}", text(&out));
+    }
+
+    let other = SHARED_KEYS.replace("E.dec(k, n, \"ad\", c)", "E.dec(k, n, \"da\", c)");
+    ws.write("keys.mb", &other);
+    ws.passes("build keys.mb --unified --out p");
+    for root in ["keys.mb", "p/Keys"] {
+        let out = ws.run(&format!("run {root} --unified {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let unsent = "send t: NOT SENT\n  verify A: NOT RUN\n";
+        assert!(text(&out).contains(unsent), "{root}: {}", text(&out));
+        let errors = String::from_utf8(out.stderr).unwrap();
+        for text in ["`B_step_t_0` rejected: `dec` failed", "--> keys.mb:9:37\n"] {
+            assert!(errors.contains(text), "{root}: {text}: {errors}");
+        }
+    }
+}
+
 #[test]
 fn a_sampled_input_of_fixed_width_is_shown_as_a_literal() {
     let ws = Workspace::new("sampled-bytes");

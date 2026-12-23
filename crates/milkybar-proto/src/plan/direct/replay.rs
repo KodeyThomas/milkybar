@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use milkybar_core::ast::{GroupDecl, Ident};
 use milkybar_lang::ast::{Block, Contract, FuncDef, Generics, Stmt};
 use milkybar_lang::preview::{
-    Action, Curve, Declaration, Local, SetupItem, encodes_operand, is_misplaced_draw,
+    Action, Curve, Declaration, Local, SetupItem, encodes_operand, failing_operation,
+    is_misplaced_draw,
 };
 use milkybar_lang::visit::expr_children;
 use milkybar_lang::{Span, ir};
@@ -15,7 +16,7 @@ use crate::artifact::Artifacts;
 use crate::generate::declared_curve;
 use crate::plan::Program;
 use crate::plan::engine::{at, engine_name, step_name};
-use crate::{AssertSite, Backend, Channel, EntryKind, Generated, Ty};
+use crate::{AssertSite, Backend, Channel, EntryKind, Generated, Primitive, Ty};
 
 const ENCODER: &str = "$point_wire";
 
@@ -60,8 +61,17 @@ impl Direct<'_> {
             curve: declared_curve(self.backend, &groups).map_err(|d| d.message)?,
             threat: self.recorded.threat.clone(),
             goals: self.recorded.goals.clone(),
-            primitives: Vec::new(),
-            psks: Vec::new(),
+            primitives: (self.primitives.iter())
+                .filter_map(|line| {
+                    Some(Primitive {
+                        name: line.name.0.clone(),
+                        kind: line.kind.keyword(),
+                        scheme: line.scheme.0.clone(),
+                        module: line.module()?,
+                    })
+                })
+                .collect(),
+            psks: self.psks.clone(),
         })
     }
 }
@@ -74,9 +84,9 @@ fn rejecting<'a>(stmt: &'a ir::Stmt, entry: &'a str, found: &mut Vec<&'a str>) {
         | ir::Stmt::Call(value)
         | ir::Stmt::Return {
             value: Some(value), ..
-        } => encoding(value, found),
+        } => checking(value, found),
         ir::Stmt::Assert { cond, .. } => {
-            encoding(cond, found);
+            checking(cond, found);
             found.push(entry);
         }
         ir::Stmt::Block(block) | ir::Stmt::For { body: block, .. } => {
@@ -87,7 +97,7 @@ fn rejecting<'a>(stmt: &'a ir::Stmt, entry: &'a str, found: &mut Vec<&'a str>) {
         ir::Stmt::If {
             cond, then, els, ..
         } => {
-            encoding(cond, found);
+            checking(cond, found);
             for stmt in then.stmts.iter().chain(els.as_deref()) {
                 rejecting(stmt, entry, found);
             }
@@ -96,12 +106,12 @@ fn rejecting<'a>(stmt: &'a ir::Stmt, entry: &'a str, found: &mut Vec<&'a str>) {
     }
 }
 
-fn encoding<'a>(e: &'a ir::Expr, found: &mut Vec<&'a str>) {
+fn checking<'a>(e: &'a ir::Expr, found: &mut Vec<&'a str>) {
     for operand in expr_children(e) {
-        encoding(operand, found);
+        checking(operand, found);
     }
     if let ir::Expr::Call { name, .. } = e
-        && encodes_operand(name)
+        && (encodes_operand(name) || failing_operation(name).is_some())
     {
         found.push(name);
     }

@@ -52,6 +52,13 @@ impl Curve {
         format!("{}::{name}", self.module())
     }
 
+    pub fn point_len(self) -> u64 {
+        match self {
+            Self::Ristretto255 => 32,
+            Self::Secp256k1 => 33,
+        }
+    }
+
     pub fn scalar_draw_len(self) -> usize {
         match self {
             Self::Ristretto255 => 64,

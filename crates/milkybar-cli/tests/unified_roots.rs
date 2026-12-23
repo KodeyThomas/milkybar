@@ -304,6 +304,108 @@ fn a_converted_protocol_over_hashes_keeps_its_meaning() {
     accepted("chain.mb", &source.replace("Ristretto255;", curve));
 }
 
+const SEALED: &str = r#"protocol Sealed {
+    group G = Ristretto255;
+    sig S = ed25519;
+    sig T = bip340;
+    kem Q = dhkem_x25519_hkdf_sha256;
+    role A { secret sk = random(S.Sk); public vk = S.pk(sk); secret x = random(Scalar); }
+    role B { knows A.vk; secret d = random(Q.Sk); public e = Q.pk(d); }
+    step s {
+        B { secret tk = random(T.Sk); let tv = T.pk(tk); let own = T.sign(tk, e, vk); }
+        B -> A: e, tv, own;
+        A {
+            assert T.verify(tv, e, vk, own);
+            secret r = random(Q.Coins);
+            let c = Q.encaps(e, r);
+            let k = Q.key(e, r);
+            let t = S.sign(sk, "a\"\\é", c, x * G, 7, 0x0102);
+            let hidden = S.sign(sk, x);
+            let ok = S.verify(vk, x, hidden);
+            let h = hash("t", vk, t, c);
+        }
+        A -> B: c, t, ok, h;
+        reveal A -> B: hidden;
+        B { let k = Q.decaps(d, c); let same = h == hash("t", vk, t, c); }
+    }
+    verify B { assert same; assert ok; assert S.verify(vk, "t", c, t) == false; }
+    verify A { assert S.verify(vk, "a\"\\é", c, x * G, 7, 0x0102, t); }
+    threat { sessions A = 1, B = 1; network active; }
+    goal secrecy A.k;
+    goal agreement A accepts with B on { e };
+}"#;
+
+#[test]
+fn a_converted_protocol_over_signatures_and_encapsulation_keeps_its_meaning() {
+    accepted("sealed.mb", SEALED);
+    let curve = "Secp256k1 encoding sec1_compressed hash sha256;";
+    accepted("sealed.mb", &SEALED.replace("Ristretto255;", curve));
+    for (from, to, is_accepted) in [
+        ("reveal A -> B: hidden;", "A -> B: hidden;", false),
+        ("ok, h;", "ok, h, k;", false),
+        ("ok, h;", "ok, h; reveal A -> B: sk;", true),
+        ("c, x * G, 7, 0x0102);", "c, x, 7, 0x0102);", false),
+        ("hash(\"t\", vk, t, c);", "hash(\"t\", k);", false),
+    ] {
+        let changed = SEALED.replacen(from, to, 1);
+        assert_ne!(changed, SEALED, "{from}");
+        let settled = same_meaning("sealed.mb", &changed);
+        assert_eq!(settled.is_ok(), is_accepted, "{to}");
+    }
+}
+
+#[test]
+fn a_converted_protocol_over_shared_keys_keeps_its_meaning() {
+    let source = r#"protocol Keys {
+        group G = Ristretto255;
+        mac M = hmac_sha256;
+        kdf K = hkdf_sha256;
+        aead E = chacha20_poly1305;
+        psk k: E.Key shared A, B;
+        psk j: M.Key shared C, B, A;
+        role A { secret x = random(Scalar); public X = x * G; nonce n = random(E.Nonce); }
+        role B { knows A.X; public id = random(Bytes<5>); }
+        role C { knows B.id; }
+        step s {
+            B -> A: id;
+            A { let c = E.enc(k, n, "é", x); let prk = K.extract(id, k); }
+            A -> B: n, c;
+            B { let y: Scalar = E.dec(k, n, "é", c); let t = M.mac(j, y, id, c, 0x0102); }
+            B -> A: t; B -> C: c;
+        }
+        step r {
+            A {
+                nonce o = random(E.Nonce);
+                let d = E.enc(k, o, t, X);
+                let q = K.extract("salt", d, 7);
+                let u: M.Key = K.expand(q, id);
+                let f: E.Nonce = K.expand(q, "n");
+                let e = E.enc(k, f, "k", u);
+            }
+            A -> B: o, d, e;
+        }
+        step q {
+            B {
+                let Y: Point = E.dec(k, o, t, d);
+                let p = K.extract("salt", d, 7);
+                let w: M.Key = K.expand(p, id);
+                let un: E.Nonce = K.expand(p, "n");
+                let v: M.Key = E.dec(k, un, "k", e);
+                let same = v == w;
+            }
+        }
+        verify A { assert t == M.mac(j, x, id, c, 0x0102); }
+        verify B { assert same; assert Y == X; }
+        verify C { assert M.mac(j, c) == M.mac(j, c); }
+        verify { assert A.u == B.w; }
+    }"#;
+    accepted("keys.mb", source);
+    let curve = "Secp256k1 encoding sec1_compressed hash sha256;";
+    accepted("keys.mb", &source.replace("Ristretto255;", curve));
+    let refused = source.replace("B -> A: t;", "B -> A: t; B -> A: y;");
+    assert!(same_meaning("keys.mb", &refused).is_err());
+}
+
 #[test]
 fn a_converted_protocol_over_byte_strings_keeps_its_meaning() {
     accepted(

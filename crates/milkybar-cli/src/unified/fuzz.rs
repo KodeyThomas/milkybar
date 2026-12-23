@@ -1,3 +1,5 @@
+use std::process;
+
 use milkybar_core::codes;
 use milkybar_fuzz::no_wire_message;
 use milkybar_lang::codes::is_secrecy;
@@ -8,7 +10,7 @@ use milkybar_source::Stage;
 
 use super::report::{Finding, Status};
 use super::{analyse, load, refuse, role_entries, unread};
-use crate::fuzz::{CANNOT_FUZZ, Request};
+use crate::fuzz::{CANNOT_FUZZ, ERROR, Request};
 use crate::vm_run::fail;
 
 /// Whether `role` is a role of `protocol` to which no step sends anything.
@@ -51,10 +53,15 @@ pub fn fuzz(path: &str, unchecked: bool, request: Request) {
         refuse("fuzz", &root, findings, &sources)
     });
     let sources = program.sources();
-    role_entries(&program, &mut findings);
+    let (_, unlowered) = role_entries(&program, &mut findings);
     let stops = |f: &Finding| f.is_error() && !(unchecked && is_secrecy(f.diagnostic.code));
     if findings.iter().any(|(_, finding)| stops(finding)) {
         refuse("fuzz", &root, findings, sources);
+    }
+    let mut unlowered = unlowered.iter();
+    if let Some(refused) = unlowered.find(|f| f.diagnostic.code == codes::NOT_COMPILABLE) {
+        refused.print(sources);
+        process::exit(ERROR);
     }
     let unavailable = |what: &str, at: Span| -> ! {
         let line = crate::root::site(sources, at).line();
