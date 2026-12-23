@@ -1,6 +1,8 @@
 mod common;
 #[path = "common/frontend.rs"]
 mod frontend;
+#[path = "common/frozen.rs"]
+mod frozen;
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
 mod json;
@@ -12,9 +14,9 @@ use std::path::PathBuf;
 
 use common::{protocol_files, repo_root, run_at_repo_root};
 use frontend::settle;
+use frozen::{Frozen, Record};
 use json::Json;
 use meaning::{Difference, Legacy, compare, judge_all};
-use milkybar_core::{lexer, parser};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
@@ -75,20 +77,29 @@ fn a_converted_example_keeps_its_meaning() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-struct Report {
-    exit: Option<i32>,
-    goals: String,
+/// What a scan reports for each goal, and what it prints beside them.
+fn scan(
+    file: &str,
+    options: &[&str],
+    shown: fn(&str) -> Result<Json, String>,
+) -> Result<(Record, String), String> {
+    let output = run_at_repo_root(&[&["scan", file, "--json", "--seed", SEED], options].concat());
+    let exit = output.status.code().ok_or("a signal ended the scan")?;
+    let goals = String::from_utf8(output.stdout).map_err(|e| format!("{file}: {e}"))?;
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    Ok((report(exit, &goals, shown)?, errors))
 }
 
-fn scan(file: &str, options: &[&str]) -> Result<Report, String> {
-    let output = run_at_repo_root(&[&["scan", file, "--json", "--seed", SEED], options].concat());
-    let exit = output.status.code();
-    if exit == Some(1) {
-        let errors = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{file} was not scanned: {errors}"));
-    }
-    let goals = String::from_utf8(output.stdout).map_err(|e| format!("{file}: {e}"))?;
-    Ok(Report { exit, goals })
+fn report(
+    exit: i32,
+    goals: &str,
+    shown: fn(&str) -> Result<Json, String>,
+) -> Result<Record, String> {
+    let lines = goals.lines().map(|goal| Ok(shown(goal)?.to_string()));
+    Ok(Record {
+        exit,
+        lines: lines.collect::<Result<_, String>>()?,
+    })
 }
 
 /// A goal without its line, and without the gas and the identity of the program that replayed it.
@@ -104,105 +115,99 @@ fn verdict(goal: &str) -> Result<Json, String> {
     Ok(goal)
 }
 
-fn same_verdicts(old: &Report, new: &Report) -> Result<(), String> {
-    let (before, after) = (old.goals.lines().count(), new.goals.lines().count());
+/// A goal with its verdict only. The reasons of the VM engine quote the program that it reads.
+fn decided(goal: &str) -> Result<Json, String> {
+    let goal = Json::parse(goal)?;
+    let field = |name| Ok::<_, String>((name, goal.get(name)?.clone()));
+    Ok(Json::obj([field("goal")?, field("verdict")?]))
+}
+
+fn same_verdicts(old: &Record, new: &Record) -> Result<(), String> {
+    let (before, after) = (old.lines.len(), new.lines.len());
     if before != after {
         return Err(format!("{before} goals were reported and {after} are"));
     }
-    for (before, after) in old.goals.lines().zip(new.goals.lines()) {
-        let (before, after) = (verdict(before)?, verdict(after)?);
+    for (before, after) in old.lines.iter().zip(&new.lines) {
         if before != after {
             return Err(format!("a goal was {before} and is {after}"));
         }
     }
     if old.exit != new.exit {
-        return Err(format!("the exit was {:?} and is {:?}", old.exit, new.exit));
+        return Err(format!("the exit was {} and is {}", old.exit, new.exit));
     }
     Ok(())
 }
 
+/// The legacy scan went on after the unknown name in this root, which has no goals.
+const REJECTED_BEFORE_THE_SCAN: &str = "bad_unknown_var.mb";
+
+fn check_scan(frozen: &Frozen, name: &str) -> Result<(), String> {
+    let (old, _) = scan(&format!("{OLD_TEXTS}/{name}"), &[], verdict)?;
+    let kept = frozen.check(name, &old)?;
+    let (new, errors) = scan(&format!("examples/{name}"), &["--unified"], verdict)?;
+    if name == REJECTED_BEFORE_THE_SCAN {
+        let is_rejected = kept.lines.is_empty() && new.lines.is_empty() && new.exit == 1;
+        let changed = || format!("the scan gave {kept} and gives {new}: {errors}");
+        return is_rejected.then_some(()).ok_or_else(changed);
+    }
+    same_verdicts(kept, &new).map_err(|what| format!("{what}: {errors}"))
+}
+
+fn check_engine(frozen: &Frozen, name: &str, engine: &str) -> Result<(), String> {
+    let old = format!("{OLD_TEXTS}/{name}");
+    let (old, _) = scan(&old, &["--engine", engine], decided)?;
+    let kept = frozen.check(&format!("{name} --engine {engine}"), &old)?;
+    let options = ["--unified", "--engine", engine];
+    let (new, errors) = scan(&format!("examples/{name}"), &options, decided)?;
+    same_verdicts(kept, &new).map_err(|what| format!("{what}: {errors}"))
+}
+
 #[test]
 fn a_converted_example_keeps_its_verdicts() {
-    let scanned: Vec<String> = (protocol_files(&old_texts()).into_iter())
-        .filter(|name| {
-            let old = lexer::lex(&read(old_texts().join(name))).expect("an old text");
-            let old = parser::parse_raw(&old).expect("an old text");
-            old.threat.is_some() || !old.goals.is_empty()
-        })
-        .collect();
-    assert!(!scanned.is_empty());
-    let failures = judge_all(&scanned, |name| {
-        let compared = scan(&format!("{OLD_TEXTS}/{name}"), &[]).and_then(|old| {
-            let new = scan(&format!("examples/{name}"), &["--unified"])?;
-            same_verdicts(&old, &new)
-        });
+    let frozen = Frozen::read("scan");
+    let roots = protocol_files(&old_texts());
+    assert_eq!(frozen.records.len(), roots.len());
+    let failures = judge_all(&roots, |name| {
+        let compared = check_scan(&frozen, name);
         (compared.err()).map(|difference| format!("examples/{name}: scan: {difference}"))
     });
     let failures: Vec<_> = failures.into_iter().flatten().collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The exit of a scan, and each goal with its verdict. The reasons of the VM engine quote the
-/// program that it reads.
-#[derive(Debug, PartialEq)]
-struct Decided {
-    exit: Option<i32>,
-    goals: Vec<[Option<Json>; 2]>,
-}
-
-fn decided(report: &Report) -> Result<Decided, String> {
-    let goals = report.goals.lines().map(|goal| match Json::parse(goal)? {
-        Json::Obj(mut goal) => Ok(["goal", "verdict"].map(|field| goal.remove(field))),
-        other => Err(format!("{other} is not a goal")),
-    });
-    Ok(Decided {
-        exit: report.exit,
-        goals: goals.collect::<Result<_, String>>()?,
-    })
-}
-
+/// Every root with a goal on the VM engine, and the declared primitives on each engine.
 #[test]
-fn declared_primitives_keep_their_verdicts_on_every_engine() {
-    for name in [
-        "kdf_confusion",
-        "kdf_labels",
-        "kem_static",
-        "kem_static_mlkem",
-        "kem_unsigned",
-        "nonce_reuse",
-        "psk_channel",
-        "psk_corrupt",
-        "signed_dh",
-        "signed_dh_bip340",
-        "signed_kem",
-        "signed_kem_ecdsa",
-        "unbound_dh",
-        "unbound_dh_bip340",
-    ] {
-        for engine in ["ast", "vm", "both"] {
-            let old = format!("{OLD_TEXTS}/primitives/{name}.mb");
-            let new = format!("examples/primitives/{name}.mb");
-            let old = scan(&old, &["--engine", engine]).and_then(|old| decided(&old));
-            let new = scan(&new, &["--unified", "--engine", engine]).and_then(|new| decided(&new));
-            let goals = &old.as_ref().expect("a scan").goals;
-            assert!(!goals.is_empty(), "{name}: {engine}");
-            assert!(
-                goals.iter().flatten().all(Option::is_some),
-                "{name}: {engine}"
-            );
-            assert_eq!(old, new, "{name}: {engine}");
-        }
-    }
+fn a_converted_example_keeps_its_verdicts_on_every_engine() {
+    let (scans, frozen) = (Frozen::read("scan"), Frozen::read("engines"));
+    let expected: BTreeSet<(&str, &str)> = (scans.records.iter())
+        .filter(|(_, scanned)| !scanned.lines.is_empty())
+        .flat_map(|(name, _)| {
+            let engines = if name.starts_with("primitives/") {
+                &["ast", "vm", "both"][..]
+            } else {
+                &["vm"]
+            };
+            engines.iter().map(move |engine| (name.as_str(), *engine))
+        })
+        .collect();
+    let kept: BTreeSet<_> = (frozen.records.keys())
+        .map(|key| key.split_once(" --engine ").expect("a root and an engine"))
+        .collect();
+    assert_eq!(kept, expected);
+    let kept: Vec<_> = kept.into_iter().collect();
+    let failures = judge_all(&kept, |(name, engine)| {
+        let compared = check_engine(&frozen, name, engine);
+        (compared.err()).map(|difference| format!("examples/{name}: {engine}: {difference}"))
+    });
+    let failures: Vec<_> = failures.into_iter().flatten().collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn only_a_position_and_the_replayed_program_may_change_in_a_verdict() {
     let holds = r#"{"goal":"secrecy A.x","line":4,"reason":"masked","verdict":"HOLDS"}"#;
     let violated = r#"{"goal":"secrecy A.y","line":5,"verdict":"VIOLATED","vm_replay":{"artifact_sha256":"ab","gas":7,"isa":"vm-isa-2","status":"confirmed"}}"#;
-    let report = |exit, goals: String| Report {
-        exit: Some(exit),
-        goals,
-    };
+    let report = |exit, goals: String| report(exit, &goals, verdict).unwrap();
     let goals = format!("{holds}\n{violated}\n");
     let old = report(2, goals.clone());
     for (from, to, same) in [
@@ -226,7 +231,7 @@ fn only_a_position_and_the_replayed_program_may_change_in_a_verdict() {
         report(2, format!("{violated}\n")),
         report(2, format!("{holds}\n{violated}\n{violated}\n")),
     ] {
-        assert!(same_verdicts(&old, &new).is_err(), "{}", new.goals);
+        assert!(same_verdicts(&old, &new).is_err(), "{new}");
     }
 }
 

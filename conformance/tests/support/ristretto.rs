@@ -103,7 +103,7 @@ pub fn generate() -> String {
     lines.join("\n") + "\n"
 }
 
-fn strs(v: &Value) -> Vec<String> {
+pub fn strs(v: &Value) -> Vec<String> {
     let items = v.as_array().expect("JSON array");
     items
         .iter()
