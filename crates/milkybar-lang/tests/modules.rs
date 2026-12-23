@@ -1,7 +1,10 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::module::{canonical, check_entry, relative};
 use milkybar_lang::preview::{self, Loaded};
 use milkybar_lang::{codes, compile_bundle, module, pretty_program, stdlib};
@@ -15,12 +18,18 @@ fn load(files: &[(&str, &str)]) -> Loaded {
     })
 }
 
+/// The errors of `files`, which mark their places and are in the order in which they load.
 fn errors(files: &[(&str, &str)]) -> String {
-    let loaded = load(files);
-    match &loaded.checked {
-        Ok(_) => panic!("expected an error for {files:?}"),
-        Err(ds) => ds.iter().map(|d| loaded.sources.render(d)).collect(),
-    }
+    let texts: Vec<_> = files.iter().map(|(_, text)| unmarked(text)).collect();
+    let paths = files.iter().map(|(path, _)| *path);
+    let plain: Vec<_> = paths.zip(texts.iter().map(String::as_str)).collect();
+    let loaded = load(&plain);
+    let Err(ds) = &loaded.checked else {
+        panic!("expected an error for {files:?}");
+    };
+    let marked: Vec<_> = files.iter().map(|(_, text)| *text).collect();
+    assert_places(&marked.join("\n"), ds);
+    ds.iter().map(|d| loaded.sources.render(d)).collect()
 }
 
 fn expect(code: &str, files: &[(&str, &str)], message: &str) {
@@ -119,7 +128,7 @@ fn locals_shadow_items_and_aliases() {
 #[test]
 fn spans_are_global_and_render_per_file() {
     let root = "import \"a.mb\" as a;\nfn f() -> u8 { return a::g(); }";
-    let a = "pub fn g() -> u8 { return nope; }";
+    let a = "pub fn g() -> u8 { return «nope»; }";
     let err = errors(&[("m.mb", root), ("a.mb", a)]);
     assert!(err.contains("--> a.mb:1:27"), "{err}");
     let loaded = load(&[("m.mb", "fn f() -> u8 { return nope; }")]);
@@ -130,11 +139,11 @@ fn spans_are_global_and_render_per_file() {
 #[test]
 fn diagnostics_name_an_item_by_the_path_of_another_module() {
     let root = "import \"lib/math.mb\" as m;\nfn f() -> u8 { return m::g(); }";
-    let math = "pub fn g() -> u8 { return y; }";
+    let math = "pub fn g() -> u8 { return «y»; }";
     let err = errors(&[("m.mb", root), ("lib/math.mb", math)]);
     assert!(err.contains("unknown variable or constant `y`"), "{err}");
     assert!(!err.contains("lib/math.mb::"), "{err}");
-    let root = "import \"a.mb\" as a;\nfn f() -> u8 { let p = a::make(1u8); return p.y; }";
+    let root = "import \"a.mb\" as a;\nfn f() -> u8 { let p = a::make(1u8); return «p.y»; }";
     let err = errors(&[("m.mb", root), ("a.mb", A)]);
     assert!(err.contains("no field `y` on struct `a.mb::P`"), "{err}");
 }
@@ -206,7 +215,7 @@ fn an_imported_module_sees_only_its_own_imports() {
         ("a::h()", "unresolved function `a::h`"),
         ("f()", "unresolved function `f`"),
     ] {
-        let b = format!("import \"a.mb\" as c;\npub fn g() -> u8 {{ return c::h() + {call}; }}");
+        let b = format!("import \"a.mb\" as c;\npub fn g() -> u8 {{ return c::h() + «{call}»; }}");
         let err = errors(&[("m.mb", root), ("a.mb", a), ("b.mb", &b)]);
         assert!(err.contains(message), "{err}");
         assert!(err.contains("--> b.mb:2:"), "{err}");
@@ -244,15 +253,24 @@ fn l0448_a_legacy_name_from_two_files() {
 fn l0440_import_not_found() {
     expect(
         "L0440",
-        &[("m.mb", "import \"missing.mb\" as x;")],
+        &[("m.mb", "«import» \"missing.mb\" as x;")],
         "import not found: `missing.mb`",
     );
-    let err = compile("import \"a.mb\" as a;\nfn f() -> u8 { return 1; }").unwrap_err();
-    assert_eq!(err[0].code, "L0440");
-    let err = compile("import \"std/nope.mb\" as a;").unwrap_err();
-    assert_eq!(err[0].code, "L0440");
-    let err = compile("import \"std/prims.mb\" as p;\nfn f() -> u256 { return p::PK256; }");
-    assert_eq!(err.unwrap_err()[0].code, "L0445");
+    for (src, code) in [
+        (
+            "«import» \"a.mb\" as a;\nfn f() -> u8 { return 1; }",
+            "L0440",
+        ),
+        ("«import» \"std/nope.mb\" as a;", "L0440"),
+        (
+            "import \"std/prims.mb\" as p;\nfn f() -> u256 { return «p::PK256»; }",
+            "L0445",
+        ),
+    ] {
+        let err = compile(&unmarked(src)).unwrap_err();
+        assert_places(src, &err);
+        assert_eq!(err[0].code, code, "{src}");
+    }
 }
 
 #[test]
@@ -262,13 +280,13 @@ fn l0441_import_cycle() {
         &[
             ("a.mb", "import \"b.mb\" as b;"),
             ("b.mb", "import \"c.mb\" as c;"),
-            ("c.mb", "import \"a.mb\" as a;"),
+            ("c.mb", "«import» \"a.mb\" as a;"),
         ],
         "import cycle through `a.mb`\n  --> c.mb:1:1",
     );
     expect(
         "L0441",
-        &[("a.mb", "import \"a.mb\" as a;")],
+        &[("a.mb", "«import» \"a.mb\" as a;")],
         "import cycle through `a.mb`\n  --> a.mb:1:1",
     );
 }
@@ -283,12 +301,12 @@ fn l0442_invalid_import_path() {
         ("std/../a.mb", "the path leaves the standard library"),
         ("C:a.mb", absolute),
     ] {
-        let root = format!("import \"{path}\" as x;");
+        let root = format!("«import» \"{path}\" as x;");
         expect("L0442", &[("m.mb", &root)], reason);
     }
     expect(
         "L0442",
-        &[("std/x.mb", "import \"../y.mb\" as y;")],
+        &[("std/x.mb", "«import» \"../y.mb\" as y;")],
         "leaves the standard library",
     );
 }
@@ -322,7 +340,10 @@ fn l0443_alias_clash_or_late_import() {
     expect(
         codes::DUPLICATE,
         &[
-            ("m.mb", "import \"a.mb\" as f;\nfn f() -> u8 { return 1; }"),
+            (
+                "m.mb",
+                "import \"a.mb\" as f;\nfn «f»() -> u8 { return 1; }",
+            ),
             ("a.mb", A),
         ],
         "duplicate item `f`",
@@ -330,7 +351,7 @@ fn l0443_alias_clash_or_late_import() {
     expect(
         "L0443",
         &[
-            ("m.mb", "import \"a.mb\" as a;\nimport \"a.mb\" as a;"),
+            ("m.mb", "import \"a.mb\" as a;\nimport \"a.mb\" as «a»;"),
             ("a.mb", A),
         ],
         "`a` is already defined",
@@ -338,7 +359,10 @@ fn l0443_alias_clash_or_late_import() {
     expect(
         codes::SYNTAX,
         &[
-            ("m.mb", "fn f() -> u8 { return 1; }\nimport \"a.mb\" as a;"),
+            (
+                "m.mb",
+                "fn f() -> u8 { return 1; }\n«import» \"a.mb\" as a;",
+            ),
             ("a.mb", A),
         ],
         "`import` after an item",
@@ -349,9 +373,9 @@ fn l0443_alias_clash_or_late_import() {
 fn an_unresolved_path_is_an_unknown_name() {
     let root = |body: &str| format!("import \"a.mb\" as a;\nfn f() -> u8 {{ {body} }}");
     for (body, message) in [
-        ("return a::mak(1).x;", "unresolved function `a::mak`"),
-        ("return b::K;", "unresolved constant `b::K`"),
-        ("return a::P::K;", "unresolved constant `a::P::K`"),
+        ("return «a::mak(1)».x;", "unresolved function `a::mak`"),
+        ("return «b::K»;", "unresolved constant `b::K`"),
+        ("return «a::P::K»;", "unresolved constant `a::P::K`"),
     ] {
         expect(
             codes::UNKNOWN_NAME,
@@ -363,7 +387,7 @@ fn an_unresolved_path_is_an_unknown_name() {
 
 #[test]
 fn l0445_private_item() {
-    let root = "import \"a.mb\" as a;\nfn f() -> u8 { return a::hidden(); }";
+    let root = "import \"a.mb\" as a;\nfn f() -> u8 { return «a::hidden()»; }";
     expect(
         "L0445",
         &[("m.mb", root), ("a.mb", A)],
@@ -373,24 +397,28 @@ fn l0445_private_item() {
 
 #[test]
 fn l0446_private_type_in_a_pub_signature() {
-    let a = "struct S { x: u8 }\npub fn get() -> S { return S { x: 1 }; }";
+    let a = "struct S { x: u8 }\npub fn «get»() -> S { return S { x: 1 }; }";
     let root = "import \"a.mb\" as a;";
     expect(
         "L0446",
         &[("m.mb", root), ("a.mb", a)],
         "private type `S` in a `pub` signature",
     );
-    assert!(load(&[("a.mb", a)]).checked.is_ok());
+    assert!(load(&[("a.mb", &unmarked(a))]).checked.is_ok());
 }
 
 #[test]
 fn l0447_pub_on_a_test_local_or_import() {
     for (src, code) in [
-        ("pub test \"t\" {}", "L0447"),
-        ("pub import \"a.mb\" as a;", "L0447"),
-        ("fn f() -> u8 { pub let x = 1u8; return x; }", codes::SYNTAX),
+        ("«pub» test \"t\" {}", "L0447"),
+        ("«pub» import \"a.mb\" as a;", "L0447"),
+        (
+            "fn f() -> u8 { «pub» let x = 1u8; return x; }",
+            codes::SYNTAX,
+        ),
     ] {
-        let err = compile(src).unwrap_err();
+        let err = compile(&unmarked(src)).unwrap_err();
+        assert_places(src, &err);
         assert_eq!((err.len(), err[0].code), (1, code), "{src}: {err:?}");
     }
 }
@@ -702,20 +730,20 @@ fn a_path_names_another_modules_field_type() {
     expect(
         "L0445",
         &[
-            ("m.mb", &root("return to_u256(f::G::reduce(9u256));")),
+            ("m.mb", &root("return to_u256(«f::G::reduce(9u256)»);")),
             ("f.mb", f),
         ],
         "`G` is private",
     );
     for path in ["f::K::reduce", "f::F::reduce::x"] {
-        let body = format!("return to_u256({path}(9u256));");
+        let body = format!("return to_u256(«{path}(9u256)»);");
         expect(
             codes::UNKNOWN_NAME,
             &[("m.mb", &root(&body)), ("f.mb", f)],
             &format!("unresolved function `{path}`"),
         );
     }
-    let f = "field G = 7;\npub fn get() -> Checked<G> { return G::from_u256(1u256); }";
+    let f = "field G = 7;\npub fn «get»() -> Checked<G> { return G::from_u256(1u256); }";
     expect(
         "L0446",
         &[("m.mb", "import \"f.mb\" as f;"), ("f.mb", f)],

@@ -1,7 +1,10 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::interpret::Outcome;
 use milkybar_lang::preview::{self, Loaded};
 use milkybar_lang::{Diagnostic, InterpOptions, codes, pretty_program, run_tests};
@@ -551,16 +554,40 @@ fn errors_across_imports_point_into_the_file_with_the_length() {
 
 #[test]
 fn deep_nesting_through_lengths_is_a_syntax_limit() {
-    let chain = " as u64".repeat(200);
-    for deep in [
-        format!("fn f(x: [u8; [1; 1{chain}][0]{chain}]) -> u8 {{ return 1; }}"),
-        format!("fn f() -> u8 {{ let x: [u8; 1{chain}{chain}] = [1]; return 1; }}"),
+    let casts = |count| " as u64".repeat(count);
+    for (source, code, message) in [
+        (
+            format!(
+                "fn f(x: [u8; «[1; 1{}][0]{}»{}]) -> u8 {{ return 1; }}",
+                casts(200),
+                casts(53),
+                casts(147)
+            ),
+            codes::TOO_DEEP,
+            "nesting exceeds the limit of 256 levels",
+        ),
+        (
+            format!(
+                "fn f() -> u8 {{ let x: [u8; «1{}»{}] = [1]; return 1; }}",
+                casts(255),
+                casts(145)
+            ),
+            codes::TOO_DEEP,
+            "nesting exceeds the limit of 256 levels",
+        ),
+        (
+            format!(
+                "fn f() -> u8 {{ return 1 as [u8; 1 «as» u64{}]{}; }}",
+                casts(199),
+                casts(200)
+            ),
+            codes::SYNTAX,
+            "expected `]` after array type, found identifier `as`",
+        ),
     ] {
-        assert_eq!(only_error(&deep).0, codes::TOO_DEEP);
+        let errors = errors(&unmarked(&source));
+        assert_places(&source, &errors);
+        let found: Vec<_> = errors.iter().map(|d| (d.code, &*d.message)).collect();
+        assert_eq!(found, [(code, message)]);
     }
-    let cast = format!("fn f() -> u8 {{ return 1 as [u8; 1{chain}]{chain}; }}");
-    let (code, message, site) = only_error(&cast);
-    assert_eq!((code, site), (codes::SYNTAX, "as"));
-    let expected = "expected `]` after array type, found identifier `as`";
-    assert_eq!(message, expected);
 }

@@ -1,7 +1,12 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
+
+use std::slice;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::preview::{self, Checked, check};
 use milkybar_lang::{
     Diagnostic, InterpOptions, Outcome, Span, codes, ir, pretty_program, run_tests, secrecy,
@@ -50,7 +55,11 @@ fn passes(source: &str) -> Checked {
     passes_files(&[("main.mb", source)])
 }
 
-fn only_error(source: &str) -> Diagnostic {
+/// The only error of `marked`, at its mark if it has one. A test marks a place if it does not state
+/// the text or if the text is on several lines.
+fn only_error(marked: &str) -> Diagnostic {
+    let source = unmarked(marked);
+    let source = source.as_str();
     let only = |errors: Vec<Diagnostic>| match <[Diagnostic; 1]>::try_from(errors) {
         Ok([error]) => error,
         Err(errors) => panic!("expected one error for {source}: {errors:?}"),
@@ -62,6 +71,9 @@ fn only_error(source: &str) -> Diagnostic {
         (legacy.code, &legacy.message),
         "{source}"
     );
+    if source != marked {
+        assert_places(marked, slice::from_ref(&unified));
+    }
     unified
 }
 
@@ -69,10 +81,11 @@ fn text(source: &str, span: Span) -> &str {
     &source[span.start..span.end]
 }
 
-fn rejects(source: &str, code: &str, site: &str, message: &str) -> Diagnostic {
-    let error = only_error(source);
+fn rejects(marked: &str, code: &str, site: &str, message: &str) -> Diagnostic {
+    let error = only_error(marked);
+    let source = unmarked(marked);
     assert_eq!(error.code, code, "{source}: {error:?}");
-    assert_eq!(text(source, error.span), site, "{source}: {error:?}");
+    assert_eq!(text(&source, error.span), site, "{source}: {error:?}");
     assert!(error.message.contains(message), "{source}: {error:?}");
     error
 }
@@ -182,7 +195,7 @@ fn arguments_must_agree() {
     let two = "fn both<const N: usize>(a: [u64; N], b: [u64; N]) -> u64 { return N; }\n";
     let source = format!("{two}test \"t\" {{ assert(both([1, 2], [3u64]) == 2); }}");
     rejects(&source, codes::TYPE_MISMATCH, "[3u64]", "expected 2");
-    let source = format!("{SUM}test \"t\" {{ let xs = [1u64]; assert(sum::<2>(xs) == 1); }}");
+    let source = format!("{SUM}test \"t\" {{ let xs = [1u64]; assert(sum::<2>(«xs») == 1); }}");
     let message = "expected `[u64; 2]`, found `[u64; 1]`";
     rejects(&source, codes::TYPE_MISMATCH, "xs", message);
     let source = format!("{SUM}test \"t\" {{ assert(sum::<1, 2>([1]) == 1); }}");
@@ -437,8 +450,8 @@ test \"t\" { assert(f::<0 - 1>() == 0); }";
         source + &format!("test \"t\" {{ assert(f::<{product}>() == 1); }}")
     };
     passes(&square(16));
-    let source = square(17);
-    let error = only_error(&source);
+    let source = square(17).replace("f::<", "f::<«");
+    let error = only_error(&source.replace(">() == 1", "»>() == 1"));
     assert_eq!(error.code, codes::LIMIT);
     assert!(error.message.contains("4336 bits"), "{error:?}");
     let source = "fn f(x: [bool; 18446744073709551616]) -> u64 { return 0; }";
@@ -490,31 +503,32 @@ test \"t\" {{ let p: Poly<2>= poly([1, 2]); let q: Poly<1 + 1> = p; assert(p == 
     passes(&source);
     for (source, message) in [
         (
-            "fn f<>() -> u64 { return 0; }",
+            "fn f<«>»() -> u64 { return 0; }",
             "a type parameter or `const`",
         ),
         (
-            "fn f<const N: u64>() -> u64 { return 0; }",
+            "fn f<const N: «u64»>() -> u64 { return 0; }",
             "`usize` or `nat`",
         ),
         (
-            "fn f<const N: usize>() -> u64 where N { return 0; }",
+            "fn f<const N: usize>() -> u64 where «N» { return 0; }",
             "compares",
         ),
         (
-            "fn f<const N: usize>() -> u64 where N > 0 && N < 3 { return 0; }",
+            "fn f<const N: usize>() -> u64 where «N > 0 && N < 3» { return 0; }",
             "compares",
         ),
         (
-            "fn f<const N: usize>() -> u64 where N < 1 << 3 { return 0; }",
+            "fn f<const N: usize>() -> u64 where N < «1 << 3» { return 0; }",
             "not allowed in a constant expression",
         ),
         (
-            "fn f<const N: usize>() -> u64 { return f::<N +% 1>(); }",
+            "fn f<const N: usize>() -> u64 { return f::<«N +% 1»>(); }",
             "not allowed in a constant expression",
         ),
     ] {
-        let errors = compile(source).expect_err(source);
+        let errors = compile(&unmarked(source)).expect_err(source);
+        assert_places(source, &errors);
         assert!(errors[0].message.contains(message), "{source}: {errors:?}");
     }
 }
@@ -528,7 +542,7 @@ fn f<const N: usize>() -> u64 { return g::<N>(); }
 fn g<const N: usize>() -> u64 { return f::<N - 1>(); }";
     let errors = unified(&[("main.mb", source)]).unwrap_err();
     assert_eq!((errors.len(), errors[0].code), (1, codes::RECURSION));
-    let source = "struct A<const N: usize> { next: [B<N + 1>; 1] }
+    let source = "struct «A»<const N: usize> { next: [B<N + 1>; 1] }
 struct B<const N: usize> { next: [A<N>; 1] }";
     let error = only_error(source);
     assert_eq!(error.code, codes::RECURSION);
@@ -1085,7 +1099,7 @@ fn f<T>(x: T, xs: [T; 2], n: Nest<T>, i: u64) -> T {{ {body} return x; }}"
             codes::TYPE_MISMATCH,
             "select(true, x, x)",
         ),
-        ("let y = T;", codes::UNKNOWN_NAME, "T"),
+        ("let y = «T»;", codes::UNKNOWN_NAME, "T"),
         ("let y = T(x);", codes::UNKNOWN_NAME, "T(x)"),
         (
             "let y = T { inner: x };",
@@ -1093,7 +1107,7 @@ fn f<T>(x: T, xs: [T; 2], n: Nest<T>, i: u64) -> T {{ {body} return x; }}"
             "T { inner: x }",
         ),
         ("let y = T::zero();", codes::UNKNOWN_NAME, "T::zero()"),
-        ("let y = [0u8; T];", codes::NOT_CONSTANT, "T"),
+        ("let y = [0u8; «T»];", codes::NOT_CONSTANT, "T"),
     ] {
         rejects(&source(body), code, site, "");
     }
@@ -1210,9 +1224,9 @@ test \"t\" {{ assert(f0(7u8) == 1); }}"
 fn an_expansion_through_types_is_bounded() {
     let source = format!("{NEST}fn f<T>(x: T) -> u64 {{ return f(Nest {{ inner: x }}); }}");
     rejects(&source, codes::RECURSION, "f", "recursion");
-    let source = "struct A<T> { next: [A<Nest<T>>; 0] }\nstruct Nest<T> { inner: T }";
+    let source = "struct «A»<T> { next: [A<Nest<T>>; 0] }\nstruct Nest<T> { inner: T }";
     assert_eq!(only_error(source).code, codes::RECURSION);
-    let source = "struct Nest<T> { inner: T }\nstruct A { next: Nest<A> }";
+    let source = "struct «Nest»<T> { inner: T }\nstruct A { next: Nest<A> }";
     assert_eq!(only_error(source).code, codes::RECURSION);
 
     let tree = |levels: usize| {
@@ -1283,10 +1297,13 @@ test \"t\" {
 
     let exposed = "struct Hidden { a: u8 }
 pub struct Box<T> { value: T }
-pub fn f(b: [Box<Hidden>; 1]) -> u64 { return 1; }";
+pub fn f(b: [Box<«Hidden»>; 1]) -> u64 { return 1; }";
     let main = "import \"p.mb\" as p;\ntest \"t\" { assert(true); }";
-    let files = [("main.mb", main), ("p.mb", exposed)];
-    for errors in [compared(&files).unwrap_err(), legacy(&files).unwrap_err()] {
+    let plain = unmarked(exposed);
+    let files = [("main.mb", main), ("p.mb", plain.as_str())];
+    let found = compared(&files).unwrap_err();
+    assert_places(&format!("{main}\n{exposed}"), &found);
+    for errors in [found, legacy(&files).unwrap_err()] {
         assert_eq!(
             (errors.len(), errors[0].code),
             (1, codes::PRIVATE_IN_PUBLIC)
@@ -1424,7 +1441,7 @@ test \"t\" {{ assert(true); }}"
     let early = "fn u1(x: A1<u8>) -> u64 { return 1; }\nfn u40(x: A40<u8>) -> u64 { return 1; }";
     for before in ["", early] {
         assert!(compile(&chain(64, before)).is_ok());
-        let error = only_error(&chain(65, before));
+        let error = only_error(&chain(65, before).replace("fn g(x", "fn g(«x»"));
         assert_eq!(error.code, codes::LIMIT, "{error:?}");
         assert!(error.message.contains("64 levels"), "{error:?}");
     }
@@ -1434,7 +1451,7 @@ test \"t\" {{ assert(true); }}"
     }
     let around = chain(
         40,
-        &format!("fn h(x: A40<{nested}>) -> u64 {{ return 1; }}"),
+        &format!("fn h(«x»: A40<{nested}>) -> u64 {{ return 1; }}"),
     );
     assert_eq!(only_error(&around).code, codes::LIMIT);
 }
@@ -1452,8 +1469,12 @@ fn arrays_in_nested_structures_count_as_levels() {
         source + "test \"t\" { assert(true); }"
     };
     assert!(compile(&source(8, 7)).is_ok());
-    for (structs, arrays) in [(8, 8), (60, 240)] {
-        let errors = compile(&source(structs, arrays)).unwrap_err();
+    for (structs, arrays, declaration) in [(8, 8, "fn f("), (60, 240, "struct A1<T> { ")] {
+        let source = source(structs, arrays);
+        let errors = compile(&source).unwrap_err();
+        let marked = format!("{declaration}«x»");
+        let marked = source.replace(&format!("{declaration}x"), &marked);
+        assert_places(&marked, &errors[..1]);
         assert_eq!(errors[0].code, codes::LIMIT, "{errors:?}");
         assert!(errors[0].message.contains("64 levels"), "{errors:?}");
     }
@@ -1568,10 +1589,10 @@ fn release<T>(x: T) -> T {{ return declassify(x, \"r\"); }}
 fn g<U>(u: U, s: S) -> public {body} }}"
         )
     };
-    let error = only_error(&source("S { return release(s);"));
+    let error = only_error(&source("S { return «release(s)»;"));
     assert_eq!(error.code, codes::SECRET_TO_PUBLIC);
     let error = only_error(&source(
-        "bool { if release(s) == release(s) { return true; } return false;",
+        "bool { if «release(s) == release(s)» { return true; } return false;",
     ));
     assert_eq!(error.code, codes::SECRET_BRANCH);
     assert!(compile(&source("u64 { return release(s).p;")).is_ok());
@@ -1588,7 +1609,7 @@ fn a_primitive_keeps_its_contract_whatever_its_module_or_arguments() {
         let found = secrecy::check(&checked.program);
         assert_eq!(found[0].code, codes::SECRET_PRECOMPILE, "{path}: {found:?}");
     }
-    let source = "fn helper(x: u64) -> u64 { if x == 0 { return 1; } return 0; }
+    let source = "fn helper(x: u64) -> u64 { if «x == 0» { return 1; } return 0; }
 fn prim_foo<T>(m: u64, x: u64, t: T) -> u64 { return helper(x); }";
     assert_eq!(only_error(source).code, codes::SECRET_IN_CALLEE);
 }
@@ -1597,15 +1618,18 @@ fn prim_foo<T>(m: u64, x: u64, t: T) -> u64 { return helper(x); }";
 fn a_private_type_beside_a_parameter_of_its_name_is_still_private() {
     let main = "import \"m.mb\" as m;\ntest \"t\" { assert(true); }";
     for item in [
-        "pub fn f<const N: usize>(x: N) -> u64 { return N; }",
-        "pub fn f<const N: usize>(x: Q<N, N>) -> u64 { return N; }",
-        "pub struct Z<const N: usize> { a: Q<N, 3> }",
+        "pub fn f<const N: usize>(«x»: N) -> u64 { return N; }",
+        "pub fn f<const N: usize>(x: Q<«N», N>) -> u64 { return N; }",
+        "pub struct Z<const N: usize> { a: Q<«N», 3> }",
     ] {
         let module = format!(
             "struct N {{ q: u8 }}\npub struct Q<T, const M: usize> {{ v: [T; M] }}\n{item}"
         );
-        let files = [("main.mb", main), ("m.mb", module.as_str())];
-        for errors in [compared(&files).unwrap_err(), legacy(&files).unwrap_err()] {
+        let plain = unmarked(&module);
+        let files = [("main.mb", main), ("m.mb", plain.as_str())];
+        let found = compared(&files).unwrap_err();
+        assert_places(&format!("{main}\n{module}"), &found);
+        for errors in [found, legacy(&files).unwrap_err()] {
             assert_eq!(
                 (errors.len(), errors[0].code),
                 (1, codes::PRIVATE_IN_PUBLIC)
@@ -1661,11 +1685,12 @@ fn f(p: V<u8, 2>, q: V<u8, 3>, r: V<u16, 2>) -> bool {{ let on = true; return {c
         ("dot(on, p, r)", "r", &[ty, declared]),
         ("dot(on, pair(p), q)", "q", &[ty, argument]),
         ("dot(on, p, 3)", "3", &[ty]),
-        ("dot::<u8, 3>(on, p, q)", "p", &[ty]),
+        ("dot::<u8, 3>(on, «p», q)", "p", &[ty]),
         ("dot(1, p, p)", "1", &[]),
     ] {
         let source = source(call);
         let error = rejects(&source, codes::TYPE_MISMATCH, site, "type mismatch");
+        let source = unmarked(&source);
         let mut wanted: Vec<_> = (related.iter())
             .map(|&(note, at)| (note.to_string(), at))
             .collect();
