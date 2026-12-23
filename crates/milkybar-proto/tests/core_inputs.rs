@@ -585,7 +585,7 @@ fn every_kept_entry_is_of_a_compared_protocol() {
 
 /// The files that no test writes, in the order in which the `provenance.txt` of each directory lists
 /// their digests.
-const SAVED: [(&str, &[&str]); 3] = [
+const SAVED: [(&str, &[&str]); 4] = [
     (
         "crates/milkybar-core/tests/trees",
         &["legacy.txt", "../inputs.txt"],
@@ -598,6 +598,19 @@ const SAVED: [(&str, &[&str]); 3] = [
             "trees.txt",
             "errors.txt",
             "../refused_inputs.txt",
+        ],
+    ),
+    (
+        "crates/milkybar-proto/tests/expected",
+        &[
+            "direct.txt",
+            "group.txt",
+            "manifests.txt",
+            "plan.txt",
+            "programs.txt",
+            "refusals.txt",
+            "runnable.txt",
+            "setup.txt",
         ],
     ),
 ];
