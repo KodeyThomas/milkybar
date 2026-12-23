@@ -236,6 +236,9 @@ fields' layouts concatenated in declaration order, so `struct Key { ok: bool,
 b: [u8; 32] }` is 33 words and `[[u8; 2]; 3]` is 6. An aggregate value is
 carried as the byte address of its words and copied on every initialization,
 assignment, call and return; indexing scales by the element's word count.
+A literal inside a literal is written straight into the words of the outer one,
+which no expression can read before it is complete. The outermost literal has
+words of its own, so `a = P { x: a.y, y: a.x }` reads the old `a`.
 Supported: struct literals (fields evaluated in source order into their
 declared slots), field reads and indexing through any base (`f().p.x`,
 `t[i].x`), writes through any place (`s.p.x = e`, `a[i][j] = e`), whole-value

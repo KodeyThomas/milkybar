@@ -146,6 +146,78 @@ test "nested writes check the inner index first" {
 }
 "#;
 
+const LITERALS: &str = r#"
+struct Point { x: u64, y: u64 }
+struct Key { ok: bool, b: [u8; 4] }
+struct Pair { p: Point, k: Key, n: u64 }
+struct Grid { rows: [[Point; 2]; 2], last: [Key; 1] }
+
+fn reject(v: u64) -> u64 { assert(false); return v; }
+fn pair(n: u64) -> Pair {
+    return Pair { p: Point { x: n, y: n + 1u64 }, k: Key { ok: n == 0u64, b: [n as u8; 4] }, n: n };
+}
+
+test "a literal in a loop starts afresh" {
+    let mut sum = 0u64;
+    let mut kept = pair(9u64);
+    for i in 0..3u64 {
+        let mut now = Pair { p: Point { x: i, y: 0u64 }, k: Key { ok: i == 0u64, b: [0u8; 4] }, n: i };
+        assert(now.p.y == 0u64 && now.k.b == [0u8; 4] && now.k.ok == (i == 0u64));
+        assert(i == 0u64 || kept.n + 1u64 == i && kept.k.b[3] == 7u8);
+        now.p.y = 5u64;
+        now.k.b[3] = 7u8;
+        kept = now;
+        sum = sum + now.p.x + now.p.y;
+    }
+    assert(sum == 18u64);
+}
+
+test "an assignment reads the value that it replaces" {
+    let mut a = Pair { p: Point { x: 1u64, y: 2u64 }, k: Key { ok: true, b: [1u8, 2u8, 3u8, 4u8] }, n: 3u64 };
+    a = Pair {
+        p: Point { x: a.p.y, y: a.p.x },
+        k: Key { ok: !a.k.ok, b: [a.k.b[3], a.k.b[2], a.k.b[1], a.k.b[0]] },
+        n: a.p.x + a.p.y + a.n
+    };
+    assert(a.p == Point { x: 2u64, y: 1u64 } && a.n == 6u64);
+    assert(!a.k.ok && a.k.b == [4u8, 3u8, 2u8, 1u8]);
+    let mut rows = [[1u8, 2u8], [3u8, 4u8]];
+    rows = [[rows[1][1], rows[1][0]], rows[0]];
+    assert(rows == [[4u8, 3u8], [1u8, 2u8]]);
+}
+
+test "literals of one expression are apart" {
+    let pairs = [pair(1u64), Pair { n: 2u64, p: pair(1u64).p, k: Key { ok: false, b: pair(2u64).k.b } }];
+    assert(pairs[0] == pair(1u64) && pairs[1].p.y == 2u64 && pairs[1].k.b[0] == 2u8);
+    assert(Point { x: 1u64, y: 2u64 } != Point { x: 2u64, y: 1u64 });
+}
+
+test "repeats of literals" {
+    let mut g = Grid { rows: [[Point { x: 1u64, y: 2u64 }; 2]; 2], last: [Key { ok: true, b: [3u8; 4] }; 1] };
+    assert(g.rows[1][1] == g.rows[0][0] && g.rows[1][0].y == 2u64);
+    assert(g.last[0].ok && g.last[0].b == [3u8, 3u8, 3u8, 3u8]);
+    g.rows[0][1].x = 9u64;
+    assert(g.rows[0][0].x == 1u64 && g.rows[1][1].x == 1u64);
+}
+
+test "a repeat of no elements evaluates its element" {
+    let none = [Point { x: reject(1u64), y: 0u64 }; 0];
+    assert(len(none) == 0u64);
+}
+
+test "an earlier part rejects before a nested part traps" {
+    let zero = 0u64;
+    let a = Pair { n: reject(1u64), p: Point { x: 1u64 / zero, y: 0u64 }, k: pair(0u64).k };
+    assert(a.n == 1u64);
+}
+
+test "a nested part traps before a later part rejects" {
+    let zero = 0u64;
+    let a = Pair { p: Point { x: 1u64 / zero, y: 0u64 }, n: reject(1u64), k: pair(0u64).k };
+    assert(a.n == 1u64);
+}
+"#;
+
 const BYTES: &str = r#"
 const TAG: bytes = b"BIP0340/aux";
 fn twice(b: bytes) -> bytes { return b + b; }
@@ -244,6 +316,18 @@ fn nested_aggregates_agree_with_the_interpreter() {
     assert!(out[..3].iter().all(Out::is_return), "{out:?}");
     assert!(
         matches!(out[3], Out::Reject { .. }) && matches!(out[4], Out::Trap { .. }),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn nested_literals_agree_with_the_interpreter() {
+    let out = differential(LITERALS);
+    assert_eq!(out.len(), 7);
+    assert!(out[..4].iter().all(Out::is_return), "{out:?}");
+    assert!(
+        out[4..6].iter().all(|o| matches!(o, Out::Reject { .. }))
+            && matches!(out[6], Out::Trap { .. }),
         "{out:?}"
     );
 }

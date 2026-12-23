@@ -1495,20 +1495,39 @@ impl<'a> FuncEmitter<'a> {
                 self.eval_word(hi)?;
                 self.slice_bytes(*span)
             }
+            Expr::StructLit { span, .. }
+            | Expr::ArrayLit { span, .. }
+            | Expr::ArrayRepeat { span, .. } => {
+                let words = (self.words(&ir::expr_type(expr)))
+                    .ok_or_else(|| unsupported(*span, "literal"))?;
+                let base = self.alloc_words(words, *span)?;
+                self.write_literal(base, expr)?;
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
+        }
+    }
+
+    fn write_part(&mut self, dst: u64, value: &Expr, ty: &Type) -> Result<(), LowerError> {
+        if let Expr::StructLit { .. } | Expr::ArrayLit { .. } | Expr::ArrayRepeat { .. } = value {
+            return self.write_literal(dst, value);
+        }
+        self.eval_expr(value)?;
+        self.store_value(dst, ty);
+        Ok(())
+    }
+
+    fn write_literal(&mut self, base: u64, literal: &Expr) -> Result<(), LowerError> {
+        match literal {
             Expr::StructLit {
                 id, fields, span, ..
             } => {
-                let words = self.words(&Type::Struct(*id));
-                let base = self.alloc_words(words.unwrap_or(0), *span)?;
                 for (field, _, value) in fields {
                     let Some((offset, ty)) = self.layout().field(*id, *field) else {
                         return Err(unsupported(*span, "struct literal"));
                     };
-                    self.eval_expr(value)?;
-                    self.store_value(base + offset, ty);
+                    self.write_part(base + offset, value, ty)?;
                 }
-                self.push_u64(self.byte_offset(base));
-                Ok(())
             }
             Expr::ArrayLit {
                 elements,
@@ -1523,13 +1542,15 @@ impl<'a> FuncEmitter<'a> {
                     });
                 }
                 let stride = self.stride(elem_ty);
-                let base = self.alloc_words(len * stride, *span)?;
                 for (i, element) in elements.iter().enumerate() {
-                    self.eval_expr(element)?;
-                    self.store_value(base + i as u64 * stride, elem_ty);
+                    self.write_part(base + i as u64 * stride, element, elem_ty)?;
                 }
-                self.push_u64(self.byte_offset(base));
-                Ok(())
+            }
+            Expr::ArrayRepeat {
+                element, count: 0, ..
+            } => {
+                self.eval_expr(element)?;
+                self.op(opcode::POP);
             }
             Expr::ArrayRepeat {
                 element,
@@ -1538,13 +1559,7 @@ impl<'a> FuncEmitter<'a> {
                 span,
             } => {
                 let stride = self.stride(elem_ty);
-                let base = self.alloc_words(count * stride, *span)?;
-                self.eval_expr(element)?;
-                if *count == 0 {
-                    self.op(opcode::POP);
-                } else {
-                    self.store_value(base, elem_ty);
-                }
+                self.write_part(base, element, elem_ty)?;
                 if *count > 1 {
                     let counter = self.alloc_words(1, *span)?;
                     self.push_u64(1);
@@ -1574,10 +1589,15 @@ impl<'a> FuncEmitter<'a> {
                     self.jump(&head);
                     self.label(&done);
                 }
-                self.push_u64(self.byte_offset(base));
-                Ok(())
+            }
+            _ => {
+                return Err(LowerError {
+                    span: literal.span(),
+                    kind: LowerErrorKind::Internal("a literal is written from its parts"),
+                });
             }
         }
+        Ok(())
     }
 
     fn lower_match(

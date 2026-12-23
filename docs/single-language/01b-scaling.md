@@ -52,27 +52,37 @@ An improvement fails too, so that a later regression cannot hide behind an old f
 intended change with `--bless` and explain the new figures in the review. `--bless` refuses to record
 a failure of any kind but the last. Wall time and memory are for investigation and never fail the gate.
 
-The legacy rows are the pre-switch figures for the [default switch](10-release.md#default-switch).
-When the legacy commands go, move their last rows into that review.
+### Pre-switch record
+
+These are the figures of the legacy `compile` before literals inside literals were
+[built in place](../../crates/milkybar-lower/README.md#aggregates), for the review of the
+[default switch](10-release.md#default-switch). They do not change. The lowering serves both frontends,
+so the legacy rows of the baseline have moved below them. When the legacy commands go, move the last
+rows of the baseline into that review too.
+
+| Steps | Files | Generated source | Entry sidecars | Source maps | Artifacts | Total |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 16 | 6,562 | 3,871 | 2,911 | 7,037 | 35,055 |
+| 10 | 26 | 13,849 | 7,849 | 5,813 | 16,074 | 71,281 |
+| 20 | 46 | 33,824 | 15,789 | 12,155 | 38,464 | 154,192 |
+| 40 | 86 | 94,297 | 31,669 | 25,143 | 102,116 | 359,824 |
+| 80 | 166 | 296,857 | 63,549 | 53,706 | 302,308 | 928,656 |
 
 ### For the default switch review
 
-Both frontends now read the same protocol, so their rows compare directly. In these figures the
-unified frontend is above the legacy one, and the release maintainer has to accept or reject each:
+Both frontends read the same protocol, so their rows compare directly. Unified artifacts, source maps
+and total output are below the pre-switch record at every size. For 80 steps the artifacts take 167,437
+bytes. In these figures the unified frontend is above the record, and the release maintainer has to
+accept or reject each:
 
 | Figure | Legacy | Unified |
 |---|---:|---:|
-| Artifact bytes, 5 steps | 7,037 | 7,227 |
-| Artifact bytes, 20 steps | 38,464 | 45,164 |
-| Artifact bytes, 80 steps | 302,308 | 425,048 |
 | Entry sidecar bytes, 80 steps | 63,549 | 64,499 |
 | Files, any number of steps N | 2N + 6 | 2N + 7 |
 | Artifact passes, any number of steps | 4 | 8 |
 | Artifact passes, N constant assertions | 2N | 3N |
 
-The gap in artifact bytes grows with the number of steps. It comes from the `Bytes<1>` messages: the
-same protocol with `u8` messages gives 123,472 bytes for 80 steps. The `hash` and `threat` lines do
-not change the artifacts. Source maps and total output are smaller than the legacy ones at every size.
+Artifact bytes still grow faster than the steps, since every entry sets each field of its role's state to zero.
 
 ## Separate pull requests
 
