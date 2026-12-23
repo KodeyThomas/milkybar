@@ -1,3 +1,4 @@
+use milkybar_lang::{module, preview};
 use milkybar_symvm::{Group, Input, Lift, Node, Reason, Tag, Unknown, Val, lift, lift_paths};
 use milkybar_vm::asm::Program;
 use milkybar_vm::opcode::{self, Isa};
@@ -192,7 +193,8 @@ fn fixture(entry: &str) -> (VerifiedArtifact, usize) {
     ))
     .unwrap();
     let source = milkybar_lang::stdlib::strip_tests(&prims) + FIXTURES;
-    let program = milkybar_lang::compile(&source).expect("compiles");
+    let loaded = preview::check(module::SOURCE, |_| Some(source.clone()));
+    let program = loaded.checked.expect("compiles").program;
     let l = milkybar_lower::lower_program(&program, entry, &profile()).expect("lowers");
     (l.artifact, l.entry)
 }
