@@ -1,0 +1,16 @@
+The legacy side and the converted text of each protocol that `core_inputs.rs` compares, by the
+SHA-256 of its source: the recorded protocols of milkybar-core and the secp256k1 twins of the old
+texts. The generated protocols are not here.
+
+  texts.txt   what `milkybar-convert` prints, `syntax` if the legacy parser cannot read the source,
+              or `unconvertible` with what has no unified form
+  trees.txt   the trees that crates/milkybar-core/tests/trees/legacy.txt lacks, because
+              `RESPELLED` changes their source
+  errors.txt  the errors of the sources that the legacy parser reads and then refuses, as
+              crates/milkybar-cli/tests/frozen/refusals.txt has them
+
+Generated with release binaries
+  milkybar-convert SHA-256: 73350291299f000454f127ef2ff4ef467edc1e24912e96670233e3d49a5e45dc
+  milkybar SHA-256:         8f8535d87329acc4b49c7c0d9e5827f7301fda0bf85b98b73c8c6df986eda6cd
+`the_kept_results_are_those_of_the_legacy_parser_and_the_converter` compares every entry with the
+parser and the converter of the repository. An entry is never written again to remove a difference.

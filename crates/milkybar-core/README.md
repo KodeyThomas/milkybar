@@ -34,11 +34,13 @@ needs a `reveal` unless every operand is public, and it holds the nonces of all 
 The tests of the analyzer, the engine and the runtime take the saved tree of a protocol with
 `inputs::saved_tree`. The tests of the parser use `inputs::parse_str`. Both refuse a text that is no
 example, no secp256k1 twin of one and not in `tests/inputs.txt`. `proto/tests/core_inputs.rs` reads
-that file, converts each protocol to the unified language and requires the engine input and the
-verdicts of the legacy text, or a listed difference. The two crates share the text only, because a dependency of
-these tests on `milkybar-proto` would bring a second copy of the types of this crate. It gives the
-protocols of `tests/false_holds_gen.rs` the same check. After a change to a protocol in a test, run
-the test with `MILKYBAR_BLESS=1`, which adds the new text, and delete the old one.
+that file and requires that the unified text of each protocol, which
+[`proto/tests/core_inputs`](../milkybar-proto/tests/core_inputs/provenance.txt) keeps, has the engine
+input and the verdicts of its legacy tree, or a listed difference. The two crates share files only,
+because a dependency of these tests on `milkybar-proto` would bring a second copy of the types of
+this crate. The protocols of `tests/false_holds_gen.rs` get the same check with the converter. After
+a change to a protocol in a test, run the test with `MILKYBAR_BLESS=1`, which adds the new text, and
+delete the old one.
 
 [`tests/trees/legacy.txt`](tests/trees/legacy.txt) holds the tree of each of these texts, by the
 SHA-256 of the text. [`common/trees.rs`](tests/common/trees.rs) writes and reads the format.
