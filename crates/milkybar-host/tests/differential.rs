@@ -129,7 +129,7 @@ fn compare(
 
 fn check(name: &str, source: &str, root: &Root, strict: bool, n: &mut Tally) -> Result<(), String> {
     let profile = Profile::default_profile();
-    let (g, artifacts) = root.numbered(&profile)?;
+    let (g, artifacts) = root.lower(&profile)?;
     let proto = root.protocol();
     let host = Host::new(&g, &artifacts, profile);
     let seed = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {

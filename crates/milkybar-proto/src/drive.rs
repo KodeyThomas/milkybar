@@ -1,5 +1,6 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, TrapKind, U256, ir};
+use milkybar_lower::RejectTag;
 
 use crate::encoding::Encoding;
 use crate::events::Halt;
@@ -7,8 +8,16 @@ use crate::{
     AssertSite, Backend, Call, DRAW_LEN, EntryKind, Generated, GlobalVerify, Message, Role,
 };
 
+/// Where an entry stopped, as the engine that ran it tells. `Generated::site` finds the assertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stop<S = usize> {
+pub enum Rejection {
+    Tag(RejectTag),
+    /// The statement in the text of the roles that ran.
+    At(Span),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop<S = Rejection> {
     Reject(S),
     Fault(String),
 }
@@ -37,27 +46,21 @@ pub trait Executor {
 
 pub struct Interp {
     program: ir::Program,
-    source: String,
     pub options: InterpOptions,
 }
 
 impl Interp {
     pub fn new(g: &Generated, options: InterpOptions) -> Result<Self, String> {
-        let source = g.program();
-        let program = milkybar_lang::compile(&source)
+        let program = milkybar_lang::compile(&g.program())
             .map_err(|d| format!("generated source does not type-check: {}", d[0].message))?;
-        Ok(Self {
-            program,
-            source,
-            options,
-        })
+        Ok(Self { program, options })
     }
 }
 
 impl Executor for Interp {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
         interpret(&self.program, &self.options, symbol, args)
-            .map_err(|stop| stop.map(|span| crate::program_line(&self.source, span)))
+            .map_err(|stop| stop.map(Rejection::At))
     }
 }
 
@@ -191,12 +194,8 @@ pub fn run(
     };
     let mut call = |symbol: &str, args: &[&[u8]]| {
         exec.call(symbol, args).map_err(|stop| match stop {
-            Stop::Reject(line) => g.assert_at(line).cloned().map_or_else(
-                || {
-                    Stop::Fault(format!(
-                        "rejection at line {line} is not a generated assert"
-                    ))
-                },
+            Stop::Reject(rejection) => g.site(symbol, &rejection).cloned().map_or_else(
+                || Stop::Fault(format!("`{symbol}` has no assertion for {rejection:?}")),
                 Stop::Reject,
             ),
             Stop::Fault(reason) => Stop::Fault(reason),

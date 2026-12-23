@@ -18,6 +18,8 @@ use milkybar_lang::U256;
 use milkybar_lang::preview;
 use milkybar_lower::RejectTag;
 
+use crate::drive::Rejection;
+
 pub use generate::generate;
 pub use labels::{Label, Origin};
 
@@ -459,9 +461,18 @@ impl Generated {
             .find(|site| site.function == tag.function && site.tag == tag.tag)
     }
 
-    pub fn assert_at(&self, program_line: usize) -> Option<&AssertSite> {
-        let line = program_line.checked_sub(self.preamble_lines())?;
-        self.asserts.iter().find(|a| a.line == line)
+    /// The assertion at which `entry` stopped.
+    pub fn site(&self, entry: &str, rejection: &Rejection) -> Option<&AssertSite> {
+        match rejection {
+            Rejection::Tag(tag) => self.rejected(entry, tag),
+            Rejection::At(span) if self.source.is_empty() => (self.asserts_of(entry))
+                .find(|site| (site.span.start, site.span.end) == (span.start, span.end)),
+            Rejection::At(span) => {
+                let start = span.start.checked_sub(self.preamble_len())?;
+                let line = program_line(&self.source, milkybar_lang::Span::new(start, start));
+                self.asserts_of(entry).find(|site| site.line == line)
+            }
+        }
     }
 
     pub fn span_at(&self, program_line: usize) -> Option<Span> {

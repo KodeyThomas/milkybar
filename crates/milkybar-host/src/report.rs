@@ -162,9 +162,12 @@ pub fn host_output(
         let status = match step.map(|st| &st.rejected) {
             None => "NOT RUN",
             Some(None) => "PASS",
-            Some(Some(r)) if r.line == site.line => "FAIL",
-            Some(Some(r)) if site.line < r.line => "PASS",
-            Some(Some(_)) => "NOT RUN",
+            // An entry makes its assertions in the order of the record.
+            Some(Some(stopped)) => match g.asserts.iter().position(|a| a == stopped) {
+                Some(at) if i == at => "FAIL",
+                Some(at) if i < at => "PASS",
+                _ => "NOT RUN",
+            },
         };
         failed += (status == "FAIL") as usize;
         check_line(&mut out, source, &c.scope, c.span, status);

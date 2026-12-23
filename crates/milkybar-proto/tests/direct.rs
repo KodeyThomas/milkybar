@@ -104,8 +104,8 @@ impl Executor for Recorder<'_> {
         let result = self.exec.call(symbol, args);
         let outcome = match &result {
             Ok(out) => Ok(out.clone()),
-            Err(Stop::Reject(line)) => {
-                let at = self.g.assert_at(*line).unwrap();
+            Err(Stop::Reject(rejection)) => {
+                let at = self.g.site(symbol, rejection).unwrap();
                 Err(preview_site(self.source, at))
             }
             Err(Stop::Fault(_)) => return result,

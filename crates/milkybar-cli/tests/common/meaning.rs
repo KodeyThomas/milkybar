@@ -384,8 +384,10 @@ impl<S: Clone, F: FnMut(&str, &[&[u8]]) -> Called<S>> Remembered<F, S> {
     }
 }
 
-impl<F: FnMut(&str, &[&[u8]]) -> Called<usize>> Executor for Remembered<F, usize> {
-    fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Called<usize> {
+impl<F: FnMut(&str, &[&[u8]]) -> Called<drive::Rejection>> Executor
+    for Remembered<F, drive::Rejection>
+{
+    fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Called<drive::Rejection> {
         self.get(symbol, args)
     }
 }

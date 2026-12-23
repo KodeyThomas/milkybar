@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use milkybar_lang::value::Value;
 use milkybar_lower::{ArgLayout, LoweredSet, Manifest};
-use milkybar_proto::drive::{self, Executor, Stop};
+use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_symvm::pin::PINS;
 use milkybar_symvm::{Group, Input, Intrinsic, Reason, lift};
 use milkybar_vm::{Outcome, Profile, U256};
@@ -55,7 +55,6 @@ struct Tally {
 
 struct Lifts<'a> {
     entries: std::collections::HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
-    source: &'a str,
     group: Option<Group>,
     tally: Tally,
 }
@@ -120,7 +119,7 @@ impl Executor for Lifts<'_> {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { origin, output, .. } => {
                 match manifest.rejection_tag_from_output(origin, &output) {
-                    Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
+                    Some(tag) => Err(Stop::Reject(Rejection::Tag(tag.clone()))),
                     None => Err(Stop::Fault("REVERT without a tag".into())),
                 }
             }
@@ -165,7 +164,6 @@ fn session(frontend: Frontend, name: &Path) -> Option<Tally> {
                     .map(move |m| (m.symbol.as_str(), (set, m)))
             })
             .collect(),
-        source: &artifacts.source,
         group,
         tally: Tally::default(),
     };
