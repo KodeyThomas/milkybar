@@ -1,6 +1,6 @@
 import "std/runtime/word.mb" as word;
 
-const LOW: u256 = 0xffffffffffffffffffffffffffffffff;
+const LOW: u256 = 0xffffffffffffffffffffffffffffffffu256;
 const BASE: u256 = 1 << 128;
 const DIGITS: u64 = 2 * W;
 

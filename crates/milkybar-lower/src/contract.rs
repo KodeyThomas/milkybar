@@ -1,17 +1,17 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use milkybar_lang::ir;
+use milkybar_lang::{ir, module, preview};
 use milkybar_vm::Isa;
 
-use crate::PRIMS;
+use crate::{PRIMS, fold, runtime};
 
 const SOURCES: [&str; 4] = [
-    include_str!("../../../lib/lang/prims.mb"),
-    include_str!("../../../lib/lang/sha256.mb"),
-    include_str!("../../../lib/lang/sha512.mb"),
-    include_str!("../../../lib/lang/keccak.mb"),
+    "std/prims.mb",
+    "std/sha256.mb",
+    "std/sha512.mb",
+    "std/keccak.mb",
 ];
 
 const _: () = assert!(PRIMS.len() <= 32);
@@ -27,7 +27,7 @@ impl Precompiles {
         let mut items = Items::new(program);
         let bits = PRIMS
             .iter()
-            .zip(canonical())
+            .zip(&*CANONICAL)
             .enumerate()
             .filter(|(_, ((name, ..), canon))| {
                 let mut defs = program
@@ -35,9 +35,8 @@ impl Precompiles {
                     .iter()
                     .filter(|f| item_name(&f.name) == *name)
                     .peekable();
-                canon.is_some()
-                    && defs.peek().is_some()
-                    && defs.all(|f| items.closure(&f.name) == **canon)
+                defs.peek().is_some()
+                    && defs.all(|f| items.closure(&f.name).as_ref() == Some(*canon))
             })
             .fold(0, |bits, (i, _)| bits | 1 << i);
         Self(bits)
@@ -56,20 +55,47 @@ fn item_name(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
 }
 
-fn canonical() -> &'static [Option<String>] {
-    static CANONICAL: OnceLock<Vec<Option<String>>> = OnceLock::new();
-    CANONICAL.get_or_init(|| {
-        let programs: Vec<_> = SOURCES
-            .iter()
-            .filter_map(|source| milkybar_lang::compile(source).ok())
-            .map(|p| crate::fold::resolve(&p, Isa::V2).unwrap_or(p))
-            .collect();
-        let mut items: Vec<_> = programs.iter().map(Items::new).collect();
-        PRIMS
-            .iter()
-            .map(|(name, ..)| items.iter_mut().find_map(|items| items.closure(name)))
-            .collect()
-    })
+static CANONICAL: LazyLock<Vec<String>> = LazyLock::new(|| {
+    checked(module::std_file)
+        .and_then(forms)
+        .unwrap_or_else(|error| panic!("the precompile contracts are incomplete: {error}"))
+});
+
+fn checked(read: impl Fn(&str) -> Option<String>) -> Result<Vec<ir::Program>, String> {
+    let mut programs = Vec::with_capacity(SOURCES.len());
+    let mut failures = Vec::new();
+    for path in SOURCES {
+        match runtime::typed(preview::check(path, &read)) {
+            Ok(program) => programs.push(program),
+            Err(errors) => failures.push(format!("{path} does not compile:\n{errors}")),
+        }
+    }
+    if failures.is_empty() {
+        Ok(programs)
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+
+/// The form of each of the `PRIMS`, in their order.
+fn forms(programs: Vec<ir::Program>) -> Result<Vec<String>, String> {
+    let programs: Vec<_> = (programs.into_iter())
+        .map(|p| fold::resolve(&p, Isa::V2).unwrap_or(p))
+        .collect();
+    let mut items: Vec<_> = programs.iter().map(Items::new).collect();
+    let mut forms = Vec::with_capacity(PRIMS.len());
+    let mut missing = Vec::new();
+    for (name, ..) in PRIMS {
+        match items.iter_mut().find_map(|items| items.closure(name)) {
+            Some(form) => forms.push(form),
+            None => missing.push(name),
+        }
+    }
+    if missing.is_empty() {
+        Ok(forms)
+    } else {
+        Err(format!("no source defines {}", missing.join(", ")))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -299,12 +325,45 @@ mod tests {
 
     #[test]
     fn every_prim_has_a_contract_definition() {
-        let missing: Vec<_> = PRIMS
-            .iter()
-            .zip(canonical())
-            .filter(|(_, canon)| canon.is_none())
-            .map(|((name, ..), _)| name)
-            .collect();
-        assert!(missing.is_empty(), "{missing:?}");
+        let forms = checked(module::std_file).and_then(forms).unwrap();
+        assert_eq!(forms.len(), PRIMS.len());
+    }
+
+    #[test]
+    fn the_contracts_are_the_same_through_the_legacy_frontend() {
+        let legacy = SOURCES.map(|path| {
+            let loaded = milkybar_lang::compile_root(path, module::std_file);
+            loaded.program.expect(path)
+        });
+        let legacy = forms(legacy.into()).unwrap();
+        for ((name, ..), (old, new)) in PRIMS.iter().zip(legacy.iter().zip(&*CANONICAL)) {
+            assert!(old == new, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_incomplete_contract_names_what_failed() {
+        let broken = checked(|path| match path {
+            "std/sha512.mb" => None,
+            "std/keccak.mb" => Some("fn".to_string()),
+            _ => module::std_file(path),
+        });
+        let broken = broken.unwrap_err();
+        assert!(!broken.contains("std/prims.mb"), "{broken}");
+        assert!(!broken.contains("std/sha256.mb"), "{broken}");
+        for path in ["std/sha512.mb", "std/keccak.mb"] {
+            let failure = format!("{path} does not compile:\n");
+            assert!(broken.contains(&failure), "{broken}");
+        }
+
+        let renamed = checked(|path| {
+            let text = module::std_file(path)?;
+            Some(
+                text.replace("prim_fadd", "sum")
+                    .replace("prim_keccak_f1600", "mix"),
+            )
+        });
+        let missing = renamed.and_then(forms).unwrap_err();
+        assert_eq!(missing, "no source defines prim_fadd, prim_keccak_f1600");
     }
 }

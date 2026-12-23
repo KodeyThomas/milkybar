@@ -491,8 +491,8 @@ accepts; the protocol manifest records `isa` and `gas_schedule`. Three things de
   program is one source string, so where a function came from is not known;
   `src/contract.rs` checks what it is instead. A `prim_*` lowers to `XOP` only
   when it, and every function, struct and constant it reaches, matches the
-  definition in `prims.mb`, `sha256.mb`, `sha512.mb` or `keccak.mb` (embedded
-  with `include_str!`), compared as IR with spans, struct numbering and
+  definition in the `prims.mb`, `sha256.mb`, `sha512.mb` or `keccak.mb` of the
+  standard library, compared as IR with spans, struct numbering and
   secrecy qualifiers left out. Anything else, such as a program's own
   `prim_fadd` or a library copy with a changed helper, is an ordinary
   function whose body runs on both ISAs. The precompile thus only ever

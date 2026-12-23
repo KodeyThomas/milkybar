@@ -3,8 +3,7 @@ use milkybar_source::scan::{self, TokenKind};
 use super::{Parser, span, unescaped};
 use crate::ast::Expr;
 use crate::preview::{PrimitiveKind, PrimitiveLine, text_operand};
-use crate::span::Diagnostic;
-use crate::token;
+use crate::span::{Diagnostic, Span};
 
 impl Parser<'_> {
     pub(super) fn primitive_line(
@@ -25,7 +24,7 @@ impl Parser<'_> {
     }
 
     /// The three tokens of a type such as `S.Sk` as one name.
-    pub(super) fn declared_type(&self, at: usize) -> Option<token::Token> {
+    pub(super) fn declared_type(&self, at: usize) -> Option<(String, Span)> {
         let [first, dot, last] = self.tokens.get(at..at + 3)? else {
             return None;
         };
@@ -36,8 +35,7 @@ impl Parser<'_> {
         };
         self.in_protocol.then(|| {
             let name = format!("{declared}.{ty}");
-            let at = span(first.span).merge(span(last.span));
-            token::Token::new(token::TokenKind::Ident(name), at)
+            (name, span(first.span).merge(span(last.span)))
         })
     }
 
