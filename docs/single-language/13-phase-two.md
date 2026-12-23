@@ -46,9 +46,10 @@ These belong to R7 or R8. None is a Phase 2 feature.
 | Work | Stage |
 |---|---|
 | Remove the old parsers and the generator, with their test evidence kept ([list](01c-legacy-retirement.md#what-can-be-deleted), [#489](https://github.com/KodeyThomas/milkybar/pull/489), [#490](https://github.com/KodeyThomas/milkybar/pull/490), [#491](https://github.com/KodeyThomas/milkybar/pull/491)) | R7 |
-| Restore the [missing warnings](12a-known-limitations.md#missing-warnings) for unused imports and items ([#488](https://github.com/KodeyThomas/milkybar/pull/488)) | R7 |
 | Correct `explain L0460`. [codes.rs](../../crates/milkybar-core/src/codes.rs) still says that values are only `bool` and that statements are only `let` and `assert`. | R7 or R8 |
 | Review the open boxes and the exceptions of the [default switch](10-release.md#default-switch) | R8 |
+
+[#488](https://github.com/KodeyThomas/milkybar/pull/488) has restored the warnings for [unused imports and items](12a-known-limitations.md#unused-imports-and-items).
 
 A regression found on the way is a Phase 1 fix, even if a Phase 2 item would hide it.
 

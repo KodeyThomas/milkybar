@@ -36,6 +36,7 @@ use milkybar_core::group::{Profile, twin};
 use milkybar_core::span::Span;
 use milkybar_core::{analyzer, ast, lexer, parser, span};
 use milkybar_lang::{Diagnostic, Severity, codes, module, preview};
+use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::plan::{Program, as_written};
 
 const SEED: [u8; 32] = [0x5a; 32];
@@ -574,6 +575,103 @@ fn the_secp256k1_twins_of_the_examples_have_the_same_engine_input() {
     let (same, differences) = judge_every(&twins, Origin::Kept, no_inverses);
     expect_none(&differences.iter().collect::<Vec<_>>());
     assert!(same >= 165, "only {same} of {}", twins.len());
+}
+
+#[test]
+fn every_kept_entry_is_of_a_compared_protocol() {
+    let sources: Vec<_> = recorded().into_iter().chain(twins()).collect();
+    kept::expect_only(sources.iter().map(|(_, source)| source.as_str()));
+}
+
+/// The files that no test writes, in the order in which the `provenance.txt` of each directory lists
+/// their digests.
+const SAVED: [(&str, &[&str]); 3] = [
+    (
+        "crates/milkybar-core/tests/trees",
+        &["legacy.txt", "../inputs.txt"],
+    ),
+    ("crates/milkybar-cli/tests/inline", &["trees.txt"]),
+    (
+        "crates/milkybar-proto/tests/core_inputs",
+        &[
+            "texts.txt",
+            "trees.txt",
+            "errors.txt",
+            "../refused_inputs.txt",
+        ],
+    ),
+];
+
+#[test]
+fn the_saved_files_have_their_recorded_digests() {
+    for (name, files) in SAVED {
+        let directory = common::repo_root().join(name);
+        let provenance = std::fs::read_to_string(directory.join("provenance.txt")).unwrap();
+        let listed: Vec<_> = (provenance.lines())
+            .filter_map(|line| line.trim_start().split_once("  "))
+            .filter(|(digest, _)| digest.len() == 64)
+            .map(|(digest, file)| (digest.to_string(), file))
+            .collect();
+        let found: Vec<_> = (files.iter())
+            .map(|file| {
+                let bytes = std::fs::read(directory.join(file)).unwrap();
+                (sha256_hex(&bytes), *file)
+            })
+            .collect();
+        assert_eq!(found, listed, "{name}");
+    }
+}
+
+/// Texts that an error can name, and how `Finding` compares them.
+const SPELLED: [(&str, &str); 33] = [
+    ("a - b - c", "a - b - c"),
+    ("(a - b) - c", "a - b - c"),
+    ("a - (b - c)", "a - (b - c)"),
+    ("a + (b + c)", "a + (b + c)"),
+    ("(a ++ b) ++ c", "a ++ b ++ c"),
+    ("a ++ (b ++ c)", "a ++ (b ++ c)"),
+    ("a + (b * c)", "a + b * c"),
+    ("(a + b) * c", "(a + b) * c"),
+    ("a * (b * c)", "a * (b * c)"),
+    ("(-a) + b", "-a + b"),
+    ("-(a + b)", "-(a + b)"),
+    ("(-a) * b", "-a * b"),
+    ("-(a * b)", "-(a * b)"),
+    ("-(-a)", "--a"),
+    ("a ++ (b[0..2])", "a ++ b[0..2]"),
+    ("(a ++ b)[0..2]", "(a ++ b)[0..2]"),
+    ("-(a[0..2])", "-a[0..2]"),
+    ("(-a)[0..2]", "(-a)[0..2]"),
+    ("(a[0..4])[1..2]", "a[0..4][1..2]"),
+    ("(a == b) == c", "(a == b) == c"),
+    ("a == (b == c)", "a == (b == c)"),
+    ("(a < b) == c", "(a < b) == c"),
+    ("a == (b < c)", "a == (b < c)"),
+    ("(a + b) == (c * d)", "a + b == c * d"),
+    ("a + (b == c)", "a + (b == c)"),
+    ("f((a), (b - c) - d)", "f(a, b - c - d)"),
+    ("f(a, b - (c - d))", "f(a, b - (c - d))"),
+    (r#"H.hash("t", (A.k))"#, r#"H.hash("t", A.k)"#),
+    ("0x6162", r#"b"ab""#),
+    ("0x00ff", r#"b"\x00\xff""#),
+    ("a  -  b", "a - b"),
+    ("b - a", "b - a"),
+    ("let  x  =  a", "let x = a"),
+];
+
+#[test]
+fn a_named_expression_loses_only_the_parentheses_that_it_does_not_need() {
+    for (text, expected) in SPELLED {
+        assert_eq!(expression::plain(text), expected, "{text}");
+        assert_eq!(expression::plain(expected), expected, "{text}");
+    }
+}
+
+#[test]
+fn the_converter_spells_a_named_expression_the_same() {
+    for (text, expected) in SPELLED {
+        assert_eq!(parsed::printed(text), expected, "{text}");
+    }
 }
 
 fn parts(pair: &Pair) -> (&[Finding], &Result<String, String>, Option<&Protocol>) {

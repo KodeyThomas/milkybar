@@ -94,9 +94,9 @@ Read every verdict together with its printed model, bounds, and reason.
 |---|---|
 | `VIOLATED` | A breaking run was found and confirmed on concrete values (replayed on the VM by default). |
 | `HOLDS` | No attack within the printed bounds, or a proof rule such as special soundness applied. Not a general proof. |
-| `UNKNOWN` | Search stopped early or does not cover the goal. No assurance. |
-| `VACUOUS` | The threat model corrupts a role the goal depends on. No assurance. |
-| `UNSUPPORTED` | Parsed but not checked (`zero_knowledge`, `never`). |
+| `UNKNOWN` | The goal was not decided. The search stopped early, does not cover it, or [did not run](crates/milkybar-cli/README.md#what-scan-reads), as for a protocol with persistent state. No assurance. |
+| `VACUOUS` | The threat model corrupts the owner of a secret, either party to an agreement, or the verifier of a soundness goal. No assurance. |
+| `UNSUPPORTED` | No analysis exists: for a `zero_knowledge` or `never` goal, or for every goal of a protocol with handlers or with a construct the engine cannot read. No assurance. |
 
 ## Commands
 

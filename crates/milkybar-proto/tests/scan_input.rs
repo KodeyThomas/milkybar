@@ -387,7 +387,7 @@ fn a_program_of_engine_constructs_has_no_unrepresented_one() {
 #[test]
 fn every_example_with_a_goal_is_fully_represented() {
     let mut scanned = 0;
-    for (name, source) in common::sources() {
+    for (name, source) in common::replay::examples() {
         let compiled = compile(&name, |path| {
             if path == name {
                 return Some(source.clone());

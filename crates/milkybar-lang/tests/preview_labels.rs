@@ -552,6 +552,13 @@ fn c91_every_sink_is_reported_directly_and_through_an_imported_function() {
         ("u8", "let x = k == 1 && q == 1;", "L0401", "k == 1"),
         ("u8", "let x = k == 1 || q == 1;", "L0401", "k == 1"),
         ("u64", "for i in 0..k { }", "L0401", "k"),
+        ("u64", "for i in k..4 { }", "L0401", "k"),
+        (
+            "E",
+            "let x = match k { E::A => 1u8, E::B => 2 };",
+            "L0401",
+            "k",
+        ),
         ("u8", "assert k == 1;", "L0408", "k == 1"),
         ("u64", "let a = [0u8; 4]; let x = a[k];", "L0403", "k"),
         ("u64", "let mut a = [0u8; 4]; a[k] = 1;", "L0403", "k"),
@@ -561,7 +568,17 @@ fn c91_every_sink_is_reported_directly_and_through_an_imported_function() {
             "L0403",
             "k",
         ),
+        (
+            "u64",
+            "let b: bytes = b\"ab\"; let x = len(b[k..2]);",
+            "L0403",
+            "k",
+        ),
+        ("Vec<u8, 2>", "let x = k[0];", "L0403", "k"),
+        ("Vec<u8, 2>", "let mut v = k; v[0] = 1;", "L0403", "0"),
         ("u8", "let x = k / q;", "L0404", "k"),
+        ("u8", "let x = q / k;", "L0404", "k"),
+        ("u8", "let x = k % q;", "L0404", "k"),
         ("u8", "let x = q % k;", "L0404", "k"),
         ("F", "let x = q / k;", "L0427", "k"),
         ("F", "let x = inv(k);", "L0427", "k"),
@@ -569,7 +586,11 @@ fn c91_every_sink_is_reported_directly_and_through_an_imported_function() {
         ("u8", "let x = q >> k;", "L0405", "k"),
         ("u8", "let x = k < q;", "L0405", "k < q"),
         ("u8", "let x = q >= k;", "L0405", "q >= k"),
+        ("u8", "let x = k <= q;", "L0405", "k <= q"),
+        ("u8", "let x = q > k;", "L0405", "q > k"),
         ("bytes", "let x = k == q;", "L0406", "k == q"),
+        ("bytes", "let x = q != k;", "L0406", "q != k"),
+        ("S", "let x = k == q;", "L0406", "k == q"),
         ("u8", "let x = k + q;", "L0422", "k + q"),
         ("u8", "let x = q - k;", "L0422", "q - k"),
         ("u8", "let x = k * q;", "L0422", "k * q"),
@@ -581,35 +602,66 @@ fn c91_every_sink_is_reported_directly_and_through_an_imported_function() {
             "L0407",
             "p::prim_fmul(k, q, q)",
         ),
+        (
+            "u256",
+            "let c = p::PrimCurve { p: k, a: q, b: q }; let g = p::PrimSw { x: q, y: q, z: q };
+             let x = p::prim_sw_smul(c, q, g);",
+            "L0407",
+            "p::prim_sw_smul(c, q, g)",
+        ),
+        (
+            "u256",
+            "let c = p::PrimCurve { p: q, a: q, b: q }; let g = p::PrimSw { x: q, y: q, z: q };
+             let x = p::prim_sw_smul_vt(c, k, g);",
+            "L0407",
+            "p::prim_sw_smul_vt(c, k, g)",
+        ),
         ("u8", "let x: public u8 = k;", "L0409", "k"),
+        ("u8", "let mut x: public u8 = q; x = k;", "L0409", "k"),
+        ("u8", "let x = R { id: k };", "L0409", "k"),
+        ("u8", "let mut x = R { id: q }; x.id = k;", "L0409", "k"),
+        ("u8", "return k;", "L0409", "k"),
     ];
-    let text = |files: Files, span: Span| {
-        let sources: Vec<_> = files.iter().map(|(_, source)| *source).collect();
-        sources.join("\n")[span.start..span.end].to_string()
-    };
     for (ty, body, code, site) in sinks {
-        let imports = "import \"std/prims.mb\" as p; pub field F = 17;";
-        let direct = format!("{imports} fn sink(k: secret {ty}, q: {ty}) {{ {body} }}");
+        let span_in = |source: &str| {
+            let start = source.rfind(body).unwrap() + body.rfind(site).unwrap();
+            Span::new(start, start + site.len())
+        };
+        let items = "import \"std/prims.mb\" as p; pub field F = 17; pub enum E { A, B }
+            pub struct S { tag: bytes, n: u8 } pub struct R { id: public u8 }";
+        let result = if body.starts_with("return") {
+            " -> public u8"
+        } else {
+            ""
+        };
+        let direct = format!("{items} fn sink(k: secret {ty}, q: {ty}){result} {{ {body} }}");
         let found = unified(&[("main.mb", &direct)]);
         assert_eq!(found.len(), 1, "{body}: {found:?}");
         assert_eq!(found[0].code, code, "{body}: {found:?}");
-        let span = found[0].span;
-        assert_eq!(&direct[span.start..span.end], site, "{body}");
+        assert_eq!(found[0].span, span_in(&direct), "{body}: {found:?}");
 
-        let library = format!("{imports} pub fn sink(k: {ty}, q: {ty}) {{ {body} }}");
-        let own = if ty == "F" { "lib::F" } else { ty };
+        let library = format!("{items} pub fn sink(k: {ty}, q: {ty}){result} {{ {body} }}");
+        let own = if ["E", "F", "S"].contains(&ty) {
+            format!("lib::{ty}")
+        } else {
+            ty.to_string()
+        };
         let root = format!(
             "import \"lib.mb\" as lib; fn f(k: secret {own}, q: {own}) {{ lib::sink(k, q); }}"
         );
-        let files = [("main.mb", root.as_str()), ("lib.mb", library.as_str())];
-        let found = unified(&files);
+        let found = unified(&[("main.mb", &root), ("lib.mb", &library)]);
         assert_eq!(found.len(), 1, "{body}: {found:?}");
         assert_eq!(found[0].code, codes::SECRET_IN_CALLEE, "{body}: {found:?}");
-        assert_eq!(text(&files, found[0].span), "lib::sink(k, q)");
-        let related: Vec<_> = (found[0].notes.iter())
-            .filter_map(|(_, span)| span.map(|span| text(&files, span)))
-            .collect();
-        assert!(related.iter().any(|r| r == site), "{body}: {related:?}");
+        let call = found[0].span;
+        assert_eq!(&root[call.start..call.end], "lib::sink(k, q)", "{body}");
+        let related: Vec<_> = found[0].notes.iter().filter_map(|(_, at)| *at).collect();
+        let (library_start, sink) = (root.len() + 1, span_in(&library));
+        let sink = Span::new(library_start + sink.start, library_start + sink.end);
+        assert_eq!(related, [sink], "{body}: {found:?}");
+
+        let public = root.replacen("k: secret ", "k: ", 1);
+        let found = unified(&[("main.mb", &public), ("lib.mb", &library)]);
+        assert_eq!(found, [], "{body}");
     }
 }
 

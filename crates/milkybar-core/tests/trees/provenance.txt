@@ -15,3 +15,7 @@ Sources, by the SHA-256 of their text
 
 An entry is never written again to remove a difference. A tree that the analyzer refuses is kept as
 it is, with the kind that each binding has in the source.
+
+SHA-256 of each file
+  7f0445b650515358c728e1a144295e66aec9df3cb68d5cc08afca4d2418b39fc  legacy.txt
+  d4528ffba953b1c186d11cc57a38ddcddefcf18fca5c5d1ba651b2f3d1837211  ../inputs.txt
