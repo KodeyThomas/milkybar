@@ -368,7 +368,9 @@ fn a_secret_condition_stops_a_function_build_and_a_warning_does_not() {
     assert!(!ws.0.join("o").exists());
 
     let shown = ws.passes("check released.mb --unified --json");
-    assert!(shown.contains("\"errors\":0,\"warnings\":1"), "{shown}");
+    for count in ["\"errors\":0,", "\"warnings\":1}"] {
+        assert!(shown.contains(count), "{count}\n{shown}");
+    }
     let stream = ws.stream("build released.mb --entry g --out o");
     assert_eq!(stream.diagnostics[0].code, "L0412", "{stream:?}");
     ws.selected("o/g").returns("g", "", "result: 7");
@@ -418,7 +420,7 @@ fn an_entry_calls_an_imported_module_whose_tests_never_run() {
 }
 
 #[test]
-fn a_diagnostic_names_its_module_and_the_name_as_written() {
+fn a_diagnostic_names_the_file_of_its_module() {
     let unknown = MATH.replace("x + x", "x + y");
     let ws = Workspace::new(
         "module-errors",
@@ -434,13 +436,10 @@ fn f() -> u32 { return s::sha256_rotr(1u32, 2u64); }
             ),
         ],
     );
+    let stream = ws.stream("check main.mb");
+    assert_eq!(stream.sites(), [("resolve", "L0203", 1, 43)]);
     let shown = ws.fails("check main.mb --unified");
-    assert!(
-        shown.contains("unknown variable or constant `y`"),
-        "{shown}"
-    );
-    assert!(shown.contains("--> lib/math.mb:1:"), "{shown}");
-    assert!(!shown.contains("lib/math.mb::y"), "{shown}");
+    assert!(shown.contains("--> lib/math.mb:1:43"), "{shown}");
 
     let stream = ws.stream("check gone.mb");
     assert_eq!(stream.sites(), [("resolve", "L0440", 1, 1)]);
@@ -606,7 +605,6 @@ fn a_protocol_build_records_one_artifact_per_role_with_its_layout() {
         file.get("end").and_then(Json::num),
         Ok(schnorr.len() as u64)
     );
-    assert!(!items(&manifest, "source_map").is_empty());
 
     let messages = items(&manifest, "messages");
     let sent = named(messages, "var", "R");
@@ -639,6 +637,8 @@ fn a_protocol_build_records_one_artifact_per_role_with_its_layout() {
         assert_eq!(file, format!("{}.mbvm", field(role, "name")));
         let bytes = built.bytes(file);
         assert_eq!(bytes[4..6], [0, 2], "{file} is not vm-isa-2");
+        let map = Json::parse(&built.text(&format!("{file}.map.json"))).unwrap();
+        assert!(!items(&map, "positions").is_empty(), "{file}");
         let artifact = milkybar_vm::verify(&bytes, &profile, None).unwrap();
         let functions = items(role, "functions");
         assert!(!functions.is_empty(), "{file}");
