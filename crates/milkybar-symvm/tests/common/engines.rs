@@ -17,7 +17,7 @@ use milkybar_proto::Generated;
 use milkybar_proto::artifact::Artifacts;
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
-use rand_core::OsRng;
+use rand_core::{CryptoRng, OsRng, RngCore};
 
 use super::replay::{self, Root};
 
@@ -37,9 +37,14 @@ pub struct Subject {
 
 pub fn subject(source: &str) -> Result<Subject, String> {
     let root = Root::read(source)?;
-    let (generated, artifacts) = (root.lowered(&profile())).ok_or("no VM runs the protocol")?;
+    compiled(&root).ok_or_else(|| "no VM runs the protocol".into())
+}
+
+/// The code of a protocol and its summary, or none if no VM runs it.
+pub fn compiled(root: &Root) -> Option<Subject> {
+    let (generated, artifacts) = root.lowered(&profile())?;
     let summary = summarize(&generated, &artifacts, &profile(), 16);
-    Ok(Subject {
+    Some(Subject {
         proto: root.protocol().clone(),
         generated,
         artifacts,
@@ -53,14 +58,24 @@ pub fn text(example: &str) -> String {
 }
 
 pub fn vm_attack(subject: &Subject, options: &AttackOptions) -> Result<AttackReport, Diagnostic> {
+    vm_attack_on(&subject.proto, subject, options, &mut OsRng)
+}
+
+/// The attack on `proto`, whose code is that of `subject`.
+pub fn vm_attack_on(
+    proto: &Protocol,
+    subject: &Subject,
+    options: &AttackOptions,
+    rng: &mut (impl RngCore + CryptoRng),
+) -> Result<AttackReport, Diagnostic> {
     let Subject {
-        proto,
         generated,
         artifacts,
         summary,
+        ..
     } = subject;
     let replay = StateReplay::new(generated, artifacts, profile()).expect("interprets");
-    attack_with_summary(proto, summary, Some(&replay), options, &mut OsRng)
+    attack_with_summary(proto, summary, Some(&replay), options, rng)
 }
 
 pub fn corpus<T: Send>(f: impl Fn(String, Subject) -> T + Sync) -> Vec<T> {

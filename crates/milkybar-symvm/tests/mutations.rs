@@ -6,16 +6,15 @@ mod replay;
 use std::collections::BTreeSet;
 
 use engines::{
-    Found, Subject, VM_ONLY, VmOnly, corpus, kinds, profile, proved_only_by_the_vm, proves_a_goal,
-    subject, text, unjustified, vm_attack,
+    Found, Subject, VM_ONLY, VmOnly, corpus, kinds, proved_only_by_the_vm, proves_a_goal, subject,
+    text, unjustified, vm_attack, vm_attack_on,
 };
 use milkybar_core::ast::{
     BindingKind, LeakDecl, LocalStmt, Protocol, RoleItem, StepItem, ThreatDecl, TimedCorrupt,
 };
-use milkybar_core::attack::{AttackOptions, attack, attack_with_summary};
+use milkybar_core::attack::{AttackOptions, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::Profile;
-use milkybar_host::replay::StateReplay;
 
 /// The examples of `docs` that write out the only encoding and hash of their group, and are
 /// otherwise those of the same name in `corpus`. The engines get the same mutations from both.
@@ -214,14 +213,7 @@ fn kind_mutations(proto: &Protocol, source: &str) -> Vec<(String, String)> {
 fn vm_only(proto: &Protocol, subject: &Subject) -> Vec<String> {
     let options = AttackOptions::default();
     let rng = || Sha256CtrDrbg::new([0x5a; 32]);
-    let Subject {
-        generated,
-        artifacts,
-        summary,
-        ..
-    } = subject;
-    let replay = StateReplay::new(generated, artifacts, profile()).expect("interprets");
-    let vm = attack_with_summary(proto, summary, Some(&replay), &options, &mut rng());
+    let vm = vm_attack_on(proto, subject, &options, &mut rng());
     let vm = kinds(&vm.expect("the VM engine runs"));
     if !proves_a_goal(&vm) {
         return Vec::new();
