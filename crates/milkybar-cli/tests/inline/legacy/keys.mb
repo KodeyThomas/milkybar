@@ -1,0 +1,43 @@
+protocol Keys {
+        group G = Ristretto255;
+        mac M = hmac_sha256;
+        kdf K = hkdf_sha256;
+        aead E = chacha20_poly1305;
+        psk k: E.Key shared A, B;
+        psk j: M.Key shared C, B, A;
+        role A { secret x = random(Scalar); public X = x * G; nonce n = random(E.Nonce); }
+        role B { knows A.X; public id = random(Bytes<5>); }
+        role C { knows B.id; }
+        step s {
+            B -> A: id;
+            A { let c = E.enc(k, n, "é", x); let prk = K.extract(id, k); }
+            A -> B: n, c;
+            B { let y: Scalar = E.dec(k, n, "é", c); let t = M.mac(j, y, id, c, 0x0102); }
+            B -> A: t; B -> C: c;
+        }
+        step r {
+            A {
+                nonce o = random(E.Nonce);
+                let d = E.enc(k, o, t, X);
+                let q = K.extract("salt", d, 7);
+                let u: M.Key = K.expand(q, id);
+                let f: E.Nonce = K.expand(q, "n");
+                let e = E.enc(k, f, "k", u);
+            }
+            A -> B: o, d, e;
+        }
+        step q {
+            B {
+                let Y: Point = E.dec(k, o, t, d);
+                let p = K.extract("salt", d, 7);
+                let w: M.Key = K.expand(p, id);
+                let un: E.Nonce = K.expand(p, "n");
+                let v: M.Key = E.dec(k, un, "k", e);
+                let same = v == w;
+            }
+        }
+        verify A { assert t == M.mac(j, x, id, c, 0x0102); }
+        verify B { assert same; assert Y == X; }
+        verify C { assert M.mac(j, c) == M.mac(j, c); }
+        verify { assert A.u == B.w; }
+    }

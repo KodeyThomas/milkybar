@@ -1,0 +1,10 @@
+== bad_fn_arity.mb: 1
+M0403 | file / protocol BadFnArity #1 / role Alice #1, statement 1 | add2(1)
+== bad_fn_capture.mb: 1
+M0304 | function steal #1, statement 1 | x
+== bad_fn_hash_scalar.mb: 1
+M0107 | function challenge #1, statement 1 | hash_scalar("fs-v1", X, R)
+== bad_fn_random.mb: 1
+M0107 | function fresh #1, statement 1 | random(Scalar)
+== bad_fn_recursion.mb: 1
+M0305 | function ping | fn ping(x: Scalar) -> Scalar { pong(x + 1) }

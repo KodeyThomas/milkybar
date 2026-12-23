@@ -1,0 +1,2 @@
+protocol P { verify {} role A { public on = true; } verify A {} role B { knows A.on; }
+        verify { assert A.on == B.on; } verify { assert B.on; assert true; } }

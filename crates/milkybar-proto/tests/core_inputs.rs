@@ -1,8 +1,12 @@
+#[path = "../../milkybar-cli/tests/common/expression.rs"]
+mod expression;
 #[path = "../../milkybar-core/tests/common/false_holds.rs"]
 mod false_holds;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/frontend.rs"]
 mod frontend;
+#[path = "../../milkybar-cli/tests/common/input.rs"]
+mod input;
 #[path = "common/inverses.rs"]
 mod inverses;
 #[path = "../../milkybar-cli/tests/common/judge.rs"]
@@ -10,18 +14,22 @@ mod judge;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/meaning.rs"]
 mod meaning;
+#[path = "../../milkybar-cli/tests/common/parsed.rs"]
+mod parsed;
+#[path = "../../milkybar-core/tests/common/trees.rs"]
+mod trees;
 
 use std::path::Path;
 
 use frontend::settle;
 use judge::judge_all;
-use meaning::{Finding, Legacy, compare_analysis, unified_findings};
+use meaning::{Finding, compare_analysis, unified_findings};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Profile, twin};
 use milkybar_core::span::Span;
-use milkybar_core::{lexer, parser};
+use milkybar_core::{analyzer, ast, lexer, parser, span};
 use milkybar_lang::{Diagnostic, Severity, codes, module, preview};
 use milkybar_proto::plan::{Program, as_written};
 
@@ -331,7 +339,7 @@ fn judge(source: &str, inverses: Inverses) -> Judged {
             _ => Judged::BothRefuse,
         };
     }
-    let old = Legacy::new(source.into());
+    let old = parsed::legacy(source.into());
     let legacy = old.refusal();
     let differs = |unified, what| {
         Judged::Differs(Difference {
@@ -464,6 +472,66 @@ fn the_protocols_of_the_core_tests_have_the_same_engine_input() {
         assert!(occurs, "no longer occurs: {row:?}");
     }
     assert!(same >= 430, "only {same} of {}", sources.len());
+}
+
+/// Where a comparison that needs neither the legacy parser nor the converter gives another answer
+/// than one that uses them.
+fn disagreements(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut compare = |text: Option<&str>| {
+        let text = text.unwrap_or_default();
+        let (before, after) = (parsed::printed(text), expression::plain(text));
+        if before != after {
+            found.push(format!("`{before}` is shown as `{after}`"));
+        }
+    };
+    let tree = parser::parse_str(source);
+    let errors = match &tree {
+        Ok(protocol) => analyzer::analyze(protocol),
+        Err(errors) => errors.clone(),
+    };
+    for error in &errors {
+        compare(source.get(error.span.start..error.span.end));
+    }
+    let Ok(text) = milkybar_convert::convert(source) else {
+        return found;
+    };
+    if let Ok(Err(errors)) = settle(ROOT, &text) {
+        for error in &errors {
+            compare(text.get(error.span.start..error.span.end));
+        }
+    }
+    let program = analysed(&text);
+    let plan = program.as_ref().and_then(Program::plan);
+    if let (Ok(tree), Some(plan)) = (&tree, plan) {
+        let before = parsed::same_print(tree, &plan.engine_input);
+        let after = input::same_engine_input(tree, &plan.engine_input);
+        if before.is_some_and(|same| same != after.is_ok()) {
+            found.push(format!("the print is the same: {before:?}, but {after:?}"));
+        }
+    }
+    found
+}
+
+#[test]
+fn a_comparison_without_the_legacy_parser_gives_the_same_answers() {
+    let mut sources = Vec::new();
+    let kept = common::repo_root().join("crates/milkybar-cli/tests/conversion");
+    old_texts(&kept, &mut sources);
+    let inputs = INPUTS.split_terminator(END).enumerate();
+    sources.extend(inputs.map(|(at, text)| (format!("input {at}"), text.to_string())));
+    let twins: Vec<_> = (sources.iter())
+        .filter_map(|(name, text)| Some((format!("{name}, twin"), twin(text, Profile::SECP256K1)?)))
+        .collect();
+    sources.extend(twins);
+    let found = judge_all(&sources, |(name, source)| {
+        let found = disagreements(source).into_iter();
+        found
+            .map(|what| format!("{name}: {what}"))
+            .collect::<Vec<_>>()
+    });
+    let found: Vec<_> = found.into_iter().flatten().collect();
+    assert!(found.is_empty(), "{}\n{}", found.len(), found.join("\n"));
 }
 
 fn old_texts(directory: &Path, found: &mut Vec<(String, String)>) {

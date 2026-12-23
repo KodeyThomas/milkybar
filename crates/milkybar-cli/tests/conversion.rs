@@ -1,8 +1,12 @@
 mod common;
+#[path = "common/expression.rs"]
+mod expression;
 #[path = "common/frontend.rs"]
 mod frontend;
 #[path = "common/frozen.rs"]
 mod frozen;
+#[path = "common/input.rs"]
+mod input;
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
 mod json;
@@ -10,6 +14,10 @@ mod json;
 mod judge;
 #[path = "common/meaning.rs"]
 mod meaning;
+#[path = "common/saved.rs"]
+mod saved;
+#[path = "../../milkybar-core/tests/common/trees.rs"]
+mod trees;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -20,6 +28,7 @@ use frozen::{Frozen, Record};
 use json::Json;
 use judge::judge_all;
 use meaning::{Difference, Legacy, compare};
+use milkybar_core::{ast, span};
 use milkybar_proto::manifest::sha256_hex;
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
@@ -36,7 +45,7 @@ fn read(path: PathBuf) -> String {
 
 fn pair(sessions: &Frozen, name: &str) -> (Legacy, String) {
     let new = repo_root().join("examples").join(name);
-    let mut old = Legacy::new(read(old_texts().join(name)));
+    let mut old = saved::legacy(name, read(old_texts().join(name)));
     if old.accepted().is_some() {
         let kept = sessions.get(name).unwrap_or_else(|e| panic!("{e}"));
         old = old.with_sessions(kept.lines.clone());
@@ -106,7 +115,7 @@ fn every_legacy_protocol_without_errors_has_its_kept_sessions() {
 fn the_legacy_generator_still_gives_the_kept_sessions() {
     let sessions = Frozen::read("sessions");
     let failures = judge_all(&protocol_files(&old_texts()), |name| {
-        let old = Legacy::new(read(old_texts().join(name)));
+        let old = saved::legacy(name, read(old_texts().join(name)));
         old.same_as_kept(sessions.records.get(name).map(|kept| &kept.lines[..]))
             .err()
             .map(|difference| format!("{name}: {difference}"))

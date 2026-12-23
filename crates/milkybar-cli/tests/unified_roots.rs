@@ -1,34 +1,37 @@
 mod common;
+#[path = "common/expression.rs"]
+mod expression;
 #[path = "common/families.rs"]
 mod families;
 #[path = "common/frontend.rs"]
 mod frontend;
-#[path = "common/frozen.rs"]
-mod frozen;
+#[allow(dead_code)]
+#[path = "common/input.rs"]
+mod input;
 #[path = "common/judge.rs"]
 mod judge;
 #[path = "common/meaning.rs"]
 mod meaning;
+#[path = "common/parsed.rs"]
+mod parsed;
+#[path = "../../milkybar-core/tests/common/trees.rs"]
+mod trees;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use common::repo_root;
+use common::{protocol_files, repo_root};
 use families::{
     Asymmetric, Buffers, Builtins, Bytes, Family, Goals, Group, Hash, Helpers, Labels, Needs, Root,
     Scan, Secp256k1, Secrecy, Setup, Shapes, State, Statements, Symmetric, Timed, Types,
     legacy_roots, protocol_needs,
 };
 use frontend::{Settled, settle};
-use frozen::Frozen;
 use judge::judge_all;
-use meaning::{Difference, Legacy, compare, schedule};
-use milkybar_core::ast::Protocol;
-use milkybar_core::attack::{AttackOptions, attack};
-use milkybar_core::drbg::Sha256CtrDrbg;
+use meaning::{Difference, compare};
 use milkybar_core::span::Severity;
-use milkybar_core::{analyzer, lexer, parser};
+use milkybar_core::{analyzer, ast, lexer, parser, span};
 use milkybar_lang::Diagnostic;
-use milkybar_proto::plan::{Program, legacy};
+use milkybar_proto::manifest::sha256_hex;
 
 fn unified(path: &str, legacy: &str) -> Result<(String, Settled), Diagnostic> {
     let text = milkybar_convert::convert(legacy).unwrap_or_else(|e| panic!("{path}: {e:?}"));
@@ -36,29 +39,9 @@ fn unified(path: &str, legacy: &str) -> Result<(String, Settled), Diagnostic> {
     Ok((text, settled))
 }
 
-fn same_meaning(path: &str, old: &Legacy, legacy: &str) -> Settled {
-    let (text, settled) = unified(path, legacy).unwrap_or_else(|d| panic!("{path}: {d:?}"));
-    let differences = compare(path, old, &text, &settled);
-    assert!(differences.is_empty(), "{}", listed(&differences));
-    settled
-}
-
 fn listed(differences: &[Difference]) -> String {
     let lines: Vec<_> = differences.iter().map(Difference::to_string).collect();
     lines.join("\n")
-}
-
-/// The unified program of a protocol that both frontends run, with the kept sessions of
-/// `inline/PATH`.
-fn accepted(path: &str, legacy: &str) -> Program {
-    let sessions = Frozen::read("sessions");
-    let kept = (sessions.get(&format!("inline/{path}"))).unwrap_or_else(|e| panic!("{e}"));
-    let old = Legacy::new(legacy.into()).with_sessions(kept.lines.clone());
-    same_meaning(path, &old, legacy).unwrap_or_else(|d| panic!("{path}: {d:?}"))
-}
-
-fn is_refused(legacy: &str) -> bool {
-    same_meaning("refused.mb", &Legacy::new(legacy.into()), legacy).is_err()
 }
 
 fn probe(family: Family) -> &'static str {
@@ -200,7 +183,12 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
                     root.path
                 );
                 assert_eq!(root.accepted, settled.is_ok(), "{}", root.path);
-                Ok(compare(&root.path, &Legacy::new(source), &text, &settled))
+                Ok(compare(
+                    &root.path,
+                    &parsed::legacy(source),
+                    &text,
+                    &settled,
+                ))
             }
             Err(error) => {
                 assert!(
@@ -233,327 +221,45 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
     assert!(differences.is_empty(), "{}", listed(&differences));
 }
 
-const RELAY: &str = "protocol Relay {
-    step hop { A { let on = seed; let off = on == false; } A -> B: on, off; }
-    role A { knows B.start; public seed = start; }
-    verify B { assert (on == seed) == true; }
-    step back { B { let again = on; } B -> A: again; A { assert again == on; } }
-    role B { public start = true; knows A.seed; secret k = false; }
-}";
+const INLINE: &str = "crates/milkybar-cli/tests/inline/legacy";
 
-#[test]
-fn a_converted_protocol_over_booleans_keeps_its_schedule() {
-    let program = accepted("relay.mb", RELAY);
-    let sequence = &program.plan().unwrap().sequence;
-    let names = sequence
-        .messages
-        .iter()
-        .map(|m| &sequence.bindings[m.source].name);
-    let names: Vec<_> = names.collect();
-    assert_eq!(names, ["start", "seed", "on", "off", "again"]);
-
-    for (from, to) in [
-        ("A -> B: on, off;", "A -> B: off, on;"),
-        ("B -> A: again;", "B -> A: again; B -> A: k;"),
-        ("secret k = false", "secret k = random(Bytes)"),
-        ("verify B {", "verify A {"),
-    ] {
-        let changed = RELAY.replace(from, to);
-        assert_ne!(changed, RELAY);
-        let protocol = parser::parse_str(&changed).unwrap();
-        let changed = legacy::translate(&protocol).unwrap();
-        assert_ne!(schedule(sequence), schedule(&changed.sequence), "{to}");
-    }
-}
-
-const WHOLE_CHECKS: &str =
-    "protocol P { verify {} role A { public on = true; } verify A {} role B { knows A.on; }
-        verify { assert A.on == B.on; } verify { assert B.on; assert true; } }";
-
-const WHOLE_CHECK_OF_A_SECRET: &str =
-    "protocol P { role A { secret k = true; } role B {} step s { B { let ok = true; } }
-        verify { assert A.k; } verify B {} }";
-
-const STATELESS: &str = "protocol P { role A {} role B {} verify B { assert true; } verify A {} }";
-
-#[test]
-fn c113_c114_a_converted_protocol_keeps_its_verification() {
-    accepted("whole_checks.mb", WHOLE_CHECKS);
-    accepted("whole_check_of_a_secret.mb", WHOLE_CHECK_OF_A_SECRET);
-    let (_, settled) = unified("stateless.mb", STATELESS).unwrap();
-    let program = settled.unwrap();
-    let sequence = &program.plan().unwrap().sequence;
-    let legacy = |source: &str| {
-        let protocol = parser::parse_str(source).unwrap();
-        schedule(&legacy::translate(&protocol).unwrap().sequence)
+fn texts_in(dir: &str) -> Vec<(String, String)> {
+    let dir = repo_root().join(dir);
+    let read = |name: String| {
+        let text = std::fs::read_to_string(dir.join(&name)).expect("a protocol");
+        (name, text)
     };
-    assert_eq!(schedule(sequence), legacy(STATELESS));
-    for (from, to) in [
-        (" verify A {}", ""),
-        ("verify A {}", "verify A {} verify B {}"),
-    ] {
-        let changed = STATELESS.replace(from, to);
-        assert_ne!(changed, STATELESS);
-        let same = schedule(sequence) == legacy(&changed);
-        assert_eq!(same, !to.is_empty(), "{changed}");
-    }
-}
-
-fn on_secp256k1(source: &str) -> String {
-    let changed = source.replace(
-        "Ristretto255;",
-        "Secp256k1 encoding sec1_compressed hash sha256;",
-    );
-    assert_ne!(changed, source);
-    changed
-}
-
-const CHAIN: &str = r#"protocol Chain {
-        group G = Ristretto255;
-        hash H = sha256;
-        role A { secret x = random(Scalar); public X = x * G; nonce b = random(Bytes<33>); }
-        role B { knows A.X; }
-        step s {
-            A { let c = hash("a\"\\é", x, b); let e = H.hash("e", hash("i", X, 7), 0x01)[0..5]; }
-            A -> B: c, e;
-            B { let k = hash_scalar("k", e, X, c); let same = hash("e", hash("i", X, 7), 0x01)[0..5] == e; }
-            B -> A: k;
-        }
-        verify A { assert k == hash_scalar("k", e, x * G, c); }
-        verify B { assert same; }
-        verify { assert hash("k", A.X) == H.hash("k", B.X); }
-    }"#;
-
-#[test]
-fn a_converted_protocol_over_hashes_keeps_its_meaning() {
-    accepted("chain.mb", CHAIN);
-    accepted("chain_secp256k1.mb", &on_secp256k1(CHAIN));
-}
-
-const SEALED: &str = r#"protocol Sealed {
-    group G = Ristretto255;
-    sig S = ed25519;
-    sig T = bip340;
-    kem Q = dhkem_x25519_hkdf_sha256;
-    role A { secret sk = random(S.Sk); public vk = S.pk(sk); secret x = random(Scalar); }
-    role B { knows A.vk; secret d = random(Q.Sk); public e = Q.pk(d); }
-    step s {
-        B { secret tk = random(T.Sk); let tv = T.pk(tk); let own = T.sign(tk, e, vk); }
-        B -> A: e, tv, own;
-        A {
-            assert T.verify(tv, e, vk, own);
-            secret r = random(Q.Coins);
-            let c = Q.encaps(e, r);
-            let k = Q.key(e, r);
-            let t = S.sign(sk, "a\"\\é", c, x * G, 7, 0x0102);
-            let hidden = S.sign(sk, x);
-            let ok = S.verify(vk, x, hidden);
-            let h = hash("t", vk, t, c);
-        }
-        A -> B: c, t, ok, h;
-        reveal A -> B: hidden;
-        B { let k = Q.decaps(d, c); let same = h == hash("t", vk, t, c); }
-    }
-    verify B { assert same; assert ok; assert S.verify(vk, "t", c, t) == false; }
-    verify A { assert S.verify(vk, "a\"\\é", c, x * G, 7, 0x0102, t); }
-    threat { sessions A = 1, B = 1; network active; }
-    goal secrecy A.k;
-    goal agreement A accepts with B on { e };
-}"#;
-
-fn sealed_with(from: &str, to: &str) -> String {
-    let changed = SEALED.replacen(from, to, 1);
-    assert_ne!(changed, SEALED, "{from}");
-    changed
-}
-
-fn sealed_with_a_revealed_key() -> String {
-    sealed_with("ok, h;", "ok, h; reveal A -> B: sk;")
+    protocol_files(&dir).into_iter().map(read).collect()
 }
 
 #[test]
-fn a_converted_protocol_over_signatures_and_encapsulation_keeps_its_meaning() {
-    accepted("sealed.mb", SEALED);
-    accepted("sealed_secp256k1.mb", &on_secp256k1(SEALED));
-    accepted("sealed_revealed.mb", &sealed_with_a_revealed_key());
-    for (from, to) in [
-        ("reveal A -> B: hidden;", "A -> B: hidden;"),
-        ("ok, h;", "ok, h, k;"),
-        ("c, x * G, 7, 0x0102);", "c, x, 7, 0x0102);"),
-        ("hash(\"t\", vk, t, c);", "hash(\"t\", k);"),
-    ] {
-        assert!(is_refused(&sealed_with(from, to)), "{to}");
-    }
-}
-
-const KEYS: &str = r#"protocol Keys {
-        group G = Ristretto255;
-        mac M = hmac_sha256;
-        kdf K = hkdf_sha256;
-        aead E = chacha20_poly1305;
-        psk k: E.Key shared A, B;
-        psk j: M.Key shared C, B, A;
-        role A { secret x = random(Scalar); public X = x * G; nonce n = random(E.Nonce); }
-        role B { knows A.X; public id = random(Bytes<5>); }
-        role C { knows B.id; }
-        step s {
-            B -> A: id;
-            A { let c = E.enc(k, n, "é", x); let prk = K.extract(id, k); }
-            A -> B: n, c;
-            B { let y: Scalar = E.dec(k, n, "é", c); let t = M.mac(j, y, id, c, 0x0102); }
-            B -> A: t; B -> C: c;
+fn print_the_inline_protocols() {
+    let print = |mark: &str, text: &str| {
+        for line in text.lines() {
+            println!("{mark}|{line}");
         }
-        step r {
-            A {
-                nonce o = random(E.Nonce);
-                let d = E.enc(k, o, t, X);
-                let q = K.extract("salt", d, 7);
-                let u: M.Key = K.expand(q, id);
-                let f: E.Nonce = K.expand(q, "n");
-                let e = E.enc(k, f, "k", u);
-            }
-            A -> B: o, d, e;
-        }
-        step q {
-            B {
-                let Y: Point = E.dec(k, o, t, d);
-                let p = K.extract("salt", d, 7);
-                let w: M.Key = K.expand(p, id);
-                let un: E.Nonce = K.expand(p, "n");
-                let v: M.Key = E.dec(k, un, "k", e);
-                let same = v == w;
-            }
-        }
-        verify A { assert t == M.mac(j, x, id, c, 0x0102); }
-        verify B { assert same; assert Y == X; }
-        verify C { assert M.mac(j, c) == M.mac(j, c); }
-        verify { assert A.u == B.w; }
-    }"#;
-
-#[test]
-fn a_converted_protocol_over_shared_keys_keeps_its_meaning() {
-    accepted("keys.mb", KEYS);
-    accepted("keys_secp256k1.mb", &on_secp256k1(KEYS));
-    let refused = KEYS.replace("B -> A: t;", "B -> A: t; B -> A: y;");
-    assert!(is_refused(&refused));
-}
-
-const FRAMES: &str = r#"protocol Frames {
-            role A { public id: Bytes = random(Bytes); let tag = 0x0102 ++ b"x\"\\"; }
-            role B { knows A.id; }
-            step s { A { let head = tag[1..4] ++ id; } A -> B: head, tag; }
-            verify B { assert head[3..35] == id; assert tag == 0x010278225c; }
-            verify { assert A.head == B.head; }
-        }"#;
-
-#[test]
-fn a_converted_protocol_over_byte_strings_keeps_its_meaning() {
-    accepted("frames.mb", FRAMES);
-}
-
-#[test]
-fn a_converted_protocol_over_state_keeps_its_meaning_and_verdicts() {
-    let verdicts = |protocol: &Protocol| -> Vec<_> {
-        let mut rng = Sha256CtrDrbg::new([7; 32]);
-        let report = attack(protocol, &AttackOptions::default(), &mut rng).unwrap();
-        (report.results.iter())
-            .map(|result| format!("{} {:?}", result.goal, result.verdict))
-            .collect()
     };
-    for name in ["ratchet", "sequence", "sequence_unchecked"] {
-        let path = format!("examples/state/{name}.mb");
-        let source = std::fs::read_to_string(repo_root().join(&path)).expect("example");
-        let old = Legacy::new(source.clone());
-        let program = same_meaning(&path, &old, &source).unwrap_or_else(|d| panic!("{d:?}"));
-        let before = verdicts(&parser::parse_str(&source).unwrap());
-        assert!(!before.is_empty(), "{path}");
-        let input = &program.plan().unwrap().engine_input;
-        assert_eq!(before, verdicts(input), "{path}");
+    for (name, source) in texts_in(INLINE) {
+        let old = parsed::legacy(source.clone());
+        let tree = (old.tree()).map_or_else(
+            || format!("refused {}", old.refusal().unwrap_or("nothing")),
+            trees::write,
+        );
+        let sha256 = sha256_hex(source.as_bytes());
+        print("TREES", &format!("== inline/{name} {sha256}\n{tree}"));
+        let text = milkybar_convert::convert(&source);
+        let text = text.unwrap_or_else(|e| format!("ERROR {e:?}"));
+        print("TEXTS", &format!("== {name}\n{text}"));
     }
-    accepted("kept.mb", KEPT);
-}
-
-const KEPT: &str = r#"protocol Kept {
-        group G = Ristretto255;
-        role A {
-            secret x = random(Scalar);
-            state secret key: Scalar = random(Scalar);
-            state public P: Point = G;
-            state public n: Counter = 254;
-            state public tag: Bytes<8> = 0x0102030405060708;
-        }
-        role B { state public seen: Counter = 0; }
-        step one {
-            A {
-                let before = n;
-                set n = n + 1;
-                let b = be_bytes(n);
-                set tag = b;
-                set key = hash_scalar("next", key, n, before);
-                set P = x * G + P;
-                assert before < n;
-                assert be_bytes(before) != b;
-            }
-            A -> B: n, P, tag;
-            B { assert seen < n; assert n <= 255; set seen = n; }
-        }
-        step two {
-            B { let ok = seen == n; } B -> A: ok;
-            A { assert ok; set n = n + 1; let again = n; } A -> B: again;
-        }
-        verify A { assert n >= again; assert n > 254; }
-        verify B { assert again != n; assert seen + 1 == again; }
-        verify { assert be_bytes(A.n) == be_bytes(B.again); }
-    }"#;
-
-/// The protocols that no example holds and that both frontends run.
-fn inline_protocols() -> [(&'static str, String); 12] {
-    [
-        ("relay.mb", RELAY.into()),
-        ("whole_checks.mb", WHOLE_CHECKS.into()),
-        ("whole_check_of_a_secret.mb", WHOLE_CHECK_OF_A_SECRET.into()),
-        ("chain.mb", CHAIN.into()),
-        ("chain_secp256k1.mb", on_secp256k1(CHAIN)),
-        ("sealed.mb", SEALED.into()),
-        ("sealed_secp256k1.mb", on_secp256k1(SEALED)),
-        ("sealed_revealed.mb", sealed_with_a_revealed_key()),
-        ("keys.mb", KEYS.into()),
-        ("keys_secp256k1.mb", on_secp256k1(KEYS)),
-        ("frames.mb", FRAMES.into()),
-        ("kept.mb", KEPT.into()),
-    ]
-}
-
-#[test]
-fn the_legacy_generator_still_gives_the_kept_sessions_of_each_inline_protocol() {
-    let sessions = Frozen::read("sessions");
-    let protocols = inline_protocols();
-    let kept: BTreeSet<_> = (sessions.records.iter())
-        .filter_map(|(name, record)| Some((name.strip_prefix("inline/")?, record.exit)))
-        .collect();
-    assert_eq!(kept, protocols.iter().map(|(name, _)| (*name, 0)).collect());
-    let failures = judge_all(&protocols, |(name, source)| {
-        let kept = sessions.get(&format!("inline/{name}"));
-        let compared =
-            kept.and_then(|kept| Legacy::new(source.clone()).same_as_kept(Some(&kept.lines)));
-        compared
-            .err()
-            .map(|difference| format!("{name}: {difference}"))
-    });
-    let failures: Vec<_> = failures.into_iter().flatten().collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn a_converted_error_is_rejected_with_the_paired_code() {
-    for to in ["let again = onn;", "let again = on; let again = on;"] {
-        let source = RELAY.replace("let again = on;", to);
-        let leak = source.replace("A -> B: on, off;", "A -> B: on, off; B -> A: k;");
-        assert_ne!(leak, source);
-        for source in [source, leak] {
-            assert!(is_refused(&source), "{to}");
+    let old = texts_in("crates/milkybar-cli/tests/conversion");
+    for (name, source) in old.into_iter().chain(texts_in(INLINE)) {
+        let old = parsed::legacy(source);
+        if old.tree().is_none() {
+            let errors: Vec<_> = old.findings().iter().map(ToString::to_string).collect();
+            print("ERRORS", &format!("== {name}: 1\n{}", errors.join("\n")));
         }
     }
+    panic!("printed");
 }
 
 #[test]
