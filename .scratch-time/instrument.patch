@@ -1,0 +1,133 @@
+diff --git a/crates/milkybar-lang/src/check.rs b/crates/milkybar-lang/src/check.rs
+index bd6b38857..f24777760 100644
+--- a/crates/milkybar-lang/src/check.rs
++++ b/crates/milkybar-lang/src/check.rs
+@@ -408,6 +408,7 @@ struct Checker<'a, N> {
+     /// That of the `group` line, while the roles of the protocol are checked.
+     group: Option<group::Group>,
+     counter: Option<usize>,
++    comparing: bool,
+ }
+ 
+ impl<'a, N: Size> Checker<'a, N> {
+@@ -467,6 +468,7 @@ impl<'a, N: Size> Checker<'a, N> {
+             groups: Vec::new(),
+             group: None,
+             counter: None,
++            comparing: false,
+         }
+     }
+ 
+@@ -3375,7 +3377,19 @@ impl<'a, N: Size> Checker<'a, N> {
+                 } else {
+                     None
+                 };
+-                let element = self.check_expr(element, expected.clone(), scope, edges)?;
++                let source = element;
++                let before = self.errors.len();
++                let element = self.check_expr(source, expected.clone(), scope, edges)?;
++                if expected.is_none() && !self.comparing {
++                    self.comparing = true;
++                    let first = self.errors[before..].to_vec();
++                    let ty = Some(ir::expr_type(&element));
++                    let again = self.check_expr(source, ty, scope, &mut Vec::new());
++                    let repeated = self.errors.split_off(before + first.len());
++                    self.comparing = false;
++                    assert_eq!(format!("{again:?}"), format!("{:?}", Some(&element)));
++                    assert_eq!(repeated, first, "the errors of a second check");
++                }
+                 let elem_ty = expected.unwrap_or_else(|| ir::expr_type(&element));
+                 ir::Expr::ArrayRepeat {
+                     element: Box::new(element),
+diff --git a/crates/milkybar-lang/src/check/shape.rs b/crates/milkybar-lang/src/check/shape.rs
+index 97de9adeb..534d567ab 100644
+--- a/crates/milkybar-lang/src/check/shape.rs
++++ b/crates/milkybar-lang/src/check/shape.rs
+@@ -137,6 +137,36 @@ impl<N: Size> Checker<'_, N> {
+         )
+     }
+ 
++    fn legacy_operator(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
++        if let Some(group) = self.point_group(e, scope) {
++            return Some(group.point());
++        }
++        Some(match e {
++            Expr::Unary { op: UnOp::Not, .. } => Type::Bool,
++            Expr::Unary { operand, .. } => self.known_type(operand, scope)?,
++            Expr::Binary { op, lhs, rhs, span } => match op {
++                BinOp::And | BinOp::Or => Type::Bool,
++                _ if op.is_comparison() => Type::Bool,
++                BinOp::Add if joins_literal(lhs, rhs) => Type::Bytes,
++                BinOp::Shl | BinOp::Shr => self.known_type(lhs, scope)?,
++                BinOp::Add if self.denotes_counter(lhs, scope) => Type::Struct(self.counter?),
++                _ if self.has_interfaces() => {
++                    let left = self.known_type(lhs, scope);
++                    let right = self.known_type(rhs, scope);
++                    match self.choose(*op, (lhs, left), (rhs, right), None, scope, *span) {
++                        Choice::Interface(_, ty) => ty,
++                        Choice::BuiltIn(_, right) if self.is_unsuffixed(lhs, scope) => right?,
++                        Choice::BuiltIn(left, _) => left?,
++                        Choice::Refused(..) => return None,
++                    }
++                }
++                _ if self.is_unsuffixed(lhs, scope) => self.known_type(rhs, scope)?,
++                _ => self.known_type(lhs, scope)?,
++            },
++            _ => unreachable!("an operator"),
++        })
++    }
++
+     fn own_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
+         Some(match e {
+             Expr::Int { ty, .. } => (*ty)?.into(),
+@@ -163,7 +193,19 @@ impl<N: Size> Checker<'_, N> {
+             },
+             Expr::Unary { .. } | Expr::Binary { .. } => {
+                 let group = self.line_group(e.span());
+-                self.operand(e, group, scope).ty?
++                if self.comparing {
++                    return self.operand(e, group, scope).ty;
++                }
++                self.comparing = true;
++                let before = self.errors.len();
++                let legacy = self.legacy_operator(e, scope);
++                let mut expected = self.errors.split_off(before);
++                self.comparing = false;
++                expected.dedup();
++                let found = self.operand(e, group, scope).ty;
++                assert!(legacy == found, "legacy {legacy:?}, now {found:?}: {e:?}");
++                assert_eq!(expected, self.errors[before..], "the errors of an operand");
++                found?
+             }
+             Expr::Cast { ty, span, .. } => self.quietly(|this| this.resolve_type(ty, *span))?,
+             Expr::Field { base, field, .. } => {
+diff --git a/crates/milkybar-lang/src/constant.rs b/crates/milkybar-lang/src/constant.rs
+index 4b8e6539d..babd62031 100644
+--- a/crates/milkybar-lang/src/constant.rs
++++ b/crates/milkybar-lang/src/constant.rs
+@@ -235,7 +235,7 @@ impl NormalForm {
+ }
+ 
+ /// The length of an array: a number, or an expression while its parameters are unknown.
+-pub trait Size: Clone + Ord + fmt::Display + From<u64> {
++pub trait Size: Clone + Ord + fmt::Display + fmt::Debug + From<u64> {
+     /// Whether a parameter stands for itself instead of its argument.
+     const SYMBOLIC: bool;
+ 
+diff --git a/crates/milkybar-lang/src/preview/parse.rs b/crates/milkybar-lang/src/preview/parse.rs
+index f3f83274a..e50bae939 100644
+--- a/crates/milkybar-lang/src/preview/parse.rs
++++ b/crates/milkybar-lang/src/preview/parse.rs
+@@ -1231,7 +1231,11 @@ impl Parser<'_> {
+ 
+     /// Whether `name` follows `word`, one of `DECLARING`, anywhere in the module.
+     fn declares(&self, word: &str, name: &str) -> bool {
+-        self.declared.contains(&(word, name))
++        let is = |at: usize, text: &str| matches!(&self.tokens[at].kind, TokenKind::Ident(i) if i == text);
++        let legacy = (1..self.tokens.len()).any(|at| is(at - 1, word) && is(at, name));
++        let found = self.declared.contains(&(word, name));
++        assert_eq!(found, legacy, "{word} {name}");
++        found
+     }
+ 
+     fn forbidden_effects(&self, body: Range<usize>, params: &[Param]) -> Vec<Diagnostic> {

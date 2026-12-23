@@ -1,0 +1,115 @@
+"""Compares two builds of `milkybar` on every tracked program and on mutated ones."""
+import collections, json, os, random, re, shutil, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+OLD, NEW, SHARD, SHARDS, MINUTES = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5])
+FILES = [f for f in subprocess.check_output(["git", "ls-files", "*.mb"], text=True).split() if os.path.getsize(f) < 150_000]
+TOKEN = re.compile(r'b?"(?:\\.|[^"\\\n])*"|//[^\n]*|\w+|\s+|[^\w\s]')
+WORDS = {"fn", "let", "mut", "return", "if", "else", "for", "in", "as", "assert", "role", "step", "protocol", "struct", "enum", "const",
+         "table", "test", "match", "pub", "import", "state", "secret", "public", "nonce", "verify", "goal", "threat", "group", "hash",
+         "trait", "impl", "type", "field", "where", "requires", "ensures", "property", "set", "send", "on", "receive", "timeout", "from", "to"}
+OPERATORS = ["+", "-", "*", "/", "%", "==", "!=", "<", "<=", "<<", ">>", "&", "|", "^", "&&", "||", "++", "+%", "*%"]
+KEEP = ["({0})", "[{0}][0]", "[{0}; 1][0]", "[{0}; 2][1]", "select(true, {0}, {0})", "({0} + 0)", "(0 + {0})", "({0} * 1)", "(1 * {0})", "[{0}, {0}][1]"]
+OTHER = ["-{0}", "!{0}", "~{0}", "{0} + {0}", "{0} * 2", "2 * {0}", "1 + {0}", "{0} + true", "{0} == {0}", "{0} + b\"a\"", "({0} as u64)", "[{0}; 3]",
+         "len({0})", "checked_add({0}, 1).v", "saturating_add({0}, {0})", "declassify({0}, \"r\")", "hash(\"t\", {0})", "{0} + 1 + 1", "[{0} + 1; 2][0] + {0}", "{0} - G", "{0} * G", "G + {0}"]
+
+def mutate(rng, text):
+    tokens = TOKEN.findall(text)
+    for _ in range(rng.choice([1, 1, 1, 2, 2, 3])):
+        solid = [i for i, t in enumerate(tokens) if not t.isspace() and not t.startswith("//")]
+        if len(solid) < 4: break
+        before = {b: a for a, b in zip(solid, solid[1:])}
+        values = [i for i in solid if i in before and re.fullmatch(r"\w+", tokens[i]) and tokens[i] not in WORDS
+                  and tokens[before[i]] in ("(", ",", "=", "+", "-", "*", "/", "<", ">", "[", "return", "assert", "&", "|", ":")]
+        choice = rng.random()
+        if choice < 0.35 and values:
+            i = rng.choice(values); tokens[i] = rng.choice(KEEP).format(tokens[i])
+        elif choice < 0.6 and values:
+            i = rng.choice(values); tokens[i] = rng.choice(OTHER).format(tokens[i])
+        elif choice < 0.72:
+            ops = [i for i in solid if tokens[i] in OPERATORS]
+            if ops: tokens[rng.choice(ops)] = rng.choice(OPERATORS)
+        elif choice < 0.8:
+            roles = [m.end() for m in re.finditer(r"\brole \w+ \{", "".join(tokens))]
+            if roles:
+                at = rng.choice(roles); joined = "".join(tokens)
+                tokens = TOKEN.findall(joined[:at] + " state public zz9: Counter = 0; " + joined[at:])
+        elif choice < 0.85:
+            joined = "".join(tokens); m = re.search(r"\bprotocol \w+ \{", joined)
+            if m and "group " not in joined: tokens = TOKEN.findall(joined[:m.end()] + " group G = Ristretto255; " + joined[m.end():])
+        elif choice < 0.9: del tokens[rng.choice(solid)]
+        elif choice < 0.94:
+            i = rng.choice(solid); tokens.insert(i, tokens[i] + " ")
+        else:
+            names = [i for i in solid if re.fullmatch(r"\w+", tokens[i])]
+            if len(names) > 1: tokens[rng.choice(names)] = tokens[rng.choice(names)]
+    return "".join(tokens)
+
+def run(binary, args, path, out):
+    shutil.rmtree(out, ignore_errors=True)
+    try: p = subprocess.run([binary] + [a.replace("FILE", path).replace("OUT", out) for a in args], capture_output=True, timeout=40)
+    except subprocess.TimeoutExpired: return "timeout", "", "", {}
+    files = {}
+    for base, _, names in os.walk(out):
+        for n in names: files[os.path.relpath(os.path.join(base, n), out)] = open(os.path.join(base, n), "rb").read()
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace"), files
+
+def once(text):
+    """The text with each diagnostic at its first place only, and without the numbers of a summary."""
+    seen, out = set(), []
+    blocks = text.splitlines() if text.startswith("{") else re.split(r"(?m)^(?=error|warning|unsupported|limited)", text)
+    for b in blocks:
+        if b in seen and ("diagnostic" in b or re.match(r"error|warning|unsupported|limited", b)): continue
+        seen.add(b); out.append(b)
+    return "\n".join(out)
+
+LOCAL, LOCK, COUNT, SAMPLES = threading.local(), threading.Lock(), collections.Counter(), collections.defaultdict(list)
+
+def compare(path, label, commands):
+    accepted = None
+    for args in commands:
+        if accepted is False and args[0] in ("build", "scan", "run", "test"): continue
+        d = getattr(LOCAL, "dir", None)
+        if d is None: d = LOCAL.dir = tempfile.mkdtemp()
+        old, new = run(OLD, args, path, d + "/out"), run(NEW, args, path, d + "/out")
+        if args[0] == "check": accepted = new[0] == 0
+        if old == new: kind = "same"
+        elif old[0] == "timeout": kind = "old timed out"
+        elif (old[0], once(old[1]), once(old[2]), old[3]) == (new[0], once(new[1]), once(new[2]), new[3]): kind = "a repeated diagnostic is gone"
+        else: kind = "DIFFERENT"
+        with LOCK:
+            COUNT[(args[0], kind, "accepted" if accepted else "refused")] += 1
+            if kind != "same" and len(SAMPLES[kind]) < 12:
+                SAMPLES[kind].append((label, args[0], open(path).read(), old, new))
+                if kind == "DIFFERENT": print("DIFFERENT", label, args, old[0], new[0], flush=True)
+
+ALL = [["check", "--json", "FILE"], ["check", "FILE"], ["inspect", "--ir", "FILE"], ["audit", "FILE"], ["test", "FILE"], ["build", "--out", "OUT", "FILE"],
+       ["run", "--seed", "0x" + "07" * 32, "FILE"], ["scan", "--budget", "200", "--seed", "0x" + "07" * 32, "FILE"]]
+FEW = [["check", "--json", "FILE"], ["inspect", "--ir", "FILE"], ["audit", "FILE"]]
+started = time.time()
+
+def mutant(i):
+    if time.time() - started > MINUTES * 60: return
+    rng = random.Random(i * SHARDS + SHARD)
+    seed = rng.choice(FILES)
+    text = open(seed).read()
+    changed = mutate(rng, text)
+    if changed == text: return
+    path = os.path.join(os.path.dirname(seed), f"zz_mutant_{SHARD}_{i}.mb")
+    open(path, "w").write(changed)
+    try: compare(path, f"{seed} #{i}", FEW)
+    finally: os.remove(path)
+
+with ThreadPoolExecutor(os.cpu_count()) as pool:
+    list(pool.map(lambda f: compare(f, f, ALL), FILES[SHARD::SHARDS]))
+    print("tracked files:", len(FILES[SHARD::SHARDS]), flush=True)
+    for k, n in sorted(COUNT.items()): print("  ", n, *k, flush=True)
+    COUNT.clear()
+    list(pool.map(mutant, range(200_000)))
+print("mutants, by command:")
+for k, n in sorted(COUNT.items()): print("  ", n, *k)
+for kind, found in SAMPLES.items():
+    for label, command, text, old, new in found[:12 if kind == "DIFFERENT" else 3]:
+        print(f"\n=== {kind}: {label}, {command}\n--- old {old[0]}\n{(old[1] + old[2])[-1500:]}\n--- new {new[0]}\n{(new[1] + new[2])[-1500:]}")
+        if kind == "DIFFERENT": print("--- source\n" + text[:3000])
+sys.exit(any(k[1] == "DIFFERENT" for k in COUNT) or bool(SAMPLES["DIFFERENT"]))

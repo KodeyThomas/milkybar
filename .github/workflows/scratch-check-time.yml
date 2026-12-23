@@ -1,0 +1,95 @@
+name: Scratch check time
+
+on:
+  push:
+    branches: [scratch/r7-check-time]
+
+permissions:
+  contents: read
+
+jobs:
+  crate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo test --locked -p milkybar-lang --no-fail-fast
+      - if: ${{ !cancelled() }}
+        run: cargo clippy -p milkybar-lang --all-targets --locked -- -D warnings
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: git apply .scratch-time/instrument.patch && rm crates/milkybar-lang/tests/check_time.rs
+      - name: The comparison finds a deliberate fault
+        run: |
+          cp crates/milkybar-lang/src/check/shape.rs /tmp/shape.rs
+          python3 - <<'EOF'
+          path = "crates/milkybar-lang/src/check/shape.rs"
+          text = open(path).read()
+          assert text.count("return plain(right);") == 1
+          open(path, "w").write(text.replace("return plain(right);", "return plain(left.ty);"))
+          EOF
+          if cargo test --release --locked -p milkybar-lang --no-fail-fast > /tmp/fault.txt 2>&1; then exit 1; fi
+          grep -c 'legacy Some' /tmp/fault.txt
+          cp /tmp/shape.rs crates/milkybar-lang/src/check/shape.rs
+      - run: cargo test --release --locked -p milkybar-lang -p milkybar-lower -p milkybar-proto -p milkybar-cli --no-fail-fast
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 1623faef8b02a16b4ed872ed437ac0a11a33a283
+          path: old
+      - run: cargo build --release --locked -p milkybar-cli && cp target/release/milkybar /tmp/new
+      - run: cargo build --release --locked -p milkybar-cli --manifest-path old/Cargo.toml --target-dir target && cp target/release/milkybar /tmp/old && rm -rf old
+      - run: python3 .scratch-time/differential.py /tmp/old /tmp/new ${{ matrix.shard }} 2 30
+  explore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo build --locked -p milkybar-cli && cargo build --release --locked -p milkybar-cli
+      - if: matrix.shard == 0
+        run: python3 .scratch-time/focus.py
+      - run: python3 .scratch-time/explore.py ${{ matrix.shard }} 3
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: nesting-${{ matrix.shard }}
+          path: nesting.txt
