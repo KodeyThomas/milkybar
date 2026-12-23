@@ -21,10 +21,11 @@ Every diagnostic carries a code registered in [`crates/milkybar-core/src/codes.r
 the VM (followed by four digits). Inspect any code with:
 
 ```sh
-milkybar explain M0004
+milkybar explain L0203
 ```
 
-`explain` exits `1` for an unregistered code.
+`explain` exits `1` for an unregistered code. A code is never removed and never given another
+meaning. If no command reports it any more, `explain` says so.
 
 One mistake gives one diagnostic: an unknown name is reported at its first
 use only, and the protocol parser stops at the first syntax error. In the
@@ -32,12 +33,12 @@ implementation language a `let` that failed silences later uses of its name,
 and the parser resumes at the next item, so a later syntax error is a new one.
 
 When stderr is a terminal, diagnostics are drawn with `annotate-snippets`,
-with the code in the title (`error[M0004]: ...`) and a pointer to
+with the code in the title (`error[L0203]: ...`) and a pointer to
 `milkybar explain`. `--color auto|always|never` (also `--color=WHEN`, accepted
 anywhere on the command line) sets their color; under `auto`, the default, a
 non-empty `NO_COLOR` turns color off. When stderr is not a terminal (a pipe, a
 file, CI), the output is the plain format whatever `--color` says:
-`error[M0004]: message`, then the location and the source line with carets.
+`error[L0203]: message`, then the location and the source line with carets.
 
 ### Terminal output
 

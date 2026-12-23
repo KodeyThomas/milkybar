@@ -85,9 +85,8 @@ let k = okm[0..32];                 // constant bounds, 0 <= i < j <= N
 - `b[i..j]` takes integer-literal bounds; the label is `b`'s.
 - `==` and `!=` compare equal widths. `hash` takes any width as an item,
   framed with its length, and returns `Bytes`.
-- Codes: M0220 (byte literal), M0221 (width), M0222 (width mismatch, `++`
-  overflow), M0223 (slice), M0224 (`random(Bytes<N>)` above 64 bytes: one
-  draw slot is 64 bytes).
+- Codes: M0221 (width), M0222 (width mismatch, `++` overflow), M0223 (slice),
+  M0224 (`random(Bytes<N>)` above 64 bytes: one draw slot is 64 bytes).
 - Not yet: byte strings in `fn` bodies (a `fn` takes only `Bytes`),
   `K.expand` into a width other than 32 (part a).
 - `scan` decides secrecy over the `bytes/1` theory (M2;

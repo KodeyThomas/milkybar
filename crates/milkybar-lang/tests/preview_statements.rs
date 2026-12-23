@@ -251,6 +251,7 @@ fn a_cyclic_constant_is_reported_once() {
 fn g4_a_path_without_a_result_is_rejected() {
     for body in [
         "assert x;",
+        "let y = x;",
         "if x { return true; }",
         "if x { return true; } else if !x { return false; }",
         "for i in 0..1 { return true; }",
