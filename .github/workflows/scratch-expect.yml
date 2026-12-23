@@ -1,0 +1,28 @@
+name: Scratch expectations
+
+on:
+  push:
+    branches: [scratch/r7-expectations]
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - shell: bash -euo pipefail {0}
+        run: |
+          export EXPECT_OUT="$RUNNER_TEMP/out"
+          mkdir "$EXPECT_OUT"
+          cargo test --release --locked --no-fail-fast -p milkybar-proto --test direct --test plan --test examples \
+            --test group --test setup --test hash --test symmetric --test asymmetric --test rejections
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expected
+          path: ${{ runner.temp }}/out
