@@ -233,7 +233,6 @@ name = "milkybar-cli"
 version = "0.1.0"
 dependencies = [
  "annotate-snippets",
- "milkybar-convert",
  "milkybar-core",
  "milkybar-fuzz",
  "milkybar-host",
@@ -244,14 +243,6 @@ dependencies = [
  "milkybar-symvm",
  "milkybar-vm",
  "rand_core",
-]
-
-[[package]]
-name = "milkybar-convert"
-version = "0.1.0"
-dependencies = [
- "milkybar-core",
- "milkybar-source",
 ]
 
 [[package]]
@@ -327,7 +318,6 @@ dependencies = [
 name = "milkybar-proto"
 version = "0.1.0"
 dependencies = [
- "milkybar-convert",
  "milkybar-core",
  "milkybar-host",
  "milkybar-lang",

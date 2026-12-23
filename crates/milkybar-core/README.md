@@ -46,12 +46,13 @@ writes; extend it with a new shape. After a change to a protocol in a test, run 
 [`tests/trees/legacy.txt`](tests/trees/legacy.txt) holds the tree of each of these texts, by the
 SHA-256 of the text. [`common/trees.rs`](tests/common/trees.rs) writes and reads the format.
 `tests/saved_trees.rs` requires each entry to be the tree of the parser, spans included, and prints
-the entry of a new text, which you add by hand. No test writes the file, and an entry is never
-replaced to remove a difference. [`tests/kept`](tests/kept/provenance.txt) has the errors of each
-text that the parser refuses, and what the parser gave for the tests of other crates. The same rules
-hold for it. The engine also attacks trees that the analyzer refuses, for example of a role that
-`knows` a secret. They are kept as they are, and `proto/tests/refused_inputs.rs` has the unified text
-of each with its first error.
+the entry of a new text, which you add by hand. Write its unified text into `texts.txt` of
+`proto/tests/core_inputs` too, and the new digests into the `provenance.txt` beside each file. No
+test writes these files, and an entry is never replaced to remove a difference.
+[`tests/kept`](tests/kept/provenance.txt) has the errors of each text that the parser refuses, and
+what the parser gave for the tests of other crates. The same rules hold for it. The engine also
+attacks trees that the analyzer refuses, for example of a role that `knows` a secret. They are kept
+as they are, and `proto/tests/refused_inputs.rs` has the unified text of each with its first error.
 
 ## Byte strings: `Bytes<N>`
 
