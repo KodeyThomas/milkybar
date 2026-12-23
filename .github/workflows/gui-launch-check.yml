@@ -1,0 +1,25 @@
+name: Debugger launch check
+on:
+  push:
+    branches: [scratch/gui-launch-check]
+permissions:
+  contents: read
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked -p milkybar-cli --test debug_cli --test usage_cli
+      - run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\ncp -R "$(dirname "$1")" page\n' > "$RUNNER_TEMP/bin/xdg-open"
+          chmod +x "$RUNNER_TEMP/bin/xdg-open"
+          PATH="$RUNNER_TEMP/bin:$PATH" target/debug/milkybar debug examples/goals/schnorr.mb
+          test -s page/debugger.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debugger-page
+          path: page/
+          retention-days: 1
+          if-no-files-found: error
