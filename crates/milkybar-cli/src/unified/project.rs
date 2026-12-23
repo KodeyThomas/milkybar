@@ -6,7 +6,7 @@ use std::process;
 use milkybar_vm::Profile;
 
 use super::Request;
-use super::bundle::LANGUAGE;
+use super::bundle::LANGUAGE_NAMES;
 use crate::flags::{Args, usage};
 use crate::json::Json;
 
@@ -32,12 +32,13 @@ pub fn load(file: &str) -> Result<Vec<Target>, String> {
         .map_err(|e| invalid(format!("invalid UTF-8 at byte {}", e.valid_up_to())))?;
     let project = Json::parse(text).map_err(invalid)?;
     let project = Object::new(&project, String::new()).map_err(invalid)?;
-    for (field, supported) in [("format", FORMAT), ("language", LANGUAGE)] {
+    for (field, supported) in [("format", &[FORMAT][..]), ("language", &LANGUAGE_NAMES)] {
         let found = project.text(field).map_err(invalid)?;
-        if found != supported {
+        if !supported.contains(&found) {
             return Err(format!(
-                "unsupported project file {file}: `{field}` is {}, and this compiler reads `{supported}`",
-                Json::from(found)
+                "unsupported project file {file}: `{field}` is {}, and this compiler reads `{}`",
+                Json::from(found),
+                supported.join("` or `")
             ));
         }
     }

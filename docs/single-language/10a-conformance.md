@@ -236,7 +236,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C151 | project `d6_1_a_command_on_a_file_never_reads_a_project_file` | |
 | C152 | project `d6_2_a_target_publishes_the_build_of_its_explicit_command` | |
 | C153 | project `d6_3_an_invalid_file_is_refused_at_its_field_or_position` | |
-| C154 | project `d6_4_another_format_or_language_is_unsupported` | |
+| C154 | project `d6_4_another_format_or_language_is_unsupported`, project `d6_4_both_names_of_the_language_give_the_same_build` | |
 | C155 | project `d6_5_paths_are_relative_to_the_project_file` | |
 | C156 | project `d6_6_a_target_name_is_one_portable_directory` | |
 | C157 | project `d6_7_the_file_sets_its_options_and_the_command_the_others` | |
@@ -250,7 +250,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C171 | reports `d4_8_a_type_mismatch_relates_the_declaration_of_each_type` | |
 | C172 | builds `d5_1_a_build_fails_like_a_run_from_source`, builds `d5_2_a_build_names_the_places_and_calls_in_other_files`, builds `a_build_of_a_protocol_with_handlers_fails_like_a_run_from_source` | |
 | C173 | builds `d5_3_a_build_reports_without_its_sources` | |
-| C174 | builds `c174_builds_from_earlier_compilers_run_as_they_did`, builds `d5_4_builds_with_older_formats_run_and_report_their_lines`, builds `d5_4_a_function_build_runs_an_entry_and_names_other_files` | |
+| C174 | builds `c174_builds_from_earlier_compilers_run_as_they_did`, builds `a_rebuild_keeps_a_build_with_the_older_language_name`, builds `d5_4_builds_with_older_formats_run_and_report_their_lines`, builds `d5_4_a_function_build_runs_an_entry_and_names_other_files` | |
 | C175 | builds `d5_6_a_map_that_contradicts_its_build_never_runs` | |
 | C176 | builds `d5_7_a_map_lists_each_site_once_in_order`, builds `d5_8_a_file_that_the_build_does_not_list_is_not_read` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |

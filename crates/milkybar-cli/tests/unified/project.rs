@@ -17,7 +17,7 @@ const CAP_FLAGS: &str = "--profile researcher --gas 50000000";
 
 fn project(targets: &[&str]) -> String {
     format!(
-        r#"{{ "format": "milkybar-project-1", "language": "unified-0.3", "out": "build", "targets": [{}] }}"#,
+        r#"{{ "format": "milkybar-project-1", "language": "milkybar-0.1", "out": "build", "targets": [{}] }}"#,
         targets.join(", ")
     )
 }
@@ -226,7 +226,7 @@ fn d6_3_an_invalid_file_is_refused_at_its_field_or_position() {
     let researcher = r#""name": "researcher""#;
     let gas = r#", "gas_limit": "50000000""#;
     let format = r#""format": "milkybar-project-1","#;
-    let language = r#""language": "unified-0.3","#;
+    let language = r#""language": "milkybar-0.1","#;
     let out = r#""out": "build","#;
     let list = format!(r#", "targets": [{absent}]"#);
     let position = format!("expected a string at byte {}", valid.find(name).unwrap());
@@ -337,14 +337,16 @@ fn d6_3_an_invalid_file_is_refused_at_its_field_or_position() {
 fn d6_4_another_format_or_language_is_unsupported() {
     let ws = workspace("d6-4", &[APPROVAL]);
     let valid = project(&[&target("approval", "absent.mb")]);
+    let languages = "`milkybar-0.1` or `unified-0.3`";
     for (from, to, field, supported) in [
         (
             "milkybar-project-1\",",
             "milkybar-project-2\", \"new\": 1,",
             "format",
-            "milkybar-project-1",
+            "`milkybar-project-1`",
         ),
-        ("unified-0.3", "unified-9", "language", "unified-0.3"),
+        ("milkybar-0.1", "milkybar-0.2", "language", languages),
+        ("milkybar-0.1", "unified-9", "language", languages),
     ] {
         let file = valid.replace(from, to);
         assert!(!is_project_file(&file), "{file}");
@@ -354,10 +356,31 @@ fn d6_4_another_format_or_language_is_unsupported() {
             &ws,
             "check --project milkybar.json --json",
             &format!(
-                "unsupported project file milkybar.json: `{field}` is \"{found}\", and this compiler reads `{supported}`"
+                "unsupported project file milkybar.json: `{field}` is \"{found}\", and this compiler reads {supported}"
             ),
         );
     }
+}
+
+#[test]
+fn d6_4_both_names_of_the_language_give_the_same_build() {
+    let ws = workspace("d6-4-names", &[APPROVAL, CAP]);
+    let commands = [
+        "check --project milkybar.json --all",
+        "build --project milkybar.json",
+        "run --project milkybar.json approval",
+    ];
+    let expected = commands.map(|command| ws.passes(command));
+    let built = ws.files("build");
+    fs::remove_dir_all(ws.0.join("build")).unwrap();
+
+    ws.change("milkybar.json", "milkybar-0.1", "unified-0.3");
+    let older = fs::read_to_string(ws.0.join("milkybar.json")).unwrap();
+    assert!(is_project_file(&older), "{older}");
+    assert_eq!(commands.map(|command| ws.passes(command)), expected);
+    assert_eq!(ws.files("build"), built);
+    let after = fs::read_to_string(ws.0.join("milkybar.json")).unwrap();
+    assert_eq!(after, older);
 }
 
 #[test]

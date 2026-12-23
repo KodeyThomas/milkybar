@@ -773,7 +773,7 @@ fn project(roots: &[&str]) -> String {
     let targets = roots.iter().enumerate();
     let targets = targets.map(|(at, root)| format!(r#"{{"name":"t{at}","root":"{root}"}}"#));
     let targets = targets.collect::<Vec<_>>().join(",");
-    format!(r#"{{"format":"milkybar-project-1","language":"unified-0.3","targets":[{targets}]}}"#)
+    format!(r#"{{"format":"milkybar-project-1","language":"milkybar-0.1","targets":[{targets}]}}"#)
 }
 
 #[test]

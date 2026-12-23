@@ -1,9 +1,9 @@
 fixture     size  line-tables  reachability-traversals  primitive-scans  artifact-passes  files  generated-bytes  sidecar-bytes  map-bytes  artifact-bytes  total-bytes
-steps       5     2            10                       1                8                17     0                3926           2683       6115            28970
-steps       10    2            20                       1                8                27     0                7959           5178       13223           55971
-steps       20    2            40                       1                8                47     0                16019          10674      28753           111978
-steps       40    2            80                       1                8                87     0                32139          22002      66685           231198
-steps       80    2            160                      1                8                167    0                64499          44978      167437          495206
+steps       5     2            10                       1                8                17     0                3926           2683       6115            28971
+steps       10    2            20                       1                8                27     0                7959           5178       13223           55972
+steps       20    2            40                       1                8                47     0                16019          10674      28753           111979
+steps       40    2            80                       1                8                87     0                32139          22002      66685           231199
+steps       80    2            160                      1                8                167    0                64499          44978      167437          495207
 assertions  100   0            100                      1                300              0      0                0              0          0               0
 assertions  400   0            400                      1                1200             0      0                0              0          0               0
 assertions  1600  0            1600                     1                4800             0      0                0              0          0               0

@@ -207,7 +207,7 @@ fn the_targets_of_a_project_are_tested_in_order_whatever_fails() {
         .map(|name| format!(r#"{{ "name": "{name}", "root": "{name}.mb" }}"#))
         .collect();
     let project = format!(
-        r#"{{ "format": "milkybar-project-1", "language": "unified-0.3", "out": "build", "targets": [{}] }}"#,
+        r#"{{ "format": "milkybar-project-1", "language": "milkybar-0.1", "out": "build", "targets": [{}] }}"#,
         targets.join(", ")
     );
     let paths = roots.map(|(name, _)| format!("{name}.mb"));

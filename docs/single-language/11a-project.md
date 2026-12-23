@@ -18,11 +18,10 @@ A `check` that leaves out the profile tests other limits than the build has. Two
 
 `milkybar.json` lists the roots of a project and the options each is built with:
 
-<!-- lands-with-code: milkybar-0.1 -->
 ```json
 {
   "format": "milkybar-project-1",
-  "language": "unified-0.3",
+  "language": "milkybar-0.1",
   "out": "build",
   "targets": [
     { "name": "approval", "root": "src/approval.mb" },
@@ -39,7 +38,7 @@ A `check` that leaves out the profile tests other limits than the build has. Two
 | Field | Meaning | If absent |
 |---|---|---|
 | `format` | Version of this file | Rejected |
-| `language` | [Language revision](SPEC.md#language-revision) of every root, as in `build.json`. <!-- lands-with-code: milkybar-0.1 --> Write `unified-0.3` today. A coming compiler change will accept `milkybar-0.1`, the same revision under its new name, and keep accepting `unified-0.3`. | Rejected |
+| `language` | [Language revision](SPEC.md#language-revision) of every root, as in `build.json`. Write `milkybar-0.1`. `unified-0.3` is an older name for the same revision and is still accepted. | Rejected |
 | `out` | Directory for builds | `build` |
 | `targets` | At least one target, in the order they run | Rejected |
 | `name` | Selects the target and names its directory in `out` | Rejected |
@@ -107,7 +106,7 @@ An invalid project file is a usage error: a message with the file, and the field
 | D6-1 | Put an invalid `milkybar.json` next to a root. Run every command on the root without `--project`. | Output and exit status as without the file |
 | D6-2 | Build both targets above, then run the two explicit commands with another `--out`. Repeat with two targets that select the same entry name. | The same build names and bytes. Both builds exist. |
 | D6-3 | In turn add an unknown field at each level, repeat a key, omit each required field, use `[]` for `targets` and give a gas limit with the default profile | Each is refused with the field or position. No root is opened. |
-| D6-4 | Use `milkybar-project-2`, then `unified-9` | Unsupported, distinct from an invalid file |
+| D6-4 | Use `milkybar-project-2`, then `unified-9`. Then use `unified-0.3` in place of `milkybar-0.1`. | The first two are unsupported, distinct from an invalid file. The third gives the same output and build. |
 | D6-5 | Use the roots `/a.mb`, `../a.mb`, `src/../a.mb`, `src\a.mb` and `C:a.mb`. Run a valid project from another directory. | Five refusals. The result does not depend on the current directory. |
 | D6-6 | Name two targets `cap` and `Cap`, then one `a/b` and one with an empty name | Refused in each case |
 | D6-7 | Add `--profile default` to a project command, then `--samples 4 --seed` with a seed | Usage error. Then every selected property is sampled with that seed. |

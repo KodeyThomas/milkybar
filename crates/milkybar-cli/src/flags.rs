@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::process;
 
 use crate::diag::Color;
+use crate::unified::LANGUAGE_NAMES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -567,7 +568,7 @@ pub fn root_help() -> String {
     }
     let _ = writeln!(
         out,
-        "\nGlobal options:\n  {:<width$}Colorize terminal diagnostics (default: auto)\n  {:<width$}Print the version and exit\n  {:<width$}Show help\n\n\
+        "\nGlobal options:\n  {:<width$}Colorize terminal diagnostics (default: auto)\n  {:<width$}Print the version and language names, and exit\n  {:<width$}Show help\n\n\
          Examples:\n  milkybar check examples/goals/schnorr.mb\n  milkybar test examples/lang/modmul256.mb\n\n\
          Run `milkybar help <command>` or `milkybar <command> --help` for details.",
         "--color <auto|always|never>", "--version", "-h, --help",
@@ -997,6 +998,7 @@ pub fn parse_cli(argv: &[String]) -> (&'static str, Args) {
         Ok(Invocation::Version { color }) => {
             crate::diag::set_color(color.unwrap_or(Color::Auto));
             println!("milkybar {}", env!("CARGO_PKG_VERSION"));
+            println!("language: {}", LANGUAGE_NAMES.join(", "));
             process::exit(0);
         }
         Err(err) => {
