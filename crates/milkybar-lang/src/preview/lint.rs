@@ -72,6 +72,11 @@ impl Lints {
         names.zip(first..).collect()
     }
 
+    /// Keeps a private item that the checker names although no source does.
+    pub(super) fn keep(&mut self, item: usize) {
+        self.used.push(item);
+    }
+
     pub(super) fn name_item(&self, item: usize) {
         self.named.borrow_mut().push(item);
     }

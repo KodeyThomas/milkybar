@@ -728,12 +728,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 rejects: None,
             });
         }
-        // The checker calls private functions of the algebra module, which no source names.
-        let is_reported =
-            path != traits::ALGEBRA && (self.root.starts_with("std/") || !path.starts_with("std/"));
-        if !is_root && is_reported {
+        if !is_root && (self.root.starts_with("std/") || !path.starts_with("std/")) {
             let private = (self.lints).declare(&parsed.structs, &parsed.consts, &parsed.funcs);
             names.private.extend(private);
+            if path == traits::ALGEBRA {
+                for name in checker::IMPLICIT_CALLS {
+                    if let Some(&item) = names.private.get(name) {
+                        self.lints.keep(item);
+                    }
+                }
+            }
         }
         let structs = parsed.structs.iter().map(|s| (&s.name, &s.generics));
         let funcs = parsed.funcs.iter().map(|f| (&f.name, &f.generics));

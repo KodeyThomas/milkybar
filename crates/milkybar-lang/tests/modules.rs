@@ -572,6 +572,46 @@ fn an_import_that_brings_an_implementation_is_not_unused() {
 }
 
 #[test]
+fn only_the_functions_that_operators_call_are_kept_in_the_algebra_module() {
+    let unused = |files: &[(&str, &str)]| -> Vec<String> {
+        let found = lints(files).into_iter();
+        found
+            .map(|w| {
+                let mut parts = w.splitn(3, ' ');
+                let (code, place) = (parts.next().unwrap(), parts.next().unwrap());
+                let file = place.split(':').next().unwrap();
+                format!("{code} {file} {}", parts.next().unwrap())
+            })
+            .collect()
+    };
+    let algebra = module::std_file("std/algebra.mb").unwrap();
+    let encoding = module::std_file("std/encoding.mb").unwrap();
+    let helpers = "\nfn idle() -> u8 { return spare(); }\nfn spare() -> u8 { return 1; }\n";
+    let extended = format!("{algebra}{helpers}");
+    assert_eq!(
+        unused(&[
+            ("std/encoding.mb", &encoding),
+            ("std/algebra.mb", &extended)
+        ]),
+        [
+            "L0451 std/algebra.mb function `idle` is never used",
+            "L0451 std/algebra.mb function `spare` is never used",
+        ]
+    );
+
+    let main = "import \"./std/algebra.mb\" as a;\nfn f() -> u8 { return a::g(); }";
+    let own = "fn divide() -> u8 { return 1; }\nfn encoded() -> u8 { return 2; }\n\
+               pub fn g() -> u8 { return 3; }";
+    assert_eq!(
+        unused(&[("m.mb", main), ("./std/algebra.mb", own)]),
+        [
+            "L0451 ./std/algebra.mb function `divide` is never used",
+            "L0451 ./std/algebra.mb function `encoded` is never used",
+        ]
+    );
+}
+
+#[test]
 fn a_library_module_has_no_unused_item() {
     let main = "import \"std/secp256k1.mb\" as s;\nfn f() -> u256 { return s::G.x; }";
     assert_eq!(lints(&[("m.mb", main)]), [""; 0]);
