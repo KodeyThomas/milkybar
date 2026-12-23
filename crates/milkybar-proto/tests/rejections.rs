@@ -10,6 +10,7 @@ fn rejects(body: &str, message: &str, at: &str) {
     let d = milkybar_proto::generate(&proto).expect_err(body);
     assert!(d.message.contains(message), "{body}: {}", d.message);
     let spanned = &src[d.span.start..d.span.end];
+    println!("PROBE generator {body} => {} {spanned}", d.code);
     assert!(
         spanned.contains(at),
         "{body}: span `{spanned}`, expected `{at}`"
@@ -165,6 +166,8 @@ fn analyzer_rejects_what_the_generator_cannot_encode() {
         let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
         let proto = milkybar_core::parser::parse_str(&src).expect("parses");
         let rejected = milkybar_proto::generate(&proto).expect_err(body).span;
+        println!("PROBE rejected {body} => {}", &src[rejected.start..rejected.end]);
+        for d in milkybar_core::analyzer::analyze(&proto) { println!("PROBE analyzer {body} => {} {} {}", d.code, d.is_ill_formed(), &src[d.span.start..d.span.end]); }
         let errors = milkybar_core::analyzer::analyze(&proto)
             .into_iter()
             .filter(milkybar_core::span::Diagnostic::is_ill_formed);
@@ -276,6 +279,7 @@ fn the_unified_frontend_rejects_what_the_generator_rejects() {
         let found = (errors.iter())
             .map(|d| (d.code, src[d.span.start..d.span.end].trim_end_matches(';')))
             .collect::<Vec<_>>();
+        println!("PROBE unified {body} => {found:?}");
         assert!(found.contains(&(code, at)), "{body}: {found:?}");
     }
 }
