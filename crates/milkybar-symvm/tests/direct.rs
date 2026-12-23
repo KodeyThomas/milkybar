@@ -263,7 +263,10 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
                 direct.gap, generated.gap
             ));
         }
-        if direct.run_gap.is_some() && generated.run_gap.is_none() {
+        let names_an_inlined_binding = (direct.run_gap.as_deref())
+            .is_some_and(|gap| gap.starts_with("no entry writes `") && gap.contains(".$fn_"));
+        let has_no_goal_to_weaken = names_an_inlined_binding && syntax.is_empty();
+        if direct.run_gap.is_some() && generated.run_gap.is_none() && !has_no_goal_to_weaken {
             failures.push(format!("{name}: {:?}", direct.run_gap));
         }
         if let Some(differ) = direct.differ.first() {

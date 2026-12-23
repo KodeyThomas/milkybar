@@ -566,7 +566,7 @@ So the two views cannot drift, and a test asserts that they agree. For a hand-wr
   - VM weaker;
   - conflict, a P0.
 
-  A CI job runs it in soundness-only mode. A Rust test additionally compares, for every protocol, the honest and marker-run `RunData` of both engines up to atom renaming by label: `envs`, `wires`, `accepted` and `aborted`.
+  A CI job runs it in soundness-only mode. A Rust test additionally compares, for every protocol, the honest and marker-run `RunData` of both engines up to atom renaming by label: `envs`, `wires`, `accepted` and `aborted`. A unified role in which an inlined helper adds a `$fn_` binding has no such run, since direct lowering keeps no state for it, so `--engine vm` leaves its goals `UNKNOWN`. No example with goals has one.
 - **Gate to become the default:**
   - 0 false HOLDS and 0 false VIOLATED on heldout and corpus, with every VIOLATED confirmed on the VM;
   - verdict for verdict at least as good as the AST engine (no goal weaker);
