@@ -1,17 +1,21 @@
 #[path = "common/frontends.rs"]
 mod frontends;
+#[path = "common/marks.rs"]
+mod marks;
 
 use frontends::compile;
+use marks::{assert_places, unmarked};
 use milkybar_lang::{InterpOptions, Label, Outcome, pretty_program, run_tests};
 
-fn errors(src: &str) -> String {
-    match compile(src) {
+fn errors(marked: &str) -> String {
+    let src = unmarked(marked);
+    match compile(&src) {
         Ok(_) => panic!("expected a compile error for:\n{src}"),
-        Err(diags) => diags
-            .iter()
-            .map(|d| d.render("<src>", src))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Err(diags) => {
+            assert_places(marked, &diags);
+            let rendered: Vec<_> = diags.iter().map(|d| d.render("<src>", &src)).collect();
+            rendered.join("\n")
+        }
     }
 }
 
@@ -94,10 +98,10 @@ fn qualifier_names_stay_usable_as_identifiers() {
 #[test]
 fn declassify_needs_a_string_literal_reason() {
     for call in [
-        "declassify(x)",
-        "declassify(x, \"\")",
-        "declassify(x, b\"bytes\")",
-        "declassify(x, 7u8)",
+        "declassify(x«)»",
+        "declassify(x, «\"\"»)",
+        "declassify(x, «b\"bytes\"»)",
+        "declassify(x, «7u8»)",
     ] {
         let src = format!("fn f(x: u8) -> u8 {{ return {call}; }}");
         let err = errors(&src);
@@ -111,18 +115,24 @@ fn declassify_needs_a_string_literal_reason() {
 #[test]
 fn misplaced_or_doubled_qualifiers_are_l0411() {
     for (src, message) in [
-        ("fn f() -> secret () { return; }", "`()` cannot be `secret`"),
         (
-            "fn f(x: secret public u8) -> u8 { return x; }",
+            "fn «f»() -> secret () { return; }",
+            "`()` cannot be `secret`",
+        ),
+        (
+            "fn f(«x»: secret public u8) -> u8 { return x; }",
             "`public` on a type that is already `secret`",
         ),
         (
-            "fn f(x: secret [public u8; 2]) -> u8 { return x[0u64]; }",
+            "fn f(«x»: secret [public u8; 2]) -> u8 { return x[0u64]; }",
             "`public` on a type that is already `secret`",
         ),
-        ("const C: secret u8 = 1u8;", "`secret` is not allowed here"),
         (
-            "fn f(x: u16) -> u8 { return x as secret u8; }",
+            "const «C»: secret u8 = 1u8;",
+            "`secret` is not allowed here",
+        ),
+        (
+            "fn f(x: u16) -> u8 { return «x as secret u8»; }",
             "`secret` is not allowed here",
         ),
     ] {
@@ -136,7 +146,7 @@ fn misplaced_or_doubled_qualifiers_are_l0411() {
 
 #[test]
 fn declassify_is_a_reserved_name() {
-    let err = errors("fn declassify(x: u8) -> u8 { return x; }");
+    let err = errors("fn «declassify»(x: u8) -> u8 { return x; }");
     assert!(
         err.contains("`declassify` is a built-in and cannot be redefined"),
         "{err}"
