@@ -3,13 +3,15 @@ mod common;
 use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::attempt;
-use milkybar_proto::events::{Cause, End, Event, Limits, Place, Run, Verdict};
+use milkybar_proto::events::{
+    Cause, DEFAULT_EVENT_LIMIT, End, Event, EventId, Limits, Place, Policy, Run, Verdict,
+};
 use milkybar_proto::plan::compile;
 use milkybar_vm::Profile;
 
 use common::events::{
-    delivery, events, program, recorded, refusals, refused, replay, replay_with, seeded, state,
-    timeout,
+    delivery, events, fifo, program, recorded, refusals, refused, replay, replay_with, seeded,
+    state, supply, timeout,
 };
 
 const JOBS: &str = include_str!("../../../examples/unified/jobs.mb");
@@ -60,7 +62,7 @@ fn c40_the_worker_replays_its_four_events() {
     let run = replay(JOBS, &unsorted);
     assert_eq!(sent(&run), [1, 1, 2]);
     let order: Vec<_> = run.dispatches.iter().map(|d| d.event).collect();
-    assert_eq!(order, [2, 3, 0, 1]);
+    assert_eq!(order, [2, 3, 0, 1].map(EventId::Supplied));
 }
 
 #[test]
@@ -344,11 +346,65 @@ fn h4_an_invalid_payload_rejects_the_handler_of_its_declared_type() {
 }
 
 #[test]
+fn h8_fifo_delivers_after_the_supplied_events_of_a_tick_and_before_later_ones() {
+    let source = "protocol P {
+        role A { on timeout { send 1u8 to B; send 2u8 to B; } on receive(x: u8) from B {} }
+        role B { state public last: u64 = 0;
+            on receive(x: u8) from A { set last = now(); send x to A; } on timeout {} } }";
+    let list = [timeout(6, "B"), timeout(5, "A"), timeout(5, "B")];
+    let run = fifo(source, &list, DEFAULT_EVENT_LIMIT);
+    assert_eq!(run.end, End::Complete);
+    let order: Vec<_> = run.dispatches.iter().map(|d| (d.event, d.tick)).collect();
+    let supplied = |at, tick| (EventId::Supplied(at), tick);
+    let sent = |at| (EventId::Sent(at), 5);
+    let expected = [
+        supplied(1, 5),
+        supplied(2, 5),
+        sent(0),
+        sent(1),
+        sent(2),
+        sent(3),
+        supplied(0, 6),
+    ];
+    assert_eq!(order, expected);
+    let payloads: Vec<_> = run.messages.iter().map(|m| m.payload[0]).collect();
+    assert_eq!(payloads, [1, 2, 1, 2]);
+    assert_eq!(state(&run, 1), 5u64.to_be_bytes());
+}
+
+#[test]
+fn h9_a_failed_delivery_stops_a_fifo_run_and_keeps_what_came_before() {
+    let source = "protocol P {
+        role A { state public sent: u64 = 0;
+            on timeout { set sent = 2; send 1u8 to B; send 0u8 to B; send 1u8 to B; } }
+        role B { state public count: u64 = 0;
+            on receive(x: u8) from A { assert x > 0; set count = count + 1; } }
+        verify B { assert count == 3; } }";
+    let run = fifo(source, &[timeout(1, "A"), timeout(2, "A")], 10);
+    let End::Stopped {
+        at: Place::Dispatch(2),
+        cause: Cause::Rejected(at),
+    } = run.end
+    else {
+        panic!("{:?}", run.end);
+    };
+    assert_eq!(&source[at.start..at.end], "assert x > 0");
+    assert_eq!(run.dispatches.len(), 3);
+    assert_eq!(run.messages.len(), 3);
+    assert_eq!(
+        [state(&run, 0), state(&run, 1)],
+        [2u64, 1].map(u64::to_be_bytes)
+    );
+    assert_eq!(run.verdicts[1], Verdict::Undecided);
+}
+
+#[test]
 fn h9_pending_events_at_the_limit_leave_the_run_incomplete() {
     let list = [job(7, true), job(9, true), timeout(8, "Worker")];
     let run = |limit| replay_with(JOBS, &list, limit, || Box::new(seeded()));
     let short = run(2);
-    assert_eq!(short.end, End::Incomplete { next: 1 });
+    let next = EventId::Supplied(1);
+    assert_eq!(short.end, End::Incomplete { next, tick: 9 });
     assert_eq!(short.dispatches.len(), 2);
     assert_eq!(short.verdicts[0], Verdict::Undecided);
     assert!(!short.is_accepting());
@@ -445,26 +501,19 @@ fn an_exhausted_entry_is_not_a_failed_one() {
         ));
         assert_eq!(run.states[0], Some(vec![0; 8]));
     };
+    let supply = supply(Policy::Replay, &list, 1);
     let options = InterpOptions {
         fuel: 5_000,
         ..InterpOptions::default()
     };
     let mut execute =
         |symbol: &str, args: &[&[u8]]| attempt(events.program(), &options, symbol, args);
-    exhausted(
-        events
-            .replay(&list, 1, &mut execute, &mut seeded())
-            .unwrap(),
-    );
+    exhausted(events.run(&supply, &mut execute, &mut seeded()).unwrap());
     let profile = Profile::researcher(5_000);
     let artifacts = events.lower(&profile).unwrap();
     let mut vm = Vm::new(&artifacts, profile);
     let mut execute = |symbol: &str, args: &[&[u8]]| vm.attempt(symbol, args);
-    exhausted(
-        events
-            .replay(&list, 1, &mut execute, &mut seeded())
-            .unwrap(),
-    );
+    exhausted(events.run(&supply, &mut execute, &mut seeded()).unwrap());
 }
 
 #[test]
@@ -894,7 +943,7 @@ fn h18_an_entry_has_a_maximum_of_sends_and_draws() {
         let events = events(&program);
         let entry = &events.machine.roles[0].handlers[0].entry;
         let limited = [Profile::default_profile(), Profile::researcher(1)]
-            .map(|profile| events.over_limit(&profile).len());
+            .map(|profile| events.over_limit(Limits::of(&profile), "p").len());
         (entry.max_sends, entry.max_draws, limited)
     };
     let branches = "if m == 1 { send m to D; let d = random(u8); } else { for i in 0..3 { send m to D; } } send m to D;";

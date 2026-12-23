@@ -19,7 +19,7 @@ Represent each transition with an owner, source span, activation condition, requ
 
    The event list is a public interface. `run --events FILE` reads one JSON object whose `format` is `milkybar-events-1`, as the [closed schema](schemas/events-v1.schema.json) defines it. Reject any other `format` and any unknown member. A change to the members or their meaning needs a new version of the format. `--event-limit N` sets the event limit of [H8](SPEC.md#delivery-policies). Refuse `--tamper`, `--drop` and `--trace` with `--events`, since they act on the steps of a protocol.
 5. Implement [H5–H7](SPEC.md#role-families-and-composition). Bind role templates to named peers, expand bounded families and validate every route. Check isolation and invalid endpoints with Pool.
-6. Keep replay as the default and add [opt-in FIFO](SPEC.md#delivery-policies). Test tie order, event limits and queued replies under C47–C52. Never switch schedules based on the inputs.
+6. Keep replay as the default and add [opt-in FIFO](SPEC.md#delivery-policies). Test tie order, event limits and queued replies under C47–C52. Never switch schedules based on the inputs. `--policy fifo-v1` selects it and `--policy replay-v1` names the default.
 7. Run verification blocks after a complete event run and report [acceptance](SPEC.md#accepting-runs) per instance and per run. Stopped and incomplete runs skip verification.
 8. Add [participant indices, setup imports, family sends and size parameters](SPEC.md#which-participant-is-this). A wildcard route may stay a single plan entry. Do not expand it into one record per pair of instances.
 9. Store [one optional value per sender](SPEC.md#one-slot-per-sender) in an ordinary array field. Treat an indexed `set` as one update to the whole field.

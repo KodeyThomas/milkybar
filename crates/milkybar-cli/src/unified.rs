@@ -32,6 +32,7 @@ use milkybar_lower::{
 };
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::encoding::Encoding;
+use milkybar_proto::events::{Limits, Policy, Supply};
 use milkybar_proto::manifest::{artifact_path, direct_to_json, events_to_json};
 use milkybar_proto::plan::{Direct, Events, Oversized, Program, Rejected};
 use milkybar_proto::{AssertKind, Backend};
@@ -48,7 +49,6 @@ pub use fuzz::fuzz;
 
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
-use events::Supply;
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
 use session::{Entries, Entry, Faults, Runnable, describe_stop, own_rejections};
@@ -135,6 +135,7 @@ pub fn requested(cmd: &str, args: &Args) -> bool {
                 "--project",
                 "--events",
                 "--event-limit",
+                "--policy",
             ],
             "needs --unified",
         ),
@@ -176,9 +177,17 @@ fn positive(cmd: &str, args: &Args, flag: &str) -> Option<u64> {
 
 fn supply(cmd: &str, args: &Args) -> Option<Supply> {
     let limit = positive(cmd, args, "--event-limit");
+    let policy = args.value("--policy").map(|name| {
+        Policy::named(name).unwrap_or_else(|| {
+            let known = Policy::ALL.map(|policy| format!("`{}`", policy.name()));
+            let message = format!("--policy needs {}, got `{name}`", known.join(" or "));
+            usage(cmd, &message)
+        })
+    });
     let Some(file) = args.value("--events") else {
-        if limit.is_some() {
-            usage(cmd, "`--event-limit` needs --events");
+        let limits = ["--event-limit", "--policy"];
+        if let Some((flag, _)) = args.flags().find(|(flag, _)| limits.contains(flag)) {
+            usage(cmd, &format!("`{flag}` needs --events"));
         }
         return None;
     };
@@ -186,7 +195,7 @@ fn supply(cmd: &str, args: &Args) -> Option<Supply> {
     if let Some((flag, _)) = args.flags().find(|(flag, _)| stepped.contains(flag)) {
         usage(cmd, &format!("`{flag}` cannot be used with --events"));
     }
-    Some(Supply::load(file, limit).unwrap_or_else(|e| usage(cmd, &e)))
+    Some(events::load(file, policy, limit).unwrap_or_else(|e| usage(cmd, &e)))
 }
 
 struct Request<'a> {
@@ -496,7 +505,7 @@ impl<'a> Roles<'a> {
     fn over_limit(&self, profile: &Profile) -> Vec<Diagnostic> {
         match self {
             Self::Steps(_) => Vec::new(),
-            Self::Handlers(events) => events.over_limit(profile),
+            Self::Handlers(events) => events.over_limit(Limits::of(profile), profile.name.as_str()),
         }
     }
 

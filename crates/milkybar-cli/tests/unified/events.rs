@@ -415,6 +415,11 @@ fn an_event_list_is_validated_before_the_root_is_read() {
     }
     for (flags, reason) in [
         ("--event-limit 3", "needs --events"),
+        ("--policy fifo-v1", "`--policy` needs --events"),
+        (
+            "--events jobs.events.json --policy fifo",
+            "--policy needs `replay-v1` or `fifo-v1`, got `fifo`",
+        ),
         (
             "--events jobs.events.json --tamper last",
             "`--tamper` cannot be used with --events",
@@ -438,6 +443,54 @@ fn an_event_list_is_validated_before_the_root_is_read() {
     }
     let legacy = ws.fails("run jobs.mb --events jobs.events.json", 1);
     assert!(legacy.contains("needs --unified"), "{legacy}");
+}
+
+#[test]
+fn h8_a_fifo_run_is_the_same_from_a_source_and_from_its_build() {
+    let ws = workspace("events-fifo");
+    ws.write(
+        "notice.mb",
+        "role Announcer<const N: usize>(peer group[N]) {
+            state public heard: u64 = 0;
+            on timeout { send now() to group[*]; }
+            on receive(tick: u64) from group[*] { set heard = heard + 1; }
+        }
+        protocol Notice { role Node[3] = Announcer<3>(group = Node); }",
+    );
+    ws.passes("build notice.mb --unified --out out");
+    ws.write("list.json", &list(&[timeout(5, "Node[1]")]));
+    let started = "  1. tick 5, timeout to `Node[1]`: ok
+       Node[1] -> Node[0] u64: 0000000000000005
+       Node[1] -> Node[2] u64: 0000000000000005
+  2. tick 5, `u64` from `Node[1]` to `Node[0]`: ok
+";
+    let heard = |heard: [u8; 3]| -> String {
+        let nodes = heard.iter().enumerate();
+        nodes
+            .map(|(node, count)| format!("  state Node[{node}].heard: {count:016x}\n"))
+            .collect()
+    };
+    let complete = format!(
+        "protocol Notice\n  policy fifo-v1, event limit 3\n{started}  \
+         3. tick 5, `u64` from `Node[1]` to `Node[2]`: ok\n{}  \
+         run: complete, without an acceptance condition\n",
+        heard([1, 0, 1])
+    );
+    for root in ["notice.mb", "out/Notice"] {
+        let run = format!("run {root} --unified --events list.json");
+        let delivered = format!("{run} --policy fifo-v1");
+        assert_eq!(ws.passes(&format!("{delivered} --event-limit 3")), complete);
+        let stream = ws.stream(&format!("{delivered} --event-limit 2"));
+        assert_eq!(statuses(&stream).last(), Some(&"incomplete"));
+        assert_eq!(stream.diagnostics[0].code, "V0009");
+        assert_eq!(
+            stream.diagnostics[0].message,
+            "the event limit 2 was reached; the next event is a `u64` from `Node[1]` to `Node[2]` at tick 5"
+        );
+        let replayed = ws.passes(&run);
+        assert_eq!(ws.passes(&format!("{run} --policy replay-v1")), replayed);
+        assert!(replayed.contains("policy replay-v1") && !replayed.contains("  2. "));
+    }
 }
 
 #[test]

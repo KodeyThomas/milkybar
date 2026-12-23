@@ -11,11 +11,11 @@ Every case in the specification is covered by tests, waits for a stage, or both.
 - The two tables together list every case of the specification once.
 - Every test named here and in the [release criteria](10-release.md#preview-evidence) exists.
 - A test whose name starts with a case, such as `c12_`, is listed for that case.
-- Everything a case waits for is still refused, at that construct.
+- No case waits for something without a check that the compiler still refuses it.
 
 ## Land a stage
 
-The last check fails as soon as the compiler accepts a construct from the second table. In that change add a test for each case it unlocks, name it after the case and move the case to the first table. If only a part of the construct has landed, replace the sample in the check with a part that has not.
+A stage that adds a case to the specification adds its test, names it after the case and lists it in the first table. If the case has to wait, list it in the second table with `| Waits for | Stage | Cases |`, and add to the last check that the compiler refuses the construct. That check then fails as soon as the construct is accepted, which is when the case moves to the first table.
 
 Assert what the case expects, on the interpreter and the VM if the program runs. A test of the legacy frontend does not cover a case.
 
@@ -133,6 +133,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C48 | families `c48_each_member_counts_for_itself` | |
 | C49 | families `c49_a_wildcard_and_an_explicit_handler_overlap` | |
 | C50 | families `c50_a_peer_is_a_member_that_exists` | |
+| C51 | families `c51_a_policy_records_or_delivers_what_is_sent` | |
+| C52 | families `c52_a_queue_that_is_empty_at_the_limit_is_complete` | |
 | C53 | cli `c53_uniform_v1_draws_the_specified_values` (both engines) | |
 | C54 | cli `c54_every_property_starts_the_stream_again` (both engines) | |
 | C55 | cli `c55_excluded_samples_are_counted_and_never_refilled` (both engines) | |
@@ -160,14 +162,15 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C78 | curve `c78_an_opaque_value_is_read_by_its_module_and_written_back` | |
 | C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | |
 | C80 | families `c80_a_forged_share_opens_a_wrong_secret_or_takes_the_slot`, families `c80_a_signature_rejects_the_forged_share` | |
-| C81 | families `c81_a_send_to_a_family_leaves_out_the_sender` | The four dispatches of FIFO delivery |
+| C81 | families `c81_a_send_to_a_family_leaves_out_the_sender` | |
 | C82 | families `c82_a_threshold_and_a_family_size_must_fit` | |
 | C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions), events `c83_a_handler_sets_a_persistent_slot_by_its_index` (two dispatches of a handler), families `c83_a_slot_is_set_by_the_index_of_the_sender` | |
 | C84 | events `c84_a_rejected_handler_keeps_only_the_draws_it_made` | |
-| C85 | families `c85_only_the_party_that_ran_accepts` | FIFO delivery with limits 15 and 14 |
+| C85 | families `c85_only_the_party_that_ran_accepts`, families `c85_a_run_accepts_only_if_nothing_is_left_at_the_limit` | |
 | C86 | families `c86_a_protocol_with_steps_has_no_family` | |
-| C88 | families `c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run` (the deliveries of the first run are supplied) | FIFO delivery from the three timeouts |
-| C89 | families `c89_an_early_or_wrong_opening_stops_the_replay` | FIFO delivery from the three timeouts |
+| C87 | families `c87_a_profile_limits_what_an_entry_sends` (no command takes a custom profile yet, so the limits are given in process), families `c87_seventy_parties_finish_within_the_default_limit`, families `c87_seventy_one_parties_reach_the_default_limit` | |
+| C88 | families `c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run` | |
+| C89 | families `c89_an_early_or_wrong_opening_stops_the_replay`, families `c89_fifo_delivers_what_a_replay_is_supplied_with_by_hand` | |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
@@ -262,6 +265,4 @@ C09 and C19 replace a delivery in process, because the preview `run` has no opti
 
 A case is listed once, at the first thing it needs. The stages are those of the [algebra plan](02-algebra.md#rules-and-stages) (A), the protocol plans [05](05-effects.md), [06](06-transitions.md) and [07](07-types.md) (B) and the families of the [retirement plan](01c-legacy-retirement.md#protocols) (R1).
 
-| Waits for | Stage | Cases |
-|---|---|---|
-| Scheduling | B9 | C51, C52, C81, C85, C87–C89 |
+No case is waiting.
