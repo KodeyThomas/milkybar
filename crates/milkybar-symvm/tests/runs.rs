@@ -1,34 +1,23 @@
+#[path = "common/engines.rs"]
+mod engines;
 #[path = "common/kept.rs"]
 mod kept;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 
+use engines::{
+    Subject, VM_ONLY, corpus, kind, kinds, proved_only_by_the_vm, proves_a_goal, subject, text,
+    unjustified, vm_attack,
+};
 use milkybar_core::ast::{Protocol, StepItem};
 use milkybar_core::attack::summary::{Check, Message, Node, NodeId, Part, Summary};
 use milkybar_core::attack::{
     AttackOptions, AttackReport, RuleOutcome, Verdict, attack, attack_with_summary, compare_rules,
 };
-use milkybar_core::span::Diagnostic;
-use milkybar_host::replay::StateReplay;
 use milkybar_lang::codes;
-use milkybar_proto::Generated;
-use milkybar_proto::artifact::Artifacts;
-use milkybar_symvm::summary::summarize;
-use milkybar_vm::Profile;
 use rand_core::OsRng;
-use replay::Root;
-
-fn profile() -> Profile {
-    Profile {
-        gas_schedule_id: 2,
-        ..Profile::researcher(1_000_000_000_000)
-    }
-}
 
 enum Outcome {
     Agree(usize),
@@ -36,71 +25,9 @@ enum Outcome {
     Differ(Vec<String>),
 }
 
-struct Subject {
-    proto: Protocol,
-    generated: Generated,
-    artifacts: Artifacts,
-    summary: Summary,
-}
-
-fn subject(source: &str) -> Result<Subject, String> {
-    let root = Root::read(source)?;
-    let (generated, artifacts) = (root.lowered(&profile())).ok_or("no VM runs the protocol")?;
-    let summary = summarize(&generated, &artifacts, &profile(), 16);
-    Ok(Subject {
-        proto: root.protocol().clone(),
-        generated,
-        artifacts,
-        summary,
-    })
-}
-
-fn text(example: &str) -> String {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    std::fs::read_to_string(examples.join(example)).unwrap()
-}
-
 /// The summary of an example, which has no gap.
 fn summarized(example: &str) -> Subject {
     summarized_src(&text(example))
-}
-
-fn vm_attack(subject: &Subject, options: &AttackOptions) -> Result<AttackReport, Diagnostic> {
-    let Subject {
-        proto,
-        generated,
-        artifacts,
-        summary,
-    } = subject;
-    let replay = StateReplay::new(generated, artifacts, profile()).expect("interprets");
-    attack_with_summary(proto, summary, Some(&replay), options, &mut OsRng)
-}
-
-fn corpus<T: Send>(f: impl Fn(String, Subject) -> T + Sync) -> Vec<T> {
-    let examples = replay::examples();
-    let workers = thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut done = Vec::new();
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some((name, source)) = examples.get(i) else {
-                return done;
-            };
-            if let Ok(subject) = subject(source) {
-                done.push((i, f(name.clone(), subject)));
-            }
-        }
-    };
-    let mut results: Vec<(usize, T)> = thread::scope(|s| {
-        let handles: Vec<_> = (0..workers).map(|_| s.spawn(work)).collect();
-        handles
-            .into_iter()
-            .flat_map(|h| h.join().unwrap())
-            .collect()
-    });
-    results.sort_by_key(|r| r.0);
-    results.into_iter().map(|r| r.1).collect()
 }
 
 fn compare(proto: &Protocol, summary: &Summary) -> Outcome {
@@ -132,22 +59,36 @@ struct Checked {
     gap: bool,
     runs: Outcome,
     closed: Option<Result<bool, String>>,
+    vm_only: Vec<String>,
     rules: Vec<RuleOutcome>,
 }
 
 #[test]
 fn the_vm_source_agrees_with_the_ast_on_every_example() {
-    let results = corpus(|name, s| Checked {
-        gap: s.summary.gap.is_some(),
-        runs: compare(&s.proto, &s.summary),
-        closed: fails_closed(&name, &s),
-        rules: compare_rules(&s.proto, &s.summary),
-        name,
+    let results = corpus(|name, s| {
+        let attacked = Attacked::of(&name, &s);
+        Checked {
+            gap: s.summary.gap.is_some(),
+            runs: compare(&s.proto, &s.summary),
+            closed: attacked.as_ref().map(|a| a.fails_closed(&name, &s)),
+            vm_only: attacked.map_or_else(Vec::new, |a| proved_only_by_the_vm(&a.ast, &a.vm)),
+            rules: compare_rules(&s.proto, &s.summary),
+            name,
+        }
     });
     kept::expect_examples(&results.iter().map(|r| r.name.as_str()).collect());
     ast_and_vm_runs_agree_where_both_build(&results);
     the_vm_source_fails_closed(&results);
     rebased_rules_conclude_only_where_the_ast_does(&results);
+    let vm_only = (results.iter())
+        .flat_map(|r| {
+            let goals = r.vm_only.iter();
+            goals.map(move |goal| (r.name.clone(), None, goal.clone()))
+        })
+        .collect();
+    let listed: Vec<_> = VM_ONLY.iter().filter(|e| e.mutation.is_none()).collect();
+    let failures = unjustified(&vm_only, &listed);
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 fn ast_and_vm_runs_agree_where_both_build(results: &[Checked]) {
@@ -186,39 +127,44 @@ fn ast_and_vm_runs_agree_where_both_build(results: &[Checked]) {
     assert!(!agree.is_empty());
 }
 
-fn kind(v: &Verdict) -> &'static str {
-    match v {
-        Verdict::Holds(_) => "HOLDS",
-        Verdict::Violated { .. } => "VIOLATED",
-        Verdict::Unknown(_) => "UNKNOWN",
-        Verdict::Unsupported(_) => "UNSUPPORTED",
-        Verdict::Vacuous(_) => "VACUOUS",
-    }
+struct Attacked {
+    ast: Vec<(String, &'static str)>,
+    vm: Vec<(String, &'static str)>,
+    exhaustive: bool,
 }
 
-fn kinds(r: &AttackReport) -> Vec<(String, &'static str)> {
-    (r.results.iter())
-        .map(|g| (g.goal.clone(), kind(&g.verdict)))
-        .collect()
-}
-
-fn fails_closed(name: &str, s: &Subject) -> Option<Result<bool, String>> {
-    let options = AttackOptions::default();
-    let ast = attack(&s.proto, &options, &mut OsRng).ok()?;
-    let vm = vm_attack(s, &options).ok()?;
-    let (a, v) = (kinds(&ast), kinds(&vm));
-    let decided = |k: &str| matches!(k, "HOLDS" | "VACUOUS");
-    if s.summary.gap.is_some() && (vm.exhaustive || v.iter().any(|g| decided(g.1))) {
-        return Some(Err(format!("{name}: a gap, yet {v:?}")));
+impl Attacked {
+    fn of(name: &str, s: &Subject) -> Option<Self> {
+        let options = AttackOptions::default();
+        let ast = attack(&s.proto, &options, &mut OsRng);
+        let vm = vm_attack(s, &options).ok()?;
+        let (exhaustive, vm) = (vm.exhaustive, kinds(&vm));
+        assert!(
+            ast.is_ok() || !proves_a_goal(&vm),
+            "{name}: only the VM engine runs"
+        );
+        Some(Self {
+            ast: kinds(&ast.ok()?),
+            vm,
+            exhaustive,
+        })
     }
-    for (goal, k) in &v {
-        if *k == "VIOLATED" && !a.contains(&(goal.clone(), "VIOLATED")) {
-            return Some(Err(format!(
-                "{name}: a VIOLATED on {goal} the AST engine has not"
-            )));
+
+    fn fails_closed(&self, name: &str, s: &Subject) -> Result<bool, String> {
+        let (a, v) = (&self.ast, &self.vm);
+        let decided = |k: &str| matches!(k, "HOLDS" | "VACUOUS");
+        if s.summary.gap.is_some() && (self.exhaustive || v.iter().any(|g| decided(g.1))) {
+            return Err(format!("{name}: a gap, yet {v:?}"));
         }
+        for (goal, k) in v {
+            if *k == "VIOLATED" && !a.contains(&(goal.clone(), "VIOLATED")) {
+                return Err(format!(
+                    "{name}: a VIOLATED on {goal} the AST engine has not"
+                ));
+            }
+        }
+        Ok(a == v)
     }
-    Some(Ok(a == v))
 }
 
 fn the_vm_source_fails_closed(results: &[Checked]) {
