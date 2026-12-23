@@ -40,6 +40,59 @@ const SECP256K1: &str = r#"protocol Secp {
   goal soundness V accepts => knows P.x;
 }"#;
 
+const HELPERS: [(&str, &str, &str); 3] = [
+    ("fn pubkey(k: Scalar) -> Point", "", "k * G"),
+    (
+        "fn transcript(X: Point, R: Point) -> Bytes",
+        "",
+        r#"hash("helped", X, R)"#,
+    ),
+    (
+        "fn response(k: Scalar, c: Scalar, x: Scalar) -> Scalar",
+        "let cx = c * x;",
+        "k + cx",
+    ),
+];
+
+const HELPED: &str = "protocol Helped {
+  group G = Secp256k1 encoding sec1_compressed hash sha256; {FNS}
+  role P { secret x = random(Scalar); public X = pubkey(x); }
+  role V { knows P.X; }
+  step commit {
+    P {
+      nonce k = random(Scalar); let R = pubkey(k);
+      let t = transcript(pubkey(x), R); let u = transcript(R, X);
+    }
+    P -> V: R; P -> V: t; P -> V: u;
+  }
+  step challenge {
+    V { assert t == transcript(X, R); assert u == transcript(R, X); let c = random(Scalar); }
+    V -> P: c;
+  }
+  step respond { P { let s = response(k, c, x); } P -> V: s; }
+  verify V { assert s * G == R + c * X; }
+  threat { sessions P = 1, V = 1; network active; }
+  goal secrecy P.x;
+  goal soundness V accepts => knows P.x;
+}";
+
+/// A block and a draw in an argument, which only a unified program can have.
+const NESTED: &str = "fn pubkey(k: Scalar) -> Point { return k * G; }
+fn shifted(k: Scalar, by: Scalar) -> Scalar { let sum = k + by; return sum; }
+protocol Nested {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role P { secret x = random(Scalar); public X = pubkey(x); }
+  role V { knows P.X; }
+  step commit { P { nonce k = random(Scalar); let R = pubkey(k); } P -> V: R; }
+  step challenge { V { let c = shifted(random(Scalar), 1); } V -> P: c; }
+  step respond { P { let s = k + c * x; } P -> V: s; }
+  step check { V { { let S = pubkey(s); let T = R + c * X; assert S == T; } } }
+  verify V { assert s * G == R + c * X; }
+  threat { sessions P = 1, V = 1; network active; }
+  goal secrecy P.x;
+  goal soundness V accepts => knows P.x;
+}";
+
 fn profile() -> Profile {
     Profile {
         gas_schedule_id: 2,
@@ -78,16 +131,34 @@ fn roots(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+fn helped() -> Source {
+    let functions = |result: fn(&str) -> String| {
+        let functions = HELPERS.map(|(head, lets, value)| {
+            let result = result(value);
+            format!("{head} {{ {lets} {result} }}\n")
+        });
+        functions.concat()
+    };
+    let unified = functions(|value| format!("return {value};")).replace("Bytes", "Bytes<32>");
+    Source {
+        name: "helped".to_string(),
+        unified: unified + &HELPED.replace("{FNS}", ""),
+        legacy: HELPED.replace("{FNS}", &functions(str::to_string)),
+        is_twin: false,
+    }
+}
+
 fn sources() -> Vec<Source> {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut paths = Vec::new();
     roots(&examples, &mut paths);
-    let mut sources = vec![Source {
+    let secp256k1 = Source {
         name: "secp256k1".to_string(),
         unified: SECP256K1.to_string(),
         legacy: SECP256K1.to_string(),
         is_twin: false,
-    }];
+    };
+    let mut sources = vec![secp256k1, helped()];
     let on_secp256k1 = |text: &str| twin(text, group::Profile::SECP256K1);
     for path in paths {
         let name = path.strip_prefix(&examples).unwrap().display().to_string();
@@ -263,10 +334,7 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
                 direct.gap, generated.gap
             ));
         }
-        let names_an_inlined_binding = (direct.run_gap.as_deref())
-            .is_some_and(|gap| gap.starts_with("no entry writes `") && gap.contains(".$fn_"));
-        let has_no_goal_to_weaken = names_an_inlined_binding && syntax.is_empty();
-        if direct.run_gap.is_some() && generated.run_gap.is_none() && !has_no_goal_to_weaken {
+        if direct.run_gap.is_some() && generated.run_gap.is_none() {
             failures.push(format!("{name}: {:?}", direct.run_gap));
         }
         if let Some(differ) = direct.differ.first() {
@@ -291,6 +359,24 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
     let (lifted, run) = (without(|l| &l.gap), without(|l| &l.run_gap));
     assert!(lifted >= 170, "only {lifted} summaries without a gap");
     assert!(run >= 155, "only {run} protocols whose runs have no gap");
-    let secp = subjects.iter().find(|s| s.name == "secp256k1").unwrap();
-    assert_eq!(secp.direct.run_gap, None);
+    for name in ["secp256k1", "helped"] {
+        let subject = subjects.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(subject.direct.run_gap, None, "{name}");
+        assert_eq!(subject.syntax.len(), 2, "{name}");
+    }
+}
+
+#[test]
+fn a_block_and_a_draw_in_an_argument_have_the_bindings_of_the_engine_input() {
+    let program = compile(NESTED).expect("an accepted program");
+    let plan = program.plan().unwrap();
+    assert_eq!(plan.unrepresented, []);
+    let options = AttackOptions::default();
+    let syntax = attack(&plan.engine_input, &options, &mut random()).unwrap();
+    let compiled = program.for_replay(&profile());
+    let direct = lifted(&plan.engine_input, &compiled, &options).unwrap();
+    assert_eq!((direct.gap, direct.run_gap), (None, None));
+    assert_eq!(direct.differ, Vec::<String>::new());
+    assert_eq!(direct.verdicts.len(), 2);
+    assert_eq!(direct.verdicts, verdicts(&syntax));
 }

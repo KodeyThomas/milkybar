@@ -1,3 +1,4 @@
+mod expansion;
 mod goal;
 
 use std::borrow::Cow;
@@ -27,6 +28,7 @@ use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut};
 use super::{Unrepresented, bindings_and_result, invalid, source_type};
 use crate::DRAW_LEN;
+use expansion::Expansion;
 
 const DECLARED: &str = "$declared";
 const GENERATOR: &str = "GENERATOR";
@@ -44,6 +46,7 @@ struct Translated<'a> {
     /// Whether only `Reading::Labels` gives some values these types.
     is_extended: bool,
     calls: Vec<Inlined<'a>>,
+    expansion: Option<Expansion>,
 }
 
 /// Which values the translation gives a type of the engine.
@@ -141,6 +144,23 @@ pub(super) fn check(
     } else {
         Err(in_order(errors, warnings))
     }
+}
+
+/// The protocol with the bindings that only the engine input has, or none if there are none. Every
+/// construct must be represented there.
+pub(super) fn expanded(
+    protocol: &Protocol,
+    program: &ir::Program,
+    algebra: &Algebra,
+    declared: &Unreleased<'_>,
+    assignments: &Assignments,
+) -> Result<Option<Protocol>, Diagnostic> {
+    let reading = Reading::Theory;
+    let mut translator =
+        Translator::new(protocol, program, algebra, declared, assignments, reading);
+    translator.expansion = Some(Expansion::default());
+    let expansion = translator.protocol()?.expansion;
+    Ok(expansion.and_then(|expansion| expansion.protocol(protocol)))
 }
 
 pub(super) fn at(span: Span) -> span::Span {
@@ -340,6 +360,7 @@ struct Translator<'a> {
     names: usize,
     evaluations: usize,
     nodes: usize,
+    expansion: Option<Expansion>,
 }
 
 impl<'a> Translator<'a> {
@@ -376,14 +397,24 @@ impl<'a> Translator<'a> {
             names: 0,
             evaluations: 0,
             nodes: 0,
+            expansion: None,
         }
     }
 
     fn protocol(mut self) -> Result<Translated<'a>, Diagnostic> {
         let psks = self.psks()?;
         let mut items = vec![Vec::new(); self.roles.len()];
-        for (role, item) in self.protocol.setup.iter().flatten() {
-            self.setup(*role, item, &mut items[*role])?;
+        for pass in &self.protocol.setup {
+            let mut expanded = Vec::new();
+            for (role, item) in pass {
+                self.setup(*role, item, &mut items[*role])?;
+                if let Some(expansion) = &mut self.expansion {
+                    expansion.item(*role, item, &mut expanded);
+                }
+            }
+            if let Some(expansion) = &mut self.expansion {
+                expansion.pass(expanded);
+            }
         }
         let mut steps = Vec::with_capacity(self.protocol.steps.len());
         let roles = self.declared_roles();
@@ -488,6 +519,7 @@ impl<'a> Translator<'a> {
             unrepresented,
             is_extended: self.is_extended.get(),
             calls: self.calls,
+            expansion: self.expansion,
         })
     }
 
@@ -823,6 +855,7 @@ impl<'a> Translator<'a> {
     ) -> Result<(), Diagnostic> {
         let role = block.role.id;
         let mut stmts = Vec::with_capacity(block.body.len());
+        let mut expanded = Vec::new();
         for local in &block.body {
             match local {
                 preview::Local::Declare(declaration) => {
@@ -834,6 +867,12 @@ impl<'a> Translator<'a> {
                     self.statement(role, stmt, &[], &mut Vec::new(), &mut stmts)?;
                 }
             }
+            if let Some(expansion) = &mut self.expansion {
+                expansion.local(local, &mut expanded);
+            }
+        }
+        if let Some(expansion) = &mut self.expansion {
+            expansion.body(expanded);
         }
         let mut set = HashSet::new();
         let mut part = Vec::new();
@@ -952,17 +991,19 @@ impl<'a> Translator<'a> {
             Stmt::Let {
                 name,
                 mutable,
-                value,
+                ty: declared,
+                value: computed,
                 span,
                 ..
             } => {
-                let value = self.value(value, Scope::role(role, locals))?;
+                let value = self.value(computed, Scope::role(role, locals))?;
                 let held = if *mutable {
                     self.report(format!("the mutable variable `{name}`"), *span);
                     self.variable(value, *span)
                 } else {
                     let ty = value.ty;
                     let name = self.evaluation(value, *span);
+                    self.computed(&name, declared, computed, locals, *span);
                     Held::Fixed { name, ty }
                 };
                 locals.push((name.clone(), held));
@@ -997,6 +1038,9 @@ impl<'a> Translator<'a> {
                             value,
                             span: at(*span),
                         }));
+                        if let Some(expansion) = &mut self.expansion {
+                            expansion.compute(stmt, locals);
+                        }
                         return Ok(());
                     }
                     Held::Payload { .. } | Held::Drawn { .. } => {
@@ -1014,7 +1058,8 @@ impl<'a> Translator<'a> {
             }
             Stmt::Call(e) => {
                 let value = self.value(e, Scope::role(role, locals))?;
-                self.evaluation(value, e.span());
+                let name = self.evaluation(value, e.span());
+                self.computed(&name, &expr_type(e), e, locals, e.span());
             }
             Stmt::Assert { cond, span, .. } => {
                 let expr = self.value(cond, Scope::role(role, locals))?.known();
@@ -1023,6 +1068,9 @@ impl<'a> Translator<'a> {
                     expr,
                     span: at(*span),
                 }));
+                if let Some(expansion) = &mut self.expansion {
+                    expansion.compute(stmt, locals);
+                }
             }
             Stmt::Block(block) => self.nested(role, block, path, locals, out)?,
             Stmt::If {
@@ -1106,6 +1154,20 @@ impl<'a> Translator<'a> {
             value: value.expr,
             span: at(span),
         });
+    }
+
+    /// Notes that the binding `name` holds `value`.
+    fn computed(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        value: &Expr,
+        locals: &[(String, Held<'a>)],
+        span: Span,
+    ) {
+        if let Some(expansion) = &mut self.expansion {
+            expansion.bind(name, ty, value, locals, span);
+        }
     }
 
     fn evaluation(&mut self, value: Term<'a>, span: Span) -> String {
@@ -1499,7 +1561,14 @@ impl<'a> Translator<'a> {
                     if function.span.start == function.span.end {
                         self.report(self.construct(e), span);
                     }
-                    return self.inline(function, lets, value, args, scope, span);
+                    let outer = self.expansion.as_ref().map_or(0, Expansion::calls);
+                    let term = self.inline(function, lets, value, args, scope, span)?;
+                    if let (Some(expansion), ExprKind::Ident(result)) =
+                        (&mut self.expansion, &term.expr.kind)
+                    {
+                        expansion.call(outer, e, result);
+                    }
+                    return Ok(term);
                 }
             }
             _ => {}
@@ -1644,17 +1713,19 @@ impl<'a> Translator<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let mut locals = Vec::with_capacity(args.len() + lets.len());
         let mut names = Vec::with_capacity(args.len());
-        for (((param, _), value), arg) in function.params.iter().zip(values).zip(args) {
+        for (((param, declared), value), arg) in function.params.iter().zip(values).zip(args) {
             let ty = value.ty;
             let name = self.fresh();
             self.bind(name.clone(), value, true, arg.span());
+            self.computed(&name, declared, arg, scope.locals, arg.span());
             names.push(name.clone());
             locals.push((param.clone(), Held::Fixed { name, ty }));
         }
         for stmt in lets {
             let Stmt::Let {
                 name: local,
-                value,
+                ty: declared,
+                value: computed,
                 span,
                 ..
             } = stmt
@@ -1665,11 +1736,12 @@ impl<'a> Translator<'a> {
                 locals: &locals,
                 ..inner
             };
-            let value = self.expr(value, scope)?;
+            let value = self.expr(computed, scope)?;
             let ty = value.ty;
             let name = self.fresh();
             self.nodes += 1;
             self.bind(name.clone(), value, false, *span);
+            self.computed(&name, declared, computed, &locals, *span);
             locals.push((local.clone(), Held::Fixed { name, ty }));
         }
         let result = self.expr(
@@ -1681,6 +1753,7 @@ impl<'a> Translator<'a> {
         )?;
         let (name, ty) = (self.fresh(), result.ty);
         self.bind(name.clone(), result, true, span);
+        self.computed(&name, &function.ret, value, &locals, span);
         if !lets.is_empty() {
             let hashing = self.hashes(&function.name).then(|| function.name.clone());
             self.calls.push(Inlined {
