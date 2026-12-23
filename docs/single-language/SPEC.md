@@ -323,7 +323,7 @@ type CustomerId = distinct u64;
 | `u8`, `u16`, `u32`, `u64`, `u128`, `u256` | Fixed-width unsigned integers. The corresponding `iN` types use signed two's-complement ranges. |
 | `field F = 97u256;` | Named field using the existing validated field declaration rules. A second declaration has a different identity even with the same modulus. |
 | `[T; N]` | Exactly N values of T, including zero elements when N is zero. The array length is part of the type. |
-| `Bytes<N>`, `bytes` | Fixed protocol bytes and a variable buffer respectively. Legacy `Bytes` means `Bytes<32>`. Check lengths before conversion. Arrays and buffers never convert implicitly. |
+| `Bytes<N>`, `bytes` | Fixed protocol bytes and a variable buffer respectively. A bare `Bytes` is not a type, so write its width. The retired syntax read it as `Bytes<32>`. Check lengths before conversion. Arrays and buffers never convert implicitly. |
 | `struct`, `enum` | Named products and tagged alternatives. Construct every required field exactly once. A match must cover every variant and all arms must agree on result type. |
 | `Option<T>`, `Result<T, E>` | Library variants with explicit presence and success cases, declared in the order `None`, `Some(T)` and `Ok(T)`, `Err(E)`. Their indices in R6 are therefore 0 and 1. A returned error value does not automatically reject the caller. |
 | `()` | Unit, the sole result of a function that returns no value. |
@@ -1821,7 +1821,7 @@ For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, 
 | A later `group` line with another name | A further generator, derived from its line index and name exactly as today. Its curve, encoding and hash must match. |
 | `group C encoding E hash H;` | The two types, with no generator name |
 | `hash H` | The function behind `hash` and `hash_scalar` (Y1–Y4). It is a property of the protocol and no part of the group type. |
-| No `group` line | The existing legacy rules |
+| No `group` line | `Scalar`, `Point` and `hash_scalar` are unsupported. Digests take the domain that [Y1](#hashes) gives for such a protocol. |
 
 | Pair | Library module | `Scalar` on the wire | `Point` on the wire |
 |---|---|---|---|
@@ -3549,4 +3549,4 @@ These are places where the text of a rule no longer matches the compiler or the 
 |---|---|---|
 | [R3](#protocols) | Calls the global verification block "legacy". | R7 defines it as part of the current language. Drop the word? |
 | [S1](#status), [L1, L3](#source), [G3](#grammar), [E6, E7](#stateful-helpers) | Give legacy roots and paths their own tests, identifiers, spellings, tail expressions, update rules or draw order. | The legacy syntax is no longer accepted. Which of these still describe observable behaviour? Remove the rest. |
-| [T2](#types), [M21](#legacy-group-declarations) | Call `Bytes`, the `group` line and its types legacy forms. | They are current syntax, while the status table says legacy syntax is accepted only until conversion. Rename them? |
+| [M21](#legacy-group-declarations) | Calls the `group` line and its types legacy forms. | They are current syntax, while the status table says legacy syntax is accepted only until conversion. Rename them? |
