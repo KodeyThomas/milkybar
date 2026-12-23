@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Span, U256, module};
-use milkybar_lower::{EntryShape, LoweredSet, Lowerer, Manifest};
+use milkybar_lower::{EntryShape, LoweredSet, Lowerer, Manifest, RejectTag};
 use milkybar_vm::{Outcome, Profile};
 
-use crate::drive::{Executor, Stop, byte_arrays};
+use crate::drive::{Executor, Rejection, Stop, byte_arrays};
 use crate::events::Halt;
 use crate::{Generated, Ty};
 
@@ -182,7 +182,6 @@ pub fn lower(g: &Generated, profile: &Profile) -> Result<Artifacts, String> {
 
 pub struct Vm<'a> {
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
-    source: &'a str,
     profile: Profile,
     pub gas: Vec<(String, u64)>,
 }
@@ -201,7 +200,6 @@ impl<'a> Vm<'a> {
             .collect();
         Vm {
             entries,
-            source: &artifacts.source,
             profile,
             gas: Vec::new(),
         }
@@ -210,20 +208,25 @@ impl<'a> Vm<'a> {
 
 impl Executor for Vm<'_> {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
-        self.execute(symbol, args)
-            .map_err(|stop| stop.map(|span| crate::program_line(self.source, span)))
+        self.output(symbol, args)
+            .map_err(|stop| stop.map(|tag| Rejection::Tag(tag.clone())))
     }
 }
 
 impl<'a> Vm<'a> {
     pub fn execute(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop<Span>> {
+        self.output(symbol, args)
+            .map_err(|stop| stop.map(|tag| tag.span))
+    }
+
+    fn output(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop<&'a RejectTag>> {
         let fault = |m: String| Stop::Fault(format!("{symbol}: {m}"));
         let (_, manifest, outcome) = self.outcome(symbol, args).map_err(fault)?;
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
                 match manifest.rejection_tag_from_output(origin, &output) {
-                    Some(tag) => Err(Stop::Reject(tag.span)),
+                    Some(tag) => Err(Stop::Reject(tag)),
                     None => Err(fault("REVERT without a rejection tag".into())),
                 }
             }

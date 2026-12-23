@@ -667,8 +667,9 @@ maps each generated `assert` line to its protocol span: the `assert`, or the
 `send`/`knows` statement for a decode (`AssertKind::Decode(message)`), the
 statement or hashed argument for an encode (`AssertKind::Encode`), the `dec` binding for a
 failed AEAD tag, length or sort (`AssertKind::Decrypt`);
-`Generated::assert_at` resolves a line of the full program. `inv(0)`, a runtime
-error in the protocol tier, traps instead.
+`Generated::site` finds the assertion at which an entry stopped, among those of that
+entry: by the function and the tag that the VM reports, or by the place that the
+interpreter reports. `inv(0)`, a runtime error in the protocol tier, traps instead.
 
 `Generated::source_map` gives the protocol span of each generated line range:
 a binding's statement, an `assert`, a message's decode or encode, and the body
@@ -705,7 +706,8 @@ and asks `network` what to deliver (`None` drops the message). A `REVERT`
 aborts that role for the rest of the session (`Abort::Rejected` with the
 protocol span), as `runtime::replay` aborts a role; a role whose entry needs an
 undelivered message stops with `Abort::Blocked`. A trap, exhaustion or a delivery
-of the wrong length is an error for the whole run, never a rejection.
+of the wrong length is an error for the whole run, never a rejection. So is a
+rejection that is at no assertion of its entry.
 `drive::Interp` is the reference interpreter as an `Executor`, `artifact::Vm` the
 VM.
 

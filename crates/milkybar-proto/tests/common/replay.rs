@@ -12,9 +12,9 @@ use milkybar_core::ast::Protocol;
 use milkybar_core::group::{self, twin};
 use milkybar_core::parser::parse_str;
 use milkybar_core::span::Severity;
-use milkybar_lang::{InterpOptions, Span, codes, ir, module, preview};
-use milkybar_proto::artifact::{self, Artifacts, Vm};
-use milkybar_proto::drive::{self, Executor, Interp, Stop};
+use milkybar_lang::{InterpOptions, codes, ir, module, preview};
+use milkybar_proto::artifact::{self, Artifacts};
+use milkybar_proto::drive::{self, Executor, Interp, Rejection, Stop};
 use milkybar_proto::plan::Program;
 use milkybar_proto::{Generated, generate};
 use milkybar_vm::Profile;
@@ -86,19 +86,7 @@ impl Root {
         }
     }
 
-    /// As `lower`, with a line for each assertion. `drive::run` and `host_output` tell assertions
-    /// apart by their lines in the generated text, which a unified record does not have.
-    pub fn numbered(&self, profile: &Profile) -> Result<(Generated, Artifacts), String> {
-        let (mut record, artifacts) = self.lower(profile)?;
-        if let Self::Unified(_) = self {
-            for (site, line) in record.asserts.iter_mut().zip(1..) {
-                site.line = line;
-            }
-        }
-        Ok((record, artifacts))
-    }
-
-    /// As `numbered`, or none for a protocol that no VM runs, such as one with an ECDSA signature.
+    /// As `lower`, or none for a protocol that no VM runs, such as one with an ECDSA signature.
     /// Every other one must lower.
     pub fn lowered(&self, profile: &Profile) -> Option<(Generated, Artifacts)> {
         let is_refused = || match self {
@@ -106,7 +94,7 @@ impl Root {
             Self::Unified(program) => (program.direct())
                 .is_err_and(|errors| errors.iter().any(|d| d.code == codes::NOT_COMPILABLE)),
         };
-        match self.numbered(profile) {
+        match self.lower(profile) {
             Ok(lowered) => Some(lowered),
             Err(why) => {
                 assert!(is_refused(), "does not lower: {why}");
@@ -115,7 +103,7 @@ impl Root {
         }
     }
 
-    /// The record of the roles that `interpreter` runs, from one that `numbered` gives. Only the
+    /// The record of the roles that `interpreter` runs, from one that `lower` gives. Only the
     /// roles of a replay, which `Program::for_replay` lowers for the VM, also hold the parts of
     /// each inlined call. The interpreter runs those of `Program::direct`, which do not.
     pub fn interpreted(&self, record: &Generated) -> Result<Generated, String> {
@@ -133,70 +121,36 @@ impl Root {
         Ok(record)
     }
 
-    /// The roles on the interpreter. `record` is from `interpreted`, or from `numbered` for roles
+    /// The roles on the interpreter. `record` is from `interpreted`, or from `lower` for roles
     /// that call no function.
-    pub fn interpreter<'a>(
+    pub fn interpreter(
         &self,
-        record: &'a Generated,
+        record: &Generated,
         options: InterpOptions,
-    ) -> Result<Box<dyn Executor + 'a>, String> {
+    ) -> Result<Box<dyn Executor>, String> {
         match self {
             Self::Legacy(_) => Ok(Box::new(Interp::new(record, options)?)),
             Self::Unified(program) => {
                 let direct = program.direct().map_err(|errors| format!("{errors:?}"))?;
                 Ok(Box::new(Interpreted {
-                    record,
                     program: direct.ok_or("no protocol")?.program().clone(),
                     options,
                 }))
             }
         }
     }
-
-    /// The roles on the VM. `record` and `artifacts` are from `numbered`.
-    pub fn vm<'a>(
-        &self,
-        record: &'a Generated,
-        artifacts: &'a Artifacts,
-        profile: Profile,
-    ) -> Box<dyn Executor + 'a> {
-        let vm = Vm::new(artifacts, profile);
-        match self {
-            Self::Legacy(_) => Box::new(vm),
-            Self::Unified(_) => Box::new(Compiled { record, vm }),
-        }
-    }
 }
 
-struct Interpreted<'a> {
-    record: &'a Generated,
+struct Interpreted {
     program: ir::Program,
     options: InterpOptions,
 }
 
-impl Executor for Interpreted<'_> {
+impl Executor for Interpreted {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
         drive::interpret(&self.program, &self.options, symbol, args)
-            .map_err(|stop| stop.map(|span| line(self.record, symbol, span)))
+            .map_err(|stop| stop.map(Rejection::At))
     }
-}
-
-struct Compiled<'a> {
-    record: &'a Generated,
-    vm: Vm<'a>,
-}
-
-impl Executor for Compiled<'_> {
-    fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
-        (self.vm.execute(symbol, args))
-            .map_err(|stop| stop.map(|span| line(self.record, symbol, span)))
-    }
-}
-
-fn line(record: &Generated, symbol: &str, span: Span) -> usize {
-    (record.asserts_of(symbol))
-        .find(|site| (site.span.start, site.span.end) == (span.start, span.end))
-        .map_or(0, |site| site.line)
 }
 
 /// The program of `source` with the library that `library` gives, also if it leaks a secret or
