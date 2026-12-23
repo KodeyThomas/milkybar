@@ -2,20 +2,19 @@ use std::collections::HashMap;
 
 use milkybar_core::ast::{GroupDecl, Ident};
 use milkybar_lang::ast::{Block, Contract, FuncDef, Generics, Stmt};
-use milkybar_lang::preview::{
-    Action, Curve, Declaration, Local, SetupItem, encodes_operand, failing_operation,
-    is_misplaced_draw,
-};
+use milkybar_lang::preview::{Curve, encodes_operand, failing_operation, is_misplaced_draw};
+use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::visit::expr_children;
-use milkybar_lang::{Span, ir};
+use milkybar_lang::{Diagnostic, Span, ir};
 use milkybar_lower::{EntryShape, LowerError, Lowerer, Manifest};
 use milkybar_vm::Profile;
 
-use super::{At, Direct, bytes};
+use super::{At, Direct, Repr, bytes};
 use crate::artifact::Artifacts;
 use crate::generate::declared_curve;
-use crate::plan::Program;
-use crate::plan::engine::{at, engine_name, step_name};
+use crate::plan::algebra::Algebra;
+use crate::plan::engine::{self, at, engine_name, step_name};
+use crate::plan::{Arranged, Plan, Program, Sequence, Types, flow};
 use crate::{AssertSite, Backend, Channel, EntryKind, Generated, Primitive, Ty};
 
 const ENCODER: &str = "$point_wire";
@@ -130,7 +129,8 @@ impl Direct<'_> {
             let nth = used.entry(function).or_insert(0);
             let mut tags = (entry.rejection_tags.iter()).filter(|tag| tag.function == function);
             let tag = tags.nth(*nth).ok_or("an assertion has no tag")?;
-            *nth += 1;
+            // Every call of another function rejects with the one tag of its assertion.
+            *nth += usize::from(function == symbol);
             let site = self.site(symbol, tag.span);
             Ok(AssertSite {
                 entry: symbol.clone(),
@@ -159,8 +159,11 @@ impl Program {
     /// attack that the engine finds can be replayed. They may leak, unlike those of
     /// [`Self::direct`], so they are not for deployment.
     pub fn for_replay(&self, profile: &Profile) -> Result<(Generated, Artifacts), String> {
-        let direct = (self.role_code()).map_err(|errors| errors[0].message.clone())?;
-        let direct = direct.ok_or("the program has no protocol")?;
+        let expanded = self.expanded().map_err(|error| error.message)?;
+        let plan = expanded.as_ref().or(self.plan.as_ref());
+        let plan = plan.ok_or("the program has no protocol")?;
+        let direct = Direct::new(plan, &self.checked, &self.sources)
+            .map_err(|errors| errors[0].message.clone())?;
         let failed = |errors: Vec<LowerError>| errors[0].kind.to_string();
         let mut artifacts = direct.lower(profile).map_err(failed)?;
         let holds_point =
@@ -178,7 +181,7 @@ impl Program {
         let mut record = direct.record(&artifacts)?;
         for draw in &mut record.draws {
             if is_misplaced_draw(&draw.var) {
-                let binding = self.binding_around(draw.span.start);
+                let binding = binding_around(&plan.sequence, draw.span.start);
                 draw.var = binding.ok_or("a draw is part of no binding")?.to_string();
             }
         }
@@ -186,33 +189,58 @@ impl Program {
         Ok((record, artifacts))
     }
 
-    fn binding_around(&self, offset: usize) -> Option<&str> {
-        let protocol = self.checked().protocol.as_ref()?;
-        let setup = (protocol.setup.iter().flatten()).filter_map(|(_, item)| match item {
-            SetupItem::Declare(declaration) => Some(declaration),
-            SetupItem::Import { .. } | SetupItem::Copy { .. } => None,
-        });
-        let actions = protocol.steps.iter().flat_map(|step| &step.actions);
-        let steps = actions
-            .filter_map(|action| match action {
-                Action::Block(block) => Some(&block.body),
-                Action::Send(_) => None,
-            })
-            .flatten()
-            .filter_map(|local| match local {
-                Local::Declare(declaration) => Some(declaration),
-                Local::Compute(_) => None,
-            });
-        setup
-            .chain(steps)
-            .find_map(|declaration| match declaration {
-                Declaration::Value {
-                    stmt: ir::Stmt::Let { name, span, .. },
-                    ..
-                } if (span.start..span.end).contains(&offset) => Some(name.as_str()),
-                _ => None,
-            })
+    /// The plan in which the roles also hold each binding that only `Plan::engine_input` has, such
+    /// as the parts of an inlined call, or none if there are none.
+    fn expanded(&self) -> Result<Option<Plan>, Diagnostic> {
+        let plan = (self.plan.as_ref()).filter(|plan| plan.unrepresented.is_empty());
+        let Some((plan, protocol)) = plan.zip(self.checked.protocol.as_ref()) else {
+            return Ok(None);
+        };
+        let program = &self.checked.program;
+        let (algebra, declared) = (Algebra::new(&self.checked), Unreleased::new(program));
+        let assignments = &plan.flow.assignments;
+        let expanded = engine::expanded(protocol, program, &algebra, &declared, assignments)?;
+        let Some(expanded) = expanded else {
+            return Ok(None);
+        };
+        let types = Types::new(Some(protocol), program);
+        let Arranged {
+            sequence,
+            global,
+            reprs,
+            origins,
+        } = Plan::arrange(&expanded, types)?;
+        let flow = flow::track(
+            program,
+            types.curve,
+            &algebra,
+            &declared,
+            &sequence,
+            global.as_ref(),
+            &origins,
+        )?;
+        Ok(Some(Plan {
+            types: reprs.iter().map(Repr::storage).collect(),
+            sequence,
+            global,
+            reprs,
+            flow,
+            engine_input: plan.engine_input.clone(),
+            unrepresented: Vec::new(),
+            leaks: Vec::new(),
+            warnings: Vec::new(),
+        }))
     }
+}
+
+/// The first binding whose computation contains `offset`. The parts of a call come before it.
+fn binding_around(sequence: &Sequence<ir::Stmt>, offset: usize) -> Option<&str> {
+    (sequence.computations.iter()).find_map(|stmt| match stmt {
+        ir::Stmt::Let { name, span, .. } if (span.start..span.end).contains(&offset) => {
+            Some(name.as_str())
+        }
+        _ => None,
+    })
 }
 
 /// Encodes a point that a role holds in its state.
