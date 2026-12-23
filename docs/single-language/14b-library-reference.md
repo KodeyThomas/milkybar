@@ -56,35 +56,59 @@ Only items marked `pub` cross a module boundary. The tables below list every one
 
 An arrow points from a module to one it imports. It matters when you audit: a release in an imported module takes effect in your program too ([E11, E12](SPEC.md#secrecy-labels)).
 
-```mermaid
-flowchart LR
-    dhkem([dhkem_x25519_hkdf_sha256]) --> x25519([x25519])
-    dhkem --> hkdf([hkdf_sha256]) --> hmac([hmac_sha256]) --> sha256([sha256])
-    chacha([chacha20_poly1305])
-    sealed[[mb_sealed]] --> chacha
-    sealed --> wire[[mb_wire]]
+Rounded teal boxes are the general library, amber hexagons are low-level arithmetic, and dashed double-sided boxes are compiler and VM support.
 
-    mbsed[[mbs_ed25519]] --> edsig([ed25519_sig]) --> sha512([sha512])
+Hashing, key derivation and DHKEM:
+
+```mermaid
+flowchart TB
+    dhkem([dhkem_x25519_hkdf_sha256]) --> x25519([x25519])
+    dhkem --> hkdf([hkdf_sha256])
+    hkdf --> hmac([hmac_sha256])
+    hmac --> sha256([sha256])
+    classDef general fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    class dhkem,x25519,hkdf,hmac,sha256 general
+```
+
+Ed25519 and Ristretto255:
+
+```mermaid
+flowchart TB
+    mbsed[[mbs_ed25519]] --> edsig([ed25519_sig])
+    edsig --> sha512([sha512])
     edsig --> ed{{ed25519}}
     rist{{ristretto255}} --> ed
     ed --> prims[[prims]]
-
-    mbsbip[[mbs_bip340]] --> bip([bip340]) --> sha256
-    bip --> secp{{secp256k1}}
-    ecdsa([ecdsa_secp256k1]) --> sha256
-    ecdsa --> secp
-    ecdh([ecdh_secp256k1]) --> secp
-    secp --> prims
-
     classDef general fill:#ccfbf1,stroke:#0f766e,color:#134e4a
     classDef low fill:#fef3c7,stroke:#b45309,color:#78350f
     classDef support fill:#f3f4f6,stroke:#4b5563,color:#111827,stroke-dasharray:4 3
-    class dhkem,x25519,hkdf,hmac,sha256,chacha,edsig,sha512,bip,ecdsa,ecdh general
-    class ed,rist,secp low
-    class sealed,wire,mbsed,mbsbip,prims support
+    class edsig,sha512 general
+    class ed,rist low
+    class mbsed,prims support
 ```
 
-Rounded teal boxes are the general library, amber hexagons are low-level arithmetic, and dashed double-sided boxes are compiler and VM support. The mathematics modules build on `std/algebra.mb` and aren't drawn. The two group modules also import the arithmetic for their curve and its `mb_` adapter.
+secp256k1:
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "diagramPadding": 4}}}%%
+flowchart TB
+    mbsbip[[mbs_bip340]] --> bip([bip340])
+    bip --> secp{{secp256k1}}
+    bip --> sha256([sha256])
+    ecdh([ecdh_secp256k1]) ~~~ mbsbip
+    ecdh --> secp
+    ecdsa([ecdsa_secp256k1]) --> secp
+    ecdsa --> sha256
+    secp --> prims[[prims]]
+    classDef general fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    classDef low fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef support fill:#f3f4f6,stroke:#4b5563,color:#111827,stroke-dasharray:4 3
+    class bip,sha256,ecdsa,ecdh general
+    class secp low
+    class mbsbip,prims support
+```
+
+`mb_sealed` imports `chacha20_poly1305` and `mb_wire`. The mathematics modules build on `std/algebra.mb`. The two group modules also import the arithmetic for their curve and its `mb_` adapter.
 
 ## Check how it fails
 
