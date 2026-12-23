@@ -617,11 +617,11 @@ runtime. `tests/rejections.rs` covers what the frontend refuses, and where.
 It lowers at `vm-isa-2` every `lib/lang` and `examples/lang` test block and
 every protocol under `examples/` that the VM can run, with the secp256k1 twin
 of each. Each library function must have one `function_hash` in every artifact
-that contains it. A function is
-keyed by its defining file and name. Functions of `mb_protocol.mb`, which
-read the group's constants and call its codecs, are also keyed by the group
-module the program includes. A failure names the function and two artifacts
-that disagree.
+that contains it. A function is keyed by the path of its module in the library
+and its name. A function that the compiler names after a type or a call site of
+one program is keyed by the program as well. The test fails if the place and the
+name of a function disagree on its module. A failure names the function and two
+artifacts that disagree.
 
 `tests/differential.rs` is the correctness gate. For each example and twin with
 an accepted run it runs the dalek runtime under a deterministic RNG that records

@@ -229,11 +229,11 @@ Version 1 has none of them, and every other price is unchanged.
 
 **Body stability (rework M5).** Two tests hold R11 checks 1 and 3 on the
 rework's result. `milkybar-proto`'s `tests/body_hash.rs` lowers every
-`lib/lang` and `examples/lang` test block, every bundle and every protocol
-under `examples/` that generates (with its secp256k1 twin) at version 2, and
-requires one `function_hash` per library function, keyed by its defining
-file and name. Only `mb_protocol.mb`, which reads the group's constants, is
-keyed by the group module as well. `milkybar-symvm`'s `pin` module pins the
+`lib/lang` and `examples/lang` test block and every protocol under
+`examples/` that the VM can run (with its secp256k1 twin) at version 2, and
+requires one `function_hash` per library function, keyed by its module and
+name. A function that the compiler names after a type or a call site of one
+program is keyed by the program as well. `milkybar-symvm`'s `pin` module pins the
 hash of every intrinsic row, and `pin::bind` is the binding check of R7: the
 VM's hash, the manifest's `body_sha256` and the pin must agree.
 
