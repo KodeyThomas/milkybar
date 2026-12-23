@@ -11,7 +11,7 @@ use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::group::Profile;
 use milkybar_core::runtime::OsRng;
 use milkybar_core::span::Severity;
-use milkybar_core::{ast, group, span};
+use milkybar_core::{ast, span};
 
 const SECP: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
 const FULL: &str = "group G = Ristretto255 encoding ristretto255 hash sha256;";

@@ -11,7 +11,7 @@ use milkybar_core::group::{Elem, GroupId};
 use milkybar_core::runtime::{Fault, OsRng, Replay, RunOptions, RunReport, replay, run};
 use milkybar_core::span::{Diagnostic, Severity};
 use milkybar_core::term::Value;
-use milkybar_core::{ast, group, span};
+use milkybar_core::{ast, span};
 
 const SECP: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
 

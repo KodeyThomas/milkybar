@@ -1,0 +1,3058 @@
+== hmac_steer abdbbf5b1100fe1a65ced1523d802d60dacf4f7a8487713f6295a7d93b749fed
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  kdf K = hkdf_sha256;
+  psk ikm: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { let salt = random(Bytes); } Alice -> Bob: salt; }
+  step s1 { Bob { let kw = random(M.Key); } Bob -> Alice: kw; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  step s2 { Alice { let prk = K.extract(salt, ikm); let t = M.mac(kw, ikm); } Alice -> Bob: t; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.prk;
+}
+
+== two_generator_forge 748feb8c4ed0a6616a97d034832255ec7f42ffd2af89a44b89f70caf44cde04e
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { knows Alice.Q; }
+  step s1 { Alice { let m = random(Scalar); let t = 3 * m; let u = 2 * m; } Alice -> Bob: m, t, u; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t * G + u * H == (3 * m) * G + (2 * m) * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== leaked_key_mac 7d35d0d75f2f42684a48255a65eb9c5419a6905bb4864388ca7cbb6f723b8f38
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step s0 { Alice { let m = random(Scalar); let t = m * (a * B); } Alice -> Bob: m, t; }
+  verify Bob { assert t == m * (b * A); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== replay 3ef2e7f726ec4a411295c9762fdb96507fb00e265538a6606a9864de629cdb80
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 5 * k + 5 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 5 * R + 5 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { s };
+}
+
+== mitm_dh 5748a14d07fdccec00f99853a15905aa009582fb47678fcf1d313f03e81bebf2
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step s1 { Bob { let K = b * A + 6 * G; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== multi_session_nonce 8130c41b76e507b54f8ef5346657a5bee434c5fcd9cc5bfc3c3f35e883b422ba
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 5 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 5 * c * x + 8 * k; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal secrecy Alice.x;
+}
+
+== sig_unbound 441d87757b543a4c7c662873b3eedb4430b53eeabc321b88056456b9baff2205
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, n); } Alice -> Bob: epk, n, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s1 { Bob { assert S.verify(vk, n, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== multi_session_nonce a41efdfe9e5bd8e88e74675a1c4198ffe6bb6651cab588881f8ab9dcb41b399a
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 8 * c * x + 4 * k + 2; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network passive; }
+  goal secrecy Alice.k;
+}
+
+== corrupt_dh 2a5d773103dfb46fec01dd5483bbc41c51e3a437b27fa66a5a214e2add82a733
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Carol: o0; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = hash_scalar("k", e * Z); } Alice -> Carol: E; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network active; }
+  goal secrecy Alice.K;
+}
+
+== nonlinear 66f8adb139c5ace6f23b09ada70c12cc9a45b2b43ae095c56f39d1c088c4ff19
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 5 * k0 - 2 * x0; let t = 4 * inv(5 * k0 - 2 * x0) * inv(5 * k0 - 2 * x0) * inv(w0) + 9 * (5 * k0 - 2 * x0) + 4 * (5 * k0 - 2 * x0); } Alice -> Bob: w0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== sig_forge 36b311a9d5fde620d2356a4d8125eed06a2b312bae0e40861746439e25fb957a
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob { knows Alice.vk; }
+  step s9 { reveal Alice -> Bob: ssk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== agreement_forge 71918d3f8915b486df9becb202ad385472d4c64e4817c65f1a8bc0eccedc81d9
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.P; }
+  step s1 { Alice { let mm = random(Scalar); let M = mm * G; let t = 7 * M + 9 * P; } Alice -> Bob: M, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t == 7 * M + 9 * P; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { M };
+}
+
+== leaked_key_mac c249f5c6a2d2e16360db7e6b7d95d29633d85c0cfc2384e86000723a39d2279f
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Scalar); let t = hash_scalar("mac", a * B, m); } Alice -> Bob: m, t; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  verify Bob { assert t == hash_scalar("mac", b * A, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== kdf_prefix b68de3d40be0e8c506b56a1a8252db25b45fc969f65496f193f25a8a64503af2
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal secrecy Alice.b;
+}
+
+== kem_coin_reuse 6ed37bd1340699c5a4d3e7b6aa386e745c4bf63a223853ec1cfc0d33c6102c83
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.pk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 2 * z1; } Alice -> Bob: o1; }
+  step s1 { Bob { secret r = random(Q.Coins); let d = Q.encaps(epk, r); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== aead_known_key 9b71613f4d93c9f8eb19a5793fe0f3a8da4017dada0fde816c292799c85be59b
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; corrupt Bob; network active; }
+  goal secrecy Alice.m;
+}
+
+== two_generator_forge 65b929c65c1109cd2ec967df112775cfa8990161361a7ca9182c4ab9716a6c1f
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.Q; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let m = random(Scalar); let t = 8 * m; let u = 0 - 8 * m - 4; } Alice -> Bob: m, t, u; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t * G + u * H == (8 * m) * G + (0 - 8 * m - 4) * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== kdf_prefix a6dc420e3c6599892248087896beac631c661643c5ef41c6bb2d8c98fe7ee897
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network passive; }
+  goal secrecy Alice.b;
+}
+
+== mitm_dh d0d1f3cd2db5f69a3fd62abda17f9e8775efaefcf6d0d12a3e6b15ba92dce581
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step s1 { Bob { let K = b * A; } }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== hmac_steer 681433017a69901efeb9630570719987741b9c3cbbd6362fa818ed0b31d712e1
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  kdf K = hkdf_sha256;
+  psk ikm: M.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let salt = random(Bytes); } Alice -> Bob: salt; }
+  step s1 { Bob { let kw = random(M.Key); } Bob -> Alice: kw; }
+  step s2 { Alice { let prk = K.extract(salt, ikm); let t = M.mac(kw, ikm); } Alice -> Bob: t; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.prk;
+}
+
+== two_generator_forge d88e54c308d37045e2de050f25e583ce9b45c0f597718b9d73f7e426c0637ce1
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { knows Alice.Q; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let m = random(Scalar); let t = m * q; let u = 0 * m; } Alice -> Bob: m, t, u; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 9 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t * H + u * G == m * Q; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== sig_unbound c18dce397df6d7770b4518eb3e572f73e31e7532bacde9ac329d05d6007cf66c
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== two_generator_forge 4ea88f3b18ce2842778aff86bba1f4a2781575b121b6e1a128ed30ff2aab022d
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; }
+  role Bob { knows Alice.Q; }
+  step s1 { Alice { let m = random(Scalar); let t = 6 * m; let u = 0 - 2 * m; } Alice -> Bob: m, t, u; }
+  verify Bob { assert t * G + u * H == (6 * m) * G + (0 - 2 * m) * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== nonlinear 06841057d6de4e42e0b1853c702d6edb1ef78d2fdc3a76409476278aaf49ce1c
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret z0 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 4 * k0 + 5 * k1 + 4 * x0; let t = (2 * (4 * k0 + 5 * k1 + 4 * x0) + 3 * (4 * k0 + 5 * k1 + 4 * x0)) * H; } Alice -> Bob: w0; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== hmac_steer 681433017a69901efeb9630570719987741b9c3cbbd6362fa818ed0b31d712e1
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  kdf K = hkdf_sha256;
+  psk ikm: M.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let salt = random(Bytes); } Alice -> Bob: salt; }
+  step s1 { Bob { let kw = random(M.Key); } Bob -> Alice: kw; }
+  step s2 { Alice { let prk = K.extract(salt, ikm); let t = M.mac(kw, ikm); } Alice -> Bob: t; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.prk;
+}
+
+== leaked_key_mac b755d59ebb9a5b685c1d6366de285df3ec5bc709bccb13f080da856c3161b627
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; secret z0 = random(Scalar); }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Scalar); let t = hash_scalar("mac", a * B, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == hash_scalar("mac", b * A, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.b; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== corrupt_dh 73f4f942e75d1ee1a5e9cfe7d22b88e697e92b1bf967b952748d4ad050f06e77
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Carol: o0; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = e * Z + 7 * G; } Alice -> Carol: E; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 5 * z1; } Alice -> Carol: o1; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network active; }
+  goal secrecy Alice.K;
+}
+
+== mitm_dh 02b85dc2e2cfd847643a66e734266341de6f9f22e944507e355dcbf84c3bd130
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step s1 { Bob { let K = b * A; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== agreement_forge ba2cf5d3c476e9a92259f006faef6ec97f4dca44f0f7607a0a945adc87379114
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; }
+  role Bob { knows Alice.P; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let mm = random(Scalar); let M = mm * G; let t = 5 * M + 8 * P; } Alice -> Bob: M; Alice -> Bob: t; }
+  verify Bob { assert t == 5 * M + 8 * P; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { M };
+}
+
+== kem_known_key a90d3918efdb5fe0e8b73f3b65458fbffb1b30263d0a0cab295bbfb04bd6da31
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; corrupt Alice; network passive; }
+  goal secrecy Bob.k;
+}
+
+== aead_known_key a6bc85065513c103e19628e5ef269cc75d14694978c3705180e966c558ad5e02
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.k; network active; }
+  goal secrecy Alice.m;
+}
+
+== soundness_forge 2514d2f3baabea6a7b70c580e9d97df1383b52e7e895c62e452f8c69ac561038
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.X; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 7 * k + 5 * c * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 7 * R + 5 * c * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== soundness_forge 67004f7a4e840e17d0bc3e4b45edf3937b7812c73ae074ce35f49e8a0a08b687
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 4 * k + 6 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 4 * R + 6 * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== agreement_forge 1e4f339c4297de9528eaab2680886a66c322cfaf566f613b441ecb0658b04eb9
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.P; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let m = random(Scalar); let t = 4 * m * c + 8; } Alice -> Bob: m, t; }
+  verify Bob { assert t == 4 * m * c + 8; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== corrupt_dh 69923c6a1f387fcbd256276c71be9bcce42ce296c6f791d3990157dfe0c82448
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 5 * z1; } Alice -> Carol: o1; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = hash_scalar("k", e * Z); } Alice -> Carol: E; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Carol: o0; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network active; }
+  goal secrecy Alice.K;
+}
+
+== mitm_dh c37d1664209f174a66b3274278a8cf27544731cd38ff0fd09e2bf6b7899a6172
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step s1 { Bob { let K = hash_scalar("k", b * A); } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== two_generator_forge 5c800ca786c0cffeed499a8c3b59000d5eb8a5fd1d0b4fd3038a3b0b9d2c35dd
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); }
+  role Bob { knows Alice.Q; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let m = random(Scalar); let t = 4 * m + 1; let u = m; } Alice -> Bob: m, t, u; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t * G + u * H == (4 * m + 1) * G + m * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== multi_session_nonce a4973da7b20e86e205d9e9f155421b75c1e327aaca6579145625f8cdb64329ad
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 0 - 4 * c * x - 9 * k; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal secrecy Alice.x;
+}
+
+== agreement_forge 8be8aef6749a45acf89762867b112d7c9f09d5b500e2812fe04ee9bd901046f6
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.P; }
+  step s1 { Alice { let m = random(Scalar); let t = 0 - 2 * m - 5; } Alice -> Bob: m; Alice -> Bob: t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  verify Bob { assert t == 0 - 2 * m - 5; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== hmac_steer f1fe4e993480e75084a17c8103da22fdaa16b20887e3b3742c168c2cbc41de51
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  kdf K = hkdf_sha256;
+  psk ikm: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 3 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { let salt = random(Bytes); } Alice -> Bob: salt; }
+  step s1 { Bob { let kw = random(M.Key); } Bob -> Alice: kw; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s2 { Alice { let prk = K.extract(salt, ikm); let t = M.mac(kw, ikm); } Alice -> Bob: t; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.prk;
+}
+
+== multi_session_nonce 9b7208ea72f483f989c3d458ed26562cf35ba5b949e59cd071b76eabecef80b1
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 7 * c * x - 8 * k; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal secrecy Alice.k;
+}
+
+== replay a178bf262b156c4622d1ea6909762123ae2032354b1dbd6a93320895834a38d4
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.X; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 8 * k + 5 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 8 * R + 5 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { R, s };
+}
+
+== leaked_key_mac 8c897d90f91ae556cf8dec33afa1f141c0d0377dfb17ea12280962891be5742b
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Scalar); let t = m * (a * B); } Alice -> Bob: m, t; }
+  verify Bob { assert t == m * (b * A); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== linear_wire cc921d2edbe33e12dbc7a4660b59358c2d9999a4bb099187fdc4697631c82ede
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 2 * k0 + 9 * x0; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 0 - 7 * k0 - 4 * x0; let w2 = 0 - 7 * k0; let t = 0 - 2 * k0 - 17 * x0 + 4; } Alice -> Bob: w1, w2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== reveal_leak ee4881befd97807d2b1d2a1e9ac241cae588103eccb0d81e5879abc177cc9fb0
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret t = x0 - x1 - 7 * x2 - 5; secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce m = random(Scalar); } Alice -> Bob: m; }
+  step r2 { reveal Alice -> Bob: x2; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.x0; leak Alice.x1; network active; }
+  goal secrecy Alice.t;
+}
+
+== two_generator_forge 2ddb305fcaae1eb1934873adfd671723480be234b463bfee553e4a8f1b27c3c9
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; }
+  role Bob { knows Alice.Q; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let m = random(Scalar); let t = 3 * c - 5; let u = 5 * c - 1; } Alice -> Bob: m, t, u; }
+  verify Bob { assert t * G + u * H == (3 * c - 5) * G + (5 * c - 1) * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== cancel fafa82a6094cf3c526b29bbd57ef324facba4b325e9c68ca7285f97559affc49
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { secret k = random(Scalar); }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { nonce v = random(Scalar); let u = 0 - 4 * v - 5; } Alice -> Bob: v, u; }
+  step s2 { Bob { let t = k * (u + 4 * v + 5) + 4 * u + 6 * v + 5; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.t;
+}
+
+== mitm_dh f58a9c6a7b44ec398ce31bfe89277f38587401d2d41eb38a8d84cd14f921bad7
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step s1 { Bob { let K = b * A + 8 * G; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== soundness_forge b0fa9f6058f2576afeb5ca081098fd241cc016287db8965dd7a27aab8fd01040
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 1 * k + 8 * c * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 1 * R + 8 * c * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== point_target 2f0c1050131ded9b916e4c65127df839780162237699f1370ae942e88acf456b
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret x1 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.Y; }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 7 * k1 + 4 * x0 - 9 * x1; } Alice -> Bob: w0; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let w1 = 0 - 2 * k0 + 7 * k1 + 6 * x0 - 5; let K = (2 * k0 + 7 * k1 + 2 * x0 - 18 * x1 + 9) * H; } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.K;
+}
+
+== aead_nonce_reuse 09966b149eab4593eeff952199d58ea9fce028a6942954f18d8f216ee54273f2
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== mac_forge d156c0a8ada080852b1b985dfde41d0d1cecb9155625689efaa9f1357b822305
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== kem_known_key 29f1ccdd9593984c29d104d5576298b171a23269de0b754cdecb14d83f1d8933
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s9 { reveal Alice -> Bob: sk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Bob.k;
+}
+
+== sig_forge 04cedb4c92831164966123d5fb0bfe1e6e9f3ec469213ac5bd3b3b0b6ab61486
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.ssk; network active; }
+  goal secrecy Bob.k;
+}
+
+== sig_unbound 7e1fbc68a4274b97e3994ae9c69ff7eddce334d9483c6b96b2fb0e8c42994397
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { knows Alice.vk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 3 * z1; } Alice -> Bob: o1; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== replay 76878e25983419be5f986524f7f931322facd8ec39642ce07bc7b785b3d2a131
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 9 * k + 8 * x; } Alice -> Bob: R, s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert s * G == 9 * R + 8 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { s };
+}
+
+== sig_forge 915e67be5a5d0c6a669d6ff53153662ef4254a05d4dbf127e9aa02872274baac
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob { knows Alice.vk; }
+  step s9 { reveal Alice -> Bob: ssk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== two_generator_forge 7f70b8b8dc33ea75dab6314821a5cf536f31b2bf780c2007cc729b9c0ff9fe57
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  group H = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { knows Alice.Q; }
+  step s1 { Alice { let m = random(Scalar); let t = 7 * m - 2; let u = 0 - 6 * m + 3; } Alice -> Bob: m, t, u; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t * G + u * H == (7 * m - 2) * G + (0 - 6 * m + 3) * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== agreement_forge 8b81813853909c3c9edccfa6a9331dc04a070f2a5a11aa1437d31671dda541fb
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret p = random(Scalar); public P = p * G; }
+  role Bob { knows Alice.P; }
+  step s1 { Alice { let m = random(Scalar); let t = 0 - 2 * m + 4; } Alice -> Bob: m; Alice -> Bob: t; }
+  verify Bob { assert t == 0 - 2 * m + 4; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== replay dba6d42b4f98ffaf0f10d6d2a73ac843ed2310f95fd2f301a8d634b2d3931cdc
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 9 * k + 4 * x; } Alice -> Bob: R, s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  verify Bob { assert s * G == 9 * R + 4 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { R, s };
+}
+
+== linear_wire 2e503ec8646bf5e1f7a486c973901996c8895125e265d66ab19fe54865f1debe
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 2 * k0 + 6 * x1; let w1 = 0 - 5 * k0 - 7 * x2 + 1; let w2 = 9 * k0 + 7 * x1 - 3 * x2 - 2; let t = 66 * k0 + 43 * x1 + 60 * x2 - 10; } Alice -> Bob: w0, w1, w2; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== hash_known 1725e95c5ae5fa2ed40e10e720c6a49b0a9d1f4d5cf52b16d4fb7fc226e65348
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let t = hash_scalar("o", hash_scalar("i", c)); } }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== leaked_key_mac a7469702a4af8966809b1e49ff370c36cb537ca3ec5fdaedbc66a5c5737124d7
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step s0 { Alice { let m = random(Scalar); let t = hash_scalar("mac", a * B, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == hash_scalar("mac", b * A, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== soundness_forge f96304659900869e3c38b4b110c98681a6007a05a4f1334d9268a4a676034397
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 6 * k + 8 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 6 * R + 8 * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== sig_unbound 2991b50226c87131ca458b5c926b6d638362ef1adf636138b4918a61d815a752
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== cancel 82b9c9a1af8fd7527f988a64811cd84abee80aa11e071dd7d24d238ca08c2f94
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret k = random(Scalar); }
+  step s0 { Alice { nonce v = random(Scalar); let V = v * G; let U = (0 - 5 * v - 3) * G; } Alice -> Bob: U; }
+  step s1 { Alice -> Bob: V; }
+  step s2 { Bob { let T = k * (U - (0 - 5) * V - (0 - 3) * G) + 7 * U; } }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Bob.T;
+}
+
+== kdf_prefix b68de3d40be0e8c506b56a1a8252db25b45fc969f65496f193f25a8a64503af2
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal secrecy Alice.b;
+}
+
+== aead_nonce_reuse 2700f3e40d9b10e980c30f1d6d433e79bd0c8de035d67be03bb42a41b63bc08a
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== mitm_dh a523a6c8addc83518c5914e89d4fd48e6dacec559b83fe0ea8229607ed69af64
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 5 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s1 { Bob { let K = b * A; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== point_target 465e3e1f007aa404fa4ac96d9f8256861186860d2660a7f7d61382be3bd4e7a5
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 0 - 9 * k0 - 6 * x0 - 8; } Alice -> Bob: w0; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let w1 = 0 - 7 * k0 + 3 * x0 - 3 * x2 - 3; let K = (18 * k0 - 57 * x0 + 27 * x2 - 11) * G + 2 * Y; } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== leaked_key_mac 1fae2cbd577ca6bd63bcf38265c3a64be72f2627dd1a755c63f5eb6eab1de87e
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; secret z0 = random(Scalar); }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step s0 { Alice { let m = random(Scalar); let t = m * (a * B); } Alice -> Bob: m, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 3 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t == m * (b * A); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== reveal_leak 9b05f32f72fe792c98cd656f6d65f2b574a612faf3bed7f784c6018b359c88e7
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce m = random(Scalar); let t = 0 - 7 * x0 - 6 * x1 - 4 * x2 - 2; } Alice -> Bob: m; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t forward;
+}
+
+== aead_known_key 35dec882946897ee73c0c5a076dccb14c833978de0a08cde7c7dff5f8f296209
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Bytes); } Bob -> Alice: c; }
+  step s1 { Alice { let prk = K.extract("s", c); let k: E.Key = K.expand(prk, "x"); } }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== aead_nonce_reuse 82b5973200d4876b64300d2322ad350d18e005112c97d1964e25cc98458d801b
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { nonce n = random(E.Nonce); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { let q = random(Bytes); let c1 = E.enc(k, n, "a", q); } Alice -> Bob: n, q, c1; }
+  step s1 { Alice { secret m = random(Bytes); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: c2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== nonlinear 7f3611119a1204c37731576024ec9e3a239ae577357c40e88f7d454e28a90bcd
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 0 - 4 * k0 - 3 * x1 - 2 * x2 - 1; let t = 1 * w0 + 2 * (0 - 4 * k0 - 3 * x1 - 2 * x2 - 1); } Alice -> Bob: w0; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== sig_forge 9acbeafd3ab67f70bd5b3c8e73dc4d20555f154618f5324ac9f9e0a962ef5e2f
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.vk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s9 { reveal Alice -> Bob: ssk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== aead_nonce_reuse 2700f3e40d9b10e980c30f1d6d433e79bd0c8de035d67be03bb42a41b63bc08a
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== sig_unbound e41cdb32ab80bac7a774a41cb997eb1b11f3f52e45534ed13124ded4b4c212bd
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, n); } Alice -> Bob: epk, n, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s1 { Bob { assert S.verify(vk, n, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== sig_unbound faa36147196a02f2231f50035c157f17e23fed8ca83141be283d0ef9ea099b58
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.vk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, n); } Alice -> Bob: epk, n, t; }
+  step s1 { Bob { assert S.verify(vk, n, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== two_generator_forge d3c951ca1e245e9f8b3f69668ab8282c33a91ae9af2ae8ff2d601bbf0a45c1ca
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; }
+  role Bob { knows Alice.Q; }
+  step s1 { Alice { let m = random(Scalar); let t = 0 - m - 8; let u = m - 7; } Alice -> Bob: m, t, u; }
+  verify Bob { assert t * G + u * H == (0 - m - 8) * G + (m - 7) * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== point_target f872a68c9e50bdf4004341cd081a0738830fa6f606aff505740c9f83bb1abbfc
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  group H = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let w0 = 8 * x0 - 2; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 0 - 8 * x0; let w2 = 2 * x0; let K = (0 - 108 * x0 + 17) * H; } Alice -> Bob: w1, w2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== cancel 093418af7e36365ff4c97811a76a33545a706a07a8dfe3f87d87770a198ff407
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice {  }
+  role Bob { secret k = random(Scalar); }
+  step s0 { Alice { nonce v = random(Scalar); let u = 0 - 4 * v - 6; } Alice -> Bob: v; }
+  step s1 { Alice -> Bob: u; }
+  step s2 { Bob { let t = k * (u + 4 * v + 6) + 6 * u + 8 * v + 7; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.t;
+}
+
+== cancel fc23749f08616748c908763ebe98dc17f42314aaafba03710c0412fb81b7edfb
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { secret k = random(Scalar); }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce v = random(Scalar); let u = 0 - 4 * v + 1; } Alice -> Bob: v; }
+  step s1 { Alice -> Bob: u; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 1 * z1; } Alice -> Bob: o1; }
+  step s2 { Bob { let t = k * (u + 4 * v - 1) + 2 * u - 9 * v - 6; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.t;
+}
+
+== nonlinear 215049ea08157d95d310eff34f0e3a1c89243e715276b42afff877dfbbccf0ca
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret a1 = random(Scalar); secret b1 = random(Scalar); public A1 = a1 * b1; secret x0 = random(Scalar); secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 0 - 9 * k1 - 6; let w1 = 7 * k0 + 6 * k1 - x0; let w2 = 6 * k1 - 2 * x0 - 7; let t = 6 * A0 + 8 * inv(6 * k1 - 2 * x0 - 7) * w2 * inv(7 * k0 + 6 * k1 - x0) + 5 * inv(0 - 9 * k1 - 6) * (6 * k1 - 2 * x0 - 7); } Alice -> Bob: w0, w1, w2; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 1 * z1; } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== corrupt_dh 1305e3090b0aef3c4cf8785ac14d1043c8d4c792d0dba99c328c4ee370a68b9c
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = e * Z; } Alice -> Carol: E; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Carol: o0; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network passive; }
+  goal secrecy Alice.K;
+}
+
+== linear_wire e12c6ab2105708d8e9042b46878baaebeaef6d5b6d25a411da74ae50f55b22ba
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 3 * k0 + 3 * k1 - 7; let w1 = 6 * k0 - 8 * x0; } Alice -> Bob: w0, w1; }
+  step s1 { Alice { let w2 = 3 * x0 - 5; let t = 42 * k0 + 6 * k1 - 24 * x0 - 62; } Alice -> Bob: w2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== sig_unbound 65288b48008e19577dde69e81fb6326230a0cae923f1dd6e733643db04c2c470
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, n); } Alice -> Bob: epk, n, t; }
+  step s1 { Bob { assert S.verify(vk, n, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== sig_unbound 941d154a3643902ff00165afa4a7c1b4b13980fe8caa5c3f2969130d61c77875
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== aead_known_key abcd5d22efe08de98003b79635510b8a54d2d24d437d422bd9eea0f8c7efe73f
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 2 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let k = random(E.Key); } Alice -> Bob: k; }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== aead_known_key 70fca7d038d78811b39f8f752c655aed89bc9a592d0ff57052f4ac94cf3d036c
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.k; network passive; }
+  goal secrecy Alice.m;
+}
+
+== aead_known_key c7fd8641a723f1a07ac6b02ef10331ea3153df75adfbfe720649d246abea1f54
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  step s2 { Alice { secret m = random(Scalar); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; corrupt Bob; network active; }
+  goal secrecy Alice.m;
+}
+
+== point_target eb41488f704ba3aada2167beea0c602fc91cf235fa4365c422b3864b505e218d
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.Y; }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 6 * x0; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 4 * x0; let K = (0 - 26 * x0 + 8) * Y; } Alice -> Bob: w1; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 1 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== hash_known e602f8974b9def8a4ee6dbab7862e542a6641abd828f338fa4c0afe354b5b05f
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let t = hash_scalar("o", hash_scalar("i", c)); } }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== multi_session_nonce 72160f1844e562ecad62d9b4b193a3dce1e422e3ada848bb85bb4419d8db11d2
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 0 - 2 * c * x + 5 * k - 2; } Alice -> Bob: s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 3 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 2, Bob = 2; network passive; }
+  goal secrecy Alice.k;
+}
+
+== kem_coin_reuse a88e9e9b3d7a217b457defc79366746247231494a15cad8921c25575f17ec518
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.pk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step s1 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); let d = Q.encaps(epk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== mac_forge 0e107932040a1ceff8df002cbe1264d22546f853b542cdf13e6c418f2757416e
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== linear_wire 5e89c7918f1b2658aaf3e37585049b6476b35e2f2e509c088b19f3a492ccc78c
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let w0 = 0 - 3 * x0 + 5 * x1 - 7; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 7 * x0 + 3 * x1 - 6 * x2; let t = 26 * x0 - 14 * x1 - 12 * x2 + 19; } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== soundness_forge d5d7b23823366b83df142bec8ff19255f3cd61f760a29849a25a978c57bc1bf1
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 6 * k + 9 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 6 * R + 9 * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== soundness_forge bb89e669dd3c254f4d847695c69d627b2357be8001828c19db56d9823db25df7
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 9 * k + 4 * x; } Alice -> Bob: R, s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert s * G == 9 * R + 4 * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== kem_known_key 3f364257a653d87262d951d7fcd115bd19c215c6e33195e1119bd58211b965c2
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s9 { reveal Alice -> Bob: sk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== nonlinear 6cfd6fd5e2aeaae11f1331597fdfd3cb0ddaf5c6114058d5dd23a36e884db913
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret x0 = random(Scalar); secret x1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 2 * x0 - 9 * x1; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 0 - 7 * k0 - 8 * x1; let t = 7 * inv(w1) * inv(w1); } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== leaked_key_mac 024d3d0b0c3b0304efe714c76ed4110b3975a5396cfc81fd7d2517a9702e67f3
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Scalar); let t = m * (a * B); } Alice -> Bob: m, t; }
+  verify Bob { assert t == m * (b * A); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.b; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== kem_coin_reuse 4377b0e9a0f7394d7747f7e048c944fba74b43b850ea1e0415d959033ab1d586
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step s1 { Bob { secret r = random(Q.Coins); let d = Q.encaps(epk, r); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== linear_wire b1fd2132234372a3f9166eee73cf50bf5a68bbb0cd6bef3409ce7617c5847bfa
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 5 * k0 + 2 * x0 + 4 * x1; let t = 25 * k0 + 10 * x0 + 20 * x1 + 7; } Alice -> Bob: w0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== hash_known ff6b86a039228824fcf1e93ed97efb2f0b12c8c1ca7d36c8d08d5aed8a37a4b9
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let h = hash_scalar("m", c); let s = h + 9 * x; } Alice -> Bob: s; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.x;
+}
+
+== aead_nonce_reuse c122d48d16f9ebbbb8095b3b204772a375199cb7245d10fe92f35f1dcfd73c03
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { nonce n = random(E.Nonce); secret z0 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let q = random(Bytes); let c1 = E.enc(k, n, "a", q); } Alice -> Bob: n, q, c1; }
+  step s1 { Alice { secret m = random(Bytes); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: c2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== soundness_forge 7351b78d6b7716accf7320d4891b6dc7a48115c2a05ccd7d9927467f9d094782
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 2 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 6 * k + 5 * c * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 6 * R + 5 * c * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== nonlinear 7e2a47d85864ad77d16bd411523dd03e34703315d0922b6bc7b0c94e99848500
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret a1 = random(Scalar); secret b1 = random(Scalar); public A1 = a1 * b1; secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 0 - 8 * k0 + 5 * x0 + 9 * x2 + 9; let w1 = 0 - 3 * x1; let t = 9 * inv(w0); } Alice -> Bob: w0, w1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== hmac_steer 7d656207fab183f7c9b7e8586f80ecf8448cfa4da9063bbf3b1e35dc47bc06aa
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  mac M = hmac_sha256;
+  kdf K = hkdf_sha256;
+  psk ikm: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 6 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { let salt = random(Bytes); } Alice -> Bob: salt; }
+  step s1 { Bob { let kw = random(M.Key); } Bob -> Alice: kw; }
+  step s2 { Alice { let prk = K.extract(salt, ikm); let t = M.mac(kw, ikm); } Alice -> Bob: t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 3 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.prk;
+}
+
+== corrupt_dh abc0ec31a1bba5ae167abf0b413dcc3e3271fa760dac94e598efe71eec7fc5fe
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Carol: o0; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = e * Z; } Alice -> Carol: E; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network active; }
+  goal secrecy Alice.K;
+}
+
+== hmac_steer dbaf02ad2a1533afebf2e4d0e9c57967b400f14551f0bb6936412af719da4b2d
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  mac M = hmac_sha256;
+  kdf K = hkdf_sha256;
+  psk ikm: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s0 { Alice { let salt = random(Bytes); } Alice -> Bob: salt; }
+  step s1 { Bob { let kw = random(M.Key); } Bob -> Alice: kw; }
+  step s2 { Alice { let prk = K.extract(salt, ikm); let t = M.mac(kw, ikm); } Alice -> Bob: t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.prk;
+}
+
+== soundness_forge 1aec828cae9b8a40a3059ca4a82d1cb9dc931c3fab89188c28aa6dd0d9565c73
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 3 * k + 5 * c * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 3 * R + 5 * c * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== point_target 2adb16c2f111209314386bc1583477d5dbb550765854c0bd2b3dc529e38621dd
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); }
+  role Bob { knows Alice.Y; }
+  step s0 { Alice { let w0 = 7 * x0 - 9; let w1 = 0 - 6 * x1; } Alice -> Bob: w0, w1; }
+  step s1 { Alice { let w2 = 0 - x2 + 2; let K = (0 - 42 * x0 - 24 * x1 + 8 * x2 + 36) * G; } Alice -> Bob: w2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== kdf_prefix f50825d882a12cfd07f3216238a0c066facd8bcf9aabea0e2007f8377c46b41d
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network passive; }
+  goal secrecy Alice.b;
+}
+
+== aead_nonce_reuse be10ac40fb807c6443c571b561433a63bf7443d6d609ff4f94de7b91110e18b8
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== aead_nonce_reuse 5aca0764a4c1f695ffc36c12af0675452064376bebb7ab75652116cfd41a8150
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== point_target b38e5906cffa405aea6354d4cc493a7515b39e823f003fc464e3d5827f57d1c6
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret z0 = random(Scalar); }
+  role Bob { knows Alice.Y; }
+  step s0 { Alice { let w0 = 3 * x0 + 8; let w1 = 0 - 8 * x0 - 1; let K = (93 * x0 + 73) * G; } Alice -> Bob: w0, w1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.K;
+}
+
+== hash_known 784d52775df569f3baacf334214201a2341e9a5f5bad222ceddb83333335f9b5
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret seed = random(Scalar); secret t = hash_scalar("d", seed); secret z0 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  step s0 { reveal Alice -> Bob: seed; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== multi_session_nonce 520727ffb80c3dd390fc2bea482bf99a629921e2eeacb243d70ad64711d44661
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 3 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 0 - 4 * c * x - 4 * k; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network passive; }
+  goal secrecy Alice.x;
+}
+
+== linear_wire 71b124ad7a95e2755c2abad8f4688f67fc0ea2f21845e90f3180d0d04b1b5840
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret z0 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let w0 = 0 - x0; let w1 = 0 - x0 + 5; let w2 = 0 - 3 * x0 - 3; let t = 27 * x0 - 20; } Alice -> Bob: w0, w1, w2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== cancel c244ca633afdab2eb19fdf9b74a0840bc832088344428741b5e95b62b2b198aa
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret k = random(Scalar); }
+  step s0 { Alice { nonce v = random(Scalar); let u = 0 - v + 8; } Alice -> Bob: v; }
+  step s1 { Alice -> Bob: u; }
+  step s2 { Bob { let t = k * (u + v - 8) + 0 - 9 * u + 8 * v + 8; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.t;
+}
+
+== leaked_key_mac 16b40971a95b855c765e8326a19b6b7608eecbb04b73f18638c96ed98f643c47
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Scalar); let t = hash_scalar("mac", a * B, m); } Alice -> Bob: m, t; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  verify Bob { assert t == hash_scalar("mac", b * A, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== linear_wire 371b832d44a2095e6ed499085bee6d14f5293f961163a6d2325ff7093fb64237
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let w0 = x0; let w1 = 3 * x0 + 7 * x1 - 8; let t = 0 - 27 * x0 - 49 * x1 + 49; } Alice -> Bob: w0, w1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== two_generator_forge 95617cb412cafdf9fcca0b8ec39240cf0841f38fe3292eacabd7d9bf07268e4b
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { knows Alice.Q; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step s1 { Alice { let m = random(Scalar); let t = m * q; let u = 0 * m; } Alice -> Bob: m, t, u; }
+  verify Bob { assert t * H + u * G == m * Q; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== kem_coin_reuse 2faa0b2d5ebe564c8af79abd5eb6d6dc93c173d9edfe55d11f0b4dafbdc8172c
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.pk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step s1 { Bob { secret r = random(Q.Coins); let d = Q.encaps(epk, r); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== mitm_dh 35599275706e7f9bd8d42d628c69dde490f3844e1b94a6e7bd94cc73be32ff60
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s1 { Bob { let K = b * A + 8 * G; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== linear_wire 3385ae2f40ee58e412978fb6e48c3ebeb048c1ee8bf3e3601a385975a3ccad3b
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 0 - 5 * k0 - 6 * k1 + 3 * x0; let w1 = 3 * k0 + 9 * k1 + 3 * x0 - 9 * x1 + 8 * x2; } Alice -> Bob: w0, w1; }
+  step s1 { Alice { let w2 = 8 * k0 - 7 * k1 + x0 - 2 * x1 - 5 * x2; let t = 63 * k0 - 36 * k1 + 48 * x0 - 81 * x1 + 11 * x2 - 2; } Alice -> Bob: w2; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== corrupt_dh a774af9f2c81afb0dea1d58b2fe89e1a77824e5a65be88db587e0ad250383569
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Carol: o0; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = e * Z + 6 * G; } Alice -> Carol: E; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network active; }
+  goal secrecy Alice.K;
+}
+
+== multi_session_nonce e0f8614e5b14f6916d9a3a9c5a33c10d0dae9f80ae37c97c75e33be8060bfb4d
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 7 * c * x + 9 * k; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal secrecy Alice.k;
+}
+
+== mac_forge 3403732d1d1cd93702c45b3268842bb93a7cee2aecd56940692d322b84e49363
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== cancel 019e1dd699c37551bb8e6aba908190c76a455dac2998eaab9ec151d285a5bebb
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret k = random(Scalar); }
+  step s0 { Alice { nonce v = random(Scalar); let V = v * G; let U = (0 - 9 * v + 5) * G; } Alice -> Bob: U; }
+  step s1 { Alice -> Bob: V; }
+  step s2 { Bob { let T = k * (U - (0 - 9) * V - (5) * G) + 4 * U; } }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Bob.T;
+}
+
+== soundness_forge 1566f0f2265d900308548aaadf5ddf3d343258d04ef2ca1f8a0d3df7f327bdb1
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 4 * k + 5 * c * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 4 * R + 5 * c * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== mac_forge d40d68204d7c5a303d24e404f3fd488bbd06a1f4f785e8a6aa8933df31ead211
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== soundness_forge 1a52b0cfd4461279b7f07f4b1e15100a4aca0c20cca53f99056bccc686f87bbd
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 4 * k + 1 * c * x; } Alice -> Bob: R, s; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert s * G == 4 * R + 1 * c * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== agreement_forge 78ffadc5ef6377e1c044ec817a5fdae04a232685d6af66a4b450cedfb4519c89
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.P; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let m = random(Scalar); let t = (7 * m) * P; } Alice -> Bob: m, t; }
+  verify Bob { assert t == (7 * m) * P; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== mitm_dh 75defc57afe940b183ae7721b5241641feb60f385cd59d88e084bdbc345ace1d
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 3 * z0; } Alice -> Bob: o0; }
+  step s1 { Bob { let K = hash_scalar("k", b * A); } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== two_generator_forge a76c2010f3039b35f6a514aeda7b92023e8ded577c3b592ee7b0b069f7644c01
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { knows Alice.Q; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 6 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s1 { Alice { let m = random(Scalar); let t = m * q; let u = 0 * m; } Alice -> Bob: m, t, u; }
+  verify Bob { assert t * H + u * G == m * Q; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== leaked_key_mac c4f1092cf6f5a93766b1ae58b58187b64a925f6392075ac9ec728db4155e8889
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Scalar); let t = m * (a * B); } Alice -> Bob: m, t; }
+  verify Bob { assert t == m * (b * A); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.b; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== sig_unbound df4b33a576fd46ea7ca1ae14425a61e01440101ff961bcbeae6bc21b510e8d4a
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== replay e3d293dee61b77676f8525819cfe5121274e02dbe45bd14b865c37d94bada3d7
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 4 * k + 6 * x; } Alice -> Bob: R, s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert s * G == 4 * R + 6 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { R, s };
+}
+
+== kdf_prefix b52a8378dbaea96251c939a90fae3221166bde61694f54ff373a89bdf6e00c09
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal secrecy Alice.b;
+}
+
+== replay 990d3925e50eca956c663364939ad1cc65856499eb5984553d2a6f116986cbdd
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 1 * k + 2 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 1 * R + 2 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { s };
+}
+
+== multi_session_nonce 404eea1db6cc4c5f082c278b280893a0a9020a6c8de39fca5fe419acb42a9612
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 9 * c * x - 6 * k + 5; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal secrecy Alice.k;
+}
+
+== kem_known_key 08ddabb95c34810e355b49a3c747012147615d704cebd88357b19920bb71a7b9
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.pk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; corrupt Alice; network passive; }
+  goal secrecy Bob.k;
+}
+
+== cancel 62c34ebb770c2f4469519f061a723f1e5e01adeb67301fcb383c14ec5678d6d7
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret k = random(Scalar); }
+  step s0 { Alice { nonce v = random(Scalar); let u = 0 - 6 * v - 5; } Alice -> Bob: v, u; }
+  step s2 { Bob { let t = k * (u + 6 * v + 5) + 2 * u + 3 * v + 2; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.t;
+}
+
+== aead_known_key 3b14504a4d68d43d232b6062b34b148be955f85dd489f53d715ca0ca4be4fcc0
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.k; network passive; }
+  goal secrecy Alice.m;
+}
+
+== aead_known_key 9e036469fc1df59fe817a2112677b9e588ed82f678f1d5d3a05091ac14f11576
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 9 * z1; } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.k; network active; }
+  goal secrecy Alice.m;
+}
+
+== aead_nonce_reuse a5ab9538613f5395f9ba2071c3d7393726abb82b5ed75af4578d98d72abb43e3
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== reveal_leak e87e1720c05363a153528328fe9850949401e74f2c3d66d1a0f48301da15f88f
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret t = 9 * x0 - 4 * x1 - 9; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s0 { Alice { nonce m = random(Scalar); } Alice -> Bob: m; }
+  step r0 { reveal Alice -> Bob: x0; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.x1; network active; }
+  goal secrecy Alice.t;
+}
+
+== aead_nonce_reuse 123ffb5ed51f3fc5f6f0eef7d8bd4cb585630fb9b1e9cde1536880aedb7e6d65
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 9 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== kdf_prefix 294bca4212929ada8535ac9a2ea7a2ee69b00d8bc0755e5fea7010adc037f8bd
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network passive; }
+  goal secrecy Alice.b;
+}
+
+== replay cac935f359ff56b8e5ce3b16b0fb03d564b97984211182ee6bed99dc42ee5a69
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.X; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 2 * k + 6 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 2 * R + 6 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { s };
+}
+
+== nonlinear e1ac1670d8e074ec2304b42fa82e70d04bace0a9c2f85b4b989170b9847e70a3
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step s0 { Alice { let w0 = 0 - 4 * x0 - 5; let w1 = 2 * x0 - 2; let t = (2 * inv(w1) * A0 * w1 + 8 * inv(0 - 4 * x0 - 5) + 7 * w1) * Y + (0 - 4 * x0 - 5) * Y; } Alice -> Bob: w0, w1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== hash_known 12d5604febb96353aaf58a036418429349e5a3aec8f2058222bccaad5fd62195
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let h = hash_scalar("m", c); let s = h + 8 * x; } Alice -> Bob: s; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.x;
+}
+
+== replay e19d58b743f7c32680c7053ad9e3593d616bcf294073a0d2f835f9d2ad52abd1
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 9 * k + 5 * x; } Alice -> Bob: R, s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert s * G == 9 * R + 5 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { R, s };
+}
+
+== aead_known_key 3231f11ac7805ecb957f6995ff40fc400fde65bad922e10ebebde1832f662460
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step s2 { Alice { secret m = random(Scalar); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.k; network active; }
+  goal secrecy Alice.m;
+}
+
+== corrupt_dh 457a79ec6e0897452d3c9ac9d362bd170f29af805184b3e453a3523ae3573e8d
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Carol: o0; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = e * Z; } Alice -> Carol: E; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network active; }
+  goal secrecy Alice.K;
+}
+
+== kem_known_key 744a36ab9ee046d090dc7937c9826f44a0a51b887b0219806581eb4b678a9eda
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); }
+  role Bob { knows Alice.pk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.sk; network active; }
+  goal secrecy Bob.k;
+}
+
+== reveal_leak 5f51605b7251b2dd56b70c7a3e2e8d415bc673ca819648d6f845fcb304f3f570
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret t = 9 * x0 + 3 * x1 - 7 * x2 + 1; }
+  role Bob {  }
+  step s0 { Alice { nonce m = random(Scalar); } Alice -> Bob: m; }
+  step r2 { reveal Alice -> Bob: x2; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.x0; leak Alice.x1 after step s0; network passive; }
+  goal secrecy Alice.t;
+}
+
+== aead_known_key f12de8e08bab24a193fddce0c567214eb6af78614e6ac2913d2002110ee03a2b
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s2 { Alice { secret m = random(Scalar); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; corrupt Bob; network passive; }
+  goal secrecy Alice.m;
+}
+
+== kem_coin_reuse 4377b0e9a0f7394d7747f7e048c944fba74b43b850ea1e0415d959033ab1d586
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step s1 { Bob { secret r = random(Q.Coins); let d = Q.encaps(epk, r); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== linear_wire c2802c9dfa95c289a74b9f50f58781b1d71c6b96c7c3e31a031ab5cc2e66635a
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = k0 + 7 * x0 + 8; let t = 5 * k0 + 35 * x0 + 39; } Alice -> Bob: w0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== replay 85864be4cdc575dc449f8377df80f599850fa16aaa9e469057e7b85c5bca545b
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 1 * k + 1 * x; } Alice -> Bob: R, s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert s * G == 1 * R + 1 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { R, s };
+}
+
+== sig_forge f8c66f97511fc6b362e75b59eb6813a9cc02ed2c518996b270e091b331a3f153
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob {  }
+  step s9 { Alice -> Bob: vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== aead_nonce_reuse b46b949250ae54dd4a6233671d48116b86c09735cd1597505b724f935657c52a
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { nonce n = random(E.Nonce); }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); let c1 = E.enc(k, n, "a", q); } Alice -> Bob: n, q, c1; }
+  step s1 { Alice { secret m = random(Bytes); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: c2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== hash_known 4629837cccd3b625c294108533d67e9d617e2148f5665c70a45f3aee7d783a1a
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret seed = random(Scalar); secret t = hash_scalar("d", seed); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  step s0 { reveal Alice -> Bob: seed; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== agreement_forge 87d7caff942816d06887d4d28deb53392886f60968cb2c1aa7ecd23fe26d369d
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.P; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s1 { Alice { let m = random(Scalar); let t = (2 * m + 9) * P; } Alice -> Bob: m, t; }
+  verify Bob { assert t == (2 * m + 9) * P; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== kem_known_key 4c898671c2d795a95f3911325228cb7c917c885beb270a78f3f9501b1f9451f3
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.pk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; corrupt Alice; network active; }
+  goal secrecy Bob.k;
+}
+
+== sig_unbound df4b33a576fd46ea7ca1ae14425a61e01440101ff961bcbeae6bc21b510e8d4a
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== cancel a3f351c1255738889ebd5e483acf50e08c0e4070ccbf4439eb8521c1802c6b29
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { secret k = random(Scalar); }
+  step s0 { Alice { nonce v = random(Scalar); let u = 0 - 5 * v + 2; } Alice -> Bob: v; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice -> Bob: u; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 4 * z1; } Alice -> Bob: o1; }
+  step s2 { Bob { let t = k * (u + 5 * v - 2) + 0 - 7 * u - 7 * v + 1; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.t;
+}
+
+== kdf_prefix b68de3d40be0e8c506b56a1a8252db25b45fc969f65496f193f25a8a64503af2
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal secrecy Alice.b;
+}
+
+== corrupt_dh bfbfd7895ce35545dd38c8159e091e1937d2c08779e8df26935a3de0cc102b26
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Carol: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Carol: o1; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = hash_scalar("k", e * Z); } Alice -> Carol: E; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network passive; }
+  goal secrecy Alice.K;
+}
+
+== hash_known a77918426b2cfedbcad2fada81b86d87f431d030d2196eea44f651e6e33d13ef
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let t = hash_scalar("o", hash_scalar("i", c)); } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== two_generator_forge 83f3896748cf9d799a993dd34bf9308498a03b45615d2428d2c40721413ccc13
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret q = random(Scalar); public Q = q * H; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { knows Alice.Q; }
+  step s1 { Alice { let m = random(Scalar); let t = 0 - 9 * m - 3; let u = 0 - 2 * m; } Alice -> Bob: m, t, u; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 2 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t * G + u * H == (0 - 9 * m - 3) * G + (0 - 2 * m) * H; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== sig_forge 72180a492c13e7779d1e713c8a39083a401054cb01aeac3661bb3a3ac9aaa430
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { knows Alice.vk; }
+  step s9 { reveal Alice -> Bob: ssk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== kem_coin_reuse cc3cec597f05add9720405021733610d23da2762491388df2f8cc9b6656d399a
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { knows Alice.pk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step s1 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); let d = Q.encaps(epk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 5 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== reveal_leak 7b144f7240524d8444477cc13f5f8e4952e2358500790bff886aea29c4a1e9ed
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret t = 4 * x0 - 7 * x1 - 7 * x2 - 9; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce m = random(Scalar); } Alice -> Bob: m; }
+  step r2 { reveal Alice -> Bob: x2; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.x0 after step s0; leak Alice.x1; network active; }
+  goal secrecy Alice.t;
+}
+
+== hash_known f5971562854bd844bf8771c932ea0f4c96cdf1c82b3b664999a29b054f5c82fd
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let t = hash_scalar("m", c) + 6 * c; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== aead_nonce_reuse c6dc9746721f814ee1de1871369e57c4810949d77b3b4f5a6d27d25f491f6d9b
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== replay 5497f0842382bc4055410f9466d07f32f4ec352655e3509a52b329905aa2d3d8
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 1 * k + 6 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 1 * R + 6 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { R, s };
+}
+
+== reveal_leak 92753f517d2485bca109529cc8f4b159f5aca3310e4f7c72985a61e7108c1d65
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); secret t = 5 * x0 + 7; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step s0 { Alice { nonce m = random(Scalar); } Alice -> Bob: m; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 4 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.x0; network active; }
+  goal secrecy Alice.t;
+}
+
+== sig_unbound 90dc9d10f5787027789b2f746339f9e59b01c39d57f464c5522b061029d883e1
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); }
+  role Bob { knows Alice.vk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== aead_nonce_reuse 347f7fe8aec3d316fafdf1d6d2c3f3cd9b1522ae36bd2a0f463e3408f2c6edbf
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== hash_known e60c0eeafe933ae69ae1ef072c38dd8b57aa453ed6d980b5d75e61b3ce42e614
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let t = hash("kdf", c); } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== multi_session_nonce b7f1c7269734f469d52e60e2110abd0745f958e0489b4d07dad7d40cccedc041
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 2 * z1; } Alice -> Bob: o1; }
+  step s1 { Alice { let s = 0 - 3 * c * x - 3 * k; } Alice -> Bob: s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 2, Bob = 2; network passive; }
+  goal secrecy Alice.k;
+}
+
+== nonlinear 31af7403cabb81ec8bed2cf040c628311638bbbbee36fe323771d95d66ed050c
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret a1 = random(Scalar); secret b1 = random(Scalar); public A1 = a1 * b1; secret x0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 3 * k0 - 2 * x0; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 0 - 8 * k0 + 2 * x0 + 5; let t = 8 * inv(0 - 8 * k0 + 2 * x0 + 5); } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== aead_known_key 578add461e6a396349f74c0a27840567db55674499c92a5c2554fc05d3501737
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let k = random(E.Key); } Alice -> Bob: k; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 3 * z1; } Alice -> Bob: o1; }
+  step s2 { Alice { secret m = random(Scalar); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== nonlinear d348cad011c23a7a23e7df1a27a62a62bbbe6f8970adf5982715a05594bf87f7
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret a1 = random(Scalar); secret b1 = random(Scalar); public A1 = a1 * b1; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 0 - 2 * k0 + 9 * x0 + 1; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 3 * k0 - 1; let t = (4 * (0 - 2 * k0 + 9 * x0 + 1) * w1 + 1 * (3 * k0 - 1)) * G + inv(3 * k0 - 1) * G; } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== kdf_prefix 46108c40a7a1cd1ecaa47634e267a5bc29d2ba46e18c5a01e53b4417e4887a99
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 3 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 9 * z1; } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal secrecy Alice.b;
+}
+
+== mac_forge 0e107932040a1ceff8df002cbe1264d22546f853b542cdf13e6c418f2757416e
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== agreement_forge 78c94c73dca8372963c839063a3ec209bae37f4d3d0c87700fc2c931d231f16e
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.P; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let m = random(Scalar); let t = 6 * c - m + 3; } Alice -> Bob: m; Alice -> Bob: t; }
+  verify Bob { assert t == 6 * c - m + 3; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== sig_unbound b1fccf74a091f4ebed5938929d4bde9042772229505b21c94c4b7423251c302c
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, "offer"); } Alice -> Bob: epk, n, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s1 { Bob { assert S.verify(vk, "offer", t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== hash_known c35d40e53549fa129f028700f23fdbf12e24c85d1269ba300119f72906b17d6f
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let t = hash_scalar("m", c) + 3 * c; } }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== mac_forge 26bf7e542336a866eac9c20aff0f4af4eb64d244a9a7ebe8374be8a59724d133
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== aead_nonce_reuse c6dc9746721f814ee1de1871369e57c4810949d77b3b4f5a6d27d25f491f6d9b
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== kdf_prefix dcc4de809586b84d2e6d093c961aea79857db0c00082d311beb433cd00ba14e2
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 6 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network passive; }
+  goal secrecy Alice.b;
+}
+
+== aead_nonce_reuse a3df15086a5c19f17236f12cb0eb6510eb316b3fb99a99e1363c6c70c901fec7
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== kem_coin_reuse 5465608703c3c3b9087eb1ccd35608ebcf011d6d8f28ea09502e6dff61f762c8
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); }
+  role Bob { knows Alice.pk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step s1 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); let d = Q.encaps(epk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== linear_wire ff42b9a9815482af7ae9fb72acd0f67c076986ea0f034fbee35aed9799b851af
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let w0 = 0 - 4 * x0; let w1 = 0 - 5 * x0 + 2; let w2 = 0 - 6 * x0 + 4; let t = 0 - 11 * x0 + 16; } Alice -> Bob: w0, w1, w2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== mac_forge e69ac785bddc2bc525fb36c37587b00c1d0b3b28c4789949708b912e4eb39bac
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== mitm_dh 06f400a38ceb77747df01707438a33c5b0bf13ffa74467670d034467a6f4f4db
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 4 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step s1 { Bob { let K = hash_scalar("k", b * A); } }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== soundness_forge 46ed953e5e1505c2c793db88ae187a5614af193647983aeb25ddf989a05cd2bf
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob { knows Alice.X; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 7 * k + 3 * x; } Alice -> Bob: R, s; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 9 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert s * G == 7 * R + 3 * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== kem_known_key 86537a89a3241b3336dfad592cd90723e54d2420ba9525e491bd7ba447dd9fe6
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s9 { reveal Alice -> Bob: sk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Bob.k;
+}
+
+== mac_forge a20fe2859254e99d72e5084b42161699e8b4fa1ed3de56e22e4f89dcbced3f9a
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== replay f9fa4fb6de0ea70d2c0409ae3a54d5a7f9ffed45388bbf9e765660be56b54c9a
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s0 { Alice { nonce k = random(Scalar); let R = k * G; let s = 3 * k + 2 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 3 * R + 2 * X; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal agreement Bob accepts with Alice on { R, s };
+}
+
+== mac_forge f90c65e2814197b501da38f1f37dcf01c8a304d51f733f2ee98219031fee6aa2
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== corrupt_dh 62145deaf111253b55235c669a67273d8336ce5830b99243662165692c334a0c
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { knows Carol.Z; secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Carol { secret z = random(Scalar); public Z = z * G; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Carol: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Carol: o0; }
+  step s0 { Alice { nonce e = random(Scalar); let E = e * G; let K = hash_scalar("k", e * Z); } Alice -> Carol: E; }
+  threat { sessions Alice = 1, Carol = 1; corrupt Carol; network active; }
+  goal secrecy Alice.K;
+}
+
+== aead_nonce_reuse f1cb4d960d1d7096a7964a38a54a794503cc8fa1df0f0797af31bb2af308dfb8
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { nonce n = random(E.Nonce); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let q = random(Bytes); let c1 = E.enc(k, n, "a", q); } Alice -> Bob: n, q, c1; }
+  step s1 { Alice { secret m = random(Bytes); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: c2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== mac_forge a8f7e65830fa52660ae66bc68d2c15c3b36177208b840ab0e203c12f11ad7b02
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Bob.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== nonlinear 5aecd0c43479b664fc634b0c655123b78a682b3acbec6394424b566048a203b1
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret a1 = random(Scalar); secret b1 = random(Scalar); public A1 = a1 * b1; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = k0 - 9 * k1; } Alice -> Bob: w0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let w1 = 0 - 6 * k0 - 9 * k1 - 2; let t = 2 * A1 * inv(w1); } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== nonlinear 500fdebe6ce21a8c4f15c757a7dd85090f9249e824bec6e597f99d249b7232bd
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret a0 = random(Scalar); secret b0 = random(Scalar); public A0 = a0 * b0; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 7 * k0; } Alice -> Bob: w0; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let w1 = 3 * k0 + x0; let w2 = 0 - 6 * k0 + 7; let t = (2 * inv(0 - 6 * k0 + 7) * (0 - 6 * k0 + 7) * inv(w2) + 6 * A0 + 5 * A0 * A0 * A0) * G; } Alice -> Bob: w1, w2; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.t;
+}
+
+== hash_known 64a7988a0a7b88523981e23894d17b83c9d11b51763fac0da85597f9285e2709
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let h = hash_scalar("m", c); let s = h + 9 * x; } Alice -> Bob: s; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.x;
+}
+
+== hash_known e3eef414eafcd73ecf9e8f05598c629f008fd369011796623311718653d4ba2a
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 5 * z1; } Alice -> Bob: o1; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s1 { Alice { let t = hash_scalar("m", c) + 5 * c; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== kem_known_key 72974107e8bf71f21bb55f719a4ad06d2bd64c68183c40b0d441c18c12fdf88c
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.sk; network active; }
+  goal secrecy Bob.k;
+}
+
+== mitm_dh 6606cf4ceca2886cc0b449b487bf92d020e9ca46dd4046b698849853a788e065
+protocol Gen {
+  group G = Ristretto255;
+  role Alice {  }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s0 { Alice { nonce a = random(Scalar); let A = a * G; } Alice -> Bob: A; }
+  step s1 { Bob { let K = b * A + 5 * G; } }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.K;
+}
+
+== sig_forge bbf970eb976e74e4ac082813ed2b04e4201e2fc8fcc28e2a5c648b6f3778faef
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 3 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 4 * z1; } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; corrupt Alice; network active; }
+  goal secrecy Bob.k;
+}
+
+== point_target 366a28987e49a84e6ad8aa7be6dc86a60056aba6ad9899805fba7f5a0a50a020
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  group H = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret x1 = random(Scalar); }
+  role Bob { knows Alice.Y; }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 0 - 3 * k0 + 3 * k1 + 5 * x1 - 2; } Alice -> Bob: w0; }
+  step s1 { Alice { let w1 = 9 * k1 - 5 * x0 + 4 * x1 + 1; let K = (0 - 18 * k0 + 10 * x0 + 22 * x1 - 12) * G + 2 * Y; } Alice -> Bob: w1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== soundness_forge f96304659900869e3c38b4b110c98681a6007a05a4f1334d9268a4a676034397
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); public X = x * G; }
+  role Bob { knows Alice.X; }
+  step s1 { Alice { nonce k = random(Scalar); let R = k * G; let s = 6 * k + 8 * x; } Alice -> Bob: R, s; }
+  verify Bob { assert s * G == 6 * R + 8 * X; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal soundness Bob accepts => knows Alice.x;
+}
+
+== point_target e0ad9832d577074586939d3cae3778ec87714d7a4a409cf96d1aa45fe6d06f0e
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  group H = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret x1 = random(Scalar); secret z0 = random(Scalar); secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob { knows Alice.Y; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 7 * x0 + 3; let K = (63 * x0 + 24) * G; } Alice -> Bob: w0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== multi_session_nonce f3048cf67d3ac3d11e8c88d37e74bf45caf17cf7a5dfde308999eec08acb406a
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let s = 2 * c * x - 2 * k; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network passive; }
+  goal secrecy Alice.x;
+}
+
+== aead_known_key 4ab80bd088d1098266d0bc6d92d6ed53c1dd10b8d2942caac2549b3a9eed028c
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 1 * z1; } Alice -> Bob: o1; }
+  step s0 { Bob { let c = random(Bytes); } Bob -> Alice: c; }
+  step s1 { Alice { let prk = K.extract("s", c); let k: E.Key = K.expand(prk, "x"); } }
+  step s2 { Alice { secret m = random(Scalar); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Alice.m;
+}
+
+== hash_known 91dea8c5d0685a9584e626edc38f5a60a3af6ecd12eb7c322dc7516feaab6821
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 7 * z0; } Alice -> Bob: o0; }
+  step s1 { Alice { let t = hash_scalar("o", hash_scalar("i", c)); } }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 7 * z1; } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.t;
+}
+
+== kem_known_key 8183be9268ec064464f0febc2890a8455bf8ec8505a60259a8537a43d19f4fc2
+protocol Gen {
+  group G = Ristretto255;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.pk; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 1 * z0; } Alice -> Bob: o0; }
+  step s9 { reveal Alice -> Bob: sk; }
+  step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== sig_forge e7a7bce548349bae4bd3b02c38940fa39055de91b1cde25150eec528792d9ed4
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { knows Alice.vk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 4 * z1; } Alice -> Bob: o1; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.ssk; network active; }
+  goal secrecy Bob.k;
+}
+
+== sig_forge 915e67be5a5d0c6a669d6ff53153662ef4254a05d4dbf127e9aa02872274baac
+protocol Gen {
+  group G = Ristretto255;
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role Alice { secret ssk = random(S.Sk); public vk = S.pk(ssk); }
+  role Bob { knows Alice.vk; }
+  step s9 { reveal Alice -> Bob: ssk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }
+  step s1 { Bob { assert S.verify(vk, epk, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); } Bob -> Alice: c; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+
+== cancel 76e1ec1efa26323884818a0207af144ca4a21120b28bab4af4c3bc676fd31338
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob { secret k = random(Scalar); }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 2 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce v = random(Scalar); let V = v * G; let U = (6 * v - 1) * G; } Alice -> Bob: U, V; }
+  step s2 { Bob { let T = k * (U - (6) * V - (0 - 1) * G) + 8 * U; } }
+  threat { sessions Alice = 1, Bob = 1; network passive; }
+  goal secrecy Bob.T;
+}
+
+== multi_session_nonce c5c6204a65c3c602f3cc9c317ad85d29fccbeb421496e2d7c874d51c46ce34eb
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; secret z0 = random(Scalar); }
+  role Bob {  }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  step s1 { Alice { let s = 5 * c * x - 9 * k + 8; } Alice -> Bob: s; }
+  threat { sessions Alice = 2, Bob = 2; network active; }
+  goal secrecy Alice.x;
+}
+
+== point_target 0b348bb08af15031950dca3455fd55d31bc88d4be1e8b4add6ce4dad3574eac2
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob { knows Alice.Y; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 1 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = 0 - 2 * k0 - 7 * x1 + x2; let w1 = 2 * k0 + 6 * x0 - 4 * x2; let K = (10 * k0 - 12 * x0 + 49 * x1 + x2 - 7) * G; } Alice -> Bob: w0, w1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== aead_known_key b6c42d9e87b6b193937d8d2a1133b6848d5d52457445c26cecb6012e3112f503
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s2 { Alice { secret m = random(Bytes); nonce n = random(E.Nonce); let ct = E.enc(k, n, "ad", m); } Alice -> Bob: n, ct; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.k; network active; }
+  goal secrecy Alice.m;
+}
+
+== aead_nonce_reuse a731ab79cfc77dfbeb4cb93701bf229eafee5998cad2078cd86d0b21e5e1e8a2
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== kdf_prefix f5dcb92eba66030f35bc610523534b514af4c4288f7a6bca19234bf772a7984f
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); }
+  role Bob {  }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal secrecy Alice.b;
+}
+
+== agreement_forge cf3ccfee126cc7c03589b2fb2f45a0e26fea5c99023a756a121350ad7921a525
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; secret z0 = random(Scalar); secret z1 = random(Scalar); }
+  role Bob { knows Alice.P; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 4 * z0; } Alice -> Bob: o0; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = hash_scalar("n1", z1); } Alice -> Bob: o1; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let m = random(Scalar); let t = (0 - 5 * c + 5 * m) * P; } Alice -> Bob: m; Alice -> Bob: t; }
+  verify Bob { assert t == (0 - 5 * c + 5 * m) * P; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m } non_injective;
+}
+
+== aead_nonce_reuse 052ca078e438f9a84e253cf7859c264fce0b9f068039a955769f900cfb4fd560
+protocol Gen {
+  group G = Ristretto255;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, "a", q); let c2 = E.enc(k, n, "a", m); } Alice -> Bob: n, q, c1, c2; }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 8 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = hash_scalar("n0", z0); } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.m;
+}
+
+== kdf_prefix 257efa070715d67d96ff3ac1c985943df1249102d1a5bab624c661b7271d22db
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  aead E = chacha20_poly1305;
+  kdf K = hkdf_sha256;
+  psk ikm: E.Key shared Alice, Bob;
+  role Alice {  }
+  role Bob {  }
+  step s0 { Alice { let prk = K.extract("s", ikm); let a: E.Key = K.expand(prk, "i"); let b: E.Nonce = K.expand(prk, "i"); } }
+  step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.a; network active; }
+  goal secrecy Alice.b;
+}
+
+== point_target cd8061d9d9b605709f323e00780346a9b333665c7eac53cbd23137ec3d058477
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret x1 = random(Scalar); secret x2 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; }
+  role Bob { knows Alice.Y; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let w0 = 9 * x1 + 2 * x2 - 4; let w1 = 9 * x1 - 8 * x2; } Alice -> Bob: w0, w1; }
+  step s1 { Alice { let w2 = 7 * x0 + 6 * x1 + 8 * x2 + 5; let K = (0 - 21 * x0 - 144 * x1 + 38 * x2 + 1) * H; } Alice -> Bob: w2; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== agreement_forge fbb18b3e3675d25ff089f29eb8a9465acdd2b2fb81a30f2e075ea807ac163565
+protocol Gen {
+  group G = Ristretto255;
+  role Alice { secret p = random(Scalar); public P = p * G; }
+  role Bob { knows Alice.P; }
+  step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+  step s1 { Alice { let m = random(Scalar); let t = 0 - 2 * m; } Alice -> Bob: m, t; }
+  verify Bob { assert t == 0 - 2 * m; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== point_target 9744a5b26a1fe9380dd481e93e5528ab07b7bf8082a3a2f06469ac34cb1e0b70
+protocol Gen {
+  group G = Ristretto255;
+  group H = Ristretto255;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 9 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 5 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { nonce k0 = random(Scalar); let w0 = k0 + 7 * x0; let K = (7 * k0 + 49 * x0 + 7) * Y; } Alice -> Bob: w0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== point_target 92e758985392793a1781e97423f8c67393f01c42bfa006b34d03f8a131488a1c
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  group H = Secp256k1 encoding sec1_compressed hash sha256;
+  role Alice { secret y = random(Scalar); public Y = y * G; secret x0 = random(Scalar); secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 5 * z1; } Alice -> Bob: o1; }
+  step s0 { Alice { nonce k0 = random(Scalar); nonce k1 = random(Scalar); let w0 = 0 - 4 * k0 - 7 * k1 - 6 * x0 - 7; let K = (0 - 24 * k0 - 42 * k1 - 36 * x0 - 45) * G + 9 * Y; } Alice -> Bob: w0; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 6 * z0; } Alice -> Bob: o0; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Alice.K;
+}
+
+== mac_forge 93088e89881423c59a5c2a5ec42e390439ee02a0cc77ef3e74ea3483bbaea86c
+protocol Gen {
+  group G = Ristretto255;
+  mac M = hmac_sha256;
+  psk mk: M.Key shared Alice, Bob;
+  role Alice { secret z0 = random(Scalar); public Z0 = z0 * G; secret z1 = random(Scalar); public Z1 = z1 * G; }
+  role Bob {  }
+  step noise1 { Alice { nonce q1 = random(Scalar); let o1 = q1 + 9 * z1; } Alice -> Bob: o1; }
+  step noise0 { Alice { nonce q0 = random(Scalar); let o0 = q0 + 8 * z0; } Alice -> Bob: o0; }
+  step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }
+  verify Bob { assert t == M.mac(mk, m); }
+  threat { sessions Alice = 1, Bob = 1; leak Alice.mk; network active; }
+  goal agreement Bob accepts with Alice on { m };
+}
+
+== kem_coin_reuse 7a3ff7abe4f3d972c02ffb7f5eaeac9ee06d65670c49f8a5630c913a3452813c
+protocol Gen {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  kem Q = ml_kem_768;
+  role Alice { secret sk = random(Q.Sk); public pk = Q.pk(sk); }
+  role Bob { knows Alice.pk; }
+  step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }
+  step s1 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); let d = Q.encaps(epk, r); secret k = Q.key(pk, r); } Bob -> Alice: c, d; }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.k;
+}
+

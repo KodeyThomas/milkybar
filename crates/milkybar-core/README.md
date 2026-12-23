@@ -1,10 +1,11 @@
 # milkybar-core
 
-The protocol language: lexer, parser, static analyzer (`milkybar check`),
+The protocol language: syntax tree, static analyzer (`milkybar check`),
 the bounded attack engine (`milkybar scan`), and the AST runtime (a test
 oracle re-exported via `milkybar-oracle`; `milkybar run` executes lowered roles
-on the VM via `milkybar-host`). The root README introduces the syntax. This
-file covers details the syntax leaves implicit.
+on the VM via `milkybar-host`). `milkybar-proto` builds the tree of a program.
+The root README introduces the syntax. This file covers details the syntax
+leaves implicit.
 `src/attack/README.md` holds the WS15 design for a general equational engine,
 interleaved sessions and time-based corruption.
 
@@ -16,7 +17,7 @@ work.
 
 The analyzer's errors come in two kinds (`Diagnostic::discipline`):
 
-- **ill-formed**: parse, types, scoping, unbound names, an acting role without
+- **ill-formed**: types, scoping, unbound names, an acting role without
   state (`M1001`), and two roles whose entries would have one name (`M1002`).
   Nothing compiles. `milkybar-proto` ignores the last two for a unified protocol.
 - **discipline**: an unsafe flow in a well-formed protocol: a secret or nonce
@@ -36,27 +37,34 @@ needs a `reveal` unless every operand is public, and it holds the nonces of all 
 ## Protocols in tests
 
 The tests of the analyzer, the engine and the runtime take the saved tree of a protocol with
-`inputs::saved_tree`. The tests of the parser use `inputs::parse_str`. Both refuse a text that is no
-example, no secp256k1 twin of one and not in `tests/inputs.txt`. `proto/tests/core_inputs.rs` reads
-that file and requires that the unified text of each protocol, which
-[`proto/tests/core_inputs`](../milkybar-proto/tests/core_inputs/provenance.txt) keeps, has the engine
-input and the verdicts of its legacy tree, or a listed difference. The two crates share files only,
-because a dependency of these tests on `milkybar-proto` would bring a second copy of the types of
-this crate. The protocols of `tests/false_holds_gen.rs` get the same check. Their trees and unified
-texts come from [`common/rendered.rs`](tests/common/rendered.rs), which reads only what the generator
-writes; extend it with a new shape. After a change to a protocol in a test, run the test with
-`MILKYBAR_BLESS=1`, which adds the new text, and delete the old one.
+`inputs::saved_tree`, by the SHA-256 of its text. Nothing reads the old syntax any more, so every
+tree is in a file, in the format of [`common/trees.rs`](tests/common/trees.rs):
 
-[`tests/trees/legacy.txt`](tests/trees/legacy.txt) holds the tree of each of these texts, by the
-SHA-256 of the text. [`common/trees.rs`](tests/common/trees.rs) writes and reads the format.
-`tests/saved_trees.rs` requires each entry to be the tree of the parser, spans included, and prints
-the entry of a new text, which you add by hand. Write its unified text into `texts.txt` of
-`proto/tests/core_inputs` too, and the new digests into the `provenance.txt` beside each file. No
-test writes these files, and an entry is never replaced to remove a difference.
-[`tests/kept`](tests/kept/provenance.txt) has the errors of each text that the parser refuses, and
-what the parser gave for the tests of other crates. The same rules hold for it. The engine also
-attacks trees that the analyzer refuses, for example of a role that `knows` a secret. They are kept
-as they are, and `proto/tests/refused_inputs.rs` has the unified text of each with its first error.
+- [`tests/trees/legacy.txt`](tests/trees/provenance.txt) has the trees that the deleted legacy parser
+  gave for the old texts, the examples, their secp256k1 twins and the protocols of `tests/inputs.txt`.
+  [`tests/kept`](tests/kept/provenance.txt) has the errors of each text that it refused, and what it
+  gave for other tests. No test writes these files, and an entry is never replaced. If you change or
+  remove one of the texts, remove its entry and correct the digest in `provenance.txt`.
+- `tests/unified/trees.txt` has the engine input of each protocol that was written later.
+  `proto/tests/core_trees.rs` requires that, so these trees are no evidence about the unified
+  frontend.
+
+To add a protocol, run its test with `MILKYBAR_BLESS=1`, which adds the text to
+`tests/unified/sources.txt`. Then run `cargo test --release -p milkybar-proto --test core_trees`,
+which prints the new `trees.txt`.
+
+`proto/tests/core_inputs.rs` requires that the unified text of each protocol in `tests/inputs.txt`,
+which [`proto/tests/core_inputs`](../milkybar-proto/tests/core_inputs/provenance.txt) keeps, has the
+engine input and the verdicts of its legacy tree, or a listed difference. The two crates share files
+only, because a dependency of these tests on `milkybar-proto` would bring a second copy of the types
+of this crate. The protocols of `tests/false_holds_gen.rs` get the same check. Their trees and unified
+texts come from [`common/rendered.rs`](tests/common/rendered.rs), which reads only what the generator
+writes; extend it with a new shape.
+
+The engine also attacks trees that the analyzer refuses, for example of a role that `knows` a secret.
+They are kept as they are, and `proto/tests/refused_inputs.rs` has the unified text of each with its
+first error. The unified frontend gives the analyzer only well-typed trees, so
+`tests/mutated_trees.rs` tests its other errors on mutated ones.
 
 ## Byte strings: `Bytes<N>`
 

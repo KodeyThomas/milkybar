@@ -12,7 +12,7 @@ use milkybar_core::attack::{
 use milkybar_core::group::{Fq, Profile, twin};
 use milkybar_core::runtime::{OsRng, Replay, ReplayReport, replay};
 use milkybar_core::term::Value;
-use milkybar_core::{ast, group, span};
+use milkybar_core::{ast, span};
 
 const UNKNOWN_ON_SECP: &[(&str, &str, &str)] = &[
     (

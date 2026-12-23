@@ -126,7 +126,6 @@ impl<'a> Reader<'a> {
             prims: Vec::new(),
             psks: Vec::new(),
             hashes: Vec::new(),
-            fns: Vec::new(),
             roles: Vec::new(),
             steps: Vec::new(),
             verifies: Vec::new(),

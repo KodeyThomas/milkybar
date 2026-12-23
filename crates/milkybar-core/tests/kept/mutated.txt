@@ -1,0 +1,351 @@
+== accepted bd1fade74733ce146c3319c1c52f75a2db6f7262b9a2cdaf910d41b6546100a1
+"FnMacroHashDlogGen" 144:162
+["G" 175:176 "Ristretto255" 179:191 +"ristretto255" 201:213 "sha256" 219:225 169:226]
+-
+[]
+[]
+[]
+["Alice" 278:283 [Binding Secret false "x" 301:302 - Call "random" 305:311 [Ident "Scalar" 312:318] 305:319 294:320 Binding Secret false "choice" 336:342 - Call "random" 345:351 [Ident "Scalar" 352:358] 345:359 329:360 Binding Nonce false "r" 375:376 - Call "random" 379:385 [Ident "Scalar" 386:392] 379:393 369:394] 273:400 "Bob" 410:413 [] 405:416]
+["commit" 427:433 [RoleBlock "Alice" 444:449 [Binding Let false "$fn_0" 486:491 +"Point" 486:491 Ident "G" 260:261 486:491 Binding Let false "c" 468:469 - Call "hash" 472:476 [String "c" 477:480 Binary Mul Ident "x" 482:483 Ident "$fn_0" 486:491 482:491 Ident "choice" 493:499 Ident "r" 501:502] 472:503 464:504] 444:514 Send false "Alice" 523:528 "Bob" 532:535 ["c" 537:538] 523:539] 422:545 "open" 556:560 [Send true "Alice" 578:583 "Bob" 587:590 ["choice" 592:598 "r" 600:601] 571:602] 551:608]
+[]
+-
+[]
+135:610
+== M0704 `sha25`; M0502 `c` 343f44d412e66722971dd8c319622e52ce23abbcd853575e9ab7b845a6683e31
+"BadFnNonceHashLinear" 1664:1684
+["G" 1697:1698 "Ristretto255" 1701:1713 +"ristretto255" 1723:1735 "sha25" 1741:1746 1691:1747]
+-
+[]
+[]
+[]
+["Alice" 1808:1813 [Binding Secret false "x" 1831:1832 - Call "random" 1835:1841 [Ident "Scalar" 1842:1848] 1835:1849 1824:1850 Binding Secret false "dummy" 1866:1871 - Call "random" 1874:1880 [Ident "Scalar" 1881:1887] 1874:1888 1859:1889] 1803:1895 "Bob" 1905:1908 [] 1900:1911]
+["s1" 1922:1924 [RoleBlock "Alice" 1935:1940 [Binding Nonce false "k1" 1961:1963 - Call "random" 1966:1972 [Ident "Scalar" 1973:1979] 1966:1980 1955:1981 Binding Nonce false "blind" 2000:2005 - Call "random" 2008:2014 [Ident "Scalar" 2015:2021] 2008:2022 1994:2023 Binding Let false "sig" 2040:2043 - Binary Add Ident "k1" 2046:2048 Ident "x" 2051:2052 2046:2052 2036:2053] 1935:2063 Send false "Alice" 2072:2077 "Bob" 2081:2084 ["sig" 2086:2089] 2072:2090] 1917:2096 "s2" 2107:2109 [RoleBlock "Alice" 2120:2125 [Binding Let false "$fn_0" 2161:2163 +"Scalar" 2161:2163 Ident "k1" 2161:2163 2161:2163 Binding Let false "$fn_1" 2158:2164 +"Scalar" 2158:2164 Ident "$fn_0" 1790:1791 2158:2164 Binding Let false "c" 2144:2145 - Call "hash" 2148:2152 [String "t" 2153:2156 Ident "$fn_1" 2158:2164 Ident "dummy" 2166:2171 Ident "blind" 2173:2178] 2148:2179 2140:2180] 2120:2190 Send false "Alice" 2199:2204 "Bob" 2208:2211 ["c" 2213:2214] 2199:2215] 2102:2221]
+[]
+-
+[]
+1655:2223
+== accepted 50230ef314b69b45e7627b190a9bc4c635aa80b410f817097c490831cf9f172d
+"DiffieHellman" 50:63
+["G" 76:77 "Ristretto255" 80:92 +"ristretto255" 102:114 "sha256" 120:126 70:127]
+-
+[]
+[]
+[]
+["Alice" 138:143 [Binding Secret false "a" 161:162 - Call "random" 165:171 [Ident "Scalar" 172:178] 165:179 154:180] 133:186 "Bob" 197:200 [Binding Secret false "b" 218:219 - Call "random" 222:228 [Ident "Scalar" 229:235] 222:236 211:237] 192:243]
+["exchange" 254:262 [RoleBlock "Alice" 273:278 [Binding Let false "A" 297:298 - Binary Mul Ident "a" 301:302 Ident "G" 305:306 301:306 293:307] 273:317 RoleBlock "Bob" 326:329 [Binding Let false "B" 347:348 - Binary Mul Ident "b" 351:352 Ident "G" 355:356 351:356 343:357] 326:367 Send false "Alice" 376:381 "Bob" 385:388 ["A" 390:391] 376:392 Send false "Bob" 401:404 "Alice" 408:413 ["B" 415:416] 401:417] 249:423 "derive" 434:440 [RoleBlock "Alice" 451:456 [Binding Let false "shared_a" 475:483 - Call "hash" 486:490 [String "dh-session-v1" 491:506 Binary Mul Ident "a" 508:509 Ident "B" 512:513 508:513] 486:514 471:515] 451:525 RoleBlock "Bob" 534:537 [Binding Let false "shared_b" 556:564 - Call "hash" 567:571 [String "dh-session-v1" 572:587 Binary Mul Ident "b" 589:590 Ident "A" 593:594 589:594] 567:595 552:596] 534:606] 429:612]
+[- [Binary Eq Qualified "Alice" 715:720 "shared_a" 721:729 715:729 Qualified "Bob" 733:736 "shared_b" 737:745 733:745 715:745 708:746] 691:752]
+-
+[]
+41:754
+== M0501 `x` 4340b0159d2c896ff3245feccbbcea6a06ab640c0cff333387eebdc8353f71ae
+"BadSecretLeak" 872:885
+["G" 898:899 "Ristretto255" 902:914 +"ristretto255" 924:936 "sha256" 942:948 892:949]
+-
+[]
+[]
+[]
+["Alice" 960:965 [Binding Secret false "x" 983:984 - Call "random" 987:993 [Ident "Scalar" 994:1000] 987:1001 976:1002] 955:1008 "Bob" 1019:1022 [] 1014:1025]
+["oops" 1036:1040 [Send false "Alice" 1051:1056 "Bob" 1060:1063 ["x" 1065:1066] 1051:1067] 1031:1073]
+[]
+-
+[]
+863:1075
+== M0704 `ristretto20xff55` f3e4190209daeb1db046df0facb3e648c246dad086393b5f9e4a65315371bcfb
+"FnMacroNonceHashBlind" 151:172
+[]
++"Ristretto255" 185:197 "ristretto20xff55" 207:223 "sha256" 229:235 179:236
+[]
+[]
+[]
+["Alice" 329:334 [Binding Secret false "choice" 352:358 - Call "random" 361:367 [Ident "Scalar" 368:374] 361:375 345:376 Binding Nonce false "r" 391:392 - Call "random" 395:401 [Ident "Scalar" 402:408] 395:409 385:410] 324:416 "Bob" 426:429 [] 421:432]
+["publish" 443:450 [RoleBlock "Alice" 461:466 [Binding Let false "$fn_0" 500:506 +"Scalar" 500:506 Ident "choice" 500:506 500:506 Binding Let false "$fn_1" 508:509 +"Scalar" 508:509 Ident "r" 508:509 508:509 Binding Let false "$fn_2" 489:510 +"Bytes" 489:510 Call "hash" 297:301 [String "c" 302:305 Ident "$fn_0" 307:308 Ident "$fn_1" 310:311] 297:312 489:510 Binding Let false "c" 485:486 - Ident "$fn_2" 489:510 481:511] 461:521 Send false "Alice" 530:535 "Bob" 539:542 ["c" 544:545] 530:546] 438:552]
+[]
+-
+[]
+142:554
+== M0508 `r` 101570dac0da7db3bbe9c364dbc1e2d922c034200678a740c41aa5597c95b534
+"FnMacroNamedResultUnrevealed" 197:225
+[]
++"Ristretto255" 238:250 "ristretto255" 260:272 "sha256" 278:284 232:285
+[]
+[]
+[]
+["A" 353:354 [Binding Secret false "x" 372:373 - Call "random" 376:382 [Ident "Scalar" 383:389] 376:390 365:391] 348:397 "B" 407:408 [] 402:411]
+["commit" 422:428 [RoleBlock "A" 439:440 [Binding Nonce false "r" 461:462 - Call "random" 465:471 [Ident "Scalar" 472:478] 465:479 455:480 Binding Let false "$fn_0" 507:508 +"Scalar" 507:508 Ident "x" 507:508 507:508 Binding Let false "$fn_1" 501:509 +"Scalar" 501:509 Binary Add Ident "$fn_0" 331:332 Int 1 335:336 331:336 501:509 Binding Let false "y" 497:498 - Ident "$fn_1" 501:509 493:510 Binding Let false "cm" 527:529 - Call "hash" 532:536 [String "c" 537:540 Ident "y" 542:543 Ident "r" 545:546] 532:547 523:548] 439:558 Send false "A" 567:568 "B" 572:573 ["cm" 575:577] 567:578] 417:584 "open" 595:599 [Send true "A" 617:618 "B" 622:623 ["x" 625:626 "r" 628:629] 610:630] 590:636]
+[]
+-
+[]
+188:638
+== M0502 `c` 3a7c3f8cbeb4f6c522049659f82297f5b1acd71e264f4a3bf0b6b99477772a1d
+"BadFnNonceHashLinear" 220:240
+["G" 253:254 "Ristretto255" 257:269 +"ristretto255" 279:291 "sha256" 297:303 247:304]
+-
+[]
+[]
+[]
+["Alice" 365:370 [Binding Secret false "x" 388:389 - Call "random" 392:398 [Ident "Scalar" 399:405] 392:406 381:407 Binding Secret false "dummy" 423:428 - Call "random" 431:437 [Ident "Scalar" 438:444] 431:445 416:446] 360:452 "Bob" 462:465 [] 457:468]
+["s1" 479:481 [RoleBlock "Alice" 492:497 [Binding Nonce false "k1" 518:520 - Call "random" 523:529 [Ident "Scalar" 530:536] 523:537 512:538 Binding Nonce false "blind" 557:562 - Call "random" 565:571 [Ident "Scalar" 572:578] 565:579 551:580 Binding Let false "sig" 597:600 - Binary Add Ident "k1" 603:605 Ident "x" 608:609 603:609 593:610] 492:620 Send false "Alice" 629:634 "Bob" 638:641 ["sig" 643:646] 629:647] 474:653 "s2" 664:666 [RoleBlock "Alice" 677:682 [Binding Let false "$fn_0" 718:720 +"Scalar" 718:720 Ident "k1" 718:720 718:720 Binding Let false "$fn_1" 715:721 +"Scalar" 715:721 Ident "$fn_0" 347:348 715:721 Binding Let false "c" 701:702 - Call "hash" 705:709 [String "t" 710:713 Ident "$fn_1" 715:721 Ident "dummy" 723:728 Ident "blind" 730:735] 705:736 697:737] 677:747 Send false "Alice" 756:761 "Bob" 765:768 ["c" 770:771] 756:772] 659:778]
+[]
+-
+[]
+211:780
+== M0501 `leaked` d791baf76fdce8aa42466e0fda5c317c1a8906578f755e2f38b7c2bced69d85f
+"BadMaskCancel" 838:851
+["G" 864:865 "Ristretto255" 868:880 +"ristretto255" 890:902 "sha256" 908:914 858:915]
+-
+[]
+[]
+[]
+["Alice" 926:931 [Binding Secret false "x" 949:950 - Call "random" 953:959 [Ident "Scalar" 960:966] 953:967 942:968] 921:974 "Bob" 985:988 [] 980:991]
+["leak" 1002:1006 [RoleBlock "Alice" 1017:1022 [Binding Nonce false "k" 1043:1044 - Call "random" 1047:1053 [Ident "Scalar" 1054:1060] 1047:1061 1037:1062 Binding Let false "m1" 1079:1081 - Binary Add Ident "k" 1084:1085 Ident "x" 1088:1089 1084:1089 1075:1090 Binding Let false "m2" 1107:1109 - Binary Add Ident "k" 1112:1113 Int 0 1116:1117 1112:1117 1103:1118 Binding Let false "leaked" 1135:1141 - Binary Sub Ident "m1" 1144:1146 Ident "m2" 1149:1151 1144:1151 1131:1152] 1017:1162 Send false "Alice" 1171:1176 "Bob" 1180:1183 ["leaked" 1185:1191] 1171:1192] 997:1198]
+[]
+-
+[]
+829:1200
+== M0401 `G` 79f5ccd41f7e2f43bae82098ff115948fa09d1b3d61c9b65c234fbb170db0f2a
+"BadFnTypeMismatch" 91:108
+["G" 121:122 "Ristretto255" 125:137 +"ristretto255" 147:159 "sha256" 165:171 115:172]
+-
+[]
+[]
+[]
+["Alice" 240:245 [Binding Let false "$fn_0" 333:334 +"Scalar" 333:334 Ident "G" 333:334 333:334 Binding Let false "$fn_1" 326:335 +"Point" 326:335 Binary Mul Ident "$fn_0" 218:219 Ident "G" 222:223 218:223 326:335 Binding Let false "bad" 320:323 - Ident "$fn_1" 326:335 316:336] 235:342]
+[]
+[]
+-
+[]
+82:344
+== M0401 `G` 4a9f8a413b70d1949a7aed0ed644f5426ef4c09ff5c2d0c9007ff0ea58279f75
+"BadFnTypeMismatch" 90:107
+["G" 120:121 "Ristretto255" 124:136 +"ristretto255" 146:158 "sha256" 164:170 114:171]
+-
+[]
+[]
+[]
+["Alice" 239:244 [Binding Let false "$fn_0" 332:333 +"Scalar" 332:333 Ident "G" 332:333 332:333 Binding Let false "$fn_1" 325:334 +"Point" 325:334 Binary Mul Ident "$fn_0" 217:218 Ident "G" 221:222 217:222 325:334 Binding Let false "bad" 319:322 - Ident "$fn_1" 325:334 315:335] 234:341]
+[]
+[]
+-
+[]
+81:343
+== M0304 `bl`; M0304 `ind` 58bd00ee0e7e1b3ab3b69e69368b0d95d3c7c92372651dcb7494238bc7f5771f
+"CommitReveal" 53:65
+[]
++"Ristretto255" 78:90 "ristretto255" 100:112 "sha256" 118:124 72:125
+[]
+[]
+[]
+["Alice" 136:141 [Binding Secret false "choice" 159:165 - Call "random" 168:174 [Ident "Scalar" 175:181] 168:182 152:183 Binding Nonce false "blind" 198:203 - Call "random" 206:212 [Ident "Scalar" 213:219] 206:220 192:221] 131:227 "Bob" 238:241 [] 233:244]
+["commit" 255:261 [RoleBlock "Alice" 272:277 [Binding Let false "commitment" 296:306 - Call "hash" 309:313 [String "commit-v1" 314:325 Ident "choice" 327:333 Binary Add Ident "bl" 335:337 Ident "ind" 338:341 335:341] 309:342 292:343] 272:353 Send false "Alice" 362:367 "Bob" 371:374 ["commitment" 376:386] 362:387] 250:393 "open" 404:408 [Send true "Alice" 426:431 "Bob" 435:438 ["choice" 440:446] 419:447 Send true "Alice" 463:468 "Bob" 472:475 ["blind" 477:482] 456:483] 399:489]
+[+"Bob" 502:505 [Binary Eq Call "hash" 523:527 [String "commit-v1" 528:539 Ident "choice" 541:547 Ident "blind" 549:554] 523:555 Ident "commitment" 559:569 523:569 516:570] 495:576]
+-
+[]
+44:578
+== M0405 `x` 65b15c1428721c658b64b32f38ab954907fe19d8621053cec3e129ee6e0eba5d
+"BadFnInvZeroParam" 150:167
+[]
++"Ristretto255" 180:192 "ristretto255" 202:214 "sha256" 220:226 174:227
+[]
+[]
+[]
+["Alice" 297:302 [Binding Let false "$fn_0" 328:329 +"Scalar" 328:329 Int 0 328:329 328:329 Binding Let false "$fn_1" 321:330 +"Scalar" 321:330 Call "inv" 274:277 [Ident "$fn_0" 278:279] 274:280 321:330 Binding Let false "y" 317:318 - Ident "$fn_1" 321:330 313:331] 292:337]
+[]
+[]
+-
+[]
+141:339
+== M0502 `c2`; M0508 `k1` 4600cb132fa1978a5915b4a3aa4c307115f5de2fb963e689a16ba2b5d28f18b7
+"BadFnNonceHashDouble" 159:179
+["G" 192:193 "Ristretto255" 196:208 +"ristretto255" 218:230 "sha256" 236:242 186:243]
+-
+[]
+[]
+[]
+["Alice" 304:309 [Binding Secret false "s1" 327:329 - Call "random" 332:338 [Ident "Scalar" 339:345] 332:346 320:347 Binding Secret false "s2" 363:365 - Call "random" 368:374 [Ident "Scalar" 375:381] 368:382 356:383] 299:389 "Bob" 399:402 [] 394:405]
+["s1" 416:418 [RoleBlock "Alice" 429:434 [Binding Nonce false "k1" 455:457 - Call "random" 460:466 [Ident "Scalar" 467:473] 460:474 449:475 Binding Nonce false "blind" 494:499 - Call "random" 502:508 [Ident "Scalar" 509:515] 502:516 488:517] 429:527 RoleBlock "Alice" 536:541 [Binding Let false "$fn_0" 578:580 +"Scalar" 578:580 Ident "k1" 578:580 578:580 Binding Let false "$fn_1" 575:581 +"Scalar" 575:581 Ident "$fn_0" 286:287 575:581 Binding Let false "c1" 560:562 - Call "hash" 565:569 [String "t" 570:573 Ident "$fn_1" 575:581 Ident "s1" 583:585 Ident "blind" 587:592] 565:593 556:594] 536:604 Send false "Alice" 613:618 "Bob" 622:625 ["c1" 627:629] 613:630] 411:636 "s2" 647:649 [RoleBlock "Alice" 660:665 [Binding Let false "c2" 684:686 - Call "hash" 689:693 [String "t" 694:697 Ident "s2" 699:701 Ident "k1" 703:705] 689:706 680:707] 660:717 Send false "Alice" 726:731 "Bob" 735:738 ["c2" 740:742] 726:743] 642:749 "s3" 760:762 [Send true "Alice" 780:785 "Bob" 789:792 ["s2" 794:796 "k1" 798:800] 773:801] 755:807]
+[]
+-
+[]
+150:809
+== M0304 `revea` 31172d206e5ce7e651b917cbf4dbff79557fc3cbb22f1992ad4cc91da880f057
+"FnMacroCombineAlias" 166:185
+[]
++"Ristretto255" 198:210 "ristretto255" 220:232 "sha256" 238:244 192:245
+[]
+[]
+[]
+["A" 326:327 [Binding Secret false "x" 345:346 - Call "random" 349:355 [Ident "Scalar" 356:362] 349:363 338:364 Binding Secret false "v" 380:381 - Int 7 384:385 373:386] 321:392 "B" 402:403 [] 397:406]
+["commit" 417:423 [RoleBlock "A" 434:435 [Binding Nonce false "r" 456:457 - Call "random" 460:466 [Ident "Scalar" 467:473] 460:474 450:475 Binding Let false "$fn_0" 504:505 +"Scalar" 504:505 Ident "x" 504:505 504:505 Binding Let false "$fn_1" 507:508 +"Scalar" 507:508 Ident "v" 507:508 507:508 Binding Let false "$fn_2" 496:509 +"Scalar" 496:509 Binary Add Ident "$fn_0" 304:305 Ident "$fn_1" 308:309 304:309 496:509 Binding Let false "z" 492:493 - Ident "$fn_2" 496:509 488:510 Binding Let false "z2" 527:529 - Ident "z" 532:533 523:534 Binding Let false "cm" 551:553 - Call "hash" 556:560 [String "c" 561:564 Ident "z2" 566:568 Ident "r" 570:571] 556:572 547:573] 434:583 Send false "A" 592:593 "B" 597:598 ["cm" 600:602] 592:603] 412:609 "open" 620:624 [Send false "revea" 635:640 "B" 644:645 ["z" 647:648 "r" 650:651] 635:652] 615:658]
+[]
+-
+[]
+157:660
+== M0405 `x` 0190b56b02c48acdcd491f80b7448f34729f2496faef1141a1931a5b943eb7ab
+"BadFnInvZeroParam" 152:169
+[]
++"Ristretto255" 182:194 "ristretto255" 204:216 "sha256" 222:228 176:229
+[]
+[]
+[]
+["Alice" 299:304 [Binding Let false "$fn_0" 330:331 +"Scalar" 330:331 Int 0 330:331 330:331 Binding Let false "$fn_1" 323:332 +"Scalar" 323:332 Call "inv" 276:279 [Ident "$fn_0" 280:281] 276:282 323:332 Binding Let false "y" 319:320 - Ident "$fn_1" 323:332 315:333] 294:339]
+[]
+[]
+-
+[]
+143:341
+== M0504 `nonce k1 = random(ScalGar);`; M0402 `ScalGar` 98faff8e6c06657547a6b033dba30898783f6512d0df93ba78f8a5266fb643dc
+"BadFnNonceHashBlinded" 159:180
+["G" 193:194 "Ristretto255" 197:209 +"ristretto255" 219:231 "sha256" 237:243 187:244]
+-
+[]
+[]
+[]
+["Alice" 305:310 [Binding Secret false "x" 328:329 - Call "random" 332:338 [Ident "Scalar" 339:345] 332:346 321:347 Binding Secret false "dummy" 363:368 - Call "random" 371:377 [Ident "Scalar" 378:384] 371:385 356:386] 300:392 "Bob" 402:405 [] 397:408]
+["s1" 419:421 [RoleBlock "Alice" 432:437 [Binding Nonce false "k1" 458:460 - Call "random" 463:469 [Ident "ScalGar" 470:477] 463:478 452:479 Binding Nonce false "blind" 498:503 - Call "random" 506:512 [Ident "Scalar" 513:519] 506:520 492:521 Binding Let false "$fn_0" 555:557 +"Scalar" 555:557 Ident "k1" 555:557 555:557 Binding Let false "$fn_1" 552:558 +"Scalar" 552:558 Ident "$fn_0" 287:288 552:558 Binding Let false "c" 538:539 - Call "hash" 542:546 [String "t" 547:550 Ident "$fn_1" 552:558 Ident "dummy" 560:565 Ident "blind" 567:572] 542:573 534:574] 432:584 Send false "Alice" 593:598 "Bob" 602:605 ["c" 607:608] 593:609] 414:615 "s2" 626:628 [RoleBlock "Alice" 639:644 [Binding Let false "sig" 663:666 - Binary Add Ident "k1" 669:671 Ident "x" 674:675 669:675 659:676] 639:686 Send false "Alice" 695:700 "Bob" 704:707 ["sig" 709:712] 695:713] 621:719]
+[]
+-
+[]
+150:721
+== M0501 `commitment`; M0507 `commitment` 5b9763fe4ffd0439ac17b97e6f135563ffd7bf095b44992d91ab0e175d4f8abd
+"BadUnblindedHash" 99:115
+["G" 128:129 "Ristretto255" 132:144 +"ristretto255" 154:166 "sha256" 172:178 122:179]
+-
+[]
+[]
+[]
+["Alice" 190:195 [Binding Secret false "choice" 213:219 - Call "random" 222:228 [Ident "Scalar" 229:235] 222:236 206:237] 185:243 "Bob" 254:257 [] 249:260]
+["commit" 271:277 [RoleBlock "Alice" 288:293 [Binding Let false "commitment" 312:322 - Call "hash" 325:329 [String "commit-v1" 330:341 Ident "choice" 343:349] 325:350 308:351] 288:361 Send false "Alice" 370:375 "Bob" 379:382 ["commitment" 384:394] 370:395] 266:401]
+[]
+-
+[]
+90:403
+== M0504 `nonce blind = ran;` f25a7d906762eddb79a74a0b4282a3a1ac1a49e5c7dabe21f25d4abf5bd8654e
+"BadFnNonceHashRevealed" 130:152
+["G" 165:166 "Ristretto255" 169:181 +"ristretto255" 191:203 "sha256" 209:215 159:216]
+-
+[]
+[]
+[]
+["Alice" 277:282 [Binding Secret false "dummy" 300:305 - Call "random" 308:314 [Ident "Scalar" 315:321] 308:322 293:323] 272:329 "Bob" 339:342 [] 334:345]
+["s1" 356:358 [RoleBlock "Alice" 369:374 [Binding Nonce false "k1" 395:397 - Call "random" 400:406 [Ident "Scalar" 407:413] 400:414 389:415 Binding Nonce false "blind" 434:439 - Ident "ran" 442:445 428:446] 369:456 Send true "Alice" 472:477 "Bob" 481:484 ["k1" 486:488] 465:489] 351:495 "s2" 506:508 [RoleBlock "Alice" 519:524 [Binding Let false "$fn_0" 560:562 +"Scalar" 560:562 Ident "k1" 560:562 560:562 Binding Let false "$fn_1" 557:563 +"Scalar" 557:563 Ident "$fn_0" 259:260 557:563 Binding Let false "c" 543:544 - Call "hash" 547:551 [String "t" 552:555 Ident "$fn_1" 557:563 Ident "dummy" 565:570 Ident "blind" 572:577] 547:578 539:579] 519:589 Send false "Alice" 598:603 "Bob" 607:610 ["c" 612:613] 598:614] 501:620]
+[]
+-
+[]
+121:622
+== M0501 `commitment`; M0507 `commitment` 2c555f533def39af36b4301f3b46ee64b6bcf2fe56d33cc1a24696f5cd12b88d
+"BadUnblindedHash" 106:122
+["G" 135:136 "Ristretto255" 139:151 +"ristretto255" 161:173 "sha256" 179:185 129:186]
+-
+[]
+[]
+[]
+["Alice" 197:202 [Binding Secret false "choice" 220:226 - Call "random" 229:235 [Ident "Scalar" 236:242] 229:243 213:244] 192:250 "Bob" 261:264 [] 256:267]
+["commit" 278:284 [RoleBlock "Alice" 295:300 [Binding Let false "commitment" 319:329 - Call "hash" 332:336 [String "commitv1" 337:347 Ident "choice" 349:355] 332:356 315:357] 295:367 Send false "Alice" 376:381 "Bob" 385:388 ["commitment" 390:400] 376:401] 273:407]
+[]
+-
+[]
+97:409
+== M0402 `lar` 7c1f48b9284147c2b7fbec39f581de38462a098f2afaf486c93afd4446a6bd66
+"BadFnNonceReuse" 139:154
+["G" 167:168 "Ristretto255" 171:183 +"ristretto255" 193:205 "sha256" 211:217 161:218]
+-
+[]
+[]
+[]
+["Prover" 332:338 [Binding Secret false "x" 356:357 - Call "random" 360:366 [Ident "Scalar" 367:373] 360:374 349:375 Binding Public false "X" 391:392 - Binary Mul Ident "x" 395:396 Ident "G" 399:400 395:400 384:401] 327:407 "Verifier" 418:426 [Knows "Prover" 443:449 "X" 450:451 437:452] 413:458]
+["round1" 469:475 [RoleBlock "Prover" 486:492 [Binding Nonce false "k" 513:514 - Call "random" 517:523 [Ident "Scalar" 524:530] 517:531 507:532 Binding Let false "R" 549:550 - Binary Mul Ident "k" 553:554 Ident "G" 557:558 553:558 545:559] 486:569 Send false "Prover" 578:584 "Verifier" 588:596 ["R" 598:599] 578:600 RoleBlock "Verifier" 609:617 [Binding Let false "c1" 636:638 - Call "random" 641:647 [Ident "lar" 648:651] 641:652 632:653 Binding Let false "c2" 670:672 - Call "random" 675:681 [Ident "Scalar" 682:688] 675:689 666:690] 609:700 Send false "Verifier" 709:717 "Prover" 721:727 ["c1" 729:731 "c2" 733:735] 709:736] 464:742 "respond" 753:760 [RoleBlock "Prover" 771:777 [Binding Let false "$fn_0" 806:807 +"Scalar" 806:807 Ident "k" 806:807 806:807 Binding Let false "$fn_1" 809:811 +"Scalar" 809:811 Ident "c1" 809:811 809:811 Binding Let false "$fn_2" 813:814 +"Scalar" 813:814 Ident "x" 813:814 813:814 Binding Let false "$fn_3" 289:291 - Binary Mul Ident "$fn_1" 294:295 Ident "$fn_2" 298:299 294:299 285:300 Binding Let false "$fn_4" 801:815 +"Scalar" 801:815 Binary Add Ident "$fn_0" 309:310 Ident "$fn_3" 313:315 309:315 801:815 Binding Let false "s1" 796:798 - Ident "$fn_4" 801:815 792:816 Binding Let false "$fn_5" 843:844 +"Scalar" 843:844 Ident "k" 843:844 843:844 Binding Let false "$fn_6" 846:848 +"Scalar" 846:848 Ident "c2" 846:848 846:848 Binding Let false "$fn_7" 850:851 +"Scalar" 850:851 Ident "x" 850:851 850:851 Binding Let false "$fn_8" 289:291 - Binary Mul Ident "$fn_6" 294:295 Ident "$fn_7" 298:299 294:299 285:300 Binding Let false "$fn_9" 838:852 +"Scalar" 838:852 Binary Add Ident "$fn_5" 309:310 Ident "$fn_8" 313:315 309:315 838:852 Binding Let false "s2" 833:835 - Ident "$fn_9" 838:852 829:853] 771:863 Send false "Prover" 872:878 "Verifier" 882:890 ["s1" 892:894 "s2" 896:898] 872:899] 748:905]
+[]
+-
+[]
+130:907
+== M0208 `commit_m.sg` dde8a756175a166f4969f283c256961b6a13f250c0c108d61c4a626118cbe044
+"FnMacroNonceHashBlind" 147:168
+[]
++"Ristretto255" 181:193 "ristretto255" 203:215 "sha256" 221:227 175:228
+[]
+[]
+[]
+["Alice" 321:326 [Binding Secret false "choice" 344:350 - Call "random" 353:359 [Ident "Scalar" 360:366] 353:367 337:368 Binding Nonce false "r" 383:384 - Call "random" 387:393 [Ident "Scalar" 394:400] 387:401 377:402] 316:408 "Bob" 418:421 [] 413:424]
+["publish" 435:442 [RoleBlock "Alice" 453:458 [Binding Let false "c" 477:478 - Call "commit_m.sg" 481:492 [Ident "choice" 493:499 Ident "r" 501:502] 481:503 473:504] 453:514 Send false "Alice" 523:528 "Bob" 532:535 ["c" 537:538] 523:539] 430:545]
+[]
+-
+[]
+138:547
+== M0404 `x * gen()` 0245c2afc84803074285e963298982e0d13509b980f701729f3f192744af40d0
+"FnMacroHashDlogGen" 152:170
+["G" 183:184 "Ristretto255" 187:199 +"ristretto255" 209:221 "sha256" 227:233 177:234]
+-
+[]
+[]
+[]
+["Alice" 286:291 [Binding Secret false "x" 309:310 - Call "random" 313:319 [Ident "Scalar" 320:326] 313:327 302:328 Binding Secret false "choice" 344:350 - Call "random" 353:359 [Ident "Scalar" 360:366] 353:367 337:368 Binding Nonce false "r" 383:384 - Call "random" 387:393 [Ident "Scalar" 394:400] 387:401 377:402] 281:408 "Bob" 418:421 [] 413:424]
+["commit" 435:441 [RoleBlock "Alice" 452:457 [Binding Let false "$fn_0" 490:495 +"Point" 490:495 Ident "G" 268:269 490:495 Binding Let false "c" 476:477 - Call "hash" 480:484 [Binary Mul Ident "x" 486:487 Ident "$fn_0" 490:495 486:495 Ident "choice" 497:503 Ident "r" 505:506] 480:507 472:508] 452:518 Send false "Alice" 527:532 "Bob" 536:539 ["c" 541:542] 527:543] 430:549 "open" 560:564 [Send true "Alice" 582:587 "Bob" 591:594 ["choice" 596:602 "r" 604:605] 575:606] 555:612]
+[]
+-
+[]
+143:614
+== M0302 `m1`; M0501 `leaked` 2c9b5fc61649fd1ff5aca619cc4216fa4421472b55e225ee323180f77712dd0c
+"BadMaskCancel" 95:108
+["G" 121:122 "Ristretto255" 125:137 +"ristretto255" 147:159 "sha256" 165:171 115:172]
+-
+[]
+[]
+[]
+["Alice" 183:188 [Binding Secret false "x" 206:207 - Call "random" 210:216 [Ident "Scalar" 217:223] 210:224 199:225] 178:231 "Bob" 242:245 [] 237:248]
+["leak" 259:263 [RoleBlock "Alice" 274:279 [Binding Nonce false "k" 300:301 - Call "random" 304:310 [Ident "Scalar" 311:317] 304:318 294:319 Binding Let false "m1" 336:338 - Binary Add Ident "k" 341:342 Ident "x" 345:346 341:346 332:347 Binding Let false "m2" 364:366 - Binary Add Ident "k" 369:370 Int 0 373:374 369:374 360:375 Binding Let false "m1" 396:398 - Binary Add Ident "k" 401:402 Ident "x" 405:406 401:406 392:407 Binding Let false "leaked" 417:423 - Binary Sub Ident "m1" 426:428 Ident "m2" 431:433 426:433 413:434] 274:444 Send false "Alice" 453:458 "Bob" 462:465 ["leaked" 467:473] 453:474] 254:480]
+[]
+-
+[]
+86:482
+== M0601 `c` b5c2d83db6a4bd7d68cfa75cf0fb4db574a123f0062606d2de8868b2f2d908bc
+"SchnorrFnMacro" 100:114
+["G" 127:128 "Ristretto255" 131:143 +"ristretto255" 153:165 "sha256" 171:177 121:178]
+-
+[]
+[]
+[]
+["Prover" 605:611 [Binding Secret false "x" 629:630 - Call "random" 633:639 [Ident "Scalar" 640:646] 633:647 622:648 Binding Let false "$fn_0" 675:676 +"Scalar" 675:676 Ident "x" 675:676 675:676 Binding Let false "$fn_1" 668:677 +"Point" 668:677 Binary Mul Ident "$fn_0" 224:225 Ident "G" 228:229 224:229 668:677 Binding Public false "X" 664:665 - Ident "$fn_1" 668:677 657:678] 600:684 "Verifier" 695:703 [Knows "Prover" 720:726 "X" 727:728 714:729] 690:735]
+["commit" 746:752 [RoleBlock "Prover" 763:769 [Binding Nonce false "k" 790:791 - Call "random" 794:800 [Ident "Scalar" 801:807] 794:808 784:809 Binding Let false "$fn_2" 837:838 +"Scalar" 837:838 Ident "k" 837:838 837:838 Binding Let false "$fn_3" 830:839 +"Point" 830:839 Binary Mul Ident "$fn_2" 224:225 Ident "G" 228:229 224:229 830:839 Binding Let false "R" 826:827 - Ident "$fn_3" 830:839 822:840 Binding Let false "$fn_4" 874:875 +"Point" 874:875 Ident "X" 874:875 874:875 Binding Let false "$fn_5" 877:878 +"Point" 877:878 Ident "R" 877:878 877:878 Binding Let false "$fn_6" 863:879 +"Bytes" 863:879 Call "hash" 408:412 [String "schnorr-fn-v1" 413:428 Ident "$fn_4" 430:431 Ident "$fn_5" 433:434] 408:435 863:879 Binding Let false "tag" 857:860 - Ident "$fn_6" 863:879 853:880 Binding Let false "c" 891:892 - Call "random" 895:901 [Ident "Scalar" 902:908] 895:909 887:910] 763:919 Send false "Prover" 928:934 "Verifier" 938:946 ["R" 948:949 "tag" 951:954] 928:955] 741:961 "challenge" 972:981 [RoleBlock "Verifier" 992:1000 [Binding Let false "c" 1019:1020 - Call "random" 1023:1029 [Ident "Scalar" 1030:1036] 1023:1037 1015:1038 Binding Let false "$fn_7" 1076:1077 +"Point" 1076:1077 Ident "X" 1076:1077 1076:1077 Binding Let false "$fn_8" 1079:1080 +"Point" 1079:1080 Ident "R" 1079:1080 1079:1080 Binding Let false "$fn_9" 1065:1081 +"Bytes" 1065:1081 Call "hash" 408:412 [String "schnorr-fn-v1" 413:428 Ident "$fn_7" 430:431 Ident "$fn_8" 433:434] 408:435 1065:1081 Assert Binary Eq Ident "tag" 1058:1061 Ident "$fn_9" 1065:1081 1058:1081 1051:1082] 992:1092 Send false "Verifier" 1101:1109 "Prover" 1113:1119 ["c" 1121:1122] 1101:1123] 967:1129 "respond" 1140:1147 [RoleBlock "Prover" 1158:1164 [Binding Let false "$fn_10" 1203:1204 +"Scalar" 1203:1204 Ident "k" 1203:1204 1203:1204 Binding Let false "$fn_11" 1206:1207 +"Scalar" 1206:1207 Ident "c" 1206:1207 1206:1207 Binding Let false "$fn_12" 1209:1210 +"Scalar" 1209:1210 Ident "x" 1209:1210 1209:1210 Binding Let false "$fn_13" 317:319 - Binary Mul Ident "$fn_11" 322:323 Ident "$fn_12" 326:327 322:327 313:328 Binding Let false "$fn_14" 1187:1211 +"Scalar" 1187:1211 Binary Add Ident "$fn_10" 337:338 Ident "$fn_13" 341:343 337:343 1187:1211 Binding Let false "s" 1183:1184 - Ident "$fn_14" 1187:1211 1179:1212] 1158:1222 Send false "Prover" 1231:1237 "Verifier" 1241:1249 ["s" 1251:1252] 1231:1253] 1135:1259 "check_proof" 1270:1281 [RoleBlock "Verifier" 1292:1300 [Binding Let false "$fn_15" 1334:1335 +"Scalar" 1334:1335 Ident "s" 1334:1335 1334:1335 Binding Let false "$fn_16" 1337:1338 +"Point" 1337:1338 Ident "R" 1337:1338 1337:1338 Binding Let false "$fn_17" 1340:1341 +"Scalar" 1340:1341 Ident "c" 1340:1341 1340:1341 Binding Let false "$fn_18" 1343:1344 +"Point" 1343:1344 Ident "X" 1343:1344 1343:1344 Binding Let false "$fn_19" 537:538 +"Scalar" 537:538 Ident "$fn_15" 537:538 537:538 Binding Let false "$fn_20" 530:539 +"Point" 530:539 Binary Mul Ident "$fn_19" 224:225 Ident "G" 228:229 224:229 530:539 Binding Let false "$fn_21" 524:527 - Ident "$fn_20" 530:539 520:540 Binding Let false "$fn_22" 553:556 - Binary Add Ident "$fn_16" 559:560 Binary Mul Ident "$fn_17" 563:564 Ident "$fn_18" 567:568 563:568 559:568 549:569 Binding Let false "$fn_23" 1324:1345 +"Bool" 1324:1345 Binary Eq Ident "$fn_21" 578:581 Ident "$fn_22" 585:588 578:588 1324:1345 Binding Let false "ok" 1319:1321 - Ident "$fn_23" 1324:1345 1315:1346] 1292:1356] 1265:1362]
+[+"Verifier" 1375:1383 [Ident "ok" 1401:1403 1394:1404] 1368:1410]
+-
+[]
+91:1412
+== M0601 `A`; M0304 `shared` d42e214577aae035ca64f0bab402d256db1f8c01106c5adf405f1582cf882103
+"BadEcdhLeak" 81:92
+["G" 105:106 "Ristretto255" 109:121 +"ristretto255" 131:143 "sha256" 149:155 99:156]
+-
+[]
+[]
+[]
+["Alice" 167:172 [Binding Secret false "a" 190:191 - Call "random" 194:200 [Ident "Scalar" 201:207] 194:208 183:209 Binding Public false "A" 225:226 - Binary Mul Ident "a" 229:230 Ident "G" 233:234 229:234 218:235] 162:241 "Bob" 252:255 [Binding Secret false "b" 273:274 - Call "random" 277:283 [Ident "Scalar" 284:290] 277:291 266:292 Binding Public false "B" 308:309 - Binary Mul Ident "b" 312:313 Ident "G" 316:317 312:317 301:318 Binding Secret false "a" 326:327 - Call "random" 330:336 [Ident "Scalar" 337:343] 330:344 319:345 Binding Public false "A" 361:362 - Binary Mul Ident "a" 365:366 Ident "G" 369:370 365:370 354:371] 247:381]
+["exchange" 392:400 [Send false "Alice" 411:416 "Bob" 420:423 ["A" 425:426] 411:427 Send false "Bob" 436:439 "Alice" 443:448 ["B" 450:451] 436:452] 387:458 "leak" 469:473 [RoleBlock "Alice" 484:489 [Binding Let false "shasecred" 508:517 - Binary Mul Ident "a" 520:521 Ident "B" 524:525 520:525 504:526] 484:536 Send false "Alice" 545:550 "Bob" 554:557 ["shared" 559:565] 545:566] 464:572]
+[]
+-
+[]
+72:574
+== M0302 `blind`; M0502 `c` f9d48e8bf5592a9d7e78f5b26e21322b90e810e72e31ec36ebbe61a80b88642e
+"BadFnNonceHashLinear" 219:239
+["G" 252:253 "Ristretto255" 256:268 +"ristretto255" 278:290 "sha256" 296:302 246:303]
+-
+[]
+[]
+[]
+["Alice" 364:369 [Binding Secret false "x" 387:388 - Call "random" 391:397 [Ident "Scalar" 398:404] 391:405 380:406 Binding Secret false "dummy" 422:427 - Call "random" 430:436 [Ident "Scalar" 437:443] 430:444 415:445] 359:451 "Bob" 461:464 [] 456:467]
+["s1" 478:480 [RoleBlock "Alice" 491:496 [Binding Nonce false "k1" 517:519 - Call "random" 522:528 [Ident "Scalar" 529:535] 522:536 511:537 Binding Nonce false "blind" 556:561 - Call "random" 564:570 [Ident "Scalar" 571:577] 564:578 550:579 Binding Let false "sig" 596:599 - Binary Add Ident "k1" 602:604 Ident "x" 607:608 602:608 592:609] 491:619 Send false "Alice" 628:633 "Bob" 637:640 ["sig" 642:645] 628:646] 473:652 "s2" 663:665 [RoleBlock "Alice" 676:681 [Binding Let false "$fn_0" 717:719 +"Scalar" 717:719 Ident "k1" 717:719 717:719 Binding Let false "$fn_1" 714:720 +"Scalar" 714:720 Ident "$fn_0" 346:347 714:720 Binding Let false "c" 700:701 - Call "hash" 704:708 [String "t" 709:712 Ident "$fn_1" 714:720 Ident "dummy" 722:727 Ident "blind" 729:734] 704:735 696:736 Binding Nonce false "blind" 756:761 - Call "random" 764:770 [Ident "Scalar" 771:777] 764:778 750:779] 676:796 Send false "Alice" 805:810 "Bob" 814:817 ["c" 819:820] 805:821] 658:827]
+[]
+-
+[]
+210:829
+== M0404 `hash("c")` 6083c6c886e3fcee63be8974fca522e2025e6038b1231659fb0af4333bab3836
+"FnMacroCombineAlias" 215:234
+[]
++"Ristretto255" 247:259 "ristretto255" 269:281 "sha256" 287:293 241:294
+[]
+[]
+[]
+["A" 375:376 [Binding Secret false "x" 394:395 - Call "random" 398:404 [Ident "Scalar" 405:411] 398:412 387:413 Binding Secret false "v" 429:430 - Int 7 433:434 422:435] 370:441 "B" 451:452 [] 446:455]
+["commit" 466:472 [RoleBlock "A" 483:484 [Binding Nonce false "r" 505:506 - Call "random" 509:515 [Ident "Scalar" 516:522] 509:523 499:524 Binding Let false "$fn_0" 553:554 +"Scalar" 553:554 Ident "x" 553:554 553:554 Binding Let false "$fn_1" 556:557 +"Scalar" 556:557 Ident "v" 556:557 556:557 Binding Let false "$fn_2" 545:558 +"Scalar" 545:558 Binary Add Ident "$fn_0" 353:354 Ident "$fn_1" 357:358 353:358 545:558 Binding Let false "z" 541:542 - Ident "$fn_2" 545:558 537:559 Binding Let false "z2" 576:578 - Ident "z" 581:582 572:583 Binding Let false "cm" 600:602 - Call "hash" 605:609 [String "c" 610:613] 605:614 596:615] 483:625 Send false "A" 634:635 "B" 639:640 ["cm" 642:644] 634:645] 461:651 "open" 662:666 [Send true "A" 684:685 "B" 689:690 ["z" 692:693 "r" 695:696] 677:697] 657:703]
+[]
+-
+[]
+206:705

@@ -509,19 +509,6 @@ impl<'a> Analyzer<'a> {
                     .iter()
                     .map(|a| self.expr(a, role, locals, seen, label))
                     .collect();
-                if let Some(fun) = self.proto.fns.iter().find(|f| f.name.name == callee.name) {
-                    let mut frame: BTreeMap<_, _> = fun
-                        .params
-                        .iter()
-                        .zip(values)
-                        .map(|(p, value)| (p.name.name.clone(), value))
-                        .collect();
-                    for stmt in &fun.lets {
-                        let value = self.expr(&stmt.value, role, &frame, seen, label);
-                        frame.insert(stmt.name.name.clone(), value);
-                    }
-                    return self.expr(&fun.body, role, &frame, seen, label);
-                }
                 let mut out = Entropy::default();
                 for value in values {
                     self.consume(&value);

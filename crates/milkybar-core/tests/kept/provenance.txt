@@ -6,22 +6,46 @@ What the legacy protocol parser gave for tests that no longer call it.
                    and setup.rs of milkybar-proto
   trees.txt        the tree of each of them after the expansion of helpers, by the SHA-256 of its text
                    and in the same order
+  generated.txt    the 240 protocols that false_holds_gen.rs writes for its default seed, each with its
+                   shape and the SHA-256 of its tree
+  mutated.txt      the tree of each protocol in mutated_sources.txt, with the codes and the places
+                   that the analyzer reports for it
+  mutated_sources.txt
+                   some of the texts that frontend_smoke.rs made out of the old examples, so that each
+                   code occurs in two of them if it can
   expressions.txt  each expression that shared_expressions.rs of milkybar-lang compares, as that test
                    shows it and with its offsets, or the offset of each error
 
 Reference parser: lexer.rs, token.rs, parser.rs and expand.rs of milkybar-core as last changed in
   226c1c11f308033efdc1c9dcf7cb6945182e3da0
-Written by CI run 51391190343 from the tests of
+That parser is deleted. CI run 51415186854 compared every entry with it for the last time, at main
+  07178fc095ec6b798e8cbf0b2b66300f15cbfad5
+with 3,000 more generated protocols of each of the seeds
+  803a4b14bb96be29d3c7be652425caec98b6d1c0d375a0ea1897789605378300 (run 51411409187)
+  f2e3dd8d5386d794b8c880c9bf765790ce09ecb2bc21804bfb347197a0ca70fe (run 51413295677)
+  e704254e6f09176485850ae457c3bae0564490cbc79ce1db99cfb6cd4d174218
+
+The files of generated and mutated protocols were written by CI run 51415186854 from the tests of
+  d472dc1f61d9e4f6d1bad7141a01ce1962180bcb (branch scratch/r7-parser-last)
+The mutated texts are the first 60,000 of the seed 0x6d696c6b79626172. The parser read 5,733 of them
+and refused 54,266. One stopped its lexer, which went one byte into an unescaped em dash of a byte
+literal, at 1426..1429, and sliced the source there:
+  text 38617  4cfdd786337ec73264b3bf07942c21eddd532ba6c00e83bcf32559f3afe2edcc
+The unified frontend reports L0004 at those bytes and nothing else.
+
+The other files were written by CI run 51391190343 from the tests of
   2c4cf926a99c9090171901b4c4966b49c46986ec
 which adds the writing to those of
   7d5f0ac6bb08f7f886628ac9b4e4c0aed24f2363
 Those tests passed in that run with the trees of the parser itself.
 
-`saved_trees.rs` and `kept_expressions.rs` compare every entry with the parser for as long as it
-exists. An entry is never written again to remove a difference.
+An entry is never written again to remove a difference.
 
 SHA-256 of each file
   b01083149113183ba984e44774df915ea08409be37bedd69f0c76c812c35688c  errors.txt
   32cb900a2a66d895b23422124ca4d5bdbc2d894fb9ce77e9d2cbc3ea870cefef  expressions.txt
+  037eec2ec4145395ec4543063be76caa8206a4813d4e75f305129802dcf30178  generated.txt
+  333aea291803a0257559f6339e826a946ad03e210a21c7c6d6764e1852f4936b  mutated.txt
+  ad2e17565820e8696c0131ab2ba0c091cfc00ab0bad29f04b90789354a6becce  mutated_sources.txt
   5b9a3e985e2f079ad88ba50f27dabc44c63386f20e066ab4d9cfbdd0a273be04  sources.txt
   edc06a47178934a790a881c8fac1baac895bc72b0c6bcdd3b5550e30b82430d2  trees.txt

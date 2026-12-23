@@ -21,8 +21,6 @@ impl Ctx<'_> {
                 Some((codes::NAME_CLASH, "collides with a role"))
             } else if self.group_generator_by_name.contains_key(name) {
                 Some((codes::NAME_CLASH, "collides with a group generator"))
-            } else if proto.fns.iter().any(|f| f.name.name == name) {
-                Some((codes::NAME_CLASH, "collides with a `fn`"))
             } else {
                 None
             };
@@ -56,8 +54,6 @@ impl Ctx<'_> {
                 Some("collides with a role")
             } else if self.group_generator_by_name.contains_key(name) {
                 Some("collides with a group generator")
-            } else if proto.fns.iter().any(|f| f.name.name == name) {
-                Some("collides with a `fn`")
             } else {
                 None
             };

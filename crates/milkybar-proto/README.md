@@ -243,7 +243,7 @@ The translation differs from the source in these ways (K2):
   subject, which is evaluated once.
 - `Bytes<N>`, its literals and constants, `++` and slices are those of the tree. Any other
   value of bytes, such as a `[u8; N]`, is opaque.
-- `H.hash(..)` is `hash(..)`, as the legacy parser leaves it. A call that is not inlined, of a
+- `H.hash(..)` is `hash(..)`. A call that is not inlined, of a
   function that reaches a `hash`, is an opaque value over a hash of its arguments, so it gets
   `M0507` as K2 requires.
 - `S.sign(..)` and the other operations of a declared primitive are the calls of the tree, and its
@@ -259,8 +259,8 @@ The translation differs from the source in these ways (K2):
   latter also stands for a secret that a label declares.
 - A name that is reserved in the engine, or that a role or step shares there with another
   declaration, ends in `$`. Messages leave out the `$`.
-- A function whose body is `let` bindings and one `return` is inlined under names `$fn_N`, as
-  `expand.rs` of the core does, within its limits of depth and size. A call beyond these limits, in a
+- A function whose body is `let` bindings and one `return` is inlined under names `$fn_N`, within
+  `ast::MAX_EXPAND_DEPTH` and `ast::MAX_EXPAND_NODES`. A call beyond these limits, in a
   `verify` block or of any other function is an opaque value that depends on every argument.
 - If such a body has a binding, E3 makes the result public only if every argument is. The analyzer
   itself says which bindings are public (`analyze_with_public_expansions`). If a result is public although an
@@ -292,8 +292,8 @@ Each struct is taken apart field by field, so a new setting cannot be left out u
 value that one of them names is bound under its name at the end of the last step, if no send bound it
 before. The analyzer uses the session counts for `M0502`, where a role that
 the block does not list has the largest one (J2), and reports the warnings `M0801` and
-`M0803`. `tests/goals.rs` compares the block and the goals with those of the legacy parser, and gives
-the tree to the engine for the verdicts of J7.
+`M0803`. `tests/goals.rs` compares the block and the goals with the kept ones of the legacy parser,
+and gives the tree to the engine for the verdicts of J7.
 
 The analyzer also refuses an acting role without state (`M1001`) and two roles whose entries would
 have one name (`M1002`). Both are ignored, since the direct lowering runs a role without state and

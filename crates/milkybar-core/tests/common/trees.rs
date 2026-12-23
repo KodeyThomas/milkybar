@@ -224,7 +224,7 @@ enums! {
     }
 }
 
-/// Each field is on its own line. A saved tree is expanded, so it has no helpers left.
+/// Each field is on its own line.
 impl Saved for Protocol {
     fn write(&self, out: &mut String) {
         let Self {
@@ -234,7 +234,6 @@ impl Saved for Protocol {
             prims,
             psks,
             hashes,
-            fns,
             roles,
             steps,
             verifies,
@@ -242,7 +241,6 @@ impl Saved for Protocol {
             goals,
             span,
         } = self;
-        assert!(fns.is_empty(), "a saved tree is expanded");
         name.write(out);
         macro_rules! lines {
             ($($field:ident)+) => {$(
@@ -261,7 +259,6 @@ impl Saved for Protocol {
             prims: Saved::read(from)?,
             psks: Saved::read(from)?,
             hashes: Saved::read(from)?,
-            fns: Vec::new(),
             roles: Saved::read(from)?,
             steps: Saved::read(from)?,
             verifies: Saved::read(from)?,
