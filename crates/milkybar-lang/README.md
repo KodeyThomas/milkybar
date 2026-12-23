@@ -1172,9 +1172,9 @@ This section fits three other designs:
   arithmetic onto the `F_*` precompiles at isa 2 (symvm M6).
 
 Like the Secrets section, this section lives in this crate because the rules
-belong to the type checker. `scripts/measure-checked-arith.sh` reproduces every measurement in §1 and §5.
-It applies a throwaway patch to a detached worktree, builds it, and runs every
-test block of `scripts/check-lower-libs.sh` at both ISAs.
+belong to the type checker. A script made every measurement in §1 and §5. It applied a throwaway
+patch to a detached worktree, built it, and ran every test block of
+`scripts/check-lower-libs.sh` at both ISAs. It is deleted, because it needs `lower run` and vm-isa-1.
 
 ### 1. The problem, measured
 
@@ -1833,7 +1833,7 @@ operator's span, as for #174's reason 5.
 Each milestone is one small PR with its own tests. M1–M5 (integers) and
 M6–M10 (fields) are independent tracks.
 
-- **M0** (this PR): the design and `scripts/measure-checked-arith.sh`.
+- **M0** (this PR): the design and the measurement script, which is deleted now.
 - **M1, wrapping operators:** the `+% -% *%` tokens, AST, IR, pretty-printer,
   interpreter and lowering. They have today's semantics, and there is no other
   change.
