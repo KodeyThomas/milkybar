@@ -1,5 +1,4 @@
 import unittest
-from collections import Counter
 from io import StringIO
 
 import ci_sweeps as sweeps
@@ -63,6 +62,29 @@ class Plan(unittest.TestCase):
                     "--test direct",
                 ],
             )
+
+    def test_the_build_has_every_target_that_no_shard_builds(self):
+        self.assertEqual(sweeps.build_flags(METADATA), "--bins --example measure --lib")
+        later = [
+            package("later", ("proc-macro", "macros"), ("bench", "speed"), ("custom-build", "b")),
+            package("more", ("cdylib", "more"), ("bench", "size"), ("test", "manual")),
+        ]
+        later[1]["targets"][-1]["test"] = False
+        self.assertEqual(
+            sweeps.plan({"packages": METADATA["packages"] + later}, {})["build"],
+            "--bench size --bench speed --bins --example measure --lib --test manual",
+        )
+
+    def test_a_target_of_an_unknown_kind_is_refused(self):
+        for tested in [True, False]:
+            unknown = package("later", ("novel", "x"))
+            unknown["targets"][0]["test"] = tested
+            for check in [
+                lambda metadata: sweeps.plan(metadata, {}),
+                lambda metadata: sweeps.coverage(metadata, [], []),
+            ]:
+                with self.assertRaisesRegex(ValueError, "later: .* kind novel"):
+                    check({"packages": [unknown]})
 
     def test_every_sweep_unit_is_in_one_shard(self):
         slow = f"{sweeps.PROTO} {sweeps.ISOLATED[-1]}"

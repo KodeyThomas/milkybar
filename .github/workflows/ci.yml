@@ -66,6 +66,7 @@ jobs:
 
   workspace-build:
     name: workspace build and checks
+    needs: test-plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -74,8 +75,12 @@ jobs:
         with:
           shared-key: workspace
           save-if: false
-      # The shards below build the test targets, so together all targets build in release.
-      - run: cargo build --workspace --lib --bins --examples --release --locked
+      # With the test targets, which the shards below build, this is `--all-targets`.
+      - env:
+          TARGETS: ${{ fromJSON(needs.test-plan.outputs.plan).build }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          cargo build --workspace --release --locked "${targets[@]}"
       # Blocking on any change of a work count or output size that scripts/scaling-baseline.txt
       # does not record (docs/single-language/01b-scaling.md).
       - run: scripts/measure-scaling.sh --check

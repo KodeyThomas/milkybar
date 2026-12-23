@@ -27,6 +27,8 @@ SWEEP_UNITS = [*(f"{PROTO} {name}" for name in ISOLATED), *SWEEP_BINARIES]
 SWEEP_SHARDS = ["A", "B", "C"]
 WORKSPACE_SHARDS = [1, 2, 3, 4, 5, 6]
 
+LIBRARY_KINDS = ["lib", "rlib", "dylib", "cdylib", "staticlib"]
+
 COMPILE_SECONDS = 3
 DEFAULT_SECONDS = 3
 FALLBACK_SECONDS = {
@@ -132,23 +134,46 @@ def sweep_job(shard, units):
     return {"shard": shard, "targets": " ".join(flags), "filter": " | ".join(filters)}
 
 
-def test_targets(metadata):
-    """Maps each cargo target flag to the test binaries it selects."""
-    flags = {"bin": "--bins", "example": "--examples", "bench": "--benches"}
-    targets = defaultdict(list)
+def targets_by_flag(metadata):
+    """Yields the flag that selects each cargo target, its test binary and whether it has tests."""
     for package in metadata["packages"]:
         for target in package["targets"]:
-            if not target["test"]:
-                continue
             kind, name = target["kind"][0], target["name"]
-            if kind == "lib":
+            binary = f"{package['name']}::{kind}/{name}"
+            if kind in LIBRARY_KINDS:
                 flag, binary = "--lib", package["name"]
+            elif kind == "proc-macro":
+                flag = "--lib"
+            elif kind == "bin":
+                flag = "--bins"
             elif kind == "test":
                 flag, binary = f"--test {name}", f"{package['name']}::{name}"
+            elif kind in ("example", "bench"):
+                flag = f"--{kind} {name}"
+            elif kind == "custom-build":
+                continue  # Cargo builds it with its package.
             else:
-                flag, binary = flags[kind], f"{package['name']}::{kind}/{name}"
+                raise ValueError(f"{package['name']}: no job builds a target of kind {kind}")
+            yield flag, binary, target["test"]
+
+
+def test_targets(metadata):
+    """Maps each cargo target flag to the test binaries it selects."""
+    targets = defaultdict(list)
+    for flag, binary, tested in targets_by_flag(metadata):
+        if tested:
             targets[flag].append(binary)
     return targets
+
+
+def build_flags(metadata):
+    """Selects the targets of `--all-targets` that the test shards do not build as it does."""
+    flags = {
+        flag
+        for flag, _, tested in targets_by_flag(metadata)
+        if not (tested and flag.startswith("--test "))
+    }
+    return " ".join(sorted(flags))
 
 
 def plan(metadata, seconds):
@@ -161,6 +186,7 @@ def plan(metadata, seconds):
     workspace = balance(costs, WORKSPACE_SHARDS)
     not_sweeps = "not (" + " | ".join(f"binary_id({binary})" for binary in SWEEP_BINARIES) + ")"
     return {
+        "build": build_flags(metadata),
         "sweeps": {"include": [sweep_job(*group) for group in sweeps.items()]},
         "workspace": {
             "include": [
