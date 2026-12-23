@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline conformance check: verify MANIFEST.sha256, run the conformance test, and require
-# zero mismatches plus a result record matching the pinned counts and suites fingerprint.
+# zero mismatches plus a result record matching the pinned counts and suites fingerprint. Then run
+# the isa-1 code of the libraries against the curve and signature vectors.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -115,5 +116,8 @@ if [ "$(grep -Ec '^  seed: 0x[0-9a-f]{16}$' "$output")" -lt 6 ]; then
     echo "FAIL: generated suites did not print their fixed seeds" >&2
     exit 1
 fi
+
+# The isa-1 code of lib/lang on the reference interpreter, against the same vectors.
+cargo test --release --locked --manifest-path conformance/Cargo.toml --test library_isa1
 
 echo "conformance ok"

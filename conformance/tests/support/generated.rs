@@ -1078,7 +1078,7 @@ fn expected_matches(result: Result<Vec<u8>, OracleError>, expected: &str) -> boo
     }
 }
 
-fn check_keccak_f_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteReport) {
+pub fn check_keccak_f_file(oracle: &impl ConformanceOracle, text: &str, report: &mut SuiteReport) {
     for (line_no, line) in data_lines(text) {
         report.vectors += 1;
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -1110,7 +1110,7 @@ fn check_keccak_f_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteR
     }
 }
 
-fn check_hashes_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteReport) {
+pub fn check_hashes_file(oracle: &impl ConformanceOracle, text: &str, report: &mut SuiteReport) {
     for (line_no, line) in data_lines(text) {
         report.vectors += 1;
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -1147,7 +1147,12 @@ fn check_hashes_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteRep
     }
 }
 
-fn check_arith_file(oracle: &ReferenceOracle, curve: Curve, text: &str, report: &mut SuiteReport) {
+pub fn check_arith_file(
+    oracle: &impl ConformanceOracle,
+    curve: Curve,
+    text: &str,
+    report: &mut SuiteReport,
+) {
     for (line_no, line) in data_lines(text) {
         report.vectors += 1;
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -1198,7 +1203,7 @@ fn check_arith_file(oracle: &ReferenceOracle, curve: Curve, text: &str, report: 
     }
 }
 
-fn check_sign_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteReport) {
+pub fn check_sign_file(oracle: &impl ConformanceOracle, text: &str, report: &mut SuiteReport) {
     for (line_no, line) in data_lines(text) {
         report.vectors += 1;
         let cols: Vec<&str> = line.split_whitespace().collect();
