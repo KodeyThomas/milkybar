@@ -106,7 +106,7 @@ fn whole_check<C>(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Finding {
+pub struct Finding {
     code: &'static str,
     error: bool,
     name: String,
@@ -114,7 +114,7 @@ struct Finding {
 }
 
 impl Finding {
-    fn new(source: &str, code: &'static str, error: bool, start: usize, end: usize) -> Self {
+    pub fn new(source: &str, code: &'static str, error: bool, start: usize, end: usize) -> Self {
         let name = source.get(start..end).unwrap_or_default();
         Self {
             code,
@@ -179,7 +179,7 @@ fn statement(source: &str, at: usize) -> String {
     format!("{block}, statement {count}")
 }
 
-fn unified_findings(source: &str, settled: &Settled) -> Vec<Finding> {
+pub fn unified_findings(source: &str, settled: &Settled) -> Vec<Finding> {
     let found: &[Diagnostic] = match settled {
         Ok(program) => program.plan().map_or(&[], |plan| &plan.warnings),
         Err(errors) => errors,
@@ -555,7 +555,8 @@ impl Legacy {
         error(&self.findings, false).map(|found| found.code)
     }
 
-    fn accepted(&self) -> Option<&Protocol> {
+    /// The protocol, if it has no errors.
+    pub fn accepted(&self) -> Option<&Protocol> {
         (self.protocol.as_ref()).filter(|_| self.findings.iter().all(|f| !f.error))
     }
 }

@@ -3,6 +3,8 @@ mod false_holds;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/frontend.rs"]
 mod frontend;
+#[path = "common/inverses.rs"]
+mod inverses;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/meaning.rs"]
 mod meaning;
@@ -10,11 +12,12 @@ mod meaning;
 use std::path::Path;
 
 use frontend::settle;
-use meaning::{Legacy, compare_analysis, judge_all};
+use meaning::{Finding, Legacy, compare_analysis, judge_all, unified_findings};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Profile, twin};
+use milkybar_core::span::Span;
 use milkybar_core::{lexer, parser};
 use milkybar_lang::{Diagnostic, Severity, codes, module, preview};
 use milkybar_proto::plan::{Program, as_written};
@@ -303,8 +306,17 @@ fn verdicts(protocol: &Protocol) -> Result<Vec<(String, &'static str)>, &'static
     Ok(verdicts.collect())
 }
 
+/// The operands of `inv` in a protocol that only the unified frontend refuses.
+type Inverses = fn(&Protocol) -> Vec<Span>;
+
+fn no_inverses(_: &Protocol) -> Vec<Span> {
+    Vec::new()
+}
+
 /// Compares what the engine reads of a legacy protocol with what it reads of its converted text.
-fn judge(source: &str) -> Judged {
+/// Where the legacy frontend has no error, the unified one must refuse exactly the operands that
+/// `inverses` names (E10), and everything else is compared as if it had not.
+fn judge(source: &str, inverses: Inverses) -> Judged {
     if !is_parsed(source) {
         let declares = |program: &Program| program.checked().protocol.is_some();
         return match settle(ROOT, source) {
@@ -329,7 +341,7 @@ fn judge(source: &str) -> Judged {
         Ok(text) => text,
         Err(error) => return differs(Some("unconvertible"), format!("{error:?}")),
     };
-    let settled = match settle(ROOT, &text) {
+    let mut settled = match settle(ROOT, &text) {
         Ok(settled) => settled,
         Err(missing) => return differs(Some(missing.code), missing.message),
     };
@@ -339,6 +351,20 @@ fn judge(source: &str) -> Judged {
         .find_map(|plan| plan.unrepresented.first());
     if let Some(missing) = unrepresented {
         return differs(Some("unrepresented"), missing.construct.clone());
+    }
+    let refused: Vec<_> = (old.accepted().map(inverses).into_iter().flatten())
+        .map(|at| Finding::new(source, codes::SECRET_FIELD_ZERO, true, at.start, at.end))
+        .collect();
+    if !refused.is_empty() {
+        let found = unified_findings(&text, &settled);
+        if found != refused {
+            let what = format!("the errors must be {refused:?} and are {found:?}");
+            return differs(None, what);
+        }
+        match analysed(&text) {
+            Some(program) => settled = Ok(program),
+            None => return differs(None, "no engine input".into()),
+        }
     }
     let differences = compare_analysis(ROOT, &old, &text, &settled, program.as_ref());
     if !differences.is_empty() {
@@ -368,9 +394,12 @@ fn judge(source: &str) -> Judged {
 
 /// Judges every protocol, and gives the number whose engine input and verdicts are the same, and
 /// the others that the frontends do not both refuse with one error.
-fn judge_every(sources: &[(String, String)]) -> (usize, Vec<(&str, &str, Difference)>) {
+fn judge_every(
+    sources: &[(String, String)],
+    inverses: Inverses,
+) -> (usize, Vec<(&str, &str, Difference)>) {
     let positions: Vec<_> = (0..sources.len()).collect();
-    let judged = judge_all(&positions, |&at| (at, judge(&sources[at].1)));
+    let judged = judge_all(&positions, |&at| (at, judge(&sources[at].1, inverses)));
     let mut same = 0;
     let mut differences = Vec::new();
     for (at, judged) in judged {
@@ -414,7 +443,7 @@ fn the_protocols_of_the_core_tests_have_the_same_engine_input() {
             (format!("input {at}"), respelled)
         })
         .collect();
-    let (same, differences) = judge_every(&sources);
+    let (same, differences) = judge_every(&sources, no_inverses);
     let unexplained: Vec<_> = (differences.iter())
         .filter(|(_, source, difference)| {
             let listed = |row| difference.is_listed(source, row);
@@ -454,7 +483,7 @@ fn the_secp256k1_twins_of_the_examples_have_the_same_engine_input() {
     let twins: Vec<_> = (examples.into_iter())
         .filter_map(|(name, text)| Some((name, twin(&text, Profile::SECP256K1)?)))
         .collect();
-    let (same, differences) = judge_every(&twins);
+    let (same, differences) = judge_every(&twins, no_inverses);
     expect_none(&differences.iter().collect::<Vec<_>>());
     assert!(same >= 165, "only {same} of {}", twins.len());
 }
@@ -471,7 +500,68 @@ fn the_generated_protocols_have_the_same_engine_input() {
             (name, text)
         })
         .collect();
-    let (same, differences) = judge_every(&sources);
+    let (same, differences) = judge_every(&sources, inverses::refused);
     expect_none(&differences.iter().collect::<Vec<_>>());
     assert_eq!(same, sources.len());
+}
+
+/// A case of the nightly job: `t` inverts `w0` twice and then the sum that `w0` is bound to.
+fn generated_with_inverses() -> String {
+    let case = [
+        0x4a, 0x26, 0x0a, 0x18, 0x7b, 0xd4, 0xb5, 0x56, 0xc0, 0x03, 0xa7, 0x50, 0x10, 0xff, 0xf1,
+        0xdb, 0x95, 0x90, 0x47, 0xa8, 0xe9, 0xae, 0xde, 0x71, 0xe2, 0xae, 0x63, 0x64, 0x6d, 0xe0,
+        0xca, 0xa2,
+    ];
+    let text = false_holds::generate(case).proto.render(&[]);
+    assert!(text.contains(TARGET), "{text}");
+    text
+}
+
+const TARGET: &str = "let t = 4 * inv(w0) * inv(w0) * inv(0 - k0 + x0 + 4 * x1);";
+
+/// The same protocol with another `t`, after Alice receives the scalar `c`.
+fn with_public_scalar(target: &str) -> String {
+    let step = "step s0 {";
+    let sent = "step c0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }";
+    (generated_with_inverses().replace(TARGET, target)).replace(step, &format!("{sent}\n  {step}"))
+}
+
+fn operands(source: &str) -> Vec<&str> {
+    let protocol = parser::parse_str(source).unwrap_or_else(|errors| panic!("{errors:?}"));
+    (inverses::refused(&protocol).iter())
+        .map(|at| &source[at.start..at.end])
+        .collect()
+}
+
+fn elsewhere(protocol: &Protocol) -> Vec<Span> {
+    vec![protocol.steps[0].span]
+}
+
+fn expect_same(source: &str) {
+    match judge(source, inverses::refused) {
+        Judged::SameInput => {}
+        Judged::BothRefuse => panic!("both refuse {source}"),
+        Judged::Differs(difference) => panic!("{}\n{source}", difference.what),
+    }
+}
+
+#[test]
+fn a_generated_inverse_of_a_secret_is_refused_at_its_operand() {
+    let secret = generated_with_inverses();
+    assert_eq!(operands(&secret), ["w0"]);
+    expect_same(&secret);
+    let last = with_public_scalar("let t = 4 * inv(c) * inv(c) * inv(0 - k0 + x0 + 4 * x1);");
+    assert_eq!(operands(&last), ["0 - k0 + x0 + 4 * x1"]);
+    expect_same(&last);
+    for inverses in [no_inverses as Inverses, elsewhere] {
+        assert!(matches!(judge(&secret, inverses), Judged::Differs(_)));
+    }
+}
+
+#[test]
+fn a_generated_inverse_of_a_public_scalar_is_accepted() {
+    let public = with_public_scalar("let t = 4 * inv(c) * inv(c) * inv(0 - c + 4 * c);");
+    assert_eq!(operands(&public), [""; 0]);
+    expect_same(&public);
+    assert!(matches!(judge(&public, elsewhere), Judged::Differs(_)));
 }
