@@ -2,9 +2,8 @@
 mod frontends;
 
 use frontends::compile;
-use milkybar_lang::ir::Program;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, codes, preview};
+use milkybar_lang::{InterpOptions, codes};
 use milkybar_lower::{
     CompiledTestOutcome as Out, EntryShape, lower_program_with_shape, run_tests_differential,
 };
@@ -283,12 +282,9 @@ test "an indexed write past the end traps" {
 "#;
 
 fn differential(source: &str) -> Vec<Out> {
-    outcomes(&compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}")))
-}
-
-fn outcomes(program: &Program) -> Vec<Out> {
+    let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
     let report = run_tests_differential(
-        program,
+        &program,
         &Profile::default_profile(),
         &InterpOptions::default(),
     );
@@ -344,18 +340,14 @@ fn bytes_agree_with_the_interpreter() {
 }
 
 #[test]
-fn byte_literals_without_a_type_are_buffers_only_in_the_legacy_frontend() {
+fn a_byte_literal_without_a_type_is_no_buffer() {
     let source = r#"
 test "equality" {
     assert(b"" == b"" && b"abc" == b"abc");
     assert(b"abc" != b"abd" && b"abc" != b"ab" && b"ab" != b"abc");
 }
 "#;
-    let legacy = milkybar_lang::compile(source).unwrap_or_else(|d| panic!("{d:?}"));
-    let out = outcomes(&legacy);
-    assert!(out.len() == 1 && out[0].is_return(), "{out:?}");
-    let unified = preview::check("m.mb", |_| Some(source.to_string())).checked;
-    let errors = unified.unwrap_err();
+    let errors = compile(source).unwrap_err();
     assert!(
         errors.iter().any(|d| d.code == codes::CANNOT_INFER),
         "{errors:?}"

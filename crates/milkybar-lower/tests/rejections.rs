@@ -1,8 +1,8 @@
 mod common;
 
-use common::compile_ok;
-use milkybar_lang::ir::{Expr, Program, Stmt};
-use milkybar_lang::{Type, codes, preview};
+use common::{compile, compile_ok};
+use milkybar_lang::ir::{Expr, Stmt};
+use milkybar_lang::{Type, codes};
 use milkybar_lower::{LowerError, LowerErrorKind, lower_program};
 use milkybar_vm::Profile;
 
@@ -11,16 +11,7 @@ fn profile() -> Profile {
 }
 
 fn reject(source: &str, entry: &str) -> Vec<LowerError> {
-    refused(&compile_ok(source), entry)
-}
-
-fn reject_legacy(source: &str, entry: &str) -> Vec<LowerError> {
-    let program = milkybar_lang::compile(source).unwrap_or_else(|d| panic!("{d:?}"));
-    refused(&program, entry)
-}
-
-fn refused(program: &Program, entry: &str) -> Vec<LowerError> {
-    match lower_program(program, entry, &profile()) {
+    match lower_program(&compile_ok(source), entry, &profile()) {
         Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),
         Err(errors) => errors,
     }
@@ -52,15 +43,13 @@ fn array_local_literal_and_index_are_supported() {
 
 #[test]
 fn array_of_bytes_local_is_rejected() {
-    let source = "fn f() -> u64 { let a = [b\"ab\", b\"cd\"]; return len(a); }";
-    let typed = source.replace("let a", "let a: [bytes; 2]");
-    for errors in [reject_legacy(source, "f"), reject(&typed, "f")] {
-        assert!(has_type(&errors, "local type"));
-        assert!(has_expression(
-            &errors,
-            "aggregate value in scalar position"
-        ));
-    }
+    let source = "fn f() -> u64 { let a: [bytes; 2] = [b\"ab\", b\"cd\"]; return len(a); }";
+    let errors = reject(source, "f");
+    assert!(has_type(&errors, "local type"));
+    assert!(has_expression(
+        &errors,
+        "aggregate value in scalar position"
+    ));
 }
 
 #[test]
@@ -98,16 +87,14 @@ fn f() -> u64 { return g(B { len: 1u64, data: b\"a\" }) + h([b\"x\", b\"y\"]); }
 
 #[test]
 fn bytes_result_without_a_capacity_is_rejected() {
-    let source = "fn f() -> bytes { return b\"abc\"[0..1]; }";
-    let typed = "fn f() -> bytes { let s: bytes = b\"abc\"; return s[0..1]; }";
-    for errors in [reject_legacy(source, "f"), reject(typed, "f")] {
-        assert!(
-            errors
-                .iter()
-                .any(|error| matches!(error.kind, LowerErrorKind::MissingEntryCapacity(_))),
-            "{errors:?}"
-        );
-    }
+    let source = "fn f() -> bytes { let s: bytes = b\"abc\"; return s[0..1]; }";
+    let errors = reject(source, "f");
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error.kind, LowerErrorKind::MissingEntryCapacity(_))),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -117,8 +104,7 @@ fn a_unit_value_is_refused_before_lowering() {
         "fn f() { let x = (); return; }",
         "fn f() -> () { return; }",
     ] {
-        let checked = preview::check("m.mb", |_| Some(source.to_string())).checked;
-        let errors = checked.unwrap_err();
+        let errors = compile(source).unwrap_err();
         assert_eq!((errors.len(), errors[0].code), (1, codes::UNSUPPORTED));
     }
 }
@@ -130,10 +116,8 @@ fn unit_expression_is_rejected() {
         panic!("a return");
     };
     *value = Some(Expr::Unit { span: *span });
-    let legacy = "fn f() -> () { return (); }";
-    for errors in [reject_legacy(legacy, "f"), refused(&program, "f")] {
-        assert!(has_expression(&errors, "unit literal"));
-    }
+    let errors = lower_program(&program, "f", &profile()).unwrap_err();
+    assert!(has_expression(&errors, "unit literal"));
 }
 
 #[test]

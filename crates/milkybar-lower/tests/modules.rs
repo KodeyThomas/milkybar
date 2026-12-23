@@ -4,12 +4,8 @@ mod frontends;
 use std::collections::HashMap;
 
 use frontends::compile;
-use milkybar_lang::{
-    Diagnostic, InterpOptions, codes, ir, module, pretty_program, preview, stdlib,
-};
-use milkybar_lower::{
-    LowerErrorKind, TestDifferentialRun, lower_program, lower_test_drivers, run_tests_differential,
-};
+use milkybar_lang::{InterpOptions, codes, module, preview, stdlib};
+use milkybar_lower::{LowerErrorKind, lower_program, lower_test_drivers, run_tests_differential};
 use milkybar_source::scan::{Token, TokenKind, scan};
 use milkybar_vm::Profile;
 
@@ -155,7 +151,7 @@ fn every_bundle_lowers_as_its_concatenation() {
         let joined = compile(&concatenate(&files)).expect("the library compiles");
         let (modules, root) = split(&files);
         assert_eq!(modules.len(), files.len(), "{name}");
-        let loaded = frontends::check(&root, |p| modules.get(p).cloned());
+        let loaded = preview::check(&root, |p| modules.get(p).cloned());
         let split = loaded.checked.unwrap_or_else(|ds| {
             let ds: Vec<_> = ds.iter().map(|d| loaded.sources.render(d)).collect();
             panic!("library {name} as modules:\n{}", ds.concat())
@@ -174,15 +170,13 @@ fn every_bundle_lowers_as_its_concatenation() {
     }
 }
 
-fn standalone() -> Vec<&'static str> {
-    stdlib::FILES
-        .iter()
-        .map(|(f, _)| *f)
-        .filter(|f| {
-            milkybar_lang::compile_root(&format!("std/{f}"), module::std_file)
-                .program
-                .is_ok()
-        })
+fn importable() -> Vec<&'static str> {
+    let library = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang/unified");
+    let has_traits = |file: &str| std::path::Path::new(library).join(file).exists();
+    let reserved = ["counter.mb", "groups/none.mb"];
+    let files = stdlib::FILES.iter().map(|(file, _)| *file);
+    files
+        .filter(|file| !reserved.contains(file) && !has_traits(file))
         .collect()
 }
 
@@ -223,10 +217,8 @@ fn artifacts(
 
 #[test]
 fn an_unused_import_changes_no_byte() {
-    let standalone = standalone();
-    assert!(standalone.len() >= 3, "{standalone:?}");
-    let reserved = ["counter.mb", "groups/none.mb"];
-    assert!(reserved.iter().all(|f| standalone.contains(f)));
+    let importable = importable();
+    assert!(importable.len() >= 3, "{importable:?}");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lang");
     let mut cases: Vec<(String, HashMap<String, String>, String)> = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -244,47 +236,33 @@ fn an_unused_import_changes_no_byte() {
         let find = |files: &HashMap<String, String>, p: &str| {
             files.get(p).cloned().or_else(|| module::std_file(p))
         };
-        let checked = |loaded: preview::Loaded| {
+        let checked = |files: &HashMap<String, String>| {
+            let loaded = preview::check(&root, |p| find(files, p));
             let checked = loaded.checked.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
             checked.program
         };
-        let program = checked(frontends::check(&root, |p| find(&files, p)));
+        let program = checked(&files);
         let fns: Vec<String> = program
             .funcs
             .iter()
             .map(|f| f.name.clone())
             .filter(|f| !f.contains("::"))
             .collect();
-        let extra: Vec<&str> = standalone
+        let extra: Vec<&str> = importable
             .iter()
             .copied()
             .filter(|f| !files.contains_key(*f))
             .collect();
-        let importable: Vec<&str> = (extra.iter().copied())
-            .filter(|f| !reserved.contains(f))
-            .collect();
         let a = artifacts(&program, &fns);
         entries += a.0.iter().filter(|e| e.is_ok()).count();
-        let with = |extra: &[&str]| {
-            let mut more = files.clone();
-            more.insert(root.clone(), with_imports(&files[&root], extra));
-            more
-        };
-        let reports_unused = |warnings: &[Diagnostic], extra: &[&str]| {
-            let unused = warnings.iter().filter(|w| w.code == codes::UNUSED_IMPORT);
-            assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
-        };
-        let more = with(&extra);
-        let legacy = milkybar_lang::compile_root(&root, |p| find(&more, p));
-        reports_unused(&legacy.warnings, &extra);
-        let legacy = (legacy.program).unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
-        let more = with(&importable);
-        let unified = checked(preview::check(&root, |p| find(&more, p)));
-        reports_unused(&unified.warnings, &importable);
-        for imported in [&legacy, &unified] {
-            assert!(imported.funcs.len() > program.funcs.len(), "{name}");
-            assert_eq!(a, artifacts(imported, &fns), "{name}");
-        }
+        let mut more = files.clone();
+        more.insert(root.clone(), with_imports(&files[&root], &extra));
+        let imported = checked(&more);
+        let warnings = &imported.warnings;
+        let unused = warnings.iter().filter(|w| w.code == codes::UNUSED_IMPORT);
+        assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
+        assert!(imported.funcs.len() > program.funcs.len(), "{name}");
+        assert_eq!(a, artifacts(&imported, &fns), "{name}");
     }
     assert!(entries > 50, "{entries} entries lower");
 }
@@ -298,7 +276,7 @@ fn an_imported_function_is_not_an_entry() {
         ),
         ("a.mb", "pub fn g() -> u8 { return 1; }"),
     ]);
-    let loaded = frontends::check("m.mb", |p| {
+    let loaded = preview::check("m.mb", |p| {
         files.get(p).map(std::string::ToString::to_string)
     });
     let program = loaded.checked.expect("checks").program;
@@ -309,7 +287,7 @@ fn an_imported_function_is_not_an_entry() {
 }
 
 #[test]
-fn unified_and_legacy_frontends_agree_on_modules_of_types_and_statements() {
+fn modules_of_types_and_statements_agree_with_the_vm() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).ok();
     for path in [
@@ -320,39 +298,16 @@ fn unified_and_legacy_frontends_agree_on_modules_of_types_and_statements() {
         "lib/lang/collections/count.mb",
         "lib/lang/prims.mb",
     ] {
-        let source = read(path).unwrap();
-        let legacy = milkybar_lang::compile_root(path, read).program.unwrap();
-        let unified = preview::check(path, read).checked.unwrap().program;
-        let typed = |program: &ir::Program| {
-            let text = pretty_program(program);
-            let starts = |line: &str| match line.strip_suffix(" */") {
-                Some(sited) => sited.rsplit_once(':').unwrap().0.to_string(),
-                None => line.to_string(),
-            };
-            let lines: Vec<_> = text.lines().map(starts).collect();
-            let warnings = program.warnings.iter();
-            let warnings: Vec<_> = warnings
-                .map(|w| (w.code, w.message.clone(), w.span.line_col(&source).0))
-                .collect();
-            (lines, warnings)
-        };
-        assert_eq!(typed(&legacy), typed(&unified), "{path}");
+        let program = preview::check(path, read).checked.unwrap().program;
+        assert!(!program.tests.is_empty(), "{path}");
         let options = InterpOptions {
             fuel: u64::MAX,
             mem_bytes: u64::MAX,
             ..InterpOptions::default()
         };
         for profile in [Profile::default_profile(), profile()] {
-            let run = |program| {
-                let report = run_tests_differential(program, &profile, &options);
-                assert_eq!(report.agree_count(), program.tests.len(), "{path}");
-                let ends = |t: &TestDifferentialRun| {
-                    format!("{} {:?} {:?}", t.name, t.interpreter, t.compiled)
-                };
-                report.tests.iter().map(ends).collect::<Vec<_>>()
-            };
-            assert!(!legacy.tests.is_empty(), "{path}");
-            assert_eq!(run(&legacy), run(&unified), "{path}");
+            let report = run_tests_differential(&program, &profile, &options);
+            assert_eq!(report.agree_count(), program.tests.len(), "{path}");
         }
     }
 }

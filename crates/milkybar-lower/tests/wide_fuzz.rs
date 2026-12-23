@@ -531,9 +531,6 @@ fn lowered(source: &str) -> (Program, Lowered) {
     let profile = Profile::default_profile();
     let program = compile_ok(source);
     let lowered = lower_program(&program, "f", &profile).unwrap();
-    let legacy = milkybar_lang::compile(source).unwrap();
-    let legacy = lower_program(&legacy, "f", &profile).unwrap();
-    assert_eq!(legacy.bytes, lowered.bytes);
     (program, lowered)
 }
 

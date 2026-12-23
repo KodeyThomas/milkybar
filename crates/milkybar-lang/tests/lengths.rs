@@ -10,7 +10,7 @@ use milkybar_lang::preview::{self, Loaded};
 use milkybar_lang::{Diagnostic, InterpOptions, codes, pretty_program, run_tests};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
-    frontends::check(files[0].0, |path| {
+    preview::check(files[0].0, |path| {
         files
             .iter()
             .find(|(name, _)| *name == path)
@@ -391,20 +391,9 @@ fn a_bad_length_is_one_error_at_the_expression() {
 }
 
 #[test]
-fn only_the_unified_frontend_reads_a_length_from_a_later_constant() {
+fn a_constant_may_have_the_length_of_a_later_constant() {
     let source = "const T: [u8; N] = [0; 2]; const N: u64 = 2;";
-    let errors = milkybar_lang::compile(source).expect_err(source);
-    let [error] = &errors[..] else {
-        panic!("{errors:?}")
-    };
-    assert_eq!(error.code, codes::NOT_CONSTANT);
-    assert_eq!(
-        error.message,
-        "`N` is not a constant in scope here (constants may only reference constants declared earlier)"
-    );
-    assert_eq!(&source[error.span.start..error.span.end], "N");
-    let checked = preview::check("m.mb", |_| Some(source.to_string())).checked;
-    assert_eq!(checked.expect(source).program.consts.len(), 2);
+    assert_eq!(compile(source).expect(source).consts.len(), 2);
 }
 
 #[test]

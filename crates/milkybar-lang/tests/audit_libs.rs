@@ -1,8 +1,10 @@
 mod libs;
 
-use libs::{BUNDLES, ROOT, unified};
+use libs::{BUNDLES, unified};
 use milkybar_lang::audit::{self, Bundle};
 use milkybar_lang::stdlib;
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 #[test]
 fn lib_audits_match_the_golden_lists() {
