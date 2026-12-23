@@ -8,11 +8,44 @@ use milkybar_vm::profile::ProfileName;
 use crate::encoding::{Defect, Encoding};
 use crate::{DRAW_LEN, slots_len};
 
-pub const POLICY: &str = "replay-v1";
 pub const DEFAULT_EVENT_LIMIT: u64 = 10_000;
 pub(crate) const USED_LEN: usize = 8;
 pub(crate) const ROUTE_LEN: usize = 4;
 pub(crate) const INDEX_LEN: usize = 8;
+
+/// What a run does with the messages that its entries send (SPEC H8).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Policy {
+    /// Records them only.
+    #[default]
+    Replay,
+    /// Also delivers each at the tick of its sender, in the order they were sent.
+    Fifo,
+}
+
+impl Policy {
+    pub const ALL: [Self; 2] = [Self::Replay, Self::Fifo];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Replay => "replay-v1",
+            Self::Fifo => "fifo-v1",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|policy| policy.name() == name)
+    }
+}
+
+/// What a run is given before it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Supply {
+    pub policy: Policy,
+    pub events: Vec<Event>,
+    /// The most events that are dispatched, of those here and those that `policy` adds.
+    pub limit: u64,
+}
 
 /// The most instances of a protocol, and the most that one entry may send and draw (SPEC H18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,12 +256,22 @@ pub enum Place {
     Verify { block: usize, instance: usize },
 }
 
+/// An event of a run. The supplied ones come first among those of one tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventId {
+    /// The position in the input.
+    Supplied(usize),
+    /// The delivery of the message with this position in `Run::messages`.
+    Sent(usize),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End<S> {
     Complete,
-    /// The limit was reached before the event with this position in the input.
+    /// The limit was reached before this event.
     Incomplete {
-        next: usize,
+        next: EventId,
+        tick: u64,
     },
     Stopped {
         at: Place,
@@ -239,8 +282,8 @@ pub enum End<S> {
 /// An attempted dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dispatch {
-    /// The position of the event in the input.
-    pub event: usize,
+    pub event: EventId,
+    pub tick: u64,
     /// The receiving instance and the index of the selected handler in its role.
     pub handler: Option<(usize, usize)>,
     /// The draw slots that it consumed, also if it failed.
@@ -290,6 +333,64 @@ impl<S> Run<S> {
     pub fn slots(&self) -> usize {
         self.setup_slots + self.dispatches.iter().map(|d| d.slots).sum::<usize>()
     }
+}
+
+/// The events that wait. All messages that do were sent at the current tick, because each leaves
+/// the queue before the tick advances.
+struct Queue<'a> {
+    supply: &'a Supply,
+    /// The positions of the supplied events by tick.
+    order: Vec<usize>,
+    /// How many supplied events and messages were taken.
+    supplied: usize,
+    delivered: usize,
+    tick: u64,
+}
+
+impl<'a> Queue<'a> {
+    fn new(supply: &'a Supply) -> Self {
+        let mut order: Vec<usize> = (0..supply.events.len()).collect();
+        order.sort_by_key(|&event| supply.events[event].tick);
+        Self {
+            supply,
+            order,
+            supplied: 0,
+            delivered: 0,
+            tick: 0,
+        }
+    }
+
+    /// The first event and its tick, after `sent` messages.
+    fn first(&self, sent: usize) -> Option<(EventId, u64)> {
+        let is_pending = self.supply.policy == Policy::Fifo && self.delivered < sent;
+        let message = is_pending.then_some((EventId::Sent(self.delivered), self.tick));
+        let supplied = (self.order.get(self.supplied))
+            .map(|&event| (EventId::Supplied(event), self.supply.events[event].tick));
+        match supplied {
+            Some((_, tick)) if message.is_none() || tick == self.tick => supplied,
+            _ => message,
+        }
+    }
+
+    fn take(&mut self, event: EventId, tick: u64) {
+        self.tick = tick;
+        match event {
+            EventId::Supplied(_) => self.supplied += 1,
+            EventId::Sent(_) => self.delivered += 1,
+        }
+    }
+}
+
+/// An event whose endpoints are resolved. A name that no instance has gives none.
+struct Arrival<'a> {
+    to: Option<usize>,
+    delivery: Option<Delivery<'a>>,
+}
+
+struct Delivery<'a> {
+    from: Option<usize>,
+    ty: &'a str,
+    payload: &'a [u8],
 }
 
 enum Failure<S> {
@@ -436,13 +537,13 @@ impl Machine {
 
     /// Selects the receiving instance and its handler for an event by the receiver, kind, sender
     /// and declared type.
-    pub fn select(&self, event: &Event) -> Option<(usize, usize)> {
-        let to = self.number(&event.to)?;
-        let sender = match &event.input {
-            Input::Timeout => None,
-            Input::Delivery { from, ty, .. } => {
-                let from = self.number(from).filter(|&from| from != to)?;
-                Some((self.instance(from), ty))
+    fn select(&self, arrival: &Arrival) -> Option<(usize, usize)> {
+        let to = arrival.to?;
+        let sender = match &arrival.delivery {
+            None => None,
+            Some(Delivery { from, ty, .. }) => {
+                let from = from.filter(|&from| from != to)?;
+                Some((self.instance(from), *ty))
             }
         };
         let handlers = &self.roles[self.instance(to).role].handlers;
@@ -450,7 +551,7 @@ impl Machine {
             (Trigger::Timeout, None) => true,
             (Trigger::Receive { from: route, .. }, Some((from, ty))) => {
                 route.role == from.role
-                    && *route.ty == **ty
+                    && *route.ty == *ty
                     && match route.members {
                         Members::Only | Members::Every => true,
                         Members::One(member) => member == Some(from.member),
@@ -509,15 +610,10 @@ impl Machine {
         }
     }
 
-    /// Runs every setup and import, then the events by time and position, and then the
+    /// Runs every setup and import, then the events in the order of the policy, and then the
     /// verification blocks if no event is left. An error means that the entries do not fit this
     /// machine.
-    pub fn replay<S>(
-        &self,
-        events: &[Event],
-        limit: u64,
-        host: &mut Host<S>,
-    ) -> Result<Run<S>, String> {
+    pub fn run<S>(&self, supply: &Supply, host: &mut Host<S>) -> Result<Run<S>, String> {
         let claims = |role| self.verifies.iter().any(|(owner, _)| *owner == role);
         let verdicts = self.roles.iter().enumerate().flat_map(|(id, role)| {
             let claims = claims(id);
@@ -541,18 +637,19 @@ impl Machine {
             run.end = End::Stopped { at, cause };
             return Ok(run);
         }
-        let mut order: Vec<usize> = (0..events.len()).collect();
-        order.sort_by_key(|&event| events[event].tick);
-        for (count, event) in (0..limit).zip(&order) {
-            if let Some(cause) = self.dispatch(*event, &events[*event], &mut run, host)? {
-                let at = Place::Dispatch(count as usize);
+        let mut queue = Queue::new(supply);
+        while let Some((event, tick)) = queue.first(run.messages.len()) {
+            let number = run.dispatches.len();
+            if number as u64 == supply.limit {
+                run.end = End::Incomplete { next: event, tick };
+                return Ok(run);
+            }
+            queue.take(event, tick);
+            if let Some(cause) = self.dispatch((event, tick), &supply.events, &mut run, host)? {
+                let at = Place::Dispatch(number);
                 run.end = End::Stopped { at, cause };
                 return Ok(run);
             }
-        }
-        if let Some(&next) = order.get(run.dispatches.len()) {
-            run.end = End::Incomplete { next };
-            return Ok(run);
         }
         self.verify(&mut run, host)?;
         Ok(run)
@@ -614,15 +711,41 @@ impl Machine {
 
     fn dispatch<S>(
         &self,
-        position: usize,
-        event: &Event,
+        (event, tick): (EventId, u64),
+        supplied: &[Event],
         run: &mut Run<S>,
         host: &mut Host<S>,
     ) -> Result<Option<Cause<S>>, String> {
-        let selected = self.select(event);
+        let message;
+        let arrival = match event {
+            EventId::Supplied(at) => Arrival {
+                to: self.number(&supplied[at].to),
+                delivery: match &supplied[at].input {
+                    Input::Timeout => None,
+                    Input::Delivery { from, ty, payload } => Some(Delivery {
+                        from: self.number(from),
+                        ty,
+                        payload,
+                    }),
+                },
+            },
+            EventId::Sent(at) => {
+                message = run.messages[at].clone();
+                Arrival {
+                    to: Some(message.to),
+                    delivery: Some(Delivery {
+                        from: Some(message.from),
+                        ty: &message.ty,
+                        payload: &message.payload,
+                    }),
+                }
+            }
+        };
+        let selected = self.select(&arrival);
         let first = run.messages.len();
         run.dispatches.push(Dispatch {
-            event: position,
+            event,
+            tick,
             handler: selected,
             slots: 0,
             sent: first..first,
@@ -635,30 +758,22 @@ impl Machine {
         let Handler { trigger, entry } = &role.handlers[handler];
         let mut payload = Vec::new();
         let mut sender = 0;
-        if let (
-            Trigger::Receive { name, from },
-            Input::Delivery {
-                from: source,
-                payload: wire,
-                ..
-            },
-        ) = (trigger, &event.input)
-        {
+        if let (Trigger::Receive { name, from }, Some(delivery)) = (trigger, &arrival.delivery) {
             // The entry itself rejects bytes from which the module of an opaque type reads no value.
-            if let Some((path, defect)) = from.encoding.defect(wire, &|_, _| true) {
+            if let Some((path, defect)) = from.encoding.defect(delivery.payload, &|_, _| true) {
                 let component = format!("{name}{path}");
                 return Ok(Some(Cause::Malformed { component, defect }));
             }
-            (from.encoding.unpack(wire, &mut payload))
+            (from.encoding.unpack(delivery.payload, &mut payload))
                 .ok_or_else(|| format!("`{}` has a bad payload", entry.symbol))?;
             if entry.takes_sender {
-                sender = (self.number(source)).map_or(0, |source| self.instance(source).member);
+                sender = (delivery.from).map_or(0, |from| self.instance(from).member);
             }
         }
         let inputs = Inputs {
             state: run.states[number].as_deref().unwrap_or_default(),
             payload: &payload,
-            tick: event.tick,
+            tick,
             index: instance.member,
             sender,
         };

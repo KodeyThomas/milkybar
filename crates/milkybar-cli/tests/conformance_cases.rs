@@ -4,11 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use common::{repo_root, run_at_repo_root};
+use common::repo_root;
 
 const PAGE: &str = "10a-conformance.md";
-
-const SCHEDULING: &str = "Scheduling";
 
 type Test = (String, String);
 
@@ -163,25 +161,9 @@ fn every_listed_test_exists_and_every_named_test_is_listed() {
 #[test]
 fn what_a_case_waits_for_is_still_refused() {
     let page = page(PAGE);
-    let waiting: BTreeSet<_> = table(&page, "Waiting").map(|row| row[0]).collect();
-    assert_eq!(waiting, BTreeSet::from([SCHEDULING]));
-    let (root, events) = (
-        "examples/unified/jobs.mb",
-        "examples/unified/jobs.events.json",
-    );
-    let run = [
-        "run",
-        root,
-        "--unified",
-        "--events",
-        events,
-        "--policy",
-        "fifo-v1",
-    ];
-    let fifo = run_at_repo_root(&run);
-    let errors = String::from_utf8_lossy(&fifo.stderr);
+    let waiting: Vec<_> = table(&page, "Waiting").map(|row| row[0]).collect();
     assert!(
-        !fifo.status.success() && errors.contains("unknown flag '--policy'"),
-        "{SCHEDULING} is accepted; cover its cases as {PAGE} describes: {errors}"
+        waiting.is_empty(),
+        "check here that the compiler still refuses what {PAGE} waits for: {waiting:?}"
     );
 }

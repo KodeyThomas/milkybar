@@ -2,7 +2,7 @@ use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::{InterpOptions, Span};
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::attempt;
-use milkybar_proto::events::{DEFAULT_EVENT_LIMIT, Event, Input, Run};
+use milkybar_proto::events::{DEFAULT_EVENT_LIMIT, Event, Input, Policy, Run, Supply};
 use milkybar_proto::plan::{Events, Program, Rejected, compile};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
@@ -64,22 +64,30 @@ pub fn recorded(slots: usize) -> impl FnMut(usize) -> Option<Vec<u8>> {
 
 pub type Slots = Box<dyn FnMut(usize) -> Option<Vec<u8>>>;
 
+pub fn supply(policy: Policy, list: &[Event], limit: u64) -> Supply {
+    Supply {
+        policy,
+        events: list.to_vec(),
+        limit,
+    }
+}
+
+fn replayed(list: &[Event]) -> Supply {
+    supply(Policy::Replay, list, DEFAULT_EVENT_LIMIT)
+}
+
 pub fn replay_with(
     source: &str,
     list: &[Event],
     limit: u64,
     slots: impl Fn() -> Slots,
 ) -> Run<Span> {
-    run_with(&events(&program(source)), list, limit, slots)
+    let supply = supply(Policy::Replay, list, limit);
+    run_with(&events(&program(source)), &supply, slots)
 }
 
-/// Runs the events twice on the interpreter and on the VM under two profiles.
-pub fn run_with(
-    events: &Events,
-    list: &[Event],
-    limit: u64,
-    slots: impl Fn() -> Slots,
-) -> Run<Span> {
+/// Runs the protocol twice on the interpreter and on the VM under two profiles.
+pub fn run_with(events: &Events, supply: &Supply, slots: impl Fn() -> Slots) -> Run<Span> {
     let options = InterpOptions {
         fuel: u64::MAX / 2,
         ..InterpOptions::default()
@@ -87,7 +95,7 @@ pub fn run_with(
     let interpret = || {
         let mut execute =
             |symbol: &str, args: &[&[u8]]| attempt(events.program(), &options, symbol, args);
-        (events.replay(list, limit, &mut execute, &mut *slots())).unwrap()
+        (events.run(supply, &mut execute, &mut *slots())).unwrap()
     };
     let run = interpret();
     assert_eq!(interpret(), run);
@@ -96,24 +104,34 @@ pub fn run_with(
         for _ in 0..2 {
             let mut vm = Vm::new(&artifacts, profile.clone());
             let mut execute = |symbol: &str, args: &[&[u8]]| vm.attempt(symbol, args);
-            let compiled = events.replay(list, limit, &mut execute, &mut *slots());
+            let compiled = events.run(supply, &mut execute, &mut *slots());
             assert_eq!(compiled.unwrap(), run);
         }
     }
     run
 }
 
-/// Runs the events once on the VM.
-pub fn run_once(events: &Events, list: &[Event]) -> Run<Span> {
+/// Runs the protocol once on the VM.
+pub fn run_on_vm(events: &Events, supply: &Supply) -> Run<Span> {
     let profile = Profile::researcher(1 << 40);
     let artifacts = events.lower(&profile).unwrap();
     let mut vm = Vm::new(&artifacts, profile);
     let mut execute = |symbol: &str, args: &[&[u8]]| vm.attempt(symbol, args);
-    (events.replay(list, DEFAULT_EVENT_LIMIT, &mut execute, &mut seeded())).unwrap()
+    events.run(supply, &mut execute, &mut seeded()).unwrap()
+}
+
+pub fn run_once(events: &Events, list: &[Event]) -> Run<Span> {
+    run_on_vm(events, &replayed(list))
 }
 
 pub fn run(events: &Events, list: &[Event]) -> Run<Span> {
-    run_with(events, list, DEFAULT_EVENT_LIMIT, || Box::new(seeded()))
+    run_with(events, &replayed(list), || Box::new(seeded()))
+}
+
+/// Runs the events with the policy `fifo-v1`.
+pub fn fifo(source: &str, list: &[Event], limit: u64) -> Run<Span> {
+    let supply = supply(Policy::Fifo, list, limit);
+    run_with(&events(&program(source)), &supply, || Box::new(seeded()))
 }
 
 pub fn replay(source: &str, list: &[Event]) -> Run<Span> {

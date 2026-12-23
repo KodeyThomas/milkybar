@@ -6,7 +6,8 @@ use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::SourceMap;
 use milkybar_proto::events::{
-    self, DEFAULT_EVENT_LIMIT, End, Event, Halt, Host, Input, Machine, POLICY, Place, Verdict,
+    self, DEFAULT_EVENT_LIMIT, End, Event, EventId, Halt, Host, Input, Machine, Message, Place,
+    Policy, Supply, Verdict,
 };
 use milkybar_proto::{Backend, DRAW_LEN};
 use milkybar_vm::Profile;
@@ -20,32 +21,24 @@ use crate::lower::parse_hex_bytes;
 
 const FORMAT: &str = "milkybar-events-1";
 
-/// The supplied events of a run and the most of them that are dispatched.
-#[derive(Debug)]
-pub struct Supply {
-    pub events: Vec<Event>,
-    pub limit: u64,
-}
-
-impl Supply {
-    /// Reads and validates a whole event file. The names in it are matched during the run.
-    pub fn load(file: &str, limit: Option<u64>) -> Result<Self, String> {
-        let text = fs::read_to_string(file).map_err(|e| format!("failed to read {file}: {e}"))?;
-        let invalid = |what: String| format!("invalid event file {file}: {what}");
-        let list = Json::parse(&text).map_err(invalid)?;
-        let list = Object::new(&list, String::new()).map_err(invalid)?;
-        let format = list.text("format").map_err(invalid)?;
-        if format != FORMAT {
-            return Err(format!(
-                "unsupported event file {file}: `format` is {}, and this compiler reads `{FORMAT}`",
-                Json::from(format)
-            ));
-        }
-        Ok(Self {
-            events: read(&list).map_err(invalid)?,
-            limit: limit.unwrap_or(DEFAULT_EVENT_LIMIT),
-        })
+/// Reads and validates a whole event file. The names in it are matched during the run.
+pub fn load(file: &str, policy: Option<Policy>, limit: Option<u64>) -> Result<Supply, String> {
+    let text = fs::read_to_string(file).map_err(|e| format!("failed to read {file}: {e}"))?;
+    let invalid = |what: String| format!("invalid event file {file}: {what}");
+    let list = Json::parse(&text).map_err(invalid)?;
+    let list = Object::new(&list, String::new()).map_err(invalid)?;
+    let format = list.text("format").map_err(invalid)?;
+    if format != FORMAT {
+        return Err(format!(
+            "unsupported event file {file}: `format` is {}, and this compiler reads `{FORMAT}`",
+            Json::from(format)
+        ));
     }
+    Ok(Supply {
+        policy: policy.unwrap_or_default(),
+        events: read(&list).map_err(invalid)?,
+        limit: limit.unwrap_or(DEFAULT_EVENT_LIMIT),
+    })
 }
 
 fn read(list: &Object) -> Result<Vec<Event>, String> {
@@ -142,7 +135,7 @@ impl Runnable<'_> {
             wanted: &wanted,
             slots: &mut slots,
         };
-        match self.machine.replay(&supply.events, supply.limit, &mut host) {
+        match self.machine.run(supply, &mut host) {
             Ok(run) => Run {
                 transcript: self.transcript(&run, supply),
                 troubles: self.troubles(run, supply, profile),
@@ -185,18 +178,19 @@ impl Runnable<'_> {
     fn transcript(&self, run: &events::Run<Cause>, supply: &Supply) -> String {
         let machine = self.machine;
         let mut out = format!(
-            "protocol {}\n  policy {POLICY}, event limit {}\n",
-            machine.protocol, supply.limit
+            "protocol {}\n  policy {}, event limit {}\n",
+            machine.protocol,
+            supply.policy.name(),
+            supply.limit
         );
         let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
         for (number, dispatch) in (1..).zip(&run.dispatches) {
-            let event = &supply.events[dispatch.event];
             let failed = matches!(&run.end, End::Stopped { at: Place::Dispatch(at), .. } if at + 1 == number);
             let _ = write!(
                 out,
                 "  {number}. tick {}, {}: {}",
-                event.tick,
-                describe(event),
+                dispatch.tick,
+                self.describe(dispatch.event, supply, &run.messages),
                 if failed { "FAIL" } else { "ok" }
             );
             let _ = match dispatch.slots {
@@ -261,13 +255,11 @@ impl Runnable<'_> {
         };
         let stopped = match run.end {
             End::Complete => None,
-            End::Incomplete { next } => {
-                let event = &supply.events[next];
+            End::Incomplete { next, tick } => {
                 let message = format!(
-                    "the event limit {} was reached; the next event is a {} at tick {}",
+                    "the event limit {} was reached; the next event is a {} at tick {tick}",
                     supply.limit,
-                    describe(event),
-                    event.tick
+                    self.describe(next, supply, &run.messages),
                 );
                 Some(trouble(Status::Incomplete, codes::RUN_INCOMPLETE, message))
             }
@@ -282,7 +274,9 @@ impl Runnable<'_> {
                     }
                 };
                 let event = match at {
-                    Place::Dispatch(at) => describe(&supply.events[run.dispatches[at].event]),
+                    Place::Dispatch(at) => {
+                        self.describe(run.dispatches[at].event, supply, &run.messages)
+                    }
                     Place::Setup(_) | Place::Verify { .. } => String::new(),
                 };
                 Some(match cause {
@@ -328,6 +322,24 @@ impl Runnable<'_> {
         });
         stopped.into_iter().chain(rejected).collect()
     }
+
+    fn describe(&self, event: EventId, supply: &Supply, messages: &[Message]) -> String {
+        let delivery = |ty: &str, from: &str, to: &str| format!("`{ty}` from `{from}` to `{to}`");
+        match event {
+            EventId::Supplied(at) => {
+                let Event { to, input, .. } = &supply.events[at];
+                match input {
+                    Input::Timeout => format!("timeout to `{to}`"),
+                    Input::Delivery { from, ty, .. } => delivery(ty, from, to),
+                }
+            }
+            EventId::Sent(at) => {
+                let Message { from, to, ty, .. } = &messages[at];
+                let [from, to] = [from, to].map(|&instance| self.machine.name(instance));
+                delivery(ty, &from, &to)
+            }
+        }
+    }
 }
 
 fn failed(place: &str, cause: Cause, backend: &Backend, profile: &Profile) -> Trouble {
@@ -338,13 +350,5 @@ fn failed(place: &str, cause: Cause, backend: &Backend, profile: &Profile) -> Tr
         message: format!("{place}: {message}"),
         cause: Some(cause),
         receiver: None,
-    }
-}
-
-fn describe(event: &Event) -> String {
-    let to = &event.to;
-    match &event.input {
-        Input::Timeout => format!("timeout to `{to}`"),
-        Input::Delivery { from, ty, .. } => format!("`{ty}` from `{from}` to `{to}`"),
     }
 }
