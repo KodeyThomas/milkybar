@@ -872,7 +872,8 @@ role Worker {
 - `verify Role { .. }` reads the committed state of the role after the last event.
 
 `psk` and `nonce` are not available with handlers yet.
-`threat` and `goal` are checked but no command decides them, and `scan` refuses the protocol (`L0460`).
+`threat` and `goal` are checked, but no analysis decides them: `scan` reports every goal as
+[`UNSUPPORTED`](../../docs/single-language/SPEC.md#threats-and-goals) and exits 3, also without goals.
 
 `run` needs the events, in the shape of
 [a closed schema](../../docs/single-language/schemas/events-v1.schema.json):
@@ -978,7 +979,8 @@ lines and the [exit codes](#milkybar-scan-exit-codes) are those of a legacy root
 
 The errors `M0501` to `M0505`, and other secret flows in the generated code, do not stop a scan: the
 header counts them, and the attack that they permit is found and replayed. After any other error
-of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
+of `check`, `scan` prints the diagnostics, gives no verdict and exits 1. In a protocol with handlers
+every error does so, because no analysis could show the attack.
 
 The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
 and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,

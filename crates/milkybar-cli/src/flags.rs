@@ -345,7 +345,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.\n\nWith --unified: resolve and type-check the root first, and exit 1 without a verdict if that\nfails. A secrecy error of `check --unified` does not stop the scan. If the protocol uses a\nconstruct that the engine cannot read, such as an integer or `if`, every goal is UNSUPPORTED\nand names it.",
+        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.\n\nWith --unified: resolve and type-check the root first, and exit 1 without a verdict if that\nfails. A secrecy error of `check --unified` does not stop the scan. If the protocol uses a\nconstruct that the engine cannot read, such as an integer or `if`, every goal is UNSUPPORTED\nand names it. So is every goal of a protocol with handlers, where any error stops the scan.",
     },
     Command {
         group: Group::Protocols,
