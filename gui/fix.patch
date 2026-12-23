@@ -1,0 +1,33 @@
+--- a/examples/goals/schnorr.mb
++++ b/examples/goals/schnorr.mb
+@@ -21,25 +21,26 @@
+ 
+     step challenge {
+         Verifier {
+-            let c = random(Scalar);
++            let n = random(Scalar);
+         }
+-        Verifier -> Prover: c;
++        Verifier -> Prover: n;
+     }
+ 
+     step respond {
+         Prover {
++            let c = hash_scalar("schnorr", X, R, n);
+             let s = k + c * x;
+         }
+         Prover -> Verifier: s;
+     }
+ 
+     verify Verifier {
+-        assert s * G == R + c * X;
++        assert s * G == R + hash_scalar("schnorr", X, R, n) * X;
+     }
+ 
+     threat { sessions Prover = 2, Verifier = 2; network active; }
+ 
+     goal secrecy Prover.x;
+     goal soundness Verifier accepts => knows Prover.x;
+-    goal agreement Verifier accepts with Prover on { X, R, c, s };
++    goal agreement Verifier accepts with Prover on { X, R, n, s };
+ }
