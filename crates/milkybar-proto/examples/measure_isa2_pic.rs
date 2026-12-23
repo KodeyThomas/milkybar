@@ -9,9 +9,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::ir::Program;
-use milkybar_lang::stdlib::strip_tests;
 use milkybar_lang::value::Value;
-use milkybar_lang::{SourceMap, Span, Type, U256};
+use milkybar_lang::{SourceMap, Type, U256, module, preview};
 use milkybar_lower::{LoweredFunction, LoweredSet, Manifest, TEST_DRIVER_PREFIX};
 use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_vm::opcode::{
@@ -181,56 +180,39 @@ fn hash(value: impl Hash) -> u64 {
     h.finish()
 }
 
-struct Lib {
-    files: Vec<(String, String, String)>,
-}
-
-impl Lib {
-    fn included(&self, source: &str) -> Vec<&(String, String, String)> {
-        self.files
-            .iter()
-            .filter(|(_, full, bare)| {
-                source.contains(bare.as_str()) || source.contains(full.as_str())
-            })
-            .collect()
-    }
+/// The module of the library that a file is, which a measured test reads from its directory.
+fn library(path: &str) -> Option<&str> {
+    path.strip_prefix("std/")
+        .or_else(|| path.strip_prefix("lib/lang/"))
 }
 
 /// Where the functions of an artifact are declared.
 struct Origins<'a> {
+    program: &'a Program,
+    sources: &'a SourceMap,
     /// The hash of the names of the library files that the program includes.
     context: u64,
-    /// The library file of a function, if it is in one, and the text of the function.
-    find: Box<dyn Fn(Span) -> (Option<String>, &'a str) + 'a>,
 }
 
 impl<'a> Origins<'a> {
-    fn in_text(source: &'a str, lib: &'a Lib) -> Self {
-        let included = lib.included(source);
-        let names: BTreeSet<_> = included.iter().map(|(name, ..)| name).collect();
+    fn new(program: &'a Program, sources: &'a SourceMap) -> Self {
+        let names: BTreeSet<_> = sources.paths().filter_map(library).collect();
         Self {
+            program,
+            sources,
             context: hash(names),
-            find: Box::new(move |span| {
-                let text = source.get(span.start..span.end).unwrap_or_default();
-                let file = (!text.is_empty())
-                    .then(|| included.iter().find(|(_, full, _)| full.contains(text)))
-                    .flatten();
-                (file.map(|(name, ..)| name.clone()), text)
-            }),
         }
     }
 
-    fn in_modules(sources: &'a SourceMap) -> Self {
-        let library = |path: &str| path.strip_prefix("std/").map(str::to_string);
-        let names: BTreeSet<_> = sources.paths().filter_map(library).collect();
-        Self {
-            context: hash(names),
-            find: Box::new(move |span| {
-                let (start, path, text) = sources.file(span.start);
-                let text = text.get(span.start - start..span.end - start);
-                (library(path), text.unwrap_or_default())
-            }),
-        }
+    /// The library file of a function, if it is in one, and the text of the function from its name.
+    fn find(&self, function: &LoweredFunction) -> (Option<String>, &'a str) {
+        let Some(name) = function.declared() else {
+            return (None, "");
+        };
+        let (start, path, text) = self.sources.file(name.start);
+        let end = (self.program.function(&function.name)).map_or(name.end, |f| f.body.span.end);
+        let text = text.get(name.start - start..end.saturating_sub(start));
+        (library(path).map(str::to_string), text.unwrap_or_default())
     }
 }
 
@@ -308,7 +290,7 @@ fn bodies(
                 [] => names.clone(),
                 imports => imports.iter().map(|&g| names[g as usize].clone()).collect(),
             };
-            let (file, text) = (origins.find)(f.span);
+            let (file, text) = origins.find(f);
             Body {
                 name: f.name.clone(),
                 file,
@@ -327,23 +309,30 @@ fn research_profile() -> Profile {
     }
 }
 
-fn measure_tests(label: &str, source: &str, lib: &Lib) -> (Vec<Row>, Vec<Art>) {
-    let fail = |status: String| {
-        let row = Row {
-            label: label.to_string(),
-            status,
-            ..Row::default()
-        };
-        (vec![row], Vec::new())
-    };
-    let program = match milkybar_lang::compile(source) {
-        Ok(p) => p,
-        Err(d) => return fail(format!("compile error: {}", d[0].message)),
-    };
+fn measure_tests(root: &Path, label: &str) -> (Vec<Row>, Vec<Art>) {
+    let text = std::fs::read_to_string(root.join(label)).unwrap();
+    let loaded = preview::check(label, |path| match path == label {
+        true => Some(text.clone()),
+        false => module::std_file(path),
+    });
+    match loaded.checked {
+        Ok(checked) => measure_program(label, &checked.program, &loaded.sources),
+        Err(errors) => {
+            let row = Row {
+                label: label.to_string(),
+                status: format!("compile error: {}", errors[0].message),
+                ..Row::default()
+            };
+            (vec![row], Vec::new())
+        }
+    }
+}
+
+fn measure_program(label: &str, program: &Program, sources: &SourceMap) -> (Vec<Row>, Vec<Art>) {
     let profile = research_profile();
-    let origins = Origins::in_text(source, lib);
+    let origins = Origins::new(program, sources);
     let (mut rows, mut arts) = (Vec::new(), Vec::new());
-    for driver in milkybar_lower::lower_test_drivers(&program, &profile) {
+    for driver in milkybar_lower::lower_test_drivers(program, &profile) {
         let mut row = Row {
             label: format!("{label}: {}", driver.name),
             ..Row::default()
@@ -356,7 +345,7 @@ fn measure_tests(label: &str, source: &str, lib: &Lib) -> (Vec<Row>, Vec<Art>) {
                 continue;
             }
         };
-        let io = bytes_io(&program, &lowered.functions, &[lowered.source_entry]);
+        let io = bytes_io(program, &lowered.functions, &[lowered.source_entry]);
         let mut probe = Probe::new(&io);
         row.status =
             match lowered
@@ -450,7 +439,7 @@ fn measure_protocol(root: &Path, name: &str) -> Option<(Vec<Row>, Vec<Art>)> {
         Ok(lowered) => lowered,
         Err(e) => return fail(format!("lowering error: {e}")),
     };
-    let origins = Origins::in_modules(&artifacts.sources);
+    let origins = Origins::new(&program, &artifacts.sources);
     let verify = artifacts.global_verify.as_ref();
     let labelled: Vec<(String, &LoweredSet)> = g
         .roles
@@ -513,12 +502,11 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 enum Job {
-    Tests(String, String),
+    Tests(String),
     Protocol(String),
 }
 
 fn test_jobs(root: &Path) -> Vec<Job> {
-    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     let mut jobs = Vec::new();
     for dir in ["lib/lang", "examples/lang"] {
         let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(dir))
@@ -529,7 +517,7 @@ fn test_jobs(root: &Path) -> Vec<Job> {
         files.sort();
         for path in files {
             let base = path.file_name().unwrap().to_string_lossy().to_string();
-            jobs.push(Job::Tests(format!("{dir}/{base}"), read(&path)));
+            jobs.push(Job::Tests(format!("{dir}/{base}")));
         }
     }
     jobs
@@ -746,18 +734,6 @@ fn main() {
             .expect("usage: measure_isa2_pic ROOT OUT [THREADS]"),
     );
     let threads: usize = args.next().map_or(1, |n| n.parse().unwrap());
-    let lib = Lib {
-        files: std::fs::read_dir(root.join("lib/lang"))
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|e| e == "mb"))
-            .map(|p| {
-                let text = std::fs::read_to_string(&p).unwrap();
-                let name = p.file_name().unwrap().to_string_lossy().to_string();
-                (name, text.clone(), strip_tests(&text))
-            })
-            .collect(),
-    };
     let mut jobs = test_jobs(&root);
     let mut files = Vec::new();
     walk(&root.join("examples"), &mut files);
@@ -779,9 +755,7 @@ fn main() {
             s.spawn(|| {
                 while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let (label, measured) = match job {
-                        Job::Tests(label, source) => {
-                            (label, Some(measure_tests(label, source, &lib)))
-                        }
+                        Job::Tests(label) => (label, Some(measure_tests(&root, label))),
                         Job::Protocol(name) => (name, measure_protocol(&root, name)),
                     };
                     eprintln!("measured {label}");
