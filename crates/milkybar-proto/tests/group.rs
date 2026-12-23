@@ -12,13 +12,11 @@ use milkybar_lang::integer::Integer;
 use milkybar_lang::module::std_file;
 use milkybar_lang::preview::Curve;
 use milkybar_lang::{Diagnostic, InterpOptions, Span, codes};
-use milkybar_proto::artifact::{self, Vm};
-use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, interpret};
+use milkybar_proto::artifact::Vm;
+use milkybar_proto::drive::{Abort, Session, interpret};
 use milkybar_proto::encoding::Defect;
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
-use milkybar_proto::{
-    AssertKind, Channel, DRAW_LEN, Draw, Generated, Role, Ty, generate, manifest,
-};
+use milkybar_proto::{AssertKind, Channel, DRAW_LEN, Ty, manifest};
 use milkybar_vm::Profile;
 use milkybar_vm::verifier::ISA_VERSION;
 use rand_core::{CryptoRng, RngCore};
@@ -141,15 +139,6 @@ fn run(direct: &Direct, fill: Option<u8>, script: Script) -> Run {
     }
 }
 
-fn legacy(source: &str) -> Generated {
-    let parsed = parse_str(source).unwrap();
-    let errors: Vec<_> = (milkybar_core::analyzer::analyze(&parsed).into_iter())
-        .filter(|d| d.severity == milkybar_core::span::Severity::Error)
-        .collect();
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    generate(&parsed).unwrap()
-}
-
 fn encoded(value: &Value) -> Vec<u8> {
     match value {
         Value::Scalar(s) => s.to_bytes().to_vec(),
@@ -248,85 +237,42 @@ fn over_secp256k1(source: &str) -> String {
     twin
 }
 
-fn matches_the_legacy_protocol(
+/// `sent_secrets` are the bindings that depend on a secret and that a role sends. The unified
+/// frontend marks them as secret, and the kept layout does not.
+fn matches_the_kept_text_and_the_oracle(
     (expected, case): (&Expected, &str),
     source: &str,
     fill: Option<u8>,
     sent_secrets: &[(&str, &str)],
 ) {
-    let g = legacy(source);
     let program = program(source);
     let direct = program.direct().unwrap().unwrap();
-    assert_eq!(direct.draws, g.draws, "{source}");
-    assert_eq!(direct.messages, g.messages, "{source}");
-    assert_eq!(direct.schedule, g.schedule, "{source}");
-    assert_eq!(direct.global_verify, g.global_verify, "{source}");
-    let marked = |mut roles: Vec<Role>, is_secret: bool| {
-        for (role, name) in sent_secrets {
-            let role = roles.iter_mut().find(|r| r.name == *role).unwrap();
-            let binding = role.state.iter().position(|v| v.name == *name).unwrap();
-            let secret = &mut role.labels[binding].secret;
-            let was = std::mem::replace(secret, is_secret);
-            assert_ne!(was, is_secret, "{source}: {name}");
-        }
-        roles
-    };
-    assert_eq!(direct.roles, marked(g.roles.clone(), true), "{source}");
-    let laid = |roles: &[Role], draws: &[Draw], global| {
-        let layout = expected::layout(roles, &g.messages, &g.schedule, global);
-        expected::draws(draws) + &layout
-    };
+    let mut roles = direct.roles.clone();
+    for (role, name) in sent_secrets {
+        let role = roles.iter_mut().find(|r| r.name == *role).unwrap();
+        let binding = role.state.iter().position(|v| v.name == *name).unwrap();
+        let is_secret = std::mem::replace(&mut role.labels[binding].secret, false);
+        assert!(is_secret, "{source}: {name}");
+    }
+    let layout = expected::layout(
+        &roles,
+        &direct.messages,
+        &direct.schedule,
+        direct.global_verify.as_ref(),
+    );
     expected.same(
         &format!("{case} layout"),
-        &laid(&g.roles, &g.draws, g.global_verify.as_ref()),
-        &laid(
-            &marked(direct.roles.clone(), false),
-            &direct.draws,
-            direct.global_verify.as_ref(),
-        ),
+        &(expected::draws(&direct.draws) + &layout),
     );
 
     let ran = run(&direct, fill, &[]);
     let taken = ran.taken.clone();
     let new = ran.session();
 
-    let mut stream = Stream::new(fill);
-    let slots: Vec<_> = g.draws.iter().map(|d| stream.draw(d.len)).collect();
-    let mut interp = Interp::new(&g, options()).unwrap();
-    let network = &mut |_, bytes: &[u8]| Some(bytes.to_vec());
-    let old = drive::run(&g, &mut interp, &slots, network).unwrap();
-    assert_eq!(new.states, old.states, "{source}");
-    assert_eq!(new.sent, old.sent, "{source}");
-    assert_eq!(new.delivered, old.delivered, "{source}");
-    assert_eq!(new.accepted, old.accepted, "{source}");
-
     let statement = |start: usize, end: usize| source[start..end].trim_end_matches(';');
     let site = |s: &Site| (statement(s.span.start, s.span.end), s.kind);
-    let old_site = |s: &milkybar_proto::AssertSite| {
-        let text = statement(s.span.start, s.span.end);
-        let text = match s.kind {
-            AssertKind::Protocol => text,
-            AssertKind::Encode(_) => text.rsplit(' ').next().unwrap(),
-            other => panic!("{source}: {other:?}"),
-        };
-        (text, s.kind)
-    };
-    for (new, old) in new.aborted.iter().zip(&old.aborted) {
-        match (new, old) {
-            (None, None) => {}
-            (Some(Abort::Blocked(new)), Some(Abort::Blocked(old))) => assert_eq!(new, old),
-            (Some(Abort::Rejected(new)), Some(Abort::Rejected(old))) => {
-                assert_eq!(site(new), old_site(old));
-            }
-            other => panic!("{source}: {other:?}"),
-        }
-    }
-    let global = new.global.as_ref().map(|r| r.as_ref().map_err(site));
-    let old_global = (old.global.as_ref()).map(|r| r.as_ref().map_err(old_site));
-    assert_eq!(global, old_global, "{source}");
     expected.same(
         &format!("{case} session"),
-        &expected::session(&old, |s| format!("{:?}", old_site(s))),
         &expected::session(&new, |s| format!("{:?}", site(s))),
     );
     let unencodable = (new.aborted.iter().flatten()).find_map(|abort| match abort {
@@ -396,25 +342,26 @@ fn every_protocol_matches(curve: &str, over_curve: impl Fn(&str) -> String + Syn
         let expected = &expected;
         for (case, source, fill) in cases {
             scope.spawn(move || {
-                matches_the_legacy_protocol((expected, &case), &over_curve(source), fill, &[]);
+                let source = over_curve(source);
+                matches_the_kept_text_and_the_oracle((expected, &case), &source, fill, &[]);
             });
         }
         let secrets = &[("Prover", "s")];
         scope.spawn(move || {
             let source = over_curve(SCHNORR);
-            matches_the_legacy_protocol((expected, "schnorr"), &source, None, secrets);
+            matches_the_kept_text_and_the_oracle((expected, "schnorr"), &source, None, secrets);
         });
     });
     expected.finish();
 }
 
 #[test]
-fn a_group_protocol_matches_the_legacy_protocol_and_the_oracle() {
+fn a_group_protocol_matches_the_kept_text_and_the_oracle() {
     every_protocol_matches("ristretto255", str::to_string);
 }
 
 #[test]
-fn m21_a_secp256k1_protocol_matches_the_legacy_protocol_and_the_oracle() {
+fn m21_a_secp256k1_protocol_matches_the_kept_text_and_the_oracle() {
     every_protocol_matches("secp256k1", over_secp256k1);
 }
 
@@ -1016,7 +963,7 @@ fn secrecy_of_products(curve: &str) {
 }
 
 #[test]
-fn the_manifest_describes_the_group_as_the_legacy_one_does() {
+fn the_manifest_describes_the_group() {
     let ristretto = "protocol P {
         group G = Ristretto255;
         group H = Ristretto255;
@@ -1044,16 +991,11 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
         ),
     ] {
         let profile = Profile::default_profile();
-        let g = legacy(&source);
-        let old = artifact::lower(&g, &profile).unwrap();
         let program = program(&source);
         let direct = program.direct().unwrap().unwrap();
-        let new = direct.lower(&profile).unwrap();
-        let manifests = [
-            manifest::to_json(&g, &old, &profile, "group.mb", &source),
-            manifest::direct_to_json(&direct, &new, &profile).unwrap(),
-        ];
-        let between = |json: &str, from: &str, to: &str| {
+        let artifacts = direct.lower(&profile).unwrap();
+        let json = manifest::direct_to_json(&direct, &artifacts, &profile).unwrap();
+        let between = |from: &str, to: &str| {
             let (_, rest) = json.split_once(&format!("\n  \"{from}\": ")).unwrap();
             let (section, _) = rest.split_once(&format!("\n  \"{to}\": ")).unwrap();
             section.to_string()
@@ -1064,21 +1006,17 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
             ("messages", "draws", &format!("\"encoding\": \"{point}\"")),
             ("draws", "schedule", r#""type": "Scalar""#),
         ] {
-            let [old, new] = [0, 1].map(|i| between(&manifests[i], section, next));
-            assert_eq!(new, old, "{section}");
-            assert!(new.contains(part), "{section}: {new}");
-            expected.same(&format!("{curve} {section}"), &old, &new);
+            let found = between(section, next);
+            assert!(found.contains(part), "{section}: {found}");
+            expected.same(&format!("{curve} {section}"), &found);
         }
-        let states = |json: &str| -> Vec<String> {
-            (json.split(r#""state": ["#).skip(1))
-                .map(|rest| rest.split_once(r#""artifact""#).unwrap().0.to_string())
-                .collect()
-        };
-        let [old, new] = [0, 1].map(|i| states(&manifests[i]));
-        assert_eq!(new, old);
-        assert_eq!(new.len(), 2);
-        assert!(new[0].contains(&format!("\"len\": {stored}")), "{}", new[0]);
-        expected.same(&format!("{curve} states"), &old.concat(), &new.concat());
+        let states: Vec<_> = (json.split(r#""state": ["#).skip(1))
+            .map(|rest| rest.split_once(r#""artifact""#).unwrap().0)
+            .collect();
+        assert_eq!(states.len(), 2);
+        let len = format!("\"len\": {stored}");
+        assert!(states[0].contains(&len), "{}", states[0]);
+        expected.same(&format!("{curve} states"), &states.concat());
     }
     expected.finish();
 }

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use common::passing::passing;
-use common::replay::{self, Frontend, Root, in_parallel, on_both};
+use common::replay::{self, Frontend, Root, in_parallel};
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{self, Elem, Fq, GroupId};
 use milkybar_core::runtime::{self, Fault, Replay};
@@ -110,14 +110,8 @@ struct Case<'a> {
     group: GroupId,
     vm: Option<Box<dyn Executor + 'a>>,
     interp: Box<dyn Executor + 'a>,
-    encoder: Encoder<'a>,
+    artifacts: &'a Artifacts,
     seed: u64,
-}
-
-/// What encodes a point that a role holds.
-enum Encoder<'a> {
-    GeneratedText,
-    Artifacts(&'a Artifacts),
 }
 
 impl Case<'_> {
@@ -159,16 +153,10 @@ impl Case<'_> {
         drive::run(self.g, exec.as_mut(), draws, network)
     }
 
-    fn point_wire(&mut self, raw: &[u8]) -> Result<Vec<u8>, String> {
-        match self.encoder {
-            Encoder::GeneratedText => {
-                (self.interp.call("mbp_point_wire", &[raw])).map_err(|e| format!("{e:?}"))
-            }
-            Encoder::Artifacts(artifacts) => {
-                let unencodable = |_| vec![0; self.g.backend.wire_len(Ty::Point)];
-                Ok(artifacts.point_wire(raw).unwrap_or_else(unencodable))
-            }
-        }
+    /// The encoding of a point that a role holds, and zeros if it has none.
+    fn point_wire(&self, raw: &[u8]) -> Vec<u8> {
+        let unencodable = |_| vec![0; self.g.backend.wire_len(Ty::Point)];
+        self.artifacts.point_wire(raw).unwrap_or_else(unencodable)
     }
 
     fn honest(&mut self) -> Result<Vec<[u8; 64]>, String> {
@@ -225,7 +213,7 @@ impl Case<'_> {
             for v in &role.state {
                 let raw = &state[v.offset..v.offset + g.backend.state_len(v.ty)];
                 let ours = match v.ty {
-                    Ty::Point => self.point_wire(raw)?,
+                    Ty::Point => self.point_wire(raw),
                     _ => raw.to_vec(),
                 };
                 let theirs = &report.roles[&role.name][&v.name];
@@ -389,10 +377,7 @@ fn check(name: &str, root: &Root, vm: Option<&Profile>, n: &mut Flips) -> Result
         group: g.backend.profile.group,
         vm: vm.map(|_| Box::new(Vm::new(&artifacts, profile)) as Box<dyn Executor + '_>),
         interp: root.interpreter(&g, options)?,
-        encoder: match root {
-            Root::Legacy(_) => Encoder::GeneratedText,
-            Root::Unified(_) => Encoder::Artifacts(&artifacts),
-        },
+        artifacts: &artifacts,
         seed,
     };
     let draws = case.honest()?;
@@ -416,13 +401,6 @@ fn check(name: &str, root: &Root, vm: Option<&Profile>, n: &mut Flips) -> Result
         }
     }
     Ok(())
-}
-
-fn sweep(examples: Vec<(String, String, Protocol)>, vm: Option<&Profile>) {
-    sweep_over(&examples, |(name, _, proto), flips| {
-        let root = Root::Legacy(Box::new(proto.clone()));
-        Some(check(name, &root, vm, flips).map_err(|error| format!("{name}: {error}")))
-    });
 }
 
 /// Checks the examples that `judge` does not skip, and returns their number.
@@ -474,26 +452,6 @@ fn sweep_over<T: Sync>(
     checked
 }
 
-#[test]
-fn generated_roles_match_the_runtime() {
-    sweep(common::runnable(), None);
-}
-
-#[test]
-fn compiled_roles_match_the_runtime() {
-    sweep(common::runnable(), Some(&Profile::default_profile()));
-}
-
-#[test]
-fn generated_secp256k1_roles_match_the_runtime() {
-    sweep(common::secp256k1(), None);
-}
-
-#[test]
-fn compiled_secp256k1_roles_match_the_runtime() {
-    sweep(common::secp256k1(), Some(&Profile::default_profile()));
-}
-
 fn unlimited() -> InterpOptions {
     InterpOptions {
         fuel: u64::MAX / 2,
@@ -507,16 +465,6 @@ fn isa_2() -> Profile {
         gas_schedule_id: 2,
         ..Profile::default_profile()
     }
-}
-
-#[test]
-fn compiled_roles_match_the_runtime_on_vm_isa_2() {
-    sweep(common::runnable(), Some(&isa_2()));
-}
-
-#[test]
-fn compiled_secp256k1_roles_match_the_runtime_on_vm_isa_2() {
-    sweep(common::secp256k1(), Some(&isa_2()));
 }
 
 /// Checks the roles of every unified root over `group` on the interpreter and on both ISAs, and
@@ -595,42 +543,25 @@ fn every_unified_secp256k1_example_is_in_one_part() {
 
 #[test]
 fn inverse_of_zero_traps() {
-    on_both(|frontend| {
-        let src = match frontend {
-            Frontend::Legacy => {
-                "protocol T { role A { secret x = random(Scalar); let y = inv(x - x); } }"
-            }
-            Frontend::Unified => {
-                "protocol T { group G = Ristretto255;
-                 role A { public x = random(Scalar); let y = inv(x - x); } }"
-            }
-        };
-        let root = frontend.read(src).unwrap();
-        let options = RunOptions::default();
-        let run = milkybar_host::oracle::run(root.protocol(), &options, &mut Recorder::new(1));
-        assert!(run.is_err());
-        let profile = Profile::researcher(1 << 40);
-        let (g, artifacts) = root.lower(&profile).unwrap();
-        let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
-        let mut interp = root.interpreter(&g, InterpOptions::default()).unwrap();
-        let err = drive::run(&g, interp.as_mut(), &[[7; 64]], honest).unwrap_err();
-        let trap = match frontend {
-            Frontend::Legacy => "IndexOutOfBounds",
-            Frontend::Unified => "DivisionByZero",
-        };
-        assert!(err.contains(trap), "{err}");
-        let mut vm = Vm::new(&artifacts, profile);
-        let err = drive::run(&g, &mut vm, &[[7; 64]], honest).unwrap_err();
-        assert!(err.contains("Trap"), "{err}");
-    });
+    let src = "protocol T { group G = Ristretto255;
+        role A { public x = random(Scalar); let y = inv(x - x); } }";
+    let root = Frontend::Unified.read(src).unwrap();
+    let options = RunOptions::default();
+    let run = milkybar_host::oracle::run(root.protocol(), &options, &mut Recorder::new(1));
+    assert!(run.is_err());
+    let profile = Profile::researcher(1 << 40);
+    let (g, artifacts) = root.lower(&profile).unwrap();
+    let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
+    let mut interp = root.interpreter(&g, InterpOptions::default()).unwrap();
+    let err = drive::run(&g, interp.as_mut(), &[[7; 64]], honest).unwrap_err();
+    assert!(err.contains("DivisionByZero"), "{err}");
+    let mut vm = Vm::new(&artifacts, profile);
+    let err = drive::run(&g, &mut vm, &[[7; 64]], honest).unwrap_err();
+    assert!(err.contains("Trap"), "{err}");
 }
 
 #[test]
 fn secp256k1_identity_is_the_senders_revert() {
-    on_both(secp256k1_identity_reverts);
-}
-
-fn secp256k1_identity_reverts(frontend: Frontend) {
     let sources = [
         ("send", "A { let Z = X - X; } A -> B: Z;"),
         (
@@ -644,7 +575,7 @@ fn secp256k1_identity_reverts(frontend: Frontend) {
              role A {{ secret x = random(Scalar); let X = x * G; }} role B {{ }} \
              step s {{ {step} }} verify A {{ assert X == X; }} verify B {{ assert true; }} }}"
         );
-        let root = frontend.read(&src).unwrap();
+        let root = Frontend::Unified.read(&src).unwrap();
         let proto = root.protocol();
         assert!(
             milkybar_host::oracle::run(proto, &RunOptions::default(), &mut Recorder::new(1))
@@ -685,16 +616,12 @@ fn secp256k1_identity_reverts(frontend: Frontend) {
 
 #[test]
 fn secp256k1_knows_of_the_identity_aborts_the_owner() {
-    on_both(secp256k1_import_of_the_identity_aborts);
-}
-
-fn secp256k1_import_of_the_identity_aborts(frontend: Frontend) {
     let src = "protocol T { group G = Secp256k1 encoding sec1_compressed hash sha256; \
                role A { secret a = random(Scalar); public Z = a * G - a * G; } role B { knows A.Z; } \
                role C { let c = random(Scalar); } \
                step s { C { let d = c; } C -> B: d; } \
                verify B { assert true; } verify C { assert true; } }";
-    let root = frontend.read(src).unwrap();
+    let root = Frontend::Unified.read(src).unwrap();
     let proto = root.protocol();
     let err = milkybar_host::oracle::run(proto, &RunOptions::default(), &mut Recorder::new(1))
         .unwrap_err();

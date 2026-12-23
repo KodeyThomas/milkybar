@@ -1,11 +1,12 @@
-What the generator of legacy protocols gives for the protocols inside the tests of this crate.
+What the generator of legacy protocols gave for the protocols inside the tests of this crate.
 
-  direct.txt     the layout, manifest and sessions of each protocol in `direct_entries_are_the_generated_ones`,
-                 without the hashes and indices of the lowered code, and with the group that a unified
-                 protocol without a `group` line has
+  direct.txt     the layout, manifest and sessions of each protocol in
+                 `entries_have_the_kept_layouts_manifests_and_sessions`, without the hashes and indices
+                 of the lowered code, and with the group that a unified protocol without a `group`
+                 line has
   group.txt      the draws, layout and session of each protocol in group.rs, over both curves
   setup.txt      the draws, labels, entries and session of each protocol in setup.rs
-  plan.txt       the entries and bindings of each protocol in `preview_entry_boundaries_match_the_generator`
+  plan.txt       the entries and bindings of each protocol in `preview_entries_have_the_kept_boundaries`
   manifests.txt  the fields of a manifest that group.rs, hash.rs, symmetric.rs and asymmetric.rs compare
   runnable.txt   the examples and secp256k1 twins that the legacy frontend accepts and that pass on the
                  reference runtime
@@ -13,8 +14,9 @@ What the generator of legacy protocols gives for the protocols inside the tests 
 Written by CI run 51340504260 from the tests of b5eb1b23fa4679d6317e42ecd7b760a7c80667b3.
 The generator is that of 4583fc4b94a420233ef47ba943068863059d27e0, with the parser of the same commit.
 
-The tests require the generator and the unified frontend to give every section. A difference is a
-finding to explain. Do not write these files again to remove it.
+The tests of 462215375 required the generator to give every section too. They now require only the
+unified frontend to give it. A difference is a finding to explain. Do not write these files again to
+remove it.
 
 SHA-256 of each file
   d4a8dc0015b4098bcfd62f38e161e1b54da96332e983b34b7c7d65fb7fa66ab6  direct.txt

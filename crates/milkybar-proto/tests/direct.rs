@@ -4,13 +4,12 @@ use std::collections::BTreeSet;
 
 use common::expected::{self, Expected, without_code};
 use common::{APPROVAL, RULES, imported};
-use milkybar_core::parser::parse_str;
-use milkybar_lang::{InterpOptions, Span, codes, lexer};
-use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, LoweredSet, run_tests_differential};
-use milkybar_proto::artifact::{self, Vm};
-use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, Stop};
+use milkybar_lang::{InterpOptions, Span, codes, ir, lexer};
+use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
+use milkybar_proto::artifact::{Artifacts, Vm};
+use milkybar_proto::drive::{self, Abort, Session, Stop};
 use milkybar_proto::plan::{Direct, Program, Site, compile};
-use milkybar_proto::{AssertKind, AssertSite, Generated, generate, manifest};
+use milkybar_proto::{AssertKind, manifest};
 use milkybar_vm::Profile;
 
 type Script<'a> = &'a [(usize, Option<&'a [u8]>)];
@@ -103,73 +102,6 @@ fn on_both(direct: &Direct, script: Script) -> Run {
     interpreted
 }
 
-struct Recorder<'a> {
-    source: &'a str,
-    g: &'a Generated,
-    exec: &'a mut dyn Executor,
-    entries: Vec<Entry>,
-}
-
-fn preview_site(source: &str, at: &AssertSite) -> Site {
-    let statement = source[at.span.start..at.span.end].trim_end_matches(';');
-    let skipped = match at.kind {
-        AssertKind::Decode(_) => statement.rfind(' ').map_or(0, |space| space + 1),
-        _ => 0,
-    };
-    let start = at.span.start;
-    Site {
-        span: Span::new(start + skipped, start + statement.len()),
-        kind: at.kind,
-    }
-}
-
-impl Executor for Recorder<'_> {
-    fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
-        let result = self.exec.call(symbol, args);
-        let outcome = match &result {
-            Ok(out) => Ok(out.clone()),
-            Err(Stop::Reject(rejection)) => {
-                let at = self.g.site(symbol, rejection).unwrap();
-                Err(preview_site(self.source, at))
-            }
-            Err(Stop::Fault(_)) => return result,
-        };
-        self.entries.push(recorded(symbol, args, outcome));
-        result
-    }
-}
-
-fn generated_run(source: &str, g: &Generated, exec: &mut dyn Executor, script: Script) -> Run {
-    let mut recorder = Recorder {
-        source,
-        g,
-        exec,
-        entries: Vec::new(),
-    };
-    let session = drive::run(g, &mut recorder, &[], &mut |message, sent| {
-        deliver(script, message, sent)
-    })
-    .unwrap();
-    let aborted = (session.aborted.iter())
-        .map(|abort| match abort {
-            Some(Abort::Rejected(at)) => Some(Abort::Rejected(preview_site(source, at))),
-            Some(Abort::Blocked(message)) => Some(Abort::Blocked(*message)),
-            None => None,
-        })
-        .collect();
-    Run {
-        entries: recorder.entries,
-        session: Session {
-            states: session.states,
-            sent: session.sent,
-            delivered: session.delivered,
-            aborted,
-            accepted: session.accepted,
-            global: (session.global).map(|outcome| outcome.map_err(|at| preview_site(source, &at))),
-        },
-    }
-}
-
 fn load(dir: &str, files: &[(&str, &str)]) -> Program {
     compile(&format!("{dir}{}", files[0].0), |path| {
         let name = path.strip_prefix(dir)?;
@@ -198,48 +130,53 @@ fn rejection<'p>(program: &'p Program, run: &Run, role: usize) -> (&'p str, Asse
 const CLIENT: usize = 0;
 const SERVER: usize = 1;
 
-fn assert_same_artifact(source: &str, g: &Generated, old: &LoweredSet, new: &LoweredSet) {
-    assert_eq!(old.bytes, new.bytes, "{source}");
-    for (a, b) in old.entries.iter().zip(&new.entries) {
-        assert_eq!(
-            (&a.symbol, a.function_index, a.nargs, a.nrets, &a.args),
-            (&b.symbol, b.function_index, b.nargs, b.nrets, &b.args)
-        );
-        assert_eq!(a.result.layout, b.result.layout);
-        assert_eq!(a.artifact_hash, b.artifact_hash);
-        let tags = |m: &milkybar_lower::Manifest| -> Vec<_> {
-            (m.rejection_tags.iter())
-                .map(|t| (t.tag, t.function.clone(), t.scope))
-                .collect()
-        };
-        assert_eq!(tags(a), tags(b), "{source}");
-    }
-    let program = g.program();
-    let mut attributed = 0;
-    for pos in &old.source_map {
-        let line = milkybar_proto::program_line(&program, pos.span);
-        let Some(statement) = g.span_at(line) else {
-            continue;
-        };
-        attributed += 1;
-        let mut spans = (new.source_map.iter())
-            .filter(|p| (p.function, p.pc) == (pos.function, pos.pc))
-            .map(|p| p.span)
+/// Requires that each instruction of an entry belongs to a statement of the protocol, that each
+/// statement and message has an instruction, and that each rejection tag names its function.
+fn assert_attributed(source: &str, program: &Program, artifacts: &Artifacts) {
+    let plan = program.plan().unwrap();
+    let checks = plan.global.iter().flat_map(|global| &global.asserts);
+    let computed = plan.sequence.computations.iter().chain(checks);
+    let sent = plan.sequence.messages.iter().map(|message| message.span);
+    let statements: Vec<_> = computed.map(ir::Stmt::span).chain(sent).collect();
+    let mut attributed = vec![false; statements.len()];
+    for set in artifacts.all() {
+        let entries: BTreeSet<_> = (set.functions.iter())
+            .filter(|f| set.entries.iter().any(|entry| entry.symbol == f.name))
+            .map(|f| f.vm_index)
+            .collect();
+        assert_eq!(entries.len(), set.entries.len(), "{source}");
+        let mut positions = (set.source_map.iter())
+            .filter(|pos| entries.contains(&pos.function))
             .peekable();
-        assert!(spans.peek().is_some(), "{source}: pc {}", pos.pc);
-        for span in spans {
-            assert!(
-                statement.start <= span.start && span.end <= statement.end,
-                "{source}: pc {} at {span:?}, generated {statement:?}",
-                pos.pc
-            );
+        assert!(positions.peek().is_some(), "{source}");
+        for pos in positions {
+            let mut is_inside = false;
+            for (statement, found) in statements.iter().zip(&mut attributed) {
+                if statement.start <= pos.span.start && pos.span.end <= statement.end {
+                    (*found, is_inside) = (true, true);
+                }
+            }
+            let at = &source[pos.span.start..pos.span.end];
+            assert!(is_inside, "{source}: pc {} is at `{at}`", pos.pc);
+        }
+        for entry in &set.entries {
+            assert_eq!(entry.nrets, 0, "{source}");
+            for tag in &entry.rejection_tags {
+                let mut functions = set.functions.iter();
+                let is_named =
+                    functions.any(|f| (f.vm_index, &f.name) == (tag.scope, &tag.function));
+                assert!(is_named, "{source}: {tag:?}");
+            }
         }
     }
-    assert!(attributed > 0, "{source}");
+    for (statement, found) in statements.iter().zip(attributed) {
+        let text = &source[statement.start..statement.end];
+        assert!(found, "{source}: no instruction of `{text}`");
+    }
 }
 
 #[test]
-fn direct_entries_are_the_generated_ones() {
+fn entries_have_the_kept_layouts_manifests_and_sessions() {
     let profile = Profile::default_profile();
     let cases = [
         (
@@ -285,14 +222,8 @@ fn direct_entries_are_the_generated_ones() {
         );
         let program = single(&source);
         let direct = program.direct().unwrap().unwrap();
-        let g = generate(&parse_str(&source).unwrap()).unwrap();
-        assert_eq!(direct.roles, g.roles, "{source}");
-        assert_eq!(direct.messages, g.messages, "{source}");
-        assert_eq!(direct.schedule, g.schedule, "{source}");
-        assert_eq!(direct.global_verify, g.global_verify, "{source}");
         expected.same(
             &format!("{case} layout"),
-            &expected::layout(&g.roles, &g.messages, &g.schedule, g.global_verify.as_ref()),
             &expected::layout(
                 &direct.roles,
                 &direct.messages,
@@ -301,51 +232,23 @@ fn direct_entries_are_the_generated_ones() {
             ),
         );
 
-        let old = artifact::lower(&g, &profile).unwrap();
-        let new = direct.lower(&profile).unwrap();
-        let manifests = [
-            manifest::to_json(&g, &old, &profile, "approval.mb", &source),
-            manifest::direct_to_json(&direct, &new, &profile).unwrap(),
-        ]
-        .map(|json| json.split_once("\"source_map\"").unwrap().0.to_string());
-        let groupless = "\"group\": \"none\",\n    \"encoding\": \"none\"";
-        let legacy = "\"group\": \"Ristretto255\",\n    \"encoding\": \"ristretto255\"";
-        assert!(manifests[1].contains(groupless));
-        assert_eq!(
-            manifests[0],
-            manifests[1].replace(groupless, legacy),
-            "{source}"
-        );
-        expected.same(
-            &format!("{case} manifest"),
-            &without_code(&manifests[0].replace(legacy, groupless)),
-            &without_code(&manifests[1]),
-        );
-        assert_eq!(old.all().count(), new.all().count(), "{source}");
-        for (old, new) in old.all().zip(new.all()) {
-            assert_same_artifact(&source, &g, old, new);
+        let artifacts = direct.lower(&profile).unwrap();
+        let manifest = manifest::direct_to_json(&direct, &artifacts, &profile).unwrap();
+        let (manifest, _) = manifest.split_once("\"source_map\"").unwrap();
+        expected.same(&format!("{case} manifest"), &without_code(manifest));
+        assert_attributed(&source, &program, &artifacts);
+        let again = direct.lower(&profile).unwrap();
+        for (first, second) in artifacts.all().zip(again.all()) {
+            assert_eq!(first.bytes, second.bytes, "{source}");
         }
 
         let bytes: [Option<&[u8]>; 4] = [Some(&[0]), Some(&[1]), Some(&[2]), None];
-        let changed = (0..g.messages.len()).flat_map(|m| bytes.map(|b| vec![(m, b)]));
-        let mut sessions = [String::new(), String::new()];
-        for script in std::iter::once(Vec::new()).chain(changed) {
-            let direct_result = on_both(&direct, &script);
-            let mut interp = Interp::new(&g, InterpOptions::default()).unwrap();
-            let interpreted = generated_run(&source, &g, &mut interp, &script);
-            assert_eq!(direct_result, interpreted, "{source} {script:?}");
-            for (sessions, run) in sessions.iter_mut().zip([&interpreted, &direct_result]) {
-                *sessions += &run_text(&script, run);
-            }
-
-            let mut old_vm = Vm::new(&old, profile.clone());
-            let compiled = generated_run(&source, &g, &mut old_vm, &script);
-            assert_eq!(direct_result, compiled, "{source} {script:?}");
-            let mut new_vm = Vm::new(&new, profile.clone());
-            direct_run(&direct, &script, |s, a| new_vm.execute(s, a)).unwrap();
-            assert_eq!(new_vm.gas, old_vm.gas, "{source} {script:?}");
-        }
-        expected.same(&format!("{case} sessions"), &sessions[0], &sessions[1]);
+        let changed = (0..direct.messages.len()).flat_map(|m| bytes.map(|b| vec![(m, b)]));
+        let scripts = std::iter::once(Vec::new()).chain(changed);
+        let sessions: String = scripts
+            .map(|script| run_text(&script, &on_both(&direct, &script)))
+            .collect();
+        expected.same(&format!("{case} sessions"), &sessions);
     }
     expected.finish();
 }
@@ -607,9 +510,7 @@ fn a_direct_run_lexes_no_generated_text() {
         program.sources().paths().collect::<BTreeSet<_>>(),
         BTreeSet::from(["approval.mb", "rules.mb"])
     );
-    let legacy = "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } }";
-    let g = generate(&parse_str(legacy).unwrap()).unwrap();
-    artifact::lower(&g, &Profile::default_profile()).unwrap();
+    milkybar_lang::compile(RULES).unwrap();
     assert!(lexer::lexed() > before);
 }
 

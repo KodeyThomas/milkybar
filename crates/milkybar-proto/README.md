@@ -713,44 +713,41 @@ VM.
 
 ## Coverage
 
-`tests/examples.rs` enumerates every protocol under `examples/` that
-`milkybar run` accepts (no static error, every check passes): all 97 generate
-and type-check, none is rejected. `tests/rejections.rs` covers each rejection.
+`tests/examples.rs` runs every example and secp256k1 twin in
+`tests/expected/runnable.txt`: each has an accepted run on the reference
+runtime. `tests/rejections.rs` covers what the frontend refuses, and where.
 
 `tests/body_hash.rs` is body stability (`milkybar-vm` README, R11 check 1).
-It lowers at `vm-isa-2` every `lib/lang` and `examples/lang` test block,
-every `lib/lang/bundles.txt` bundle and every protocol under `examples/`
-that generates, with the secp256k1 twin of each. Each library function must
-have one `function_hash` in every artifact that contains it. A function is
+It lowers at `vm-isa-2` every `lib/lang` and `examples/lang` test block and
+every protocol under `examples/` that the VM can run, with the secp256k1 twin
+of each. Each library function must have one `function_hash` in every artifact
+that contains it. A function is
 keyed by its defining file and name. Functions of `mb_protocol.mb`, which
 read the group's constants and call its codecs, are also keyed by the group
 module the program includes. A failure names the function and two artifacts
 that disagree.
 
-`tests/differential.rs` is the correctness gate. For each of those 97
-examples it runs the dalek runtime under a deterministic RNG that records every
-`fill_bytes` call, maps the recorded draws onto `Generated::draws` (count and
-width must match, so a different evaluation order fails), and drives the
-generated entries on the interpreter:
+`tests/differential.rs` is the correctness gate. For each example and twin with
+an accepted run it runs the dalek runtime under a deterministic RNG that records
+every `fill_bytes` call, maps the recorded draws onto `Generated::draws` (count
+and width must match, so a different evaluation order fails), and drives the
+entries of the roles on the interpreter:
 
 - honest: every wire message has the runtime's step, sender, receiver, name
   and bytes; every role's final state equals the runtime's environment (points
-  through `mbp_point_wire`); every check passes on both sides;
+  through `Artifacts::point_wire`); every check passes on both sides;
 - `--tamper VAR` for every sent variable: the runtime's corruption applied to
   the wire bytes gives the same overall accept/reject as `milkybar_oracle::run` with
-  `Fault::Tamper`, and every generated rejection is a check the runtime failed;
+  `Fault::Tamper`, and every rejection is a check the runtime failed;
 - a flipped low bit of each wire message's first byte: an invalid encoding is
   rejected by the receiver's decode check; a valid one gives the same set of
   accepting roles as `runtime::replay` with that delivery (a subset when a role
   blocked on a message its aborted peer never sent, which the replay skips
-  until the value is read). Over the 97 examples: 83 malformed, 135 equal,
-  11 subset.
+  until the value is read).
 
-The same sweep runs on the VM (`compiled_roles_match_the_runtime`): every
-entry lowered to an artifact under the default profile and executed through
-`artifact::Vm`. No runtime change was needed: the runtime draws once per
-`random(...)` in a stable order. The two sweeps take about 85 s on ten cores in
-release mode, mostly interpreter and VM scalar multiplications. `inv(0)` is
+The same tests run the sweep on the VM, for the ISA of the default profile and
+for `vm-isa-2`: `unified_roles_match_the_runtime` over ristretto255, and the
+parts of `unified_secp256k1_roles_match_the_runtime` over secp256k1. `inv(0)` is
 checked to trap on both executors and to fail the runtime.
 
 ## Artifacts and manifest
