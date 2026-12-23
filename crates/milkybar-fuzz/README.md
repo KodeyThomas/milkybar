@@ -125,9 +125,9 @@ lists the cases whose gas differs; replaying one prints its `verify` gas.
 
 ## Tests
 
-`tests/planted.rs` plants bugs in the generated Schnorr code (test-only
-edits of `Generated::source`, never the shipped libraries) and requires each
-to be found within 120 cases: a scalar decode without the canonical check
+`tests/planted.rs` compiles Schnorr with a faulty copy of the Ristretto255 group
+library (the shipped one never changes) and requires each fault to be found
+within 120 cases: a scalar decode without the canonical check
 (malleability), a point decode without validation (malleability), an array
 indexed by an attacker byte (crash), a loop bounded by an attacker byte
 (exhaustion). A two-check verifier shows the timing signal. The honest Schnorr
