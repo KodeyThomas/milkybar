@@ -5,7 +5,7 @@ use milkybar_lang::{Label, Span, lexer, parser, secrecy, stdlib};
 
 mod libs;
 
-use libs::{BUNDLES, ROOT};
+use libs::{BUNDLES, ROOT, unified};
 
 #[test]
 fn no_secret_reaches_a_lib_sink() {
@@ -41,6 +41,19 @@ fn no_secret_reaches_a_lib_sink() {
         for d in secrecy::check(&program) {
             let sink = d.notes.iter().find_map(|n| n.1).unwrap_or(d.span);
             sites.insert(at(sink));
+        }
+    }
+    assert!(sites.is_empty(), "secret flows reach sinks: {sites:?}");
+}
+
+#[test]
+fn no_secret_reaches_a_sink_of_a_unified_module() {
+    let mut sites = BTreeSet::new();
+    for (files, seeds) in BUNDLES {
+        let (sources, program) = unified(files, seeds);
+        for d in secrecy::check(&program) {
+            let sink = d.notes.iter().find_map(|n| n.1).unwrap_or(d.span);
+            sites.insert(sources.locate(sink));
         }
     }
     assert!(sites.is_empty(), "secret flows reach sinks: {sites:?}");

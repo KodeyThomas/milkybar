@@ -3,6 +3,7 @@ use milkybar_core::parser::parse_raw as core_parse_raw;
 use milkybar_lang::ast::{BinOp, Expr, Length, Type, TypeArg, UnOp};
 use milkybar_lang::lexer::lex as lang_lex;
 use milkybar_lang::parser::parse as lang_parse;
+use milkybar_lang::{codes, preview};
 use milkybar_source::scan::{
     BinOp as ScanBinOp, ExprKind as ScanExprKind, TypeArg as ScanTypeArg, UnOp as ScanUnOp,
 };
@@ -423,5 +424,18 @@ fn first_error_span_agrees_and_recovery_shape_is_preserved() {
             shared.span.start + 1,
             "{src}"
         );
+    }
+}
+
+#[test]
+fn a_malformed_expression_is_a_unified_error_where_the_scanner_stops() {
+    for src in ["1 +", "(1", "a [", "a.b(1) ++"] {
+        let source = format!("{LANG_PREFIX}{src}{LANG_SUFFIX}");
+        let errors = preview::check("m.mb", |_| Some(source.clone())).checked;
+        let errors = errors.expect_err(src);
+        let shared = shared_expr(src).unwrap_err();
+        assert_eq!((errors.len(), errors[0].code), (1, codes::SYNTAX), "{src}");
+        let at = errors[0].span.start - LANG_PREFIX.len();
+        assert_eq!(at, shared.span.start, "{src}");
     }
 }

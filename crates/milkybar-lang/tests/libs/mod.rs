@@ -1,6 +1,33 @@
+use milkybar_lang::ir::Program;
+use milkybar_lang::{Label, SourceMap, module, preview};
+
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 pub type Seeds = &'static [(&'static str, &'static [&'static str])];
+
+/// What the unified frontend reads for a bundle: the module of its last file with everything that
+/// it imports, the tests included. The parameters named in `seeds` are secret.
+pub fn unified(files: &[&str], seeds: Seeds) -> (SourceMap, Program) {
+    let root = format!("std/{}.mb", files.last().unwrap());
+    let loaded = preview::check(&root, module::std_file);
+    let checked = (loaded.checked).unwrap_or_else(|errors| panic!("{root}: {errors:?}"));
+    let mut program = checked.audited().into_owned();
+    for (entry, secret) in seeds {
+        let at = (program.funcs.iter().position(|f| f.name == *entry))
+            .or_else(|| {
+                let imported = |name: &str| name.rsplit_once("::").is_some_and(|n| n.1 == *entry);
+                program.funcs.iter().position(|f| imported(&f.name))
+            })
+            .unwrap_or_else(|| panic!("{root}: {entry}"));
+        let f = &mut program.funcs[at];
+        for param in *secret {
+            let at = f.params.iter().position(|(name, _)| name == param);
+            let at = at.unwrap_or_else(|| panic!("{root}: {entry}.{param}"));
+            f.labels.params[at].get_or_insert(Label::Secret);
+        }
+    }
+    (loaded.sources, program)
+}
 
 pub const BUNDLES: &[(&[&str], Seeds)] = &[
     (
