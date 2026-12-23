@@ -14,6 +14,10 @@ pub mod interpret;
 pub mod ir;
 pub mod lexer;
 mod limbs;
+#[cfg(test)]
+mod literal;
+#[cfg(test)]
+mod literal_legacy;
 pub mod module;
 pub mod parser;
 pub mod pretty;

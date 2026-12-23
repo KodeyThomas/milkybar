@@ -1,0 +1,34 @@
+name: Scratch number literals
+
+on:
+  push:
+    branches: [scratch/r7-number-literals]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: The files compared
+        run: sha256sum crates/milkybar-lang/src/{lexer,literal,literal_legacy}.rs crates/milkybar-lang/src/preview/parse.rs crates/milkybar-lang/tests/preview_syntax.rs
+      - name: Both functions have the same stated tests
+        run: |
+          diff <(sed -n '/^mod tests {/,$p' crates/milkybar-lang/src/literal.rs) \
+               <(sed -n '/^mod tests {/,$p' crates/milkybar-lang/src/literal_legacy.rs)
+      - name: Compare the two functions
+        run: cargo test --release --locked -p milkybar-lang --lib literal -- --nocapture
+      - name: Malformed numbers in a program that the lexer reads
+        run: |
+          rg_count=$(grep -c 'lexer::integer(token.text)' crates/milkybar-lang/src/preview/parse.rs)
+          test "$rg_count" = 1
+          cargo test --release --locked -p milkybar-lang --test preview_syntax
+      - name: Every test of the crate
+        run: cargo test --release --locked -p milkybar-lang --no-fail-fast
