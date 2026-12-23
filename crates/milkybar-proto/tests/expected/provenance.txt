@@ -25,6 +25,13 @@ programs.txt has the text instead of the hashes, indices and gas of its code. Th
 the compiler under test and require the same bytes, hashes, indices and gas of the unified roles. A
 change of the compiler moves both sides, so nothing here has to change with it.
 
+The unified frontend reads programs.txt. It refuses the result `()`, which ten function headers of six
+programs have. By G4, leaving the result out means the same. direct.rs names those headers, requires
+that the text has no other error, and replaces each such result with spaces in memory. CI run
+51398755613 of b8a1d6b77b32553a7d4fe946b387c9624df5bc53 (pull request 530) read the original text with
+the legacy frontend and the changed text with the unified one. Both gave the same typed programs,
+bytes, hashes, rejection tags, lines and gas, and the same end of each session.
+
 The tests of 462215375 required the generator to give every section too. They now require only the
 unified frontend to give it. A difference is a finding to explain. Do not write these files again to
 remove it.
