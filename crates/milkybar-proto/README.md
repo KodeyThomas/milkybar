@@ -508,6 +508,11 @@ members of a family, or `null`, and `imports` lists each field (`var`) that is c
 `max_sends`, `outbox_len`, `draws` (`var`, `type`, `slots`, and the rejection `tag` with which it
 asks for them) and `max_draws`. A handler adds `on` and, for a message, `from`, `member`, `var`,
 `type` and `encoding`. A `member` is `null` for a single role, an index, `every`, or `computed`. The arguments, results and assertions of an entry stand in its own sidecar.
+
+Preview compilers wrote two earlier layouts under the same format name: one before role families,
+and one before `fifo-v1`, when `policies` was `replay-v1` alone. The reader of builds knows their
+fields only to answer that such a build is unsupported and must be rebuilt from source. It asks
+for exactly those fields, so a damaged manifest still fails as one.
 The format has no field for a declared primitive, a threat or a goal, so a build refuses them (O9).
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
