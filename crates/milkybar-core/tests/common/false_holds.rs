@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use milkybar_core::attack::{AttackReport, Verdict};
 use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256};
 
-const DEFAULT_SEED: [u8; 32] = *b"milkybar-false-holds-gen-seed-01";
+pub const DEFAULT_SEED: [u8; 32] = *b"milkybar-false-holds-gen-seed-01";
 const DEFAULT_CASES: usize = if cfg!(debug_assertions) { 30 } else { 240 };
 
 pub struct Drbg {
@@ -540,7 +541,8 @@ fn mitm_dh(g: &mut Drbg) -> Case {
     }
 }
 
-fn corrupt_dh(g: &mut Drbg) -> Case {
+/// Alice's key `K` with Carol, whose `z` gives it to the attacker, and what `K` is.
+fn key_with_carol(g: &mut Drbg) -> (Proto, String) {
     let mut p = Proto::new(g, &["Alice", "Carol"]);
     p.role("Carol", "secret z = random(Scalar); public Z = z * G;");
     p.role("Alice", "knows Carol.Z;");
@@ -552,12 +554,99 @@ fn corrupt_dh(g: &mut Drbg) -> Case {
     p.step(format!(
         "step s0 {{ Alice {{ nonce e = random(Scalar); let E = e * G; let K = {key}; }} Alice -> Carol: E; }}"
     ));
+    p.goal = "secrecy Alice.K".into();
+    (p, key)
+}
+
+fn corrupt_dh(g: &mut Drbg) -> Case {
+    let (mut p, key) = key_with_carol(g);
     p.threat.push("corrupt Carol".into());
     network(g, &mut p);
-    p.goal = "secrecy Alice.K".into();
     Case {
         shape: "corrupt_dh",
         why: format!("K = {key}; corrupt Carol gives z, and e*Z = z*E with E on the wire"),
+        proto: p,
+    }
+}
+
+fn timed_corrupt_dh(g: &mut Drbg) -> Case {
+    let (mut p, key) = key_with_carol(g);
+    p.step("step s1 { Alice { nonce m = random(Scalar); } Alice -> Carol: m; }");
+    let last = g.below(2);
+    p.threat.push(format!("corrupt Carol after step s{last}"));
+    network(g, &mut p);
+    Case {
+        shape: "timed_corrupt_dh",
+        why: format!("K = {key}; Carol gives z after s{last}, and e*Z = z*E with E on the wire"),
+        proto: p,
+    }
+}
+
+fn timed_corrupt_owner(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    let kind = ["secret", "nonce", "let"][g.below(3)];
+    let (a, b) = (g.coef().abs(), g.coef().abs());
+    p.role(
+        "Alice",
+        format!("{kind} y = random(Scalar); secret t = {a} * y + {b};"),
+    );
+    p.step("step s0 { Alice { nonce m = random(Scalar); } Alice -> Bob: m; }");
+    p.threat.push("corrupt Alice after step s0".into());
+    network(g, &mut p);
+    p.goal = "secrecy Alice.t".into();
+    Case {
+        shape: "timed_corrupt_owner",
+        why: format!("Alice gives y and t = {a}*y + {b} after s0"),
+        proto: p,
+    }
+}
+
+/// A proof of Alice's `x`, declared as `kind`, that Bob checks with a challenge made after the
+/// commitment, and the number of its steps.
+fn proof(g: &mut Drbg, kind: &str) -> (Proto, usize) {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.role(
+        "Alice",
+        format!("{kind} x = random(Scalar); public X = x * G;"),
+    );
+    p.role("Bob", "knows Alice.X;");
+    p.goal = "soundness Bob accepts => knows Alice.x".into();
+    let commit = "nonce k = random(Scalar); let R = k * G;";
+    if g.chance(1, 2) {
+        p.step(format!(
+            "step s0 {{ Alice {{ {commit} let c = hash_scalar(\"c\", X, R); let s = k + c * x; }} Alice -> Bob: R, s; }}"
+        ));
+        p.verify
+            .push("verify Bob { assert s * G == R + hash_scalar(\"c\", X, R) * X; }".into());
+        return (p, 1);
+    }
+    p.step(format!(
+        "step s0 {{ Alice {{ {commit} }} Alice -> Bob: R; }}"
+    ));
+    p.step("step s1 { Bob { let c = random(Scalar); } Bob -> Alice: c; }");
+    p.step("step s2 { Alice { let s = k + c * x; } Alice -> Bob: s; }");
+    p.verify
+        .push("verify Bob { assert s * G == R + c * X; }".into());
+    (p, 3)
+}
+
+fn timed_corrupt_proof(g: &mut Drbg) -> Case {
+    let (mut p, steps) = proof(g, "secret");
+    let last = g.below(steps);
+    p.threat.push(format!("corrupt Alice after step s{last}"));
+    Case {
+        shape: "timed_corrupt_proof",
+        why: format!("Alice gives x after s{last}, and no rule proves soundness beside that"),
+        proto: p,
+    }
+}
+
+fn open_witness_proof(g: &mut Drbg) -> Case {
+    let kind = ["public", "let", "nonce"][g.below(3)];
+    let (p, _) = proof(g, kind);
+    Case {
+        shape: "open_witness_proof",
+        why: format!("x is `{kind}`, and soundness is proved only for a `secret`"),
         proto: p,
     }
 }
@@ -1086,14 +1175,129 @@ const SHAPES: &[fn(&mut Drbg) -> Case] = &[
     kem_coin_reuse,
 ];
 
+/// The shapes with a role that is corrupted during the run or a witness that is not secret. They
+/// are apart from `SHAPES`, so that a seed still gives the same case there.
+const COMPROMISED: &[fn(&mut Drbg) -> Case] = &[
+    timed_corrupt_dh,
+    timed_corrupt_owner,
+    timed_corrupt_proof,
+    open_witness_proof,
+];
+
 pub fn generate(seed: [u8; 32]) -> Case {
+    from_one_of(SHAPES, seed)
+}
+
+fn from_one_of(shapes: &[fn(&mut Drbg) -> Case], seed: [u8; 32]) -> Case {
     let mut g = Drbg::new(seed);
-    let mut case = SHAPES[g.below(SHAPES.len())](&mut g);
+    let mut case = shapes[g.below(shapes.len())](&mut g);
     let peer = case.proto.roles[1].0.clone();
     for _ in 0..g.below(3) {
         case.proto.add_noise(&mut g, "Alice", &peer);
     }
     case
+}
+
+/// A case of a run, by its place there and its own seed.
+pub struct Drawn {
+    pub at: usize,
+    pub seed: [u8; 32],
+    pub case: Case,
+}
+
+fn draw(shapes: &[fn(&mut Drbg) -> Case], seed: [u8; 32], count: usize) -> Vec<Drawn> {
+    let mut master = Drbg::new(seed);
+    (0..count)
+        .map(|at| {
+            let seed = master.sub_seed();
+            let case = from_one_of(shapes, seed);
+            Drawn { at, seed, case }
+        })
+        .collect()
+}
+
+pub fn derivable(seed: [u8; 32], count: usize) -> Vec<Drawn> {
+    draw(SHAPES, seed, count)
+}
+
+/// As many cases for each shape as `count` cases of `derivable` have on average.
+pub fn compromised(seed: [u8; 32], count: usize) -> Vec<Drawn> {
+    let count = (count * COMPROMISED.len()).div_ceil(SHAPES.len());
+    draw(COMPROMISED, seed, count)
+}
+
+/// The verdict of an engine on a case, and what to print if it must not give that one.
+pub struct Judged {
+    shape: &'static str,
+    verdict: &'static str,
+    failure: Option<String>,
+}
+
+impl Drawn {
+    pub fn text(&self) -> String {
+        self.case.proto.render(&[])
+    }
+
+    pub fn judge(&self, attack: impl Fn(&str, [u8; 32]) -> &'static str) -> Judged {
+        let Self { at, seed, case } = self;
+        let verdict = attack(&self.text(), *seed);
+        let is_allowed = matches!(verdict, "VIOLATED" | "UNKNOWN");
+        let failure = (!is_allowed).then(|| {
+            let mut drop = Vec::new();
+            for id in 0..case.proto.noise {
+                drop.push(id);
+                if attack(&case.proto.render(&drop), *seed) != verdict {
+                    drop.pop();
+                }
+            }
+            format!(
+                "case {at} ({}), case seed {}: {verdict}\nwhy it must not hold: {}\n{}",
+                case.shape,
+                hex(seed),
+                case.why,
+                case.proto.render(&drop)
+            )
+        });
+        Judged {
+            shape: case.shape,
+            verdict,
+            failure,
+        }
+    }
+}
+
+/// The verdict on the only goal of `source`.
+pub fn only_verdict(report: &AttackReport, source: &str) -> &'static str {
+    assert_eq!(report.results.len(), 1, "one goal per protocol\n{source}");
+    match report.results[0].verdict {
+        Verdict::Holds(_) => "HOLDS",
+        Verdict::Violated { .. } => "VIOLATED",
+        Verdict::Unknown(_) => "UNKNOWN",
+        Verdict::Unsupported(_) => "UNSUPPORTED",
+        Verdict::Vacuous(_) => "VACUOUS",
+    }
+}
+
+pub fn expect_no_proof(judged: &[Judged]) {
+    let (seed, cases) = (hex(&env_seed()), judged.len());
+    let mut tally: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for j in judged {
+        *tally.entry((j.shape, j.verdict)).or_default() += 1;
+    }
+    let mut out = format!("false-holds seed {seed} cases {cases}\n");
+    for ((shape, verdict), n) in &tally {
+        writeln!(out, "  {shape:20} {verdict:8} {n}").unwrap();
+    }
+    eprint!("{out}");
+    let failures: Vec<&str> = (judged.iter())
+        .filter_map(|j| j.failure.as_deref())
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "seed {seed}: {} of {cases} cases not VIOLATED/UNKNOWN\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
 }
 
 pub fn env_seed() -> [u8; 32] {

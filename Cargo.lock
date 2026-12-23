@@ -356,8 +356,10 @@ dependencies = [
  "milkybar-lang",
  "milkybar-lower",
  "milkybar-proto",
+ "milkybar-source",
  "milkybar-vm",
  "rand_core",
+ "sha2",
 ]
 
 [[package]]
