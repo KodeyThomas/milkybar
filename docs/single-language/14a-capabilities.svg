@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="520" viewBox="0 0 360 520" role="img" aria-labelledby="title desc">
+  <title id="title">Which Milkybar command answers your question</title>
+  <desc id="desc">Start with check. If you are looking for an attack, use scan. Otherwise, to watch one session, use run. Otherwise, to try functions on inputs, use test. Otherwise, to keep a compiled program, use build and then run the build directory. If none of these applies, check is enough. Only scan gives a verdict, and it comes from a bounded search.</desc>
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="359" height="519" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+
+  <g fill="#dbeafe" stroke="#1d4ed8" stroke-width="2">
+    <rect x="14" y="14" width="332" height="50" rx="4"/>
+    <rect x="236" y="96" width="110" height="54" rx="4"/>
+    <rect x="236" y="180" width="110" height="54" rx="4"/>
+    <rect x="236" y="264" width="110" height="54" rx="4"/>
+    <rect x="236" y="348" width="110" height="54" rx="4"/>
+  </g>
+  <g fill="#ffffff" stroke="#475569" stroke-width="1.5">
+    <rect x="14" y="96" width="180" height="54" rx="27"/>
+    <rect x="14" y="180" width="180" height="54" rx="27"/>
+    <rect x="14" y="264" width="180" height="54" rx="27"/>
+    <rect x="14" y="348" width="180" height="54" rx="27"/>
+    <rect x="14" y="432" width="180" height="30" rx="15"/>
+  </g>
+  <rect x="14" y="476" width="332" height="32" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="2" stroke-dasharray="6 3"/>
+
+  <g stroke="#475569" stroke-width="1.5" fill="none" marker-end="url(#head)">
+    <path d="M104 64V95"/>
+    <path d="M104 150V179"/>
+    <path d="M104 234V263"/>
+    <path d="M104 318V347"/>
+    <path d="M104 402V431"/>
+    <path d="M194 123H235"/>
+    <path d="M194 207H235"/>
+    <path d="M194 291H235"/>
+    <path d="M194 375H235"/>
+  </g>
+
+  <g font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" fill="#0f172a" text-anchor="middle">
+    <g font-size="13" fill="#334155">
+      <text x="215" y="117">yes</text>
+      <text x="215" y="201">yes</text>
+      <text x="215" y="285">yes</text>
+      <text x="215" y="369">yes</text>
+      <text x="118" y="170">no</text>
+      <text x="118" y="254">no</text>
+      <text x="118" y="338">no</text>
+      <text x="118" y="422">no</text>
+    </g>
+    <g font-size="14">
+      <text x="104" y="120">Looking for</text>
+      <text x="104" y="138">an attack?</text>
+      <text x="104" y="204">Watching one</text>
+      <text x="104" y="222">session?</text>
+      <text x="104" y="288">Trying functions</text>
+      <text x="104" y="306">on inputs?</text>
+      <text x="104" y="372">Keeping a</text>
+      <text x="104" y="390">compiled program?</text>
+      <text x="104" y="452">check is enough</text>
+    </g>
+    <g fill="#172554">
+      <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600">
+        <text x="180" y="35">check</text>
+        <text x="291" y="119">scan</text>
+        <text x="291" y="203">run</text>
+        <text x="291" y="287">test</text>
+        <text x="291" y="371">build</text>
+      </g>
+      <g font-size="12">
+        <text x="180" y="54">Start here: is the program valid?</text>
+        <text x="291" y="139">verdict per goal</text>
+        <text x="291" y="223">one execution</text>
+        <text x="291" y="307">tests, properties</text>
+        <text x="291" y="391">then run DIR</text>
+      </g>
+    </g>
+    <text x="180" y="497" font-size="13" fill="#451a03">Limit: scan is bounded, not a general proof.</text>
+  </g>
+</svg>
