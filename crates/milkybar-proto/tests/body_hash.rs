@@ -41,6 +41,9 @@ struct Origin<'a> {
 impl Origin<'_> {
     /// The key of a function that the library declares. Its place and its name must agree.
     fn key(&self, f: &LoweredFunction) -> Option<Key> {
+        if f.name.starts_with(TEST_DRIVER_PREFIX) {
+            return None;
+        }
         let span = f.declared()?;
         let (start, path, text) = self.sources.file(span.start);
         let item = text.get(span.start - start..span.end - start);
@@ -158,13 +161,14 @@ test \"both\" {
     assert(ed::addmod(1u256, 2u256, 7u256) == secp::addmod(1u256, 2u256, 7u256));
 }
 ";
-    let loaded = preview::check("main.mb", |path| match path {
-        "main.mb" => Some(SOURCE.to_string()),
+    const ROOT: &str = "lib/lang/both.mb";
+    let loaded = preview::check(ROOT, |path| match path {
+        ROOT => Some(SOURCE.to_string()),
         _ => common::file(path),
     });
     let program = loaded.checked.unwrap().program;
     let origin = Origin {
-        label: "main.mb",
+        label: ROOT,
         program: &program,
         sources: &loaded.sources,
     };
@@ -179,6 +183,8 @@ test \"both\" {
         .map(|(module, _, program)| (module.as_str(), program.as_str()))
         .collect();
     assert_eq!(found, [("ed25519.mb", ""), ("secp256k1.mb", "")]);
+    let is_driver = |(module, ..): &Key| module == "both.mb";
+    assert!(!bodies.keys().any(is_driver), "{:?}", bodies.keys());
 }
 
 #[test]
