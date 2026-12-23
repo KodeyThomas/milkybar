@@ -13,7 +13,7 @@ fn f(k: secret u256) -> u256 {
     if declassify(k == 0u256, \"zero is rejected\") { return 0u256; }
     return b::g(k);
 }
-test \"t\" { let y = declassify(1u256, \"why\"); }";
+test \"t\" { let y = declassify(1u256, \"why\"); assert(y == 1u256); }";
     let imported = "pub fn g(x: u256) -> u256 {\n    return x / 3u256;\n}";
     let loaded = preview::check("a.mb", |path| match path {
         "a.mb" => Some(root.to_string()),
