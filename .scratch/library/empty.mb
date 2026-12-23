@@ -1,0 +1,12 @@
+import "std/chacha20_poly1305.mb" as aead;
+
+test "an empty result has two meanings" {
+    let key: [u8; 32] = [1u8; 32];
+    let nonce: [u8; 12] = [2u8; 12];
+    let sealed = aead::enc(key, nonce, b"note", b"");
+    let opened = aead::dec(key, nonce, b"note", sealed);
+    let refused = aead::dec(key, nonce, b"other", sealed);
+    assert(len(sealed) == 16);
+    assert(len(opened) == 0);
+    assert(len(refused) == 0);
+}

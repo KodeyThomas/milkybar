@@ -1,0 +1,14 @@
+import "std/ed25519_sig.mb" as ed;
+import "std/ecdsa_secp256k1.mb" as ecdsa;
+import "std/bip340.mb" as bip;
+import "std/x25519.mb" as x25519;
+import "std/hmac_sha256.mb" as hmac;
+
+fn ed_key(seed: secret bytes) -> public [u8; 32] { return ed::ed25519_public_key(seed).b; }
+fn ed_sig(seed: secret bytes) -> public [u8; 64] { return ed::ed25519_sign(seed, b"m").b; }
+fn ecdsa_key(sk: secret bytes) -> public [u8; 65] { return ecdsa::ecdsa_public_key(sk).e.b; }
+fn ecdsa_sig(sk: secret bytes) -> public [u8; 72] { return ecdsa::ecdsa_sign(sk, b"m").b; }
+fn bip_key(sk: secret bytes) -> public [u8; 32] { return bip::bip340_key(sk).b; }
+fn bip_sig(sk: secret bytes, aux: secret bytes) -> public [u8; 64] { return bip::bip340_sign(sk, b"m", aux).b; }
+fn x_key(sk: secret [u8; 32]) -> public [u8; 32] { return x25519::base(sk); }
+fn tag(k: secret bytes) -> public [u8; 32] { return hmac::mac(k, b"m"); }

@@ -1,0 +1,3 @@
+import "std/chacha20_poly1305.mb" as aead;
+
+fn c(k: secret [u8; 32], n: [u8; 12]) -> public u8 { return aead::enc(k, n, b"", b"m")[0]; }

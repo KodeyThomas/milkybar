@@ -20,3 +20,7 @@ jobs:
       - run: cargo build --release --locked -p milkybar-cli
       - run: git fetch --depth=1 origin 8c47925ff53807af5f4a4fb6e0f44472c7baae17 ef619e6e608d344244a9a3dcfeead8a32e12514e
       - run: python3 .scratch/smoke.py 8c47925ff53807af5f4a4fb6e0f44472c7baae17 ef619e6e608d344244a9a3dcfeead8a32e12514e
+      - if: always()
+        run: |
+          git fetch --depth=1 origin a5fab258dd8d9a935d06675ad0f1a2045f96da79
+          mb=target/release/milkybar dir=.scratch/library bash .scratch/library/run.sh

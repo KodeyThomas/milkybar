@@ -1,0 +1,17 @@
+import "std/dhkem_x25519_hkdf_sha256.mb" as kem;
+import "std/x25519.mb" as x25519;
+import "std/mbs_bip340.mb" as sig;
+
+test "failed results still hold bytes" {
+    let zero: [u8; 32] = [0u8; 32];
+    let s = kem::decaps([7u8; 32], zero);
+    assert(!s.ok);
+    assert(s.k != zero);
+    assert(x25519::x25519([7u8; 32], zero) == zero);
+}
+
+test "an invalid bip340 key gives zeros" {
+    let zero: [u8; 32] = [0u8; 32];
+    assert(sig::mbs_bip340_pk(zero) == zero);
+    assert(sig::mbs_bip340_sign(zero, b"m") == [0u8; 64]);
+}

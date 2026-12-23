@@ -1,0 +1,8 @@
+import "std/residue.mb" as residue;
+
+test "two moduli do not mix" {
+    let hour: residue::Residue<12> = residue::Residue::reduce(11u256);
+    let later: residue::Residue<24> = residue::Residue::reduce(3u256);
+    let sum = residue::Residue::add(hour, later);
+    assert(residue::Residue::value(sum) == 2u256);
+}
