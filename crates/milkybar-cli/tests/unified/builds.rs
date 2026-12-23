@@ -745,6 +745,8 @@ fn c60_entries_from_earlier_compilers_run_outside_a_build() {
 #[test]
 fn c174_builds_from_earlier_compilers_run_as_they_did() {
     let ws = with_earlier_artifacts("c174_frozen");
+    let events = r#"{ "format": "milkybar-events-1", "events": [] }"#;
+    ws.write("events.json", events);
     let before = ws.files("");
     let build = "milkybar-build-1";
     let inline = "milkybar-lower-manifest-2";
@@ -776,6 +778,12 @@ fn c174_builds_from_earlier_compilers_run_as_they_did() {
         let build = ws.selected(home);
         let command = format!("run {} --unified", build.display());
         assert_eq!(ws.passes(&command), transcript);
+        for policy in ["replay-v1", "fifo-v1"] {
+            let out = ws.run(&format!("{command} --events events.json --policy {policy}"));
+            assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+            assert!(out.stdout.is_empty(), "nothing ran");
+            assert!(text(&out).contains("takes no `--events`"), "{}", text(&out));
+        }
     }
     ws.assert_unsupported_build("built/share", "is a function build");
 
