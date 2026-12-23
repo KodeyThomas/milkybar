@@ -3528,7 +3528,7 @@ fn negate_affine(
 #[cfg(test)]
 mod tests {
     use super::{analyze, old_text};
-    use crate::parser::parse_str;
+    use crate::inputs::parse_str;
     use crate::span::Severity;
 
     fn diags_for(file: &str) -> Vec<crate::span::Diagnostic> {

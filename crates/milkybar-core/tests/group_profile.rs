@@ -1,13 +1,17 @@
+#[path = "common/inputs.rs"]
+mod inputs;
+
 use std::fs;
 use std::path::Path;
 
+use inputs::parse_str;
 use milkybar_core::analyzer::{alias_notes, analyze};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::group::Profile;
-use milkybar_core::parser::parse_str;
 use milkybar_core::runtime::OsRng;
 use milkybar_core::span::Severity;
+use milkybar_core::{ast, group, parser, span};
 
 const SECP: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
 const FULL: &str = "group G = Ristretto255 encoding ristretto255 hash sha256;";

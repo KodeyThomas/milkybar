@@ -200,7 +200,7 @@ fn catalog_names(what: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::parse_str;
+    use crate::inputs::parse_str;
 
     fn profile(groups: &str) -> Result<Profile, String> {
         let src = format!("protocol P {{ {groups} role A {{}} }}");

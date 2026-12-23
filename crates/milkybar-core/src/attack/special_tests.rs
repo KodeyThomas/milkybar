@@ -28,7 +28,7 @@ fn schnorr_family_soundness_holds() {
 }
 
 fn rule(src: &str) -> Option<String> {
-    let proto = crate::parser::parse_str(src).expect("parse");
+    let proto = crate::inputs::parse_str(src).expect("parse");
     let sessions = proto
         .threat
         .as_ref()

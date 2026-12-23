@@ -8,7 +8,7 @@ use super::tests::{is_attack, is_holds, run_src, verdict};
 use crate::group::GroupId;
 
 fn shield(src: &str, owner: &str, var: &str, forward: bool) -> Result<&'static str, String> {
-    let proto = crate::parser::parse_str(src).expect("parse");
+    let proto = crate::inputs::parse_str(src).expect("parse");
     let budget = WorkBudget::new(MAX_ATTACK_WORK / 8);
     match proto.group_profile().expect("group").group {
         GroupId::Ristretto255 => certify::<_, curve25519_dalek::Scalar, _>(

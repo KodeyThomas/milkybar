@@ -1217,6 +1217,7 @@ fn height(expr: &Expr) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inputs::parse_str;
 
     #[test]
     fn parses_schnorr_example() {
