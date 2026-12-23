@@ -361,13 +361,23 @@ impl<'a> Reader<'a> {
                     threat.passive = mode.name == "passive";
                     threat.network = Some(mode);
                 }
-                "corrupt" => threat.corrupt.extend(reader.names()),
+                "corrupt" => {
+                    let roles = reader.names();
+                    if let Some(after_step) = reader.after_step() {
+                        let span = reader.since(start);
+                        let timed = roles.into_iter().map(|role| TimedCorrupt {
+                            role,
+                            after_step: after_step.clone(),
+                            span,
+                        });
+                        threat.corrupt_after.extend(timed);
+                    } else {
+                        threat.corrupt.extend(roles);
+                    }
+                }
                 "leak" => {
                     let (owner, var) = reader.value_of_role();
-                    let after_step = reader.eat("after").then(|| {
-                        reader.expect("step");
-                        reader.name()
-                    });
+                    let after_step = reader.after_step();
                     threat.leaks.push(LeakDecl {
                         owner,
                         var,
@@ -381,6 +391,13 @@ impl<'a> Reader<'a> {
         });
         threat.span = self.since(start);
         threat
+    }
+
+    fn after_step(&mut self) -> Option<Ident> {
+        self.eat("after").then(|| {
+            self.expect("step");
+            self.name()
+        })
     }
 
     fn goal(&mut self) -> GoalDecl {
