@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::ir::Program;
 use milkybar_lang::value::Value;
-use milkybar_lang::{SourceMap, Type, U256, module, preview};
+use milkybar_lang::{SourceMap, Type, U256, preview};
 use milkybar_lower::{LoweredFunction, LoweredSet, Manifest, TEST_DRIVER_PREFIX};
 use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_vm::opcode::{
@@ -310,11 +310,7 @@ fn research_profile() -> Profile {
 }
 
 fn measure_tests(root: &Path, label: &str) -> (Vec<Row>, Vec<Art>) {
-    let text = std::fs::read_to_string(root.join(label)).unwrap();
-    let loaded = preview::check(label, |path| match path == label {
-        true => Some(text.clone()),
-        false => module::std_file(path),
-    });
+    let loaded = preview::check(label, |path| measured_program::read(root, path));
     match loaded.checked {
         Ok(checked) => measure_program(label, &checked.program, &loaded.sources),
         Err(errors) => {
