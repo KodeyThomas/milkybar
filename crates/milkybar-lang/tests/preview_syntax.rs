@@ -258,7 +258,10 @@ fn l1_l3_a_malformed_value_of_a_role_is_one_error_at_its_place() {
     for (value, end) in [
         ("\"s; } }", ""),
         ("\"s; } }", "\n"),
+        ("\"s; } }", "\r\n"),
+        ("b\"s; } }", ""),
         ("b\"s; } }", "\n"),
+        ("b\"s; } }", "\r\n"),
         ("1u8; } } /* s", "\n"),
     ] {
         let source = format!("{before}{value}{end}");

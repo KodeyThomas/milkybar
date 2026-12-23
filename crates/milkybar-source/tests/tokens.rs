@@ -173,6 +173,29 @@ fn a_malformed_token_is_reported_once_at_its_place() {
 }
 
 #[test]
+fn l2_l3_a_string_ends_once_at_a_line_break_or_at_the_end_of_the_file() {
+    for open in ["\"open", "b\"open"] {
+        for (end, others) in [
+            ("", &[][..]),
+            ("\n", &[]),
+            ("\r\n", &[]),
+            ("\nx", &[]),
+            ("\r\nx", &[]),
+            ("\n@", &["UNEXPECTED_CHAR"]),
+            ("\r\n@", &["UNEXPECTED_CHAR"]),
+        ] {
+            let source = format!("{open}{end}");
+            let errors = scan(&source).expect_err(&source);
+            assert_eq!(errors[0].span.start, 0, "{source:?}");
+            let found: Vec<_> = errors.iter().map(|e| e.code).collect();
+            let mut expected = vec!["UNTERMINATED"];
+            expected.extend(others);
+            assert_eq!(found, expected, "{source:?}");
+        }
+    }
+}
+
+#[test]
 fn every_malformed_token_of_a_file_is_reported() {
     let errors = scan("@ \"open\n# 0x \"\\q\" b\"\\x\"").unwrap_err();
     let found: Vec<_> = errors.iter().map(|e| (e.code, e.span.start)).collect();
