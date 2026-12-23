@@ -8,6 +8,8 @@ mod expression;
 mod frontend;
 #[path = "common/frozen.rs"]
 mod frozen;
+#[path = "common/generated.rs"]
+mod generated;
 #[path = "common/input.rs"]
 mod input;
 #[path = "common/judge.rs"]
@@ -172,6 +174,9 @@ fn c113_c114_a_converted_protocol_keeps_its_verification() {
     let changed = stateless.replace("    verify A {}\n", "");
     assert_ne!(changed, stateless);
     assert_eq!(lines(&changed), expected[..1]);
+    let changed = stateless.replace("    verify A {}\n", "    verify A {}\n\n    verify B {}\n");
+    assert_ne!(changed, stateless);
+    assert_eq!(lines(&changed), expected);
 
     for name in ["whole_checks.mb", "whole_check_of_a_secret.mb"] {
         assert!(accepted(&sessions).contains(&name), "{name}");
@@ -209,7 +214,7 @@ fn the_legacy_generator_still_gives_the_kept_sessions_of_each_inline_protocol() 
         let kept = sessions.get(&key).expect("a record");
         assert_eq!(kept.exit, 0, "{name}");
         let old = saved::legacy(&key, text(&format!("legacy/{name}")));
-        let compared = old.same_as_kept(Some(&kept.lines));
+        let compared = generated::same_as_kept(&old, Some(&kept.lines));
         (compared.err()).map(|difference| format!("{name}: {difference}"))
     });
     let failures: Vec<_> = failures.into_iter().flatten().collect();

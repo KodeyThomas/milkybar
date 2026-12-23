@@ -1,0 +1,19 @@
+== primitives/kdf_confusion.mb: 1
+45 | Client -> Server: n; | the `public` value depends on a secret
+== primitives/kdf_confusion.mb with `let n`: 0
+== primitives/kdf_labels.mb: 1
+47 | Client -> Server: n; | the `public` value depends on a secret
+== primitives/kdf_labels.mb with `let n`: 0
+== primitives/nonce_reuse.mb: 1
+31 | Client -> Server: n; | the `public` value depends on a secret
+== primitives/nonce_reuse.mb with `let n`: 0
+== primitives/psk_channel.mb: 1
+26 | Client -> Server: n; | the `public` value depends on a secret
+== primitives/psk_channel.mb with `let n`: 0
+== primitives/psk_corrupt.mb: 1
+24 | Client -> Server: n; | the `public` value depends on a secret
+== primitives/psk_corrupt.mb with `let n`: 0
+== primitives/signed_dh_bip340.mb: 1
+26 | let t = S.sign(ssk, "dh", e); | a secret argument reaches the `if` condition in `std/bip340.mb::bip340_challenge`
+26 | let t = S.sign(ssk, "dh", e); | a secret argument reaches the operand of an overflow check the bounds do not prove in `std/bip340.mb::bip340_challenge`
+== primitives/signed_dh_bip340.mb with `public e`: 0
