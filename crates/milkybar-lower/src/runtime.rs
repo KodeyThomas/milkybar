@@ -4,6 +4,7 @@ use std::fmt::Write;
 use milkybar_lang::field;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Builtin, Expr, FieldFn, Modulus, UnOp};
+use milkybar_lang::preview::{self, Loaded};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 use milkybar_lang::u256::U256;
@@ -151,7 +152,32 @@ pub(crate) fn link(program: &ir::Program) -> Option<ir::Program> {
     Some(linked)
 }
 
+/// The typed program of a module that the compiler supplies, or its rendered errors.
+pub(crate) fn typed(loaded: Loaded) -> Result<ir::Program, String> {
+    let Loaded {
+        sources, checked, ..
+    } = loaded;
+    checked.map(|checked| checked.program).map_err(|errors| {
+        let errors: Vec<_> = errors.iter().map(|e| sources.render(e)).collect();
+        errors.join("\n")
+    })
+}
+
 fn compiled(widths: &BTreeSet<u64>, fields: &[(usize, u64, &Integer, &Integer)]) -> ir::Program {
+    let modules = modules(widths, fields);
+    let loaded = preview::check_within(ROOT, MAX_INTEGER_BITS, |path| text(&modules, path));
+    typed(loaded).unwrap_or_else(|errors| panic!("the runtime does not compile:\n{errors}"))
+}
+
+fn text(modules: &[(String, String)], path: &str) -> Option<String> {
+    let module = modules.iter().find(|(name, _)| name == path);
+    module.map(|(_, text)| text.clone())
+}
+
+fn modules(
+    widths: &BTreeSet<u64>,
+    fields: &[(usize, u64, &Integer, &Integer)],
+) -> Vec<(String, String)> {
     let mut modules = vec![(format!("{PREFIX}word.mb"), WORD.to_string())];
     for words in widths {
         let header = format!("const W: u64 = {words};\n");
@@ -169,12 +195,7 @@ fn compiled(widths: &BTreeSet<u64>, fields: &[(usize, u64, &Integer, &Integer)])
         let _ = writeln!(root, "import \"{path}\" as m{k};");
     }
     modules.push((ROOT.to_string(), root));
-    milkybar_lang::compile_within(ROOT, MAX_INTEGER_BITS, |path| {
-        let module = modules.iter().find(|(name, _)| name == path);
-        module.map(|(_, text)| text.clone())
-    })
-    .program
-    .unwrap_or_else(|errors| panic!("the runtime does not compile: {errors:?}"))
+    modules
 }
 
 fn with_header(module: &str, header: &str) -> String {
@@ -233,8 +254,41 @@ fn negated_inverse(m: &Integer) -> U256 {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Debug;
+
     use super::*;
-    use milkybar_lang::{Label, compile, secrecy};
+    use milkybar_lang::{Label, secrecy};
+
+    fn without_spans(part: &impl Debug) -> String {
+        let text = format!("{part:?}");
+        let mut parts = text.split("Span { start: ");
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |shown, rest| {
+            shown + rest.split_once('}').expect("a span ends").1
+        })
+    }
+
+    #[test]
+    fn the_runtime_is_the_same_through_the_legacy_frontend() {
+        let [one, three, five] = [1u64, 3, 5].map(Integer::from);
+        let mersenne = &Integer::power_of_two(521) - &one;
+        let many_twos = &(&Integer::power_of_two(400) * &three) + &one;
+        let widths = BTreeSet::from([2, 3, 4, 16, 256]);
+        let fields = [(0, 3, &mersenne, &three), (2, 2, &many_twos, &five)];
+        let modules = modules(&widths, &fields);
+        let legacy =
+            milkybar_lang::compile_within(ROOT, MAX_INTEGER_BITS, |path| text(&modules, path));
+        let legacy = legacy.program.expect("the legacy frontend accepts it");
+        let unified = compiled(&widths, &fields);
+        assert_eq!(legacy.consts.len(), unified.consts.len());
+        for (old, new) in legacy.consts.iter().zip(&unified.consts) {
+            assert_eq!(without_spans(old), without_spans(new));
+        }
+        assert_eq!(legacy.funcs.len(), unified.funcs.len());
+        for (old, new) in legacy.funcs.iter().zip(&unified.funcs) {
+            assert_eq!(without_spans(old), without_spans(new));
+        }
+    }
 
     #[test]
     fn the_runtime_keeps_its_secret_operands_secret() {
@@ -275,7 +329,8 @@ mod tests {
             ("fn f(x: UInt<256>) -> UInt<256> { return x * x; }", false),
             ("fn f(x: u8) -> bool { return (x as UInt<512>) > 3; }", true),
         ] {
-            assert_eq!(link(&compile(source).unwrap()).is_some(), links, "{source}");
+            let program = typed(preview::check("main.mb", |_| Some(source.to_string())));
+            assert_eq!(link(&program.unwrap()).is_some(), links, "{source}");
         }
     }
 }

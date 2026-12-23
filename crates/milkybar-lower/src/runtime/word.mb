@@ -1,4 +1,4 @@
-const LOW: u256 = 0xffffffffffffffffffffffffffffffff;
+const LOW: u256 = 0xffffffffffffffffffffffffffffffffu256;
 
 pub fn mul_hi(a: secret u256, b: secret u256) -> secret u256 {
     let a0 = a & LOW;
