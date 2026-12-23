@@ -163,7 +163,7 @@ Delete a part once everything in the second column has moved. The last column na
 |---|---|---|
 | Protocol lexer and parser, `milkybar-core` `lexer.rs`, `token.rs`, `parser.rs` | `milkybar-convert` and the tests below | Those tests |
 | Helper expansion, `expand.rs` | The parser. Its inlining moves into the code that builds the engine input. | Helpers |
-| Implementation lexer and parser, `milkybar-lang` `lexer.rs`, `token.rs`, `parser.rs` | `audit.rs` and tests. One of them, [`direct.rs`](../../crates/milkybar-proto/tests/direct.rs), compiles the kept text of the generator. The unified parser already calls it for numbers, so keep that part. | All module families and those uses |
+| Implementation lexer and parser, `milkybar-lang` `lexer.rs`, `token.rs`, `parser.rs` | `audit.rs` and tests. One of them, [`direct.rs`](../../crates/milkybar-proto/tests/direct.rs), uses its counter to show that a direct run reads no generated text. The unified parser already calls it for numbers, so keep that part. | All module families and those uses |
 | Loader, `module.rs` `compile_root` and `compile_bundle` | The same. Path handling stays. | With that parser |
 
 `milkybar-lower-manifest-4`, `milkybar-lower-map-2` and `milkybar-proto-manifest-5` stay, because unified builds contain them. The readers of `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` and `milkybar-lower-map-1` stay for older builds ([O7](SPEC.md#persistent-artifact-compatibility)). Their writers went with `compile` and `lower compile`, and unit tests of the readers keep a copy. [Artifacts that earlier compilers wrote](../../crates/milkybar-cli/tests/fixtures/artifacts) are kept as files, so their tests need no writer. Do not regenerate them.
