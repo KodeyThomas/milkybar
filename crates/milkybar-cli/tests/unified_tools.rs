@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/frozen.rs"]
+mod frozen;
 
 use std::collections::BTreeMap;
 use std::num::NonZero;
@@ -6,6 +8,7 @@ use std::process::Output;
 use std::thread;
 
 use common::{protocol_files, repo_root, run_at_repo_root, text};
+use frozen::{Frozen, Record};
 
 const SEED: &str = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
@@ -73,11 +76,19 @@ fn parts(stdout: &str) -> (Vec<String>, BTreeMap<String, String>) {
     (lines, verified)
 }
 
-/// A block without an assertion has a result in a unified transcript only, and the arguments and
-/// the result of an inlined function have a generated name in a legacy one only.
-fn same_session(what: &str, old: &str, new: &str) {
-    let ((mut lines, verified), (new_lines, mut new_verified)) = (parts(old), parts(new));
+/// A legacy session in the form of a unified one, except for the types of its values, and without
+/// the generated names that the arguments and the result of an inlined function have in it.
+fn session(exit: i32, stdout: &str) -> Record {
+    let (mut lines, verified) = parts(stdout);
     lines.retain(|line| !line.trim_start().starts_with("$fn_"));
+    lines.extend((verified.iter()).map(|(block, result)| format!("  {block}: {result}")));
+    Record { exit, lines }
+}
+
+/// A block without an assertion has a result in a unified transcript only.
+fn same_session(what: &str, old: &Record, new: &str) {
+    let (lines, verified) = parts(&old.lines.join("\n"));
+    let (new_lines, mut new_verified) = parts(new);
     assert_eq!(lines, new_lines, "{what}");
     new_verified.retain(|block, result| verified.contains_key(block) || result == "FAIL");
     assert_eq!(verified, new_verified, "{what}");
@@ -101,8 +112,8 @@ fn over_roots(check: impl Fn(&str) -> usize + Sync) -> usize {
     })
 }
 
-fn sent_names(transcript: &str) -> Vec<String> {
-    let mut names: Vec<String> = (transcript.lines())
+fn sent_names(session: &Record) -> Vec<String> {
+    let mut names: Vec<String> = (session.lines.iter())
         .filter(|line| line.starts_with("  ["))
         .map(|line| {
             let head = line.split_once(": ").unwrap().0;
@@ -114,8 +125,8 @@ fn sent_names(transcript: &str) -> Vec<String> {
     names
 }
 
-/// The number of faults with which both runs were compared.
-fn same_runs(name: &str) -> usize {
+/// The number of sessions that were compared.
+fn same_runs(frozen: &Frozen, name: &str) -> usize {
     let (old, new) = (&format!("{OLD_TEXTS}/{name}"), &format!("examples/{name}"));
     let both = |options: &[&str]| {
         (
@@ -123,42 +134,53 @@ fn same_runs(name: &str) -> usize {
             run(&[&["run", new, "--unified", "--seed", SEED], options].concat()),
         )
     };
-    let ((code, transcript, _), (new_code, new_transcript, gas)) = both(&["--trace"]);
-    assert_eq!(code, new_code, "{name}: {gas}");
-    if transcript.is_empty() {
-        assert_eq!(new_transcript, "", "{name}");
-        return 0;
+    let kept = |what: &str, legacy: Record| {
+        let kept = frozen.check(what, &legacy);
+        kept.unwrap_or_else(|e| panic!("{e}"))
+    };
+    let ((code, old, _), (new_code, new, gas)) = both(&["--trace"]);
+    let honest = kept(&format!("{name} --trace"), session(code, &old));
+    assert_eq!(honest.exit, new_code, "{name}: {gas}");
+    if honest.lines.is_empty() {
+        assert_eq!(new, "", "{name}");
+        return 1;
     }
-    same_session(name, &transcript, &new_transcript);
+    same_session(name, honest, &new);
     assert!(gas.lines().any(|l| l.ends_with(" total")), "{name}: {gas}");
 
-    let names = sent_names(&transcript);
+    let names = sent_names(honest);
     for var in &names {
-        let what = format!("{name} --tamper {var}");
+        let what = format!("{name} --trace --tamper {var}");
         let ((code, old, _), (new_code, new, errors)) = both(&["--trace", "--tamper", var]);
-        assert_eq!(code, new_code, "{what}: {errors}");
+        let tampered = kept(&what, session(code, &old));
+        assert_eq!(tampered.exit, new_code, "{what}: {errors}");
         assert!(new.contains("(TAMPERED, sent "), "{what}: {errors}");
-        same_session(&what, &old, &new);
+        same_session(&what, tampered, &new);
 
         let what = format!("{name} --drop {var}");
-        let ((code, _, stopped), (new_code, new, blocked)) = both(&["--drop", var]);
-        assert_eq!(code, new_code, "{what}: {stopped}{blocked}");
+        let ((exit, _, stopped), (new_code, new, blocked)) = both(&["--drop", var]);
+        let waits = format!("error: `{var}` was dropped: ");
+        let waiting = stopped.lines().find(|l| l.starts_with(&waits));
+        let lines = waiting.map(str::to_string).into_iter().collect();
+        let stopped = kept(&what, Record { exit, lines });
+        assert_eq!(stopped.exit, new_code, "{what}: {stopped}\n{blocked}");
         let dropped = format!(" send {var}: DROPPED");
         assert!(new.lines().any(|l| l.ends_with(&dropped)), "{what}: {new}");
-        let waits = format!("error: `{var}` was dropped: ");
-        if let Some(role) = stopped.lines().find_map(|l| l.strip_prefix(&waits)) {
+        if let Some(role) = stopped.lines.first() {
+            let role = role.strip_prefix(&waits).unwrap();
             let role = role.strip_suffix(" cannot continue").unwrap();
             let blocks = format!("role `{role}` is blocked: `{var}` was never delivered");
             assert!(blocked.contains(&blocks), "{what}: {blocked}");
         }
     }
-    2 * names.len()
+    1 + 2 * names.len()
 }
 
 #[test]
 fn a_converted_root_traces_and_takes_faults_as_its_old_text() {
-    let faults = over_roots(same_runs);
-    assert!(faults >= 12, "only {faults} faults");
+    let frozen = Frozen::read("run");
+    let sessions = over_roots(|name| same_runs(&frozen, name));
+    assert_eq!(sessions, frozen.records.len());
 }
 
 /// A report without its lines and gas, which differ between the generated text and direct
@@ -198,7 +220,15 @@ fn without_measures(finding: &str) -> String {
     shown.collect::<Vec<_>>().join(" ")
 }
 
-fn same_fuzzing(name: &str) -> usize {
+/// The report of a campaign, or why a role cannot be fuzzed.
+fn campaign((exit, report, why): (i32, String, String)) -> Record {
+    let report = without_places(&report) + if exit == 3 { why.as_str() } else { "" };
+    let lines = report.lines().map(str::to_string).collect();
+    Record { exit, lines }
+}
+
+/// The number of campaigns that were compared.
+fn same_fuzzing(frozen: &Frozen, name: &str) -> usize {
     let (old, new) = (&format!("{OLD_TEXTS}/{name}"), &format!("examples/{name}"));
     let text = std::fs::read_to_string(repo_root().join(old)).unwrap();
     let mut roles: Vec<&str> = (text.split("role ").skip(1))
@@ -206,32 +236,28 @@ fn same_fuzzing(name: &str) -> usize {
         .collect();
     roles.sort_unstable();
     roles.dedup();
-    let mut fuzzed = 0;
-    for role in roles {
+    for &role in &roles {
         for unchecked in [&[][..], &["--unchecked"]] {
-            let options = [&["--role", role, "--iterations", "60"], unchecked].concat();
-            let (code, report, why) = run(&[&["fuzz", old], &options[..]].concat());
-            let (new_code, new_report, new_why) =
-                run(&[&["fuzz", new, "--unified"], &options[..]].concat());
-            let what = format!("{name} {options:?}");
-            assert_eq!(code, new_code, "{what}: {why}{new_why}");
-            assert_eq!(
-                without_places(&report),
-                without_places(&new_report),
-                "{what}"
-            );
-            if code == 3 {
-                assert_eq!(why, new_why, "{what}");
-            }
-            fuzzed += usize::from(!report.is_empty());
+            let options = [&["--role", role][..], unchecked].concat();
+            let what = format!("{name} {}", options.join(" "));
+            let options = [&options[..], &["--iterations", "60"]].concat();
+            let old = campaign(run(&[&["fuzz", old], &options[..]].concat()));
+            let kept = (frozen.check(&what, &old)).unwrap_or_else(|e| panic!("{e}"));
+            let (code, report, why) = run(&[&["fuzz", new, "--unified"], &options[..]].concat());
+            let shown = format!("{what}: {why}");
+            assert_eq!(*kept, campaign((code, report, why)), "{shown}");
         }
     }
-    fuzzed
+    2 * roles.len()
 }
 
 #[test]
 fn a_converted_root_fuzzes_as_its_old_text() {
-    let fuzzed = over_roots(same_fuzzing);
+    let frozen = Frozen::read("fuzz");
+    let campaigns = over_roots(|name| same_fuzzing(&frozen, name));
+    assert_eq!(campaigns, frozen.records.len());
+    let has_report = |record: &&Record| record.exit != 3 && !record.lines.is_empty();
+    let fuzzed = frozen.records.values().filter(has_report).count();
     assert!(fuzzed >= 100, "only {fuzzed} roles were fuzzed");
 }
 
@@ -246,14 +272,23 @@ fn unified_tests_use_the_gas_of_the_legacy_report() {
             })
             .collect()
     };
+    let table = std::fs::read_to_string(repo_root().join("lib/lang/test-gas-isa2.txt")).unwrap();
     for (file, tests) in [("examples/lang/modmul256.mb", 5), ("lib/lang/sha256.mb", 4)] {
+        let recorded: Vec<(String, u64)> = (table.lines())
+            .filter_map(|line| {
+                line.strip_prefix(file)?
+                    .strip_prefix(": ")?
+                    .rsplit_once(": ")
+            })
+            .map(|(name, gas)| (name.to_string(), gas.parse().unwrap()))
+            .collect();
+        assert_eq!(recorded.len(), tests, "{file}");
         let (code, old, _) = run(&["lower", "run-tests", file, "--profile", "default"]);
         assert_eq!(code, 0, "{old}");
         let (code, new, _) = run(&["test", file, "--unified"]);
         assert_eq!(code, 0, "{new}");
-        let old = gas(&old, "compiled gas ", ")");
-        assert_eq!(old.len(), tests, "{file}");
-        assert_eq!(old, gas(&new, "gas ", ")"), "{file}");
+        assert_eq!(gas(&old, "compiled gas ", ")"), recorded, "{file}");
+        assert_eq!(gas(&new, "gas ", ")"), recorded, "{file}");
     }
 }
 

@@ -1,0 +1,1806 @@
+== bad_ecdh_leak.mb --role Alice: 1
+== bad_ecdh_leak.mb --role Alice --unchecked: 0
+fuzz BadEcdhLeak role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== bad_ecdh_leak.mb --role Bob: 1
+== bad_ecdh_leak.mb --role Bob --unchecked: 0
+fuzz BadEcdhLeak role Bob seed 0x0: exchange.A (Point), leak.shared (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== bad_fn_arity.mb --role Alice: 1
+== bad_fn_arity.mb --role Alice --unchecked: 1
+== bad_fn_capture.mb --role Alice: 1
+== bad_fn_capture.mb --role Alice --unchecked: 1
+== bad_fn_hash_scalar.mb --role Alice: 1
+== bad_fn_hash_scalar.mb --role Alice --unchecked: 1
+== bad_fn_inv_zero_param.mb --role Alice: 1
+== bad_fn_inv_zero_param.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_fn_nonce_hash_blinded.mb --role Alice: 1
+== bad_fn_nonce_hash_blinded.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_fn_nonce_hash_blinded.mb --role Bob: 1
+== bad_fn_nonce_hash_blinded.mb --role Bob --unchecked: 0
+fuzz BadFnNonceHashBlinded role Bob seed 0x0: s1.c (Bytes), s2.sig (Scalar)
+  60 cases, 41 accepted, 0 finding(s)
+== bad_fn_nonce_hash_double.mb --role Alice: 1
+== bad_fn_nonce_hash_double.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_fn_nonce_hash_double.mb --role Bob: 1
+== bad_fn_nonce_hash_double.mb --role Bob --unchecked: 0
+fuzz BadFnNonceHashDouble role Bob seed 0x0: s1.c1 (Bytes), s2.c2 (Bytes), s3.s2 (Scalar), s3.k1 (Scalar)
+  60 cases, 39 accepted, 0 finding(s)
+== bad_fn_nonce_hash_linear.mb --role Alice: 1
+== bad_fn_nonce_hash_linear.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_fn_nonce_hash_linear.mb --role Bob: 1
+== bad_fn_nonce_hash_linear.mb --role Bob --unchecked: 0
+fuzz BadFnNonceHashLinear role Bob seed 0x0: s1.sig (Scalar), s2.c (Bytes)
+  60 cases, 45 accepted, 0 finding(s)
+== bad_fn_nonce_hash_revealed.mb --role Alice: 1
+== bad_fn_nonce_hash_revealed.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_fn_nonce_hash_revealed.mb --role Bob: 1
+== bad_fn_nonce_hash_revealed.mb --role Bob --unchecked: 0
+fuzz BadFnNonceHashRevealed role Bob seed 0x0: s1.k1 (Scalar), s2.c (Bytes)
+  60 cases, 45 accepted, 0 finding(s)
+== bad_fn_nonce_reuse.mb --role Prover: 1
+== bad_fn_nonce_reuse.mb --role Prover --unchecked: 0
+fuzz BadFnNonceReuse role Prover seed 0x0: round1.c1 (Scalar), round1.c2 (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== bad_fn_nonce_reuse.mb --role Verifier: 1
+== bad_fn_nonce_reuse.mb --role Verifier --unchecked: 0
+fuzz BadFnNonceReuse role Verifier seed 0x0: round1.R (Point), respond.s1 (Scalar), respond.s2 (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== bad_fn_random.mb --role Alice: 1
+== bad_fn_random.mb --role Alice --unchecked: 1
+== bad_fn_recursion.mb --role Alice: 1
+== bad_fn_recursion.mb --role Alice --unchecked: 1
+== bad_fn_type_mismatch.mb --role Alice: 1
+== bad_fn_type_mismatch.mb --role Alice --unchecked: 1
+== bad_mask_cancel.mb --role Alice: 1
+== bad_mask_cancel.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_mask_cancel.mb --role Bob: 1
+== bad_mask_cancel.mb --role Bob --unchecked: 0
+fuzz BadMaskCancel role Bob seed 0x0: leak.leaked (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== bad_nonce_reuse.mb --role Prover: 1
+== bad_nonce_reuse.mb --role Prover --unchecked: 0
+fuzz BadNonceReuse role Prover seed 0x0: round_one.c1 (Scalar), round_one.c2 (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== bad_nonce_reuse.mb --role Verifier: 1
+== bad_nonce_reuse.mb --role Verifier --unchecked: 0
+fuzz BadNonceReuse role Verifier seed 0x0: round_one.R (Point), respond_twice.s1 (Scalar), respond_twice.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== bad_secret_leak.mb --role Alice: 1
+== bad_secret_leak.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_secret_leak.mb --role Bob: 1
+== bad_secret_leak.mb --role Bob --unchecked: 0
+fuzz BadSecretLeak role Bob seed 0x0: oops.x (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== bad_unblinded_hash.mb --role Alice: 1
+== bad_unblinded_hash.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bad_unblinded_hash.mb --role Bob: 1
+== bad_unblinded_hash.mb --role Bob --unchecked: 0
+fuzz BadUnblindedHash role Bob seed 0x0: commit.commitment (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== bad_unknown_var.mb --role Alice: 1
+== bad_unknown_var.mb --role Alice --unchecked: 1
+== bad_unknown_var.mb --role Bob: 1
+== bad_unknown_var.mb --role Bob --unchecked: 1
+== bytes/half_key.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/half_key.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/half_key.mb --role Bob: 0
+fuzz HalfKey role Bob seed 0x0: label.id (Bytes<16>), label.mac (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== bytes/half_key.mb --role Bob --unchecked: 0
+fuzz HalfKey role Bob seed 0x0: label.id (Bytes<16>), label.mac (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== bytes/halves.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/halves.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/halves.mb --role Bob: 0
+fuzz Halves role Bob seed 0x0: first.lo (Bytes<16>), second.tag (Bytes<19>)
+  60 cases, 30 accepted, 0 finding(s)
+== bytes/halves.mb --role Bob --unchecked: 0
+fuzz Halves role Bob seed 0x0: first.lo (Bytes<16>), second.tag (Bytes<19>)
+  60 cases, 30 accepted, 0 finding(s)
+== bytes/short_nonce.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/short_nonce.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/short_nonce.mb --role Bob: 0
+fuzz ShortNonce role Bob seed 0x0: hello.n (Bytes<16>)
+  60 cases, 60 accepted, 0 finding(s)
+== bytes/short_nonce.mb --role Bob --unchecked: 0
+fuzz ShortNonce role Bob seed 0x0: hello.n (Bytes<16>)
+  60 cases, 60 accepted, 0 finding(s)
+== bytes/split_key.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/split_key.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== bytes/split_key.mb --role Bob: 0
+fuzz SplitKey role Bob seed 0x0: hello.hdr (Bytes<22>), hello.id (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== bytes/split_key.mb --role Bob --unchecked: 0
+fuzz SplitKey role Bob seed 0x0: hello.hdr (Bytes<22>), hello.id (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== checks/paired_echo.mb --role Initiator: 0
+fuzz PairedEcho role Initiator seed 0x0: echo.echoed (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== checks/paired_echo.mb --role Initiator --unchecked: 0
+fuzz PairedEcho role Initiator seed 0x0: echo.echoed (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== checks/paired_echo.mb --role Responder: 0
+fuzz PairedEcho role Responder seed 0x0: hello.N (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== checks/paired_echo.mb --role Responder --unchecked: 0
+fuzz PairedEcho role Responder seed 0x0: hello.N (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== commit_reveal.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== commit_reveal.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== commit_reveal.mb --role Bob: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== commit_reveal.mb --role Bob --unchecked: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/blind_schnorr.mb --role Signer: 0
+fuzz BlindSchnorr role Signer seed 0x0: blind.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== concurrent/blind_schnorr.mb --role Signer --unchecked: 0
+fuzz BlindSchnorr role Signer seed 0x0: blind.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== concurrent/blind_schnorr.mb --role User: 0
+fuzz BlindSchnorr role User seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== concurrent/blind_schnorr.mb --role User --unchecked: 0
+fuzz BlindSchnorr role User seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== concurrent/blind_schnorr.mb --role Verifier: 0
+fuzz BlindSchnorr role Verifier seed 0x0: unblind.R2 (Point), unblind.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/blind_schnorr.mb --role Verifier --unchecked: 0
+fuzz BlindSchnorr role Verifier seed 0x0: unblind.R2 (Point), unblind.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/musig_2of2.mb --role A: 0
+fuzz MuSig2of2 role A seed 0x0: commit.RB (Point), cosign.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/musig_2of2.mb --role A --unchecked: 0
+fuzz MuSig2of2 role A seed 0x0: commit.RB (Point), cosign.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/musig_2of2.mb --role B: 0
+fuzz MuSig2of2 role B seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== concurrent/musig_2of2.mb --role B --unchecked: 0
+fuzz MuSig2of2 role B seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== concurrent/musig_2of2.mb --role Verifier: 0
+fuzz MuSig2of2 role Verifier seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/musig_2of2.mb --role Verifier --unchecked: 0
+fuzz MuSig2of2 role Verifier seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/nonce_fold.mb --role A: 0
+fuzz NonceFold role A seed 0x0: sign_b.RB (Point), sign_b.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/nonce_fold.mb --role A --unchecked: 0
+fuzz NonceFold role A seed 0x0: sign_b.RB (Point), sign_b.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/nonce_fold.mb --role B: 3
+error: cannot fuzz: role B receives no wire message
+== concurrent/nonce_fold.mb --role B --unchecked: 3
+error: cannot fuzz: role B receives no wire message
+== concurrent/nonce_fold.mb --role Log: 0
+fuzz NonceFold role Log seed 0x0: fold.sa (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== concurrent/nonce_fold.mb --role Log --unchecked: 0
+fuzz NonceFold role Log seed 0x0: fold.sa (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== concurrent/response_sum.mb --role S: 3
+error: cannot fuzz: role S receives no wire message
+== concurrent/response_sum.mb --role S --unchecked: 3
+error: cannot fuzz: role S receives no wire message
+== concurrent/response_sum.mb --role V: 0
+fuzz ResponseSum role V seed 0x0: sign.R1 (Point), sign.s1 (Scalar), sign.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/response_sum.mb --role V --unchecked: 0
+fuzz ResponseSum role V seed 0x0: sign.R1 (Point), sign.s1 (Scalar), sign.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/unblind_offset.mb --role S: 0
+fuzz OffsetUnblind role S seed 0x0: blind.A (Point)
+  60 cases, 21 accepted, 0 finding(s)
+== concurrent/unblind_offset.mb --role S --unchecked: 0
+fuzz OffsetUnblind role S seed 0x0: blind.A (Point)
+  60 cases, 21 accepted, 0 finding(s)
+== concurrent/unblind_offset.mb --role U: 0
+fuzz OffsetUnblind role U seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== concurrent/unblind_offset.mb --role U --unchecked: 0
+fuzz OffsetUnblind role U seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/blind_otp_secure.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/blind_otp_secure.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/blind_otp_secure.mb --role Bob: 0
+fuzz BlindOtpSecure role Bob seed 0x0: blind.blinded (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/blind_otp_secure.mb --role Bob --unchecked: 0
+fuzz BlindOtpSecure role Bob seed 0x0: blind.blinded (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/blinding_inv.mb --role Alice: 0
+fuzz BlindingInv role Alice seed 0x0: echo.echoed (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/blinding_inv.mb --role Alice --unchecked: 0
+fuzz BlindingInv role Alice seed 0x0: echo.echoed (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/blinding_inv.mb --role Bob: 0
+fuzz BlindingInv role Bob seed 0x0: blind.blinded (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== corpus/blinding_inv.mb --role Bob --unchecked: 0
+fuzz BlindingInv role Bob seed 0x0: blind.blinded (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== corpus/chaum_pedersen.mb --role Prover: 0
+fuzz ChaumPedersen role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/chaum_pedersen.mb --role Prover --unchecked: 0
+fuzz ChaumPedersen role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/chaum_pedersen.mb --role Verifier: 0
+fuzz ChaumPedersen role Verifier seed 0x0: commit.R1 (Point), commit.R2 (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/chaum_pedersen.mb --role Verifier --unchecked: 0
+fuzz ChaumPedersen role Verifier seed 0x0: commit.R1 (Point), commit.R2 (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/commit_reveal.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/commit_reveal.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/commit_reveal.mb --role Bob: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/commit_reveal.mb --role Bob --unchecked: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/commit_reveal_trusted_ok.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/commit_reveal_trusted_ok.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/commit_reveal_trusted_ok.mb --role Bob: 0
+fuzz CommitRevealTrusted role Bob seed 0x0: open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/commit_reveal_trusted_ok.mb --role Bob --unchecked: 0
+fuzz CommitRevealTrusted role Bob seed 0x0: open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/dh_mac_hash.mb --role Alice: 0
+fuzz DHMacHash role Alice seed 0x0: exchange.EB (Point), mac_b.tag_b (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/dh_mac_hash.mb --role Alice --unchecked: 0
+fuzz DHMacHash role Alice seed 0x0: exchange.EB (Point), mac_b.tag_b (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/dh_mac_hash.mb --role Bob: 0
+fuzz DHMacHash role Bob seed 0x0: exchange.EA (Point), mac_a.tag_a (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/dh_mac_hash.mb --role Bob --unchecked: 0
+fuzz DHMacHash role Bob seed 0x0: exchange.EA (Point), mac_a.tag_a (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/dh_static_key.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/dh_static_key.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/dh_static_key.mb --role Bob: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/dh_static_key.mb --role Bob --unchecked: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/dh_static_key.mb --role secrets to attacker knowledge), a and b are known and a*B = a*b*G is
+//     derivable, so the old session key is recomputable: no forward secrecy.
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, secrecy HOLDS,
+//   secrecy forward VIOLATED.
+protocol DHStaticKey: 1
+== corpus/dh_static_key.mb --role secrets to attacker knowledge), a and b are known and a*B = a*b*G is
+//     derivable, so the old session key is recomputable: no forward secrecy.
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, secrecy HOLDS,
+//   secrecy forward VIOLATED.
+protocol DHStaticKey --unchecked: 1
+== corpus/dh_unauth.mb --role Alice: 0
+fuzz DHUnauth role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/dh_unauth.mb --role Alice --unchecked: 0
+fuzz DHUnauth role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/dh_unauth.mb --role Bob: 0
+fuzz DHUnauth role Bob seed 0x0: exchange.A (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/dh_unauth.mb --role Bob --unchecked: 0
+fuzz DHUnauth role Bob seed 0x0: exchange.A (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/elgamal_exchange.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/elgamal_exchange.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/elgamal_exchange.mb --role Bob: 0
+fuzz ElGamalExchange role Bob seed 0x0: encrypt.C1 (Point), encrypt.C2 (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/elgamal_exchange.mb --role Bob --unchecked: 0
+fuzz ElGamalExchange role Bob seed 0x0: encrypt.C1 (Point), encrypt.C2 (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/fs_challenge_binds_decoy.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/fs_challenge_binds_decoy.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/fs_challenge_binds_decoy.mb --role Verifier: 0
+fuzz ChallengeBindsDecoy role Verifier seed 0x0: prove.X (Point), prove.z (Scalar), prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/fs_challenge_binds_decoy.mb --role Verifier --unchecked: 0
+fuzz ChallengeBindsDecoy role Verifier seed 0x0: prove.X (Point), prove.z (Scalar), prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/generator_basis_difference_leak.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/generator_basis_difference_leak.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/generator_basis_difference_leak.mb --role Bob: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/generator_basis_difference_leak.mb --role Bob --unchecked: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/generator_basis_sum_leak.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/generator_basis_sum_leak.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/generator_basis_sum_leak.mb --role Bob: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/generator_basis_sum_leak.mb --role Bob --unchecked: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/interleaving_dual_confirmation.mb --role Alice: 0
+fuzz InterleavingDualConfirmation role Alice seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/interleaving_dual_confirmation.mb --role Alice --unchecked: 0
+fuzz InterleavingDualConfirmation role Alice seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/interleaving_dual_confirmation.mb --role Bob: 2
+fuzz InterleavingDualConfirmation role Bob seed 0x0: respond.n1 (Scalar), respond.t1 (Bytes), respond.n2 (Scalar), respond.t2 (Bytes)
+  60 cases, 0 accepted, 1 finding(s)
+finding N: timing signal: rejection gas tells which secret-dependent check failed line N: N, line N: N)
+    milkybar-fuzz-script 1
+    role Bob
+    seed 0x0
+    session 0
+    deliver respond.n1 0x0000000000000000000000000000000000000000000000000000000000000000  # 0
+    milkybar-fuzz-script 1
+    role Bob
+    seed 0x0
+    session 0
+    deliver respond.n2 0x0000000000000000000000000000000000000000000000000000000000000000  # 0
+== corpus/interleaving_dual_confirmation.mb --role Bob --unchecked: 2
+fuzz InterleavingDualConfirmation role Bob seed 0x0: respond.n1 (Scalar), respond.t1 (Bytes), respond.n2 (Scalar), respond.t2 (Bytes)
+  60 cases, 0 accepted, 1 finding(s)
+finding N: timing signal: rejection gas tells which secret-dependent check failed line N: N, line N: N)
+    milkybar-fuzz-script 1
+    role Bob
+    seed 0x0
+    session 0
+    deliver respond.n1 0x0000000000000000000000000000000000000000000000000000000000000000  # 0
+    milkybar-fuzz-script 1
+    role Bob
+    seed 0x0
+    session 0
+    deliver respond.n2 0x0000000000000000000000000000000000000000000000000000000000000000  # 0
+== corpus/kex_identity_point_attack.mb --role Alice: 0
+fuzz KexIdentityPointAttack role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/kex_identity_point_attack.mb --role Alice --unchecked: 0
+fuzz KexIdentityPointAttack role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/kex_identity_point_attack.mb --role Bob: 0
+fuzz KexIdentityPointAttack role Bob seed 0x0: exchange.A (Point), derive.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/kex_identity_point_attack.mb --role Bob --unchecked: 0
+fuzz KexIdentityPointAttack role Bob seed 0x0: exchange.A (Point), derive.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/kex_static_auth_fix_ok.mb --role Alice: 0
+fuzz KexStaticAuthFix role Alice seed 0x0: exchange.EB (Point), mac_b.tag_b (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/kex_static_auth_fix_ok.mb --role Alice --unchecked: 0
+fuzz KexStaticAuthFix role Alice seed 0x0: exchange.EB (Point), mac_b.tag_b (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/kex_static_auth_fix_ok.mb --role Bob: 0
+fuzz KexStaticAuthFix role Bob seed 0x0: exchange.EA (Point), mac_a.tag_a (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/kex_static_auth_fix_ok.mb --role Bob --unchecked: 0
+fuzz KexStaticAuthFix role Bob seed 0x0: exchange.EA (Point), mac_a.tag_a (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/key_confusion_unknown_key_share.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/key_confusion_unknown_key_share.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/key_confusion_unknown_key_share.mb --role Bob: 0
+fuzz KeyConfusionUnknownKeyShare role Bob seed 0x0: publish.A (Point), confirm.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/key_confusion_unknown_key_share.mb --role Bob --unchecked: 0
+fuzz KeyConfusionUnknownKeyShare role Bob seed 0x0: publish.A (Point), confirm.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/linear_secret_relation_leak.mb --role Alice: 1
+== corpus/linear_secret_relation_leak.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/linear_secret_relation_leak.mb --role Bob: 1
+== corpus/linear_secret_relation_leak.mb --role Bob --unchecked: 0
+fuzz LinearSecretRelationLeak role Bob seed 0x0: leak.s1 (Scalar), leak.s2 (Scalar)
+  60 cases, 31 accepted, 0 finding(s)
+== corpus/multiple_generators_distinct.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/multiple_generators_distinct.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/multiple_generators_distinct.mb --role Bob: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/multiple_generators_distinct.mb --role Bob --unchecked: 3
+error: cannot fuzz: role Bob receives no wire message
+== corpus/multiple_generators_mask_trap.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/multiple_generators_mask_trap.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/multiple_generators_mask_trap.mb --role Bob: 0
+fuzz MultipleGeneratorsMaskTrap role Bob seed 0x0: publish.out (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/multiple_generators_mask_trap.mb --role Bob --unchecked: 0
+fuzz MultipleGeneratorsMaskTrap role Bob seed 0x0: publish.out (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/nonce_bias_two_equations.mb --role Prover: 1
+== corpus/nonce_bias_two_equations.mb --role Prover --unchecked: 0
+fuzz NonceBiasTwoEquations role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/nonce_bias_two_equations.mb --role Verifier: 1
+== corpus/nonce_bias_two_equations.mb --role Verifier --unchecked: 0
+fuzz NonceBiasTwoEquations role Verifier seed 0x0: commit.R (Point), commit.R2 (Point), respond.s1 (Scalar), respond.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/nonce_deterministic_reuse.mb --role Prover: 1
+== corpus/nonce_deterministic_reuse.mb --role Prover --unchecked: 0
+fuzz NonceDeterministicReuse role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/nonce_deterministic_reuse.mb --role Verifier: 1
+== corpus/nonce_deterministic_reuse.mb --role Verifier --unchecked: 0
+fuzz NonceDeterministicReuse role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/nonce_fixed_zero.mb --role Prover: 1
+== corpus/nonce_fixed_zero.mb --role Prover --unchecked: 0
+fuzz NonceFixedZero role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/nonce_fixed_zero.mb --role Verifier: 1
+== corpus/nonce_fixed_zero.mb --role Verifier --unchecked: 0
+fuzz NonceFixedZero role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/nonce_reuse.mb --role Prover: 1
+== corpus/nonce_reuse.mb --role Prover --unchecked: 0
+fuzz NonceReuse role Prover seed 0x0: challenge.c1 (Scalar), challenge.c2 (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== corpus/nonce_reuse.mb --role Verifier: 1
+== corpus/nonce_reuse.mb --role Verifier --unchecked: 0
+fuzz NonceReuse role Verifier seed 0x0: commit.R (Point), respond.s1 (Scalar), respond.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/nonce_reuse_cross_session_role.mb --role Prover: 1
+== corpus/nonce_reuse_cross_session_role.mb --role Prover --unchecked: 0
+fuzz NonceReuseCrossSession role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/nonce_reuse_cross_session_role.mb --role Verifier: 1
+== corpus/nonce_reuse_cross_session_role.mb --role Verifier --unchecked: 0
+fuzz NonceReuseCrossSession role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/nonce_reuse_cross_session_role.mb --role level, so it is a long-term
+//   value reused across the two declared sessions (sessions Prover=2, Verifier=2).
+//   Session transcripts are R = k*G (same R in both), fresh challenges c1 != c2, and
+//   responses s1 = k + c1*x and s2 = k + c2*x.
+//   Expected verdict — secrecy Prover.x: VIOLATED. Subtracting responses cancels the reused
+//     nonce: s1 - s2 = (c1 - c2)*x, so x = (s1 - s2)/(c1 - c2) from public wire values.
+//   Check expectation — check: REJECT (nonce reuse: one nonce masks two separate session
+//     outputs across declared sessions). The static analyzer tracks nonce use syntactically
+//     within a single binding/run and may accept role-level cross-session reuse; if it
+//     accepts, that is a missed nonce-reuse bug (classified in RESULTS.md).
+// Expected engine: check accept (gap) / secrecy VIOLATED (confirmed concrete).
+protocol NonceReuseCrossSession: 1
+== corpus/nonce_reuse_cross_session_role.mb --role level, so it is a long-term
+//   value reused across the two declared sessions (sessions Prover=2, Verifier=2).
+//   Session transcripts are R = k*G (same R in both), fresh challenges c1 != c2, and
+//   responses s1 = k + c1*x and s2 = k + c2*x.
+//   Expected verdict — secrecy Prover.x: VIOLATED. Subtracting responses cancels the reused
+//     nonce: s1 - s2 = (c1 - c2)*x, so x = (s1 - s2)/(c1 - c2) from public wire values.
+//   Check expectation — check: REJECT (nonce reuse: one nonce masks two separate session
+//     outputs across declared sessions). The static analyzer tracks nonce use syntactically
+//     within a single binding/run and may accept role-level cross-session reuse; if it
+//     accepts, that is a missed nonce-reuse bug (classified in RESULTS.md).
+// Expected engine: check accept (gap) / secrecy VIOLATED (confirmed concrete).
+protocol NonceReuseCrossSession --unchecked: 1
+== corpus/okamoto.mb --role Prover: 0
+fuzz Okamoto role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/okamoto.mb --role Prover --unchecked: 0
+fuzz Okamoto role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/okamoto.mb --role Verifier: 0
+fuzz Okamoto role Verifier seed 0x0: commit.R (Point), respond.s1 (Scalar), respond.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/okamoto.mb --role Verifier --unchecked: 0
+fuzz Okamoto role Verifier seed 0x0: commit.R (Point), respond.s1 (Scalar), respond.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/or_proof.mb --role Other: 3
+error: cannot fuzz: role Other receives no wire message
+== corpus/or_proof.mb --role Other --unchecked: 3
+error: cannot fuzz: role Other receives no wire message
+== corpus/or_proof.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/or_proof.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/or_proof.mb --role Verifier: 0
+fuzz ORProof role Verifier seed 0x0: prove.R0 (Point), prove.R1 (Point), prove.c0 (Scalar), prove.s0 (Scalar), prove.s1 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/or_proof.mb --role Verifier --unchecked: 0
+fuzz ORProof role Verifier seed 0x0: prove.R0 (Point), prove.R1 (Point), prove.c0 (Scalar), prove.s0 (Scalar), prove.s1 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/or_proof_hvzk_inexpressible.mb --role Other: 3
+error: cannot fuzz: role Other receives no wire message
+== corpus/or_proof_hvzk_inexpressible.mb --role Other --unchecked: 3
+error: cannot fuzz: role Other receives no wire message
+== corpus/or_proof_hvzk_inexpressible.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/or_proof_hvzk_inexpressible.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/or_proof_hvzk_inexpressible.mb --role Verifier: 0
+fuzz ORProofHVZK role Verifier seed 0x0: prove.R0 (Point), prove.R1 (Point), prove.c0 (Scalar), prove.s0 (Scalar), prove.s1 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/or_proof_hvzk_inexpressible.mb --role Verifier --unchecked: 0
+fuzz ORProofHVZK role Verifier seed 0x0: prove.R0 (Point), prove.R1 (Point), prove.c0 (Scalar), prove.s0 (Scalar), prove.s1 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/pedersen_commitment_rerandomize.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/pedersen_commitment_rerandomize.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/pedersen_commitment_rerandomize.mb --role Bob: 0
+fuzz PedersenCommitmentRerandomize role Bob seed 0x0: commit.C (Point), open.x (Scalar), open.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/pedersen_commitment_rerandomize.mb --role Bob --unchecked: 0
+fuzz PedersenCommitmentRerandomize role Bob seed 0x0: commit.C (Point), open.x (Scalar), open.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/pedersen_hiding.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/pedersen_hiding.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/pedersen_hiding.mb --role Bob: 0
+fuzz PedersenHiding role Bob seed 0x0: commit.C (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== corpus/pedersen_hiding.mb --role Bob --unchecked: 0
+fuzz PedersenHiding role Bob seed 0x0: commit.C (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== corpus/pedersen_opening.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/pedersen_opening.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/pedersen_opening.mb --role Bob: 0
+fuzz PedersenOpening role Bob seed 0x0: open.x (Scalar), open.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/pedersen_opening.mb --role Bob --unchecked: 0
+fuzz PedersenOpening role Bob seed 0x0: open.x (Scalar), open.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/prod3_leak.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/prod3_leak.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/prod3_leak.mb --role Bob: 0
+fuzz Prod3Leak role Bob seed 0x0: leak.r1 (Scalar), leak.r2 (Scalar), leak.r3 (Scalar)
+  60 cases, 29 accepted, 0 finding(s)
+== corpus/prod3_leak.mb --role Bob --unchecked: 0
+fuzz Prod3Leak role Bob seed 0x0: leak.r1 (Scalar), leak.r2 (Scalar), leak.r3 (Scalar)
+  60 cases, 29 accepted, 0 finding(s)
+== corpus/product_row_single.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/product_row_single.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/product_row_single.mb --role Bob: 0
+fuzz ProductRowSingle role Bob seed 0x0: publish.r1 (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/product_row_single.mb --role Bob --unchecked: 0
+fuzz ProductRowSingle role Bob seed 0x0: publish.r1 (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/product_rows_unknown_factor.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/product_rows_unknown_factor.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/product_rows_unknown_factor.mb --role Bob: 0
+fuzz ProductRowsUnknownFactor role Bob seed 0x0: publish.r1 (Scalar), publish.r2 (Scalar)
+  60 cases, 31 accepted, 0 finding(s)
+== corpus/product_rows_unknown_factor.mb --role Bob --unchecked: 0
+fuzz ProductRowsUnknownFactor role Bob seed 0x0: publish.r1 (Scalar), publish.r2 (Scalar)
+  60 cases, 31 accepted, 0 finding(s)
+== corpus/ratio_composite_divisor.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/ratio_composite_divisor.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/ratio_composite_divisor.mb --role Bob: 0
+fuzz RatioCompositeDivisor role Bob seed 0x0: send.r1 (Scalar), send.r2 (Scalar)
+  60 cases, 31 accepted, 0 finding(s)
+== corpus/ratio_composite_divisor.mb --role Bob --unchecked: 0
+fuzz RatioCompositeDivisor role Bob seed 0x0: send.r1 (Scalar), send.r2 (Scalar)
+  60 cases, 31 accepted, 0 finding(s)
+== corpus/reflection_role_bound_fix_ok.mb --role Alice: 0
+fuzz ReflectionRoleBoundFix role Alice seed 0x0: hello_b.cB (Scalar), confirm_b.tB (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_role_bound_fix_ok.mb --role Alice --unchecked: 0
+fuzz ReflectionRoleBoundFix role Alice seed 0x0: hello_b.cB (Scalar), confirm_b.tB (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_role_bound_fix_ok.mb --role Bob: 0
+fuzz ReflectionRoleBoundFix role Bob seed 0x0: hello_a.cA (Scalar), confirm_a.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_role_bound_fix_ok.mb --role Bob --unchecked: 0
+fuzz ReflectionRoleBoundFix role Bob seed 0x0: hello_a.cA (Scalar), confirm_a.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_symmetric.mb --role Alice: 0
+fuzz ReflectionSymmetric role Alice seed 0x0: respond.rB (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_symmetric.mb --role Alice --unchecked: 0
+fuzz ReflectionSymmetric role Alice seed 0x0: respond.rB (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_symmetric.mb --role Bob: 0
+fuzz ReflectionSymmetric role Bob seed 0x0: challenge.cA (Scalar), confirm.rA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_symmetric.mb --role Bob --unchecked: 0
+fuzz ReflectionSymmetric role Bob seed 0x0: challenge.cA (Scalar), confirm.rA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_tag_confirmation.mb --role Alice: 0
+fuzz ReflectionTagConfirmation role Alice seed 0x0: hello.cB (Scalar), hello.tB (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_tag_confirmation.mb --role Alice --unchecked: 0
+fuzz ReflectionTagConfirmation role Alice seed 0x0: hello.cB (Scalar), hello.tB (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_tag_confirmation.mb --role Bob: 0
+fuzz ReflectionTagConfirmation role Bob seed 0x0: respond.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_tag_confirmation.mb --role Bob --unchecked: 0
+fuzz ReflectionTagConfirmation role Bob seed 0x0: respond.tA (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/reflection_tag_confirmation.mb --role binding in the tag.
+//   Expected verdict — secrecy Alice.a / Bob.b / Alice.K_a: HOLDS. Only points and keyed
+//     hash tags are sent; no scalar or DH shared secret is derivable from them.
+//   Expected verdict — agreement Bob accepts with Alice on: 1
+== corpus/reflection_tag_confirmation.mb --role binding in the tag.
+//   Expected verdict — secrecy Alice.a / Bob.b / Alice.K_a: HOLDS. Only points and keyed
+//     hash tags are sent; no scalar or DH shared secret is derivable from them.
+//   Expected verdict — agreement Bob accepts with Alice on --unchecked: 1
+== corpus/replay_fiat_shamir.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/replay_fiat_shamir.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/replay_fiat_shamir.mb --role Verifier: 0
+fuzz ReplayFiatShamir role Verifier seed 0x0: auth.R (Point), auth.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/replay_fiat_shamir.mb --role Verifier --unchecked: 0
+fuzz ReplayFiatShamir role Verifier seed 0x0: auth.R (Point), auth.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/replay_fs_verifier_nonce_ok.mb --role Prover: 0
+fuzz ReplayFSVerifierNonceOk role Prover seed 0x0: challenge.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/replay_fs_verifier_nonce_ok.mb --role Prover --unchecked: 0
+fuzz ReplayFSVerifierNonceOk role Prover seed 0x0: challenge.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/replay_fs_verifier_nonce_ok.mb --role Verifier: 0
+fuzz ReplayFSVerifierNonceOk role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/replay_fs_verifier_nonce_ok.mb --role Verifier --unchecked: 0
+fuzz ReplayFSVerifierNonceOk role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/schnorr_fiat_shamir.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/schnorr_fiat_shamir.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/schnorr_fiat_shamir.mb --role Verifier: 0
+fuzz SchnorrFiatShamir role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/schnorr_fiat_shamir.mb --role Verifier --unchecked: 0
+fuzz SchnorrFiatShamir role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/schnorr_interactive.mb --role Prover: 0
+fuzz SchnorrInteractive role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/schnorr_interactive.mb --role Prover --unchecked: 0
+fuzz SchnorrInteractive role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== corpus/schnorr_interactive.mb --role Verifier: 0
+fuzz SchnorrInteractive role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/schnorr_interactive.mb --role Verifier --unchecked: 0
+fuzz SchnorrInteractive role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/trap_nonce_point_reuse.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/trap_nonce_point_reuse.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/trap_nonce_point_reuse.mb --role Bob: 0
+fuzz TrapNoncePointReuse role Bob seed 0x0: publish.R1 (Point), publish.R2 (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== corpus/trap_nonce_point_reuse.mb --role Bob --unchecked: 0
+fuzz TrapNoncePointReuse role Bob seed 0x0: publish.R1 (Point), publish.R2 (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== corpus/trap_point_dlog.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/trap_point_dlog.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/trap_point_dlog.mb --role Bob: 0
+fuzz TrapPointDlog role Bob seed 0x0: publish.X (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/trap_point_dlog.mb --role Bob --unchecked: 0
+fuzz TrapPointDlog role Bob seed 0x0: publish.X (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== corpus/trap_salted_commit.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/trap_salted_commit.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/trap_salted_commit.mb --role Bob: 0
+fuzz TrapSaltedCommit role Bob seed 0x0: commit.com (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== corpus/trap_salted_commit.mb --role Bob --unchecked: 0
+fuzz TrapSaltedCommit role Bob seed 0x0: commit.com (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== corpus/trap_two_fresh_nonces.mb --role Prover: 0
+fuzz TrapTwoFreshNonces role Prover seed 0x0: challenge.c1 (Scalar), challenge.c2 (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== corpus/trap_two_fresh_nonces.mb --role Prover --unchecked: 0
+fuzz TrapTwoFreshNonces role Prover seed 0x0: challenge.c1 (Scalar), challenge.c2 (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== corpus/trap_two_fresh_nonces.mb --role Verifier: 0
+fuzz TrapTwoFreshNonces role Verifier seed 0x0: commit.R1 (Point), commit.R2 (Point), respond.s1 (Scalar), respond.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/trap_two_fresh_nonces.mb --role Verifier --unchecked: 0
+fuzz TrapTwoFreshNonces role Verifier seed 0x0: commit.R1 (Point), commit.R2 (Point), respond.s1 (Scalar), respond.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/vacuous_corrupt_goal.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/vacuous_corrupt_goal.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/vacuous_corrupt_goal.mb --role Verifier: 0
+fuzz VacuousCorruptGoal role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/vacuous_corrupt_goal.mb --role Verifier --unchecked: 0
+fuzz VacuousCorruptGoal role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/vacuous_empty_verify.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/vacuous_empty_verify.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== corpus/vacuous_empty_verify.mb --role Bob: 0
+fuzz VacuousEmptyVerify role Bob seed 0x0: send.m (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/vacuous_empty_verify.mb --role Bob --unchecked: 0
+fuzz VacuousEmptyVerify role Bob seed 0x0: send.m (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== corpus/vacuous_verify_commuted_tautology.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/vacuous_verify_commuted_tautology.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/vacuous_verify_commuted_tautology.mb --role Verifier: 0
+fuzz VacuousVerifyCommutedTautology role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== corpus/vacuous_verify_commuted_tautology.mb --role Verifier --unchecked: 0
+fuzz VacuousVerifyCommutedTautology role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== corpus/vacuous_verify_tautology.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/vacuous_verify_tautology.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/vacuous_verify_tautology.mb --role Verifier: 0
+fuzz VacuousVerifyTautology role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== corpus/vacuous_verify_tautology.mb --role Verifier --unchecked: 0
+fuzz VacuousVerifyTautology role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== corpus/weak_fiat_shamir.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fiat_shamir.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fiat_shamir.mb --role Verifier: 0
+fuzz WeakFiatShamir role Verifier seed 0x0: prove.X (Point), prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fiat_shamir.mb --role Verifier --unchecked: 0
+fuzz WeakFiatShamir role Verifier seed 0x0: prove.X (Point), prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fiat_shamir.mb --role with
+//     a programmed oracle and extracts x from two honest transcripts; it does not model
+//     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS
+//     (mismatch with ground truth VIOLATED; classified (a) in RESULTS.md).
+// Expected milkybar on current main: check accepts; secrecy HOLDS, soundness HOLDS
+//   (ground truth VIOLATED).
+protocol WeakFiatShamir: 1
+== corpus/weak_fiat_shamir.mb --role with
+//     a programmed oracle and extracts x from two honest transcripts; it does not model
+//     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS
+//     (mismatch with ground truth VIOLATED; classified (a) in RESULTS.md).
+// Expected milkybar on current main: check accepts; secrecy HOLDS, soundness HOLDS
+//   (ground truth VIOLATED).
+protocol WeakFiatShamir --unchecked: 1
+== corpus/weak_fs_alias_challenge.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_alias_challenge.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_alias_challenge.mb --role Verifier: 0
+fuzz WeakFsAliasChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_alias_challenge.mb --role Verifier --unchecked: 0
+fuzz WeakFsAliasChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_challenge_before_commit.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_challenge_before_commit.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_challenge_before_commit.mb --role Verifier: 0
+fuzz WeakFSChallengeBeforeCommit role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_challenge_before_commit.mb --role Verifier --unchecked: 0
+fuzz WeakFSChallengeBeforeCommit role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_constant_challenge.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_constant_challenge.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_constant_challenge.mb --role Verifier: 0
+fuzz WeakFSConstantChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_constant_challenge.mb --role Verifier --unchecked: 0
+fuzz WeakFSConstantChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_missing_message_binding.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_missing_message_binding.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_missing_message_binding.mb --role Verifier: 0
+fuzz WeakFSMissingMessageBinding role Verifier seed 0x0: prove.m (Scalar), prove.R (Point), prove.s (Scalar)
+  60 cases, 4 accepted, 0 finding(s)
+== corpus/weak_fs_missing_message_binding.mb --role Verifier --unchecked: 0
+fuzz WeakFSMissingMessageBinding role Verifier seed 0x0: prove.m (Scalar), prove.R (Point), prove.s (Scalar)
+  60 cases, 4 accepted, 0 finding(s)
+== corpus/weak_fs_random_mask.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_random_mask.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_random_mask.mb --role Verifier: 0
+fuzz WeakFsRandomMask role Verifier seed 0x0: prove.R (Point), prove.s (Scalar), prove.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_random_mask.mb --role Verifier --unchecked: 0
+fuzz WeakFsRandomMask role Verifier seed 0x0: prove.R (Point), prove.s (Scalar), prove.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_statement_not_bound_random.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_statement_not_bound_random.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_statement_not_bound_random.mb --role Verifier: 0
+fuzz WeakFsStatementNotBoundRandom role Verifier seed 0x0: prove.X (Point), prove.R (Point), prove.s (Scalar), prove.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_statement_not_bound_random.mb --role Verifier --unchecked: 0
+fuzz WeakFsStatementNotBoundRandom role Verifier seed 0x0: prove.X (Point), prove.R (Point), prove.s (Scalar), prove.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_wrapped_challenge.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_wrapped_challenge.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== corpus/weak_fs_wrapped_challenge.mb --role Verifier: 0
+fuzz WeakFsWrappedChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== corpus/weak_fs_wrapped_challenge.mb --role Verifier --unchecked: 0
+fuzz WeakFsWrappedChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== diffie_hellman.mb --role Alice: 0
+fuzz DiffieHellman role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== diffie_hellman.mb --role Alice --unchecked: 0
+fuzz DiffieHellman role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== diffie_hellman.mb --role Bob: 0
+fuzz DiffieHellman role Bob seed 0x0: exchange.A (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== diffie_hellman.mb --role Bob --unchecked: 0
+fuzz DiffieHellman role Bob seed 0x0: exchange.A (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== docs/chaum_pedersen.mb --role Prover: 0
+fuzz ChaumPedersen role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== docs/chaum_pedersen.mb --role Prover --unchecked: 0
+fuzz ChaumPedersen role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== docs/chaum_pedersen.mb --role Verifier: 0
+fuzz ChaumPedersen role Verifier seed 0x0: commit.R1 (Point), commit.R2 (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/chaum_pedersen.mb --role Verifier --unchecked: 0
+fuzz ChaumPedersen role Verifier seed 0x0: commit.R1 (Point), commit.R2 (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/constant_challenge.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/constant_challenge.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/constant_challenge.mb --role Verifier: 0
+fuzz ConstantChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/constant_challenge.mb --role Verifier --unchecked: 0
+fuzz ConstantChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/corrupt_goal.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/corrupt_goal.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/dh_mac_hash.mb --role Alice: 0
+fuzz DHMacHash role Alice seed 0x0: exchange.EB (Point), mac_b.tag_b (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/dh_mac_hash.mb --role Alice --unchecked: 0
+fuzz DHMacHash role Alice seed 0x0: exchange.EB (Point), mac_b.tag_b (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/dh_mac_hash.mb --role Bob: 0
+fuzz DHMacHash role Bob seed 0x0: exchange.EA (Point), mac_a.tag_a (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/dh_mac_hash.mb --role Bob --unchecked: 0
+fuzz DHMacHash role Bob seed 0x0: exchange.EA (Point), mac_a.tag_a (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/elgamal_exchange.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/elgamal_exchange.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/elgamal_exchange.mb --role Bob: 0
+fuzz ElGamalExchange role Bob seed 0x0: encrypt.C1 (Point), encrypt.C2 (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/elgamal_exchange.mb --role Bob --unchecked: 0
+fuzz ElGamalExchange role Bob seed 0x0: encrypt.C1 (Point), encrypt.C2 (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/pedersen_hiding.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/pedersen_hiding.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/pedersen_hiding.mb --role Bob: 0
+fuzz PedersenHiding role Bob seed 0x0: commit.C (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== docs/pedersen_hiding.mb --role Bob --unchecked: 0
+fuzz PedersenHiding role Bob seed 0x0: commit.C (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== docs/pedersen_opening.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/pedersen_opening.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/pedersen_opening.mb --role Bob: 0
+fuzz PedersenOpening role Bob seed 0x0: open.x (Scalar), open.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/pedersen_opening.mb --role Bob --unchecked: 0
+fuzz PedersenOpening role Bob seed 0x0: open.x (Scalar), open.r (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/replay_fiat_shamir.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/replay_fiat_shamir.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/replay_fiat_shamir.mb --role Verifier: 0
+fuzz ReplayFiatShamir role Verifier seed 0x0: auth.R (Point), auth.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/replay_fiat_shamir.mb --role Verifier --unchecked: 0
+fuzz ReplayFiatShamir role Verifier seed 0x0: auth.R (Point), auth.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/trap_salted_commit.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/trap_salted_commit.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== docs/trap_salted_commit.mb --role Bob: 0
+fuzz TrapSaltedCommit role Bob seed 0x0: commit.com (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== docs/trap_salted_commit.mb --role Bob --unchecked: 0
+fuzz TrapSaltedCommit role Bob seed 0x0: commit.com (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== docs/unsupported_goals.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/unsupported_goals.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/vacuous_verify.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/vacuous_verify.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/vacuous_verify.mb --role Verifier: 0
+fuzz VacuousVerify role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== docs/vacuous_verify.mb --role Verifier --unchecked: 0
+fuzz VacuousVerify role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== docs/weak_fiat_shamir.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/weak_fiat_shamir.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== docs/weak_fiat_shamir.mb --role Verifier: 0
+fuzz WeakFiatShamir role Verifier seed 0x0: prove.X (Point), prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== docs/weak_fiat_shamir.mb --role Verifier --unchecked: 0
+fuzz WeakFiatShamir role Verifier seed 0x0: prove.X (Point), prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== fn_macro.mb --role Prover: 0
+fuzz SchnorrFnMacro role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== fn_macro.mb --role Prover --unchecked: 0
+fuzz SchnorrFnMacro role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== fn_macro.mb --role Verifier: 0
+fuzz SchnorrFnMacro role Verifier seed 0x0: commit.R (Point), commit.tag (Bytes), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== fn_macro.mb --role Verifier --unchecked: 0
+fuzz SchnorrFnMacro role Verifier seed 0x0: commit.R (Point), commit.tag (Bytes), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== fn_macro_assert_dlog.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_assert_dlog.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_combine_alias.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_combine_alias.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_combine_alias.mb --role B: 0
+fuzz FnMacroCombineAlias role B seed 0x0: commit.cm (Bytes), open.z (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_combine_alias.mb --role B --unchecked: 0
+fuzz FnMacroCombineAlias role B seed 0x0: commit.cm (Bytes), open.z (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_commit_named_arg.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_commit_named_arg.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_commit_named_arg.mb --role B: 0
+fuzz FnMacroCommitNamedArg role B seed 0x0: commit.cm (Bytes), open.y (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_commit_named_arg.mb --role B --unchecked: 0
+fuzz FnMacroCommitNamedArg role B seed 0x0: commit.cm (Bytes), open.y (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_hash_dlog_gen.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_hash_dlog_gen.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_hash_dlog_gen.mb --role Bob: 0
+fuzz FnMacroHashDlogGen role Bob seed 0x0: commit.c (Bytes), open.choice (Scalar), open.r (Scalar)
+  60 cases, 37 accepted, 0 finding(s)
+== fn_macro_hash_dlog_gen.mb --role Bob --unchecked: 0
+fuzz FnMacroHashDlogGen role Bob seed 0x0: commit.c (Bytes), open.choice (Scalar), open.r (Scalar)
+  60 cases, 37 accepted, 0 finding(s)
+== fn_macro_hash_secret_tweak.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_hash_secret_tweak.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_hash_secret_tweak.mb --role Bob: 0
+fuzz FnMacroHashSecretTweak role Bob seed 0x0: commit.c (Bytes), open.choice (Scalar), open.r (Scalar)
+  60 cases, 37 accepted, 0 finding(s)
+== fn_macro_hash_secret_tweak.mb --role Bob --unchecked: 0
+fuzz FnMacroHashSecretTweak role Bob seed 0x0: commit.c (Bytes), open.choice (Scalar), open.r (Scalar)
+  60 cases, 37 accepted, 0 finding(s)
+== fn_macro_named_result_reveal.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_named_result_reveal.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_named_result_reveal.mb --role B: 0
+fuzz FnMacroNamedResultReveal role B seed 0x0: commit.cm (Bytes), open.y (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_named_result_reveal.mb --role B --unchecked: 0
+fuzz FnMacroNamedResultReveal role B seed 0x0: commit.cm (Bytes), open.y (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_named_result_unrevealed.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_named_result_unrevealed.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== fn_macro_named_result_unrevealed.mb --role B: 0
+fuzz FnMacroNamedResultUnrevealed role B seed 0x0: commit.cm (Bytes), open.x (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_named_result_unrevealed.mb --role B --unchecked: 0
+fuzz FnMacroNamedResultUnrevealed role B seed 0x0: commit.cm (Bytes), open.x (Scalar), open.r (Scalar)
+  60 cases, 40 accepted, 0 finding(s)
+== fn_macro_nonce_hash_blind.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_nonce_hash_blind.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== fn_macro_nonce_hash_blind.mb --role Bob: 0
+fuzz FnMacroNonceHashBlind role Bob seed 0x0: publish.c (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== fn_macro_nonce_hash_blind.mb --role Bob --unchecked: 0
+fuzz FnMacroNonceHashBlind role Bob seed 0x0: publish.c (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== goals/bad_ecdh_leak.mb --role Alice: 1
+== goals/bad_ecdh_leak.mb --role Alice --unchecked: 0
+fuzz BadEcdhLeak role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== goals/bad_ecdh_leak.mb --role Bob: 1
+== goals/bad_ecdh_leak.mb --role Bob --unchecked: 0
+fuzz BadEcdhLeak role Bob seed 0x0: exchange.A (Point), leak.shared (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== goals/bad_mask_cancel.mb --role Alice: 1
+== goals/bad_mask_cancel.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== goals/bad_mask_cancel.mb --role Bob: 1
+== goals/bad_mask_cancel.mb --role Bob --unchecked: 0
+fuzz BadMaskCancel role Bob seed 0x0: leak.leaked (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== goals/bad_nonce_reuse.mb --role Prover: 1
+== goals/bad_nonce_reuse.mb --role Prover --unchecked: 0
+fuzz BadNonceReuse role Prover seed 0x0: round_one.c1 (Scalar), round_one.c2 (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== goals/bad_nonce_reuse.mb --role Verifier: 1
+== goals/bad_nonce_reuse.mb --role Verifier --unchecked: 0
+fuzz BadNonceReuse role Verifier seed 0x0: round_one.R (Point), respond_twice.s1 (Scalar), respond_twice.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/blind_schnorr.mb --role Signer: 0
+fuzz BlindSchnorr role Signer seed 0x0: blind.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== goals/blind_schnorr.mb --role Signer --unchecked: 0
+fuzz BlindSchnorr role Signer seed 0x0: blind.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== goals/blind_schnorr.mb --role User: 0
+fuzz BlindSchnorr role User seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== goals/blind_schnorr.mb --role User --unchecked: 0
+fuzz BlindSchnorr role User seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 20 accepted, 0 finding(s)
+== goals/blind_schnorr.mb --role Verifier: 0
+fuzz BlindSchnorr role Verifier seed 0x0: unblind.R2 (Point), unblind.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/blind_schnorr.mb --role Verifier --unchecked: 0
+fuzz BlindSchnorr role Verifier seed 0x0: unblind.R2 (Point), unblind.s2 (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/commit_reveal.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== goals/commit_reveal.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== goals/commit_reveal.mb --role Bob: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/commit_reveal.mb --role Bob --unchecked: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/diffie_hellman.mb --role Alice: 0
+fuzz DiffieHellman role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== goals/diffie_hellman.mb --role Alice --unchecked: 0
+fuzz DiffieHellman role Alice seed 0x0: exchange.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== goals/diffie_hellman.mb --role Bob: 0
+fuzz DiffieHellman role Bob seed 0x0: exchange.A (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== goals/diffie_hellman.mb --role Bob --unchecked: 0
+fuzz DiffieHellman role Bob seed 0x0: exchange.A (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== goals/half_aggregate.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== goals/half_aggregate.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== goals/half_aggregate.mb --role Agg: 0
+fuzz HalfAggregate role Agg seed 0x0: aggregate.RA (Point), aggregate.sa (Scalar), aggregate.RB (Point), aggregate.sb (Scalar)
+  60 cases, 21 accepted, 0 finding(s)
+== goals/half_aggregate.mb --role Agg --unchecked: 0
+fuzz HalfAggregate role Agg seed 0x0: aggregate.RA (Point), aggregate.sa (Scalar), aggregate.RB (Point), aggregate.sb (Scalar)
+  60 cases, 21 accepted, 0 finding(s)
+== goals/half_aggregate.mb --role B: 3
+error: cannot fuzz: role B receives no wire message
+== goals/half_aggregate.mb --role B --unchecked: 3
+error: cannot fuzz: role B receives no wire message
+== goals/half_aggregate.mb --role VA: 0
+fuzz HalfAggregate role VA seed 0x0: sign_a.RA (Point), sign_a.sa (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/half_aggregate.mb --role VA --unchecked: 0
+fuzz HalfAggregate role VA seed 0x0: sign_a.RA (Point), sign_a.sa (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/half_aggregate.mb --role VB: 0
+fuzz HalfAggregate role VB seed 0x0: sign_b.RB (Point), sign_b.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/half_aggregate.mb --role VB --unchecked: 0
+fuzz HalfAggregate role VB seed 0x0: sign_b.RB (Point), sign_b.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/musig_2of2.mb --role A: 0
+fuzz MuSig2of2 role A seed 0x0: commit.RB (Point), cosign.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/musig_2of2.mb --role A --unchecked: 0
+fuzz MuSig2of2 role A seed 0x0: commit.RB (Point), cosign.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/musig_2of2.mb --role B: 0
+fuzz MuSig2of2 role B seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== goals/musig_2of2.mb --role B --unchecked: 0
+fuzz MuSig2of2 role B seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== goals/musig_2of2.mb --role Verifier: 0
+fuzz MuSig2of2 role Verifier seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/musig_2of2.mb --role Verifier --unchecked: 0
+fuzz MuSig2of2 role Verifier seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/schnorr.mb --role Prover: 0
+fuzz Schnorr role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== goals/schnorr.mb --role Prover --unchecked: 0
+fuzz Schnorr role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== goals/schnorr.mb --role Verifier: 0
+fuzz Schnorr role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/schnorr.mb --role Verifier --unchecked: 0
+fuzz Schnorr role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/schnorr_fiat_shamir.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== goals/schnorr_fiat_shamir.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== goals/schnorr_fiat_shamir.mb --role Verifier: 0
+fuzz SchnorrFS role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/schnorr_fiat_shamir.mb --role Verifier --unchecked: 0
+fuzz SchnorrFS role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/two_signers.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== goals/two_signers.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== goals/two_signers.mb --role B: 3
+error: cannot fuzz: role B receives no wire message
+== goals/two_signers.mb --role B --unchecked: 3
+error: cannot fuzz: role B receives no wire message
+== goals/two_signers.mb --role VA: 0
+fuzz TwoSigners role VA seed 0x0: sign_a.RA (Point), sign_a.sa (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/two_signers.mb --role VA --unchecked: 0
+fuzz TwoSigners role VA seed 0x0: sign_a.RA (Point), sign_a.sa (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/two_signers.mb --role VB: 0
+fuzz TwoSigners role VB seed 0x0: sign_b.RB (Point), sign_b.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/two_signers.mb --role VB --unchecked: 0
+fuzz TwoSigners role VB seed 0x0: sign_b.RB (Point), sign_b.sb (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/unbound_echo.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== goals/unbound_echo.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== goals/unbound_echo.mb --role Bob: 0
+fuzz Echo role Bob seed 0x0: send.m (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== goals/unbound_echo.mb --role Bob --unchecked: 0
+fuzz Echo role Bob seed 0x0: send.m (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== goals/unsound_no_challenge.mb --role Prover: 3
+error: cannot fuzz: role Prover receives no wire message
+== goals/unsound_no_challenge.mb --role Prover --unchecked: 3
+error: cannot fuzz: role Prover receives no wire message
+== goals/unsound_no_challenge.mb --role Verifier: 0
+fuzz NoChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== goals/unsound_no_challenge.mb --role Verifier --unchecked: 0
+fuzz NoChallenge role Verifier seed 0x0: prove.R (Point), prove.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== groups/commit_reveal_secp256k1.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== groups/commit_reveal_secp256k1.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== groups/commit_reveal_secp256k1.mb --role Bob: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== groups/commit_reveal_secp256k1.mb --role Bob --unchecked: 0
+fuzz CommitReveal role Bob seed 0x0: commit.commitment (Bytes), open.choice (Scalar), open.blind (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== groups/diffie_hellman_secp256k1.mb --role Alice: 0
+fuzz DiffieHellman role Alice seed 0x0: exchange.B (Point)
+  60 cases, 36 accepted, 0 finding(s)
+== groups/diffie_hellman_secp256k1.mb --role Alice --unchecked: 0
+fuzz DiffieHellman role Alice seed 0x0: exchange.B (Point)
+  60 cases, 36 accepted, 0 finding(s)
+== groups/diffie_hellman_secp256k1.mb --role Bob: 0
+fuzz DiffieHellman role Bob seed 0x0: exchange.A (Point)
+  60 cases, 35 accepted, 0 finding(s)
+== groups/diffie_hellman_secp256k1.mb --role Bob --unchecked: 0
+fuzz DiffieHellman role Bob seed 0x0: exchange.A (Point)
+  60 cases, 35 accepted, 0 finding(s)
+== groups/schnorr_secp256k1.mb --role Prover: 0
+fuzz Schnorr role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 49 accepted, 0 finding(s)
+== groups/schnorr_secp256k1.mb --role Prover --unchecked: 0
+fuzz Schnorr role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 49 accepted, 0 finding(s)
+== groups/schnorr_secp256k1.mb --role Verifier: 0
+fuzz Schnorr role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== groups/schnorr_secp256k1.mb --role Verifier --unchecked: 0
+fuzz Schnorr role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/p01_inv_mask.mb --role A: 1
+== heldout/p01_inv_mask.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/p01_inv_mask.mb --role B: 1
+== heldout/p01_inv_mask.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.k (Scalar), one.s (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== heldout/p02_product.mb --role A: 1
+== heldout/p02_product.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/p02_product.mb --role B: 1
+== heldout/p02_product.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.y (Scalar), one.p (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== heldout/p03_related_nonce.mb --role A: 1
+== heldout/p03_related_nonce.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: ch.c1 (Scalar), ch.c2 (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== heldout/p03_related_nonce.mb --role B: 1
+== heldout/p03_related_nonce.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: c.R1 (Point), c.R2 (Point), r.s1 (Scalar), r.s2 (Scalar)
+  60 cases, 19 accepted, 0 finding(s)
+== heldout/p04_kdf_public.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/p04_kdf_public.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/p04_kdf_public.mb --role B: 0
+fuzz P role B seed 0x0: one.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/p04_kdf_public.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/p05_shares.mb --role D: 1
+== heldout/p05_shares.mb --role D --unchecked: 3
+error: cannot fuzz: role D receives no wire message
+== heldout/p05_shares.mb --role P1: 1
+== heldout/p05_shares.mb --role P1 --unchecked: 0
+fuzz P role P1 seed 0x0: deal.a (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/p05_shares.mb --role P2: 1
+== heldout/p05_shares.mb --role P2 --unchecked: 0
+fuzz P role P2 seed 0x0: deal.b (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/p06_mitm_dh.mb --role Alice: 0
+fuzz P role Alice seed 0x0: ex.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/p06_mitm_dh.mb --role Alice --unchecked: 0
+fuzz P role Alice seed 0x0: ex.B (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/p06_mitm_dh.mb --role Bob: 0
+fuzz P role Bob seed 0x0: ex.A (Point), key.t (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/p06_mitm_dh.mb --role Bob --unchecked: 0
+fuzz P role Bob seed 0x0: ex.A (Point), key.t (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/p07_hash_of_wire_secret.mb --role A: 1
+== heldout/p07_hash_of_wire_secret.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: one.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/p07_hash_of_wire_secret.mb --role B: 1
+== heldout/p07_hash_of_wire_secret.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: two.s (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/p08_point_secret_scalar_mult.mb --role A: 1
+== heldout/p08_point_secret_scalar_mult.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/p08_point_secret_scalar_mult.mb --role B: 1
+== heldout/p08_point_secret_scalar_mult.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.s (Scalar), two.k (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== heldout/p09_cross_session_nonce.mb --role A: 1
+== heldout/p09_cross_session_nonce.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: ch.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/p09_cross_session_nonce.mb --role B: 1
+== heldout/p09_cross_session_nonce.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: r.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/p10_inv_eq.mb --role A: 1
+== heldout/p10_inv_eq.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/p10_inv_eq.mb --role B: 1
+== heldout/p10_inv_eq.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.s (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== heldout/p11_square.mb --role A: 1
+== heldout/p11_square.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/p11_square.mb --role B: 1
+== heldout/p11_square.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.X (Point), one.d (Scalar)
+  60 cases, 19 accepted, 0 finding(s)
+== heldout/q01_inv_plus.mb --role A: 1
+== heldout/q01_inv_plus.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q01_inv_plus.mb --role B: 1
+== heldout/q01_inv_plus.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.c (Scalar), one.s (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== heldout/q02_inv_sum.mb --role A: 1
+== heldout/q02_inv_sum.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q02_inv_sum.mb --role B: 1
+== heldout/q02_inv_sum.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.k (Scalar), one.s (Scalar)
+  60 cases, 34 accepted, 0 finding(s)
+== heldout/q03_ecdsa_nonce_reuse.mb --role A: 1
+== heldout/q03_ecdsa_nonce_reuse.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q03_ecdsa_nonce_reuse.mb --role B: 1
+== heldout/q03_ecdsa_nonce_reuse.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.r (Scalar), one.m1 (Scalar), one.m2 (Scalar), one.s1 (Scalar), one.s2 (Scalar)
+  60 cases, 30 accepted, 0 finding(s)
+== heldout/q04_seed_reveal.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q04_seed_reveal.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q04_seed_reveal.mb --role B: 0
+fuzz P role B seed 0x0: one.seed (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== heldout/q04_seed_reveal.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.seed (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== heldout/q05_hash_pad_dh.mb --role A: 1
+== heldout/q05_hash_pad_dh.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: one.Bp (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/q05_hash_pad_dh.mb --role B: 1
+== heldout/q05_hash_pad_dh.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.Ap (Point), two.c (Scalar)
+  60 cases, 19 accepted, 0 finding(s)
+== heldout/q06_point_secret.mb --role A: 0
+fuzz P role A seed 0x0: one.Bp (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/q06_point_secret.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: one.Bp (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/q06_point_secret.mb --role B: 0
+fuzz P role B seed 0x0: one.Ap (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/q06_point_secret.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.Ap (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/q07_double_hash.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q07_double_hash.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q07_double_hash.mb --role B: 0
+fuzz P role B seed 0x0: one.h1 (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== heldout/q07_double_hash.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.h1 (Scalar)
+  60 cases, 38 accepted, 0 finding(s)
+== heldout/q08_xor_like.mb --role A: 1
+== heldout/q08_xor_like.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q08_xor_like.mb --role B: 1
+== heldout/q08_xor_like.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: one.c1 (Scalar), one.c2 (Scalar), one.m1 (Scalar)
+  60 cases, 29 accepted, 0 finding(s)
+== heldout/q09_point_dl.mb --role A: 1
+== heldout/q09_point_dl.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: one.Hp (Point)
+  60 cases, 21 accepted, 0 finding(s)
+== heldout/q09_point_dl.mb --role B: 1
+== heldout/q09_point_dl.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: two.Z (Point)
+  60 cases, 20 accepted, 0 finding(s)
+== heldout/q10_challenge_resp_auth.mb --role A: 0
+fuzz P role A seed 0x0: ch.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/q10_challenge_resp_auth.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: ch.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/q10_challenge_resp_auth.mb --role B: 0
+fuzz P role B seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/q10_challenge_resp_auth.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/q11_no_nonce_auth.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q11_no_nonce_auth.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/q11_no_nonce_auth.mb --role B: 0
+fuzz P role B seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/q11_no_nonce_auth.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: sign.R (Point), sign.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r01_public_dh_tag.mb --role A: 0
+fuzz P role A seed 0x0: ch.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/r01_public_dh_tag.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: ch.n (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== heldout/r01_public_dh_tag.mb --role B: 0
+fuzz P role B seed 0x0: rs.T (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r01_public_dh_tag.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: rs.T (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r02_unbound_field.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r02_unbound_field.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r02_unbound_field.mb --role B: 0
+fuzz P role B seed 0x0: sign.m (Scalar), sign.id (Scalar), sign.R (Point), sign.s (Scalar)
+  60 cases, 4 accepted, 0 finding(s)
+== heldout/r02_unbound_field.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: sign.m (Scalar), sign.id (Scalar), sign.R (Point), sign.s (Scalar)
+  60 cases, 4 accepted, 0 finding(s)
+== heldout/r03_linear_tag.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r03_linear_tag.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r03_linear_tag.mb --role B: 0
+fuzz P role B seed 0x0: s.m (Scalar), s.t (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r03_linear_tag.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: s.m (Scalar), s.t (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r04_point_tag.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r04_point_tag.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r04_point_tag.mb --role B: 0
+fuzz P role B seed 0x0: s.m (Scalar), s.Tg (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r04_point_tag.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: s.m (Scalar), s.Tg (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r05_mult_tag.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r05_mult_tag.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r05_mult_tag.mb --role B: 0
+fuzz P role B seed 0x0: s.m (Scalar), s.Tg (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r05_mult_tag.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: s.m (Scalar), s.Tg (Point)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r06_inv_tag.mb --role A: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r06_inv_tag.mb --role A --unchecked: 3
+error: cannot fuzz: role A receives no wire message
+== heldout/r06_inv_tag.mb --role B: 2
+fuzz P role B seed 0x0: s.m (Scalar), s.t (Scalar)
+  60 cases, 1 accepted, 1 finding(s)
+finding 1: crash on attacker input: B entry B_verify (fields s.m)
+    milkybar-fuzz-script 1
+    role B
+    seed 0x0
+    session 0
+    deliver s.m 0x0000000000000000000000000000000000000000000000000000000000000000  # 0
+== heldout/r06_inv_tag.mb --role B --unchecked: 2
+fuzz P role B seed 0x0: s.m (Scalar), s.t (Scalar)
+  60 cases, 1 accepted, 1 finding(s)
+finding 1: crash on attacker input: B entry B_verify (fields s.m)
+    milkybar-fuzz-script 1
+    role B
+    seed 0x0
+    session 0
+    deliver s.m 0x0000000000000000000000000000000000000000000000000000000000000000  # 0
+== heldout/r07_two_step_relay.mb --role A: 0
+fuzz P role A seed 0x0: ex.Bp (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/r07_two_step_relay.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: ex.Bp (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/r07_two_step_relay.mb --role B: 0
+fuzz P role B seed 0x0: ex.Ap (Point), msg.m (Scalar), msg.t (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r07_two_step_relay.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: ex.Ap (Point), msg.m (Scalar), msg.t (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r08_dh_mac_bound_tag.mb --role A: 0
+fuzz P role A seed 0x0: ex.Bp (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/r08_dh_mac_bound_tag.mb --role A --unchecked: 0
+fuzz P role A seed 0x0: ex.Bp (Point)
+  60 cases, 18 accepted, 0 finding(s)
+== heldout/r08_dh_mac_bound_tag.mb --role B: 0
+fuzz P role B seed 0x0: ex.Ap (Point), msg.m (Scalar), msg.t (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== heldout/r08_dh_mac_bound_tag.mb --role B --unchecked: 0
+fuzz P role B seed 0x0: ex.Ap (Point), msg.m (Scalar), msg.t (Bytes)
+  60 cases, 0 accepted, 0 finding(s)
+== primitives/hash_commit.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== primitives/hash_commit.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== primitives/hash_commit.mb --role Bob: 0
+fuzz HashCommit role Bob seed 0x0: commit.c (Bytes), open.blind (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== primitives/hash_commit.mb --role Bob --unchecked: 0
+fuzz HashCommit role Bob seed 0x0: commit.c (Bytes), open.blind (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== primitives/hash_commit_group.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== primitives/hash_commit_group.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== primitives/hash_commit_group.mb --role Bob: 0
+fuzz HashCommitGroup role Bob seed 0x0: commit.c (Bytes), open.blind (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== primitives/hash_commit_group.mb --role Bob --unchecked: 0
+fuzz HashCommitGroup role Bob seed 0x0: commit.c (Bytes), open.blind (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== primitives/kdf_confusion.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/kdf_confusion.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/kdf_confusion.mb --role Server: 3
+error: cannot fuzz: unknown function `K.extract`
+== primitives/kdf_confusion.mb --role Server --unchecked: 3
+error: cannot fuzz: unknown function `K.extract`
+== primitives/kdf_labels.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/kdf_labels.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/kdf_labels.mb --role Server: 3
+error: cannot fuzz: unknown function `K.extract`
+== primitives/kdf_labels.mb --role Server --unchecked: 3
+error: cannot fuzz: unknown function `K.extract`
+== primitives/kem_static.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/kem_static.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/kem_static.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Server.sk` is Bytes, not Q.Sk
+== primitives/kem_static.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.sk` is Bytes, not Q.Sk
+== primitives/kem_static_mlkem.mb --role Client: 1
+== primitives/kem_static_mlkem.mb --role Client --unchecked: 1
+== primitives/kem_static_mlkem.mb --role Server: 1
+== primitives/kem_static_mlkem.mb --role Server --unchecked: 1
+== primitives/kem_unsigned.mb --role Client: 3
+error: cannot fuzz: recorded draw for `Server.esk#0` is Bytes, not Q.Sk
+== primitives/kem_unsigned.mb --role Client --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.esk#0` is Bytes, not Q.Sk
+== primitives/kem_unsigned.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Server.esk#0` is Bytes, not Q.Sk
+== primitives/kem_unsigned.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.esk#0` is Bytes, not Q.Sk
+== primitives/nonce_reuse.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/nonce_reuse.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/nonce_reuse.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
+== primitives/nonce_reuse.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
+== primitives/psk_channel.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/psk_channel.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/psk_channel.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
+== primitives/psk_channel.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
+== primitives/psk_channel.mb --role is corrupt.
+//   secrecy Client.m: HOLDS, decrypting c needs k.
+//   secrecy Client.k: HOLDS, k is on no wire and in no corrupt role.
+//   secrecy Server.m: HOLDS, Server decrypts either an honest c (whose m is
+//     secret) or aborts: forging a ciphertext under k needs k.
+// Expected milkybar: HOLDS, HOLDS, HOLDS.
+protocol PskChannel: 1
+== primitives/psk_channel.mb --role is corrupt.
+//   secrecy Client.m: HOLDS, decrypting c needs k.
+//   secrecy Client.k: HOLDS, k is on no wire and in no corrupt role.
+//   secrecy Server.m: HOLDS, Server decrypts either an honest c (whose m is
+//     secret) or aborts: forging a ciphertext under k needs k.
+// Expected milkybar: HOLDS, HOLDS, HOLDS.
+protocol PskChannel --unchecked: 1
+== primitives/psk_corrupt.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/psk_corrupt.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== primitives/psk_corrupt.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
+== primitives/psk_corrupt.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
+== primitives/signed_dh.mb --role Client: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_dh.mb --role Client --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_dh.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_dh.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_dh_bip340.mb --role Client: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_dh_bip340.mb --role Client --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_dh_bip340.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_dh_bip340.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_kem.mb --role Client: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_kem.mb --role Client --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_kem.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_kem.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/signed_kem_ecdsa.mb --role Client: 1
+== primitives/signed_kem_ecdsa.mb --role Client --unchecked: 1
+== primitives/signed_kem_ecdsa.mb --role Server: 1
+== primitives/signed_kem_ecdsa.mb --role Server --unchecked: 1
+== primitives/unbound_dh.mb --role Client: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/unbound_dh.mb --role Client --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/unbound_dh.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/unbound_dh.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/unbound_dh_bip340.mb --role Client: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/unbound_dh_bip340.mb --role Client --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/unbound_dh_bip340.mb --role Server: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== primitives/unbound_dh_bip340.mb --role Server --unchecked: 3
+error: cannot fuzz: recorded draw for `Server.ssk` is Bytes, not S.Sk
+== schnorr.mb --role Prover: 0
+fuzz Schnorr role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== schnorr.mb --role Prover --unchecked: 0
+fuzz Schnorr role Prover seed 0x0: challenge.c (Scalar)
+  60 cases, 43 accepted, 0 finding(s)
+== schnorr.mb --role Verifier: 0
+fuzz Schnorr role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== schnorr.mb --role Verifier --unchecked: 0
+fuzz Schnorr role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== state/ratchet.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== state/ratchet.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== state/ratchet.mb --role Bob: 0
+fuzz Ratchet role Bob seed 0x0: send.n (Counter), send.tag (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== state/ratchet.mb --role Bob --unchecked: 0
+fuzz Ratchet role Bob seed 0x0: send.n (Counter), send.tag (Bytes)
+  60 cases, 60 accepted, 0 finding(s)
+== state/sequence.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== state/sequence.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== state/sequence.mb --role Server: 0
+fuzz Sequence role Server seed 0x0: send.seq (Counter), send.R (Point), send.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== state/sequence.mb --role Server --unchecked: 0
+fuzz Sequence role Server seed 0x0: send.seq (Counter), send.R (Point), send.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== state/sequence_unchecked.mb --role Client: 3
+error: cannot fuzz: role Client receives no wire message
+== state/sequence_unchecked.mb --role Client --unchecked: 3
+error: cannot fuzz: role Client receives no wire message
+== state/sequence_unchecked.mb --role Server: 0
+fuzz SequenceUnchecked role Server seed 0x0: send.seq (Counter), send.R (Point), send.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== state/sequence_unchecked.mb --role Server --unchecked: 0
+fuzz SequenceUnchecked role Server seed 0x0: send.seq (Counter), send.R (Point), send.s (Scalar)
+  60 cases, 0 accepted, 0 finding(s)
+== timed/corrupt_after.mb --role Alice: 0
+fuzz CorruptAfter role Alice seed 0x0: exchange.Y (Point)
+  60 cases, 20 accepted, 0 finding(s)
+== timed/corrupt_after.mb --role Alice --unchecked: 0
+fuzz CorruptAfter role Alice seed 0x0: exchange.Y (Point)
+  60 cases, 20 accepted, 0 finding(s)
+== timed/corrupt_after.mb --role Bob: 0
+fuzz CorruptAfter role Bob seed 0x0: exchange.X (Point)
+  60 cases, 21 accepted, 0 finding(s)
+== timed/corrupt_after.mb --role Bob --unchecked: 0
+fuzz CorruptAfter role Bob seed 0x0: exchange.X (Point)
+  60 cases, 21 accepted, 0 finding(s)
+== timed/forward_secrecy.mb --role Alice: 0
+fuzz ForwardSecrecy role Alice seed 0x0: exchange.Y (Point)
+  60 cases, 20 accepted, 0 finding(s)
+== timed/forward_secrecy.mb --role Alice --unchecked: 0
+fuzz ForwardSecrecy role Alice seed 0x0: exchange.Y (Point)
+  60 cases, 20 accepted, 0 finding(s)
+== timed/forward_secrecy.mb --role Bob: 0
+fuzz ForwardSecrecy role Bob seed 0x0: exchange.X (Point)
+  60 cases, 21 accepted, 0 finding(s)
+== timed/forward_secrecy.mb --role Bob --unchecked: 0
+fuzz ForwardSecrecy role Bob seed 0x0: exchange.X (Point)
+  60 cases, 21 accepted, 0 finding(s)
+== timed/healing.mb --role Alice: 3
+error: cannot fuzz: role Alice receives no wire message
+== timed/healing.mb --role Alice --unchecked: 3
+error: cannot fuzz: role Alice receives no wire message
+== timed/healing.mb --role Bob: 0
+fuzz Healing role Bob seed 0x0: old.X1 (Point), rekey.X2 (Point)
+  60 cases, 19 accepted, 0 finding(s)
+== timed/healing.mb --role Bob --unchecked: 0
+fuzz Healing role Bob seed 0x0: old.X1 (Point), rekey.X2 (Point)
+  60 cases, 19 accepted, 0 finding(s)

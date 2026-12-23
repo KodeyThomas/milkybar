@@ -1,0 +1,730 @@
+== bad_ecdh_leak.mb: 1
+rejected
+== bad_fn_arity.mb: 1
+rejected
+== bad_fn_capture.mb: 1
+rejected
+== bad_fn_hash_scalar.mb: 1
+rejected
+== bad_fn_inv_zero_param.mb: 1
+rejected
+== bad_fn_nonce_hash_blinded.mb: 1
+rejected
+== bad_fn_nonce_hash_double.mb: 1
+rejected
+== bad_fn_nonce_hash_linear.mb: 1
+rejected
+== bad_fn_nonce_hash_revealed.mb: 1
+rejected
+== bad_fn_nonce_reuse.mb: 1
+rejected
+== bad_fn_random.mb: 1
+rejected
+== bad_fn_recursion.mb: 1
+rejected
+== bad_fn_type_mismatch.mb: 1
+rejected
+== bad_mask_cancel.mb: 1
+rejected
+== bad_nonce_reuse.mb: 1
+rejected
+== bad_secret_leak.mb: 1
+rejected
+== bad_unblinded_hash.mb: 1
+rejected
+== bad_unknown_var.mb: 1
+rejected
+== bytes/half_key.mb: 0
+published HalfKey
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["okm"]}
+== bytes/halves.mb: 0
+published Halves
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["s"]}
+== bytes/short_nonce.mb: 0
+published ShortNonce
+null
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["n"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["framed"]}
+== bytes/split_key.mb: 0
+published SplitKey
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k_enc"]}
+== checks/paired_echo.mb: 0
+published PairedEcho
+{"corrupt":[],"leaks":[],"network":"passive","passive":true,"sessions":[{"role":"Initiator","sessions":1},{"role":"Responder","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Initiator"],"vars":["n"]}
+== commit_reveal.mb: 0
+published CommitReveal
+null
+== concurrent/blind_schnorr.mb: 0
+published BlindSchnorr
+{"corrupt":[],"leaks":[],"network":null,"passive":false,"sessions":[{"role":"Signer","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Signer"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Signer"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","User"],"vars":["R2","s2"]}
+== concurrent/musig_2of2.mb: 0
+published MuSig2of2
+{"corrupt":[],"leaks":[],"network":null,"passive":false,"sessions":[{"role":"B","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["xa"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","A"],"vars":["xa"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["A","B"],"vars":["xb"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","A"],"vars":["R","s"]}
+== concurrent/nonce_fold.mb: 0
+published NonceFold
+{"corrupt":[],"leaks":[],"network":null,"passive":false,"sessions":[{"role":"B","sessions":2}]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["A","B"],"vars":["xb"]}
+== concurrent/response_sum.mb: 0
+published ResponseSum
+{"corrupt":[],"leaks":[],"network":null,"passive":false,"sessions":[{"role":"S","sessions":2}]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["V","S"],"vars":["x"]}
+== concurrent/unblind_offset.mb: 0
+published OffsetUnblind
+{"corrupt":[],"leaks":[],"network":null,"passive":false,"sessions":[{"role":"S","sessions":2}]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["U","S"],"vars":["x"]}
+== corpus/blind_otp_secure.mb: 0
+published BlindOtpSecure
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+== corpus/blinding_inv.mb: 0
+published BlindingInv
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["m"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Alice","Bob"],"vars":["M","blinded","echoed"]}
+== corpus/chaum_pedersen.mb: 0
+published ChaumPedersen
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":1},{"role":"Verifier","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["X","Y","R1","R2","c","s"]}
+== corpus/commit_reveal.mb: 0
+published CommitReveal
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["choice"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["blind"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["commitment","choice","blind"]}
+== corpus/commit_reveal_trusted_ok.mb: 0
+published CommitRevealTrusted
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["choice"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["blind"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["commitment","choice","blind"]}
+== corpus/dh_mac_hash.mb: 0
+published DHMacHash
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["K_b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["S_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["S_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Alice","Bob"],"vars":["EA","EB","tag_a","tag_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["EA","EB","tag_a"]}
+== corpus/dh_static_key.mb: 0
+published DHStaticKey
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["shared_a"]}
+{"forward":true,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["shared_a"]}
+== corpus/dh_unauth.mb: 0
+published DHUnauth
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["shared_a"]}
+== corpus/elgamal_exchange.mb: 0
+published ElGamalExchange
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["m"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["M","C1","C2"]}
+== corpus/fs_challenge_binds_decoy.mb: 0
+published ChallengeBindsDecoy
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/generator_basis_difference_leak.mb: 0
+published GeneratorBasisDifferenceLeak
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["D"]}
+== corpus/generator_basis_sum_leak.mb: 0
+published GeneratorBasisSumLeak
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["D"]}
+== corpus/interleaving_dual_confirmation.mb: 0
+published InterleavingDualConfirmation
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":2},{"role":"Bob","sessions":2}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["c","n1","t1","n2","t2"]}
+== corpus/kex_identity_point_attack.mb: 0
+published KexIdentityPointAttack
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["K_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["A","B","tA"]}
+== corpus/kex_static_auth_fix_ok.mb: 0
+published KexStaticAuthFix
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["K_b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["S_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["S_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Alice","Bob"],"vars":["EA","EB","tag_a","tag_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["EA","EB","tag_a"]}
+== corpus/key_confusion_unknown_key_share.mb: 0
+published KeyConfusionUnknownKeyShare
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["K_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["A","B","tA"]}
+== corpus/linear_secret_relation_leak.mb: 1
+rejected
+== corpus/multiple_generators_distinct.mb: 0
+published MultipleGeneratorsDistinct
+null
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["X"]}
+== corpus/multiple_generators_mask_trap.mb: 0
+published MultipleGeneratorsMaskTrap
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+== corpus/nonce_bias_two_equations.mb: 1
+rejected
+== corpus/nonce_deterministic_reuse.mb: 1
+rejected
+== corpus/nonce_fixed_zero.mb: 1
+rejected
+== corpus/nonce_reuse.mb: 1
+rejected
+== corpus/nonce_reuse_cross_session_role.mb: 1
+rejected
+== corpus/okamoto.mb: 0
+published Okamoto
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":1},{"role":"Verifier","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["y"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["X","R","c","s1","s2"]}
+== corpus/or_proof.mb: 0
+published ORProof
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x1"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Other"],"vars":["x0"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x1"]}
+== corpus/or_proof_hvzk_inexpressible.mb: 0
+published ORProofHVZK
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x1"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Other"],"vars":["x0"]}
+{"forward":false,"injective":false,"kind":"zero_knowledge","roles":["Prover"],"vars":["x1"]}
+{"forward":false,"injective":false,"kind":"never","roles":[],"vars":[]}
+== corpus/pedersen_commitment_rerandomize.mb: 0
+published PedersenCommitmentRerandomize
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["C","x","r"]}
+== corpus/pedersen_hiding.mb: 0
+published PedersenHiding
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+== corpus/pedersen_opening.mb: 0
+published PedersenOpening
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["C","x","r"]}
+== corpus/prod3_leak.mb: 0
+published Prod3Leak
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["s"]}
+== corpus/product_row_single.mb: 0
+published ProductRowSingle
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+== corpus/product_rows_unknown_factor.mb: 0
+published ProductRowsUnknownFactor
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+== corpus/ratio_composite_divisor.mb: 0
+published RatioCompositeDivisor
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+== corpus/reflection_role_bound_fix_ok.mb: 0
+published ReflectionRoleBoundFix
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["K_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Alice","Bob"],"vars":["cA","cB","tB"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["cA","cB","tA"]}
+== corpus/reflection_symmetric.mb: 0
+published ReflectionSymmetric
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":2},{"role":"Bob","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["cA","rA"]}
+== corpus/reflection_tag_confirmation.mb: 0
+published ReflectionTagConfirmation
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["cB","tA"]}
+== corpus/replay_fiat_shamir.mb: 0
+published ReplayFiatShamir
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":2},{"role":"Verifier","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["X","R","s"]}
+== corpus/replay_fs_verifier_nonce_ok.mb: 0
+published ReplayFSVerifierNonceOk
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":2},{"role":"Verifier","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["n","R","s"]}
+== corpus/schnorr_fiat_shamir.mb: 0
+published SchnorrFiatShamir
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/schnorr_interactive.mb: 0
+published SchnorrInteractive
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":1},{"role":"Verifier","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["X","R","c","s"]}
+== corpus/trap_nonce_point_reuse.mb: 0
+published TrapNoncePointReuse
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k"]}
+== corpus/trap_point_dlog.mb: 0
+published TrapPointDlog
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+== corpus/trap_salted_commit.mb: 0
+published TrapSaltedCommit
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["choice"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["salt"]}
+== corpus/trap_two_fresh_nonces.mb: 0
+published TrapTwoFreshNonces
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+== corpus/vacuous_corrupt_goal.mb: 0
+published VacuousCorruptGoal
+{"corrupt":["Prover"],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":1},{"role":"Verifier","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["R","s"]}
+== corpus/vacuous_empty_verify.mb: 0
+published VacuousEmptyVerify
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["m"]}
+== corpus/vacuous_verify_commuted_tautology.mb: 0
+published VacuousVerifyCommutedTautology
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/vacuous_verify_tautology.mb: 0
+published VacuousVerifyTautology
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/weak_fiat_shamir.mb: 0
+published WeakFiatShamir
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/weak_fs_alias_challenge.mb: 0
+published WeakFsAliasChallenge
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/weak_fs_challenge_before_commit.mb: 0
+published WeakFSChallengeBeforeCommit
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/weak_fs_constant_challenge.mb: 0
+published WeakFSConstantChallenge
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/weak_fs_missing_message_binding.mb: 0
+published WeakFSMissingMessageBinding
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":1},{"role":"Verifier","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["m","R","s"]}
+== corpus/weak_fs_random_mask.mb: 0
+published WeakFsRandomMask
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/weak_fs_statement_not_bound_random.mb: 0
+published WeakFsStatementNotBoundRandom
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== corpus/weak_fs_wrapped_challenge.mb: 0
+published WeakFsWrappedChallenge
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== diffie_hellman.mb: 0
+published DiffieHellman
+null
+== docs/chaum_pedersen.mb: 0
+published ChaumPedersen
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":1},{"role":"Verifier","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["X","Y","R1","R2","c","s"]}
+== docs/constant_challenge.mb: 0
+published ConstantChallenge
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== docs/corrupt_goal.mb: 0
+published CorruptGoal
+{"corrupt":["Alice"],"leaks":[],"network":null,"passive":false,"sessions":[]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+== docs/dh_mac_hash.mb: 0
+published DHMacHash
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["K_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["K_b"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["S_a"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["S_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Alice","Bob"],"vars":["EA","EB","tag_a","tag_b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["EA","EB","tag_a"]}
+== docs/elgamal_exchange.mb: 0
+published ElGamalExchange
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["m"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["b"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["M","C1","C2"]}
+== docs/pedersen_hiding.mb: 0
+published PedersenHiding
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+== docs/pedersen_opening.mb: 0
+published PedersenOpening
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["r"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["C","x","r"]}
+== docs/replay_fiat_shamir.mb: 0
+published ReplayFiatShamir
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":2},{"role":"Verifier","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["X","R","s"]}
+== docs/trap_salted_commit.mb: 0
+published TrapSaltedCommit
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["choice"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["salt"]}
+== docs/unsupported_goals.mb: 0
+published UnsupportedGoals
+null
+{"forward":false,"injective":false,"kind":"zero_knowledge","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"never","roles":["Prover"],"vars":["x"]}
+== docs/vacuous_verify.mb: 0
+published VacuousVerify
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== docs/weak_fiat_shamir.mb: 0
+published WeakFiatShamir
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== fn_macro.mb: 0
+published SchnorrFnMacro
+null
+== fn_macro_assert_dlog.mb: 0
+published FnMacroAssertDlog
+null
+== fn_macro_combine_alias.mb: 0
+published FnMacroCombineAlias
+null
+== fn_macro_commit_named_arg.mb: 0
+published FnMacroCommitNamedArg
+null
+== fn_macro_hash_dlog_gen.mb: 0
+published FnMacroHashDlogGen
+null
+== fn_macro_hash_secret_tweak.mb: 0
+published FnMacroHashSecretTweak
+null
+== fn_macro_named_result_reveal.mb: 0
+published FnMacroNamedResultReveal
+null
+== fn_macro_named_result_unrevealed.mb: 0
+published FnMacroNamedResultUnrevealed
+null
+== fn_macro_nonce_hash_blind.mb: 0
+published FnMacroNonceHashBlind
+null
+== goals/bad_ecdh_leak.mb: 1
+rejected
+== goals/bad_mask_cancel.mb: 1
+rejected
+== goals/bad_nonce_reuse.mb: 1
+rejected
+== goals/blind_schnorr.mb: 0
+published BlindSchnorr
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Signer"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Signer"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","User"],"vars":["R2","s2"]}
+== goals/commit_reveal.mb: 0
+published CommitReveal
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["choice"]}
+== goals/diffie_hellman.mb: 0
+published DiffieHellman
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["shared_a"]}
+{"forward":true,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["shared_a"]}
+== goals/half_aggregate.mb: 0
+published HalfAggregate
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["VA","A"],"vars":["xa"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["VB","B"],"vars":["xb"]}
+== goals/musig_2of2.mb: 0
+published MuSig2of2
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["xa"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","A"],"vars":["xa"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["A","B"],"vars":["xb"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","A"],"vars":["R","s"]}
+== goals/schnorr.mb: 0
+published Schnorr
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Prover","sessions":2},{"role":"Verifier","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Verifier","Prover"],"vars":["X","R","c","s"]}
+== goals/schnorr_fiat_shamir.mb: 0
+published SchnorrFS
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Prover"],"vars":["x"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== goals/two_signers.mb: 0
+published TwoSigners
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["xa"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["B"],"vars":["xb"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["VA","A"],"vars":["xa"]}
+{"forward":false,"injective":false,"kind":"soundness","roles":["VB","B"],"vars":["xb"]}
+== goals/unbound_echo.mb: 0
+published Echo
+null
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["m"]}
+== goals/unsound_no_challenge.mb: 0
+published NoChallenge
+null
+{"forward":false,"injective":false,"kind":"soundness","roles":["Verifier","Prover"],"vars":["x"]}
+== groups/commit_reveal_secp256k1.mb: 0
+published CommitReveal
+null
+== groups/diffie_hellman_secp256k1.mb: 0
+published DiffieHellman
+null
+== groups/schnorr_secp256k1.mb: 0
+published Schnorr
+null
+== heldout/p01_inv_mask.mb: 1
+rejected
+== heldout/p02_product.mb: 1
+rejected
+== heldout/p03_related_nonce.mb: 1
+rejected
+== heldout/p04_kdf_public.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["K"]}
+== heldout/p05_shares.mb: 1
+rejected
+== heldout/p06_mitm_dh.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["Kb"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["Ka"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Bob","Alice"],"vars":["A","B"]}
+== heldout/p07_hash_of_wire_secret.mb: 1
+rejected
+== heldout/p08_point_secret_scalar_mult.mb: 1
+rejected
+== heldout/p09_cross_session_nonce.mb: 1
+rejected
+== heldout/p10_inv_eq.mb: 1
+rejected
+== heldout/p11_square.mb: 1
+rejected
+== heldout/q01_inv_plus.mb: 1
+rejected
+== heldout/q02_inv_sum.mb: 1
+rejected
+== heldout/q03_ecdsa_nonce_reuse.mb: 1
+rejected
+== heldout/q04_seed_reveal.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["y"]}
+== heldout/q05_hash_pad_dh.mb: 1
+rejected
+== heldout/q06_point_secret.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["K"]}
+== heldout/q07_double_hash.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["K"]}
+== heldout/q08_xor_like.mb: 1
+rejected
+== heldout/q09_point_dl.mb: 1
+rejected
+== heldout/q10_challenge_resp_auth.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["A"],"vars":["x"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["n"]}
+== heldout/q11_no_nonce_auth.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":2}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["R","s"]}
+== heldout/r01_public_dh_tag.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["n","T"]}
+== heldout/r02_unbound_field.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["m","id"]}
+== heldout/r03_linear_tag.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["m"]}
+== heldout/r04_point_tag.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["m"]}
+== heldout/r05_mult_tag.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["m"]}
+== heldout/r06_inv_tag.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["m"]}
+== heldout/r07_two_step_relay.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["m"]}
+== heldout/r08_dh_mac_bound_tag.mb: 0
+published P
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"A","sessions":1},{"role":"B","sessions":1}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["B","A"],"vars":["m"]}
+== primitives/hash_commit.mb: 0
+published HashCommit
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["choice"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["blind"]}
+== primitives/hash_commit_group.mb: 0
+published HashCommitGroup
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Alice","sessions":1},{"role":"Bob","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["choice"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["blind"]}
+== primitives/kdf_confusion.mb: 1
+leaks the `public` value depends on a secret
+== primitives/kdf_labels.mb: 1
+leaks the `public` value depends on a secret
+== primitives/kem_static.mb: 0
+published KemStatic
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":2},{"role":"Server","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Client"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["sk"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["k"]}
+== primitives/kem_static_mlkem.mb: 1
+unavailable
+== primitives/kem_unsigned.mb: 0
+published KemUnsigned
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":2},{"role":"Server","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Client"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["esk"]}
+== primitives/nonce_reuse.mb: 1
+leaks the `public` value depends on a secret
+== primitives/psk_channel.mb: 1
+leaks the `public` value depends on a secret
+== primitives/psk_corrupt.mb: 1
+leaks the `public` value depends on a secret
+== primitives/signed_dh.mb: 0
+published SignedDh
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":1},{"role":"Server","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Client"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["ssk"]}
+== primitives/signed_dh_bip340.mb: 1
+leaks a secret argument reaches the `if` condition in `std/bip340.mb::bip340_challenge`
+== primitives/signed_kem.mb: 0
+published SignedKem
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":2},{"role":"Server","sessions":2}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Client"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["ssk"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["k"]}
+== primitives/signed_kem_ecdsa.mb: 1
+unavailable
+== primitives/unbound_dh.mb: 0
+published UnboundDh
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":1},{"role":"Server","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Client"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["ssk"]}
+== primitives/unbound_dh_bip340.mb: 0
+published UnboundDh
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":1},{"role":"Server","sessions":1}]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Client"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Server"],"vars":["ssk"]}
+== schnorr.mb: 0
+published Schnorr
+null
+== state/ratchet.mb: 0
+published Ratchet
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["ck"]}
+== state/sequence.mb: 0
+published Sequence
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":1},{"role":"Server","sessions":2}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Server","Client"],"vars":["seq"]}
+== state/sequence_unchecked.mb: 0
+published SequenceUnchecked
+{"corrupt":[],"leaks":[],"network":"active","passive":false,"sessions":[{"role":"Client","sessions":1},{"role":"Server","sessions":2}]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Server","Client"],"vars":["seq"]}
+== timed/corrupt_after.mb: 0
+published CorruptAfter
+{"corrupt":[],"leaks":[],"network":"passive","passive":true,"sessions":[]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["sa"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Bob"],"vars":["z"]}
+{"forward":false,"injective":true,"kind":"agreement","roles":["Alice","Bob"],"vars":["Y"]}
+== timed/forward_secrecy.mb: 0
+published ForwardSecrecy
+{"corrupt":[],"leaks":[],"network":"passive","passive":true,"sessions":[]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k_eph"]}
+{"forward":true,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k_eph"]}
+{"forward":true,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k_static"]}
+== timed/healing.mb: 0
+published Healing
+null
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k_new"]}
+{"forward":false,"injective":false,"kind":"secrecy","roles":["Alice"],"vars":["k_stale"]}
