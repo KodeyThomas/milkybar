@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use milkybar_cert::check_certificate;
@@ -67,6 +68,35 @@ fn refusal_of(source: &str, unified: bool) -> String {
     });
     fs::remove_dir_all(&root).unwrap();
     refused
+}
+
+/// An input root with `source` as `p.mb` and every other file that a certificate binds.
+fn input_root(source: &str) -> PathBuf {
+    let inputs = repo_root().join("certs/paired_echo.inputs");
+    let root = temp_file("input-root");
+    fs::create_dir_all(root.join("models/legacy-v1")).unwrap();
+    for file in [
+        "Cargo.lock",
+        "models/legacy-v1.json",
+        "models/legacy-v1/evidence.json",
+        "models/legacy-v1/review.json",
+    ] {
+        fs::copy(inputs.join(file), root.join(file)).unwrap();
+    }
+    fs::write(root.join("p.mb"), source).unwrap();
+    root
+}
+
+fn with_threat(sessions: &str, settings: &str) -> String {
+    paired_echo()
+        .replace(
+            "nonce n = random(Scalar);",
+            "nonce n = random(Scalar); secret m = random(Scalar);",
+        )
+        .replace(
+            "sessions Initiator = 1, Responder = 1; network passive;",
+            &format!("sessions {sessions}; network passive; {settings}"),
+        )
 }
 
 #[test]
@@ -231,24 +261,13 @@ fn both_frontends_reproduce_the_committed_certificate() {
 
 #[test]
 fn a_module_function_is_recorded_through_the_unified_frontend_only() {
-    let inputs = repo_root().join("certs/paired_echo.inputs");
-    let root = temp_file("helper-root");
-    fs::create_dir_all(root.join("models/legacy-v1")).unwrap();
-    for file in [
-        "Cargo.lock",
-        "models/legacy-v1.json",
-        "models/legacy-v1/evidence.json",
-        "models/legacy-v1/review.json",
-    ] {
-        fs::copy(inputs.join(file), root.join(file)).unwrap();
-    }
     let source = paired_echo()
         .replace(
             "protocol PairedEcho",
             "fn same(p: Point) -> Point { return p; }\n\nprotocol PairedEcho",
         )
         .replace("let echoed = N;", "let echoed = same(N);");
-    fs::write(root.join("p.mb"), source).unwrap();
+    let root = input_root(&source);
     let mut opts = RecordOptions {
         root: root.clone(),
         source_rel: "p.mb".to_string(),
@@ -355,5 +374,125 @@ fn a_unified_source_with_an_unbound_or_unanalysed_part_is_refused() {
             refusal_of(&source, true),
             "the source has no protocol, or one with handlers"
         );
+    }
+}
+
+#[test]
+fn a_representable_threat_is_recorded_as_declared() {
+    for (count, settings, corrupt, leaks) in [
+        ("1", "", vec![], vec![]),
+        ("2", "", vec![], vec![]),
+        ("1", "corrupt Responder;", vec!["Responder"], vec![]),
+        ("1", "leak Initiator.m;", vec![], vec!["Initiator.m"]),
+        (
+            "2",
+            "corrupt Responder; leak Initiator.m;",
+            vec!["Responder"],
+            vec!["Initiator.m"],
+        ),
+    ] {
+        let sessions = format!("Initiator = {count}, Responder = {count}");
+        let root = input_root(&with_threat(&sessions, settings));
+        let names = |names: &[&str]| Value::array(names.iter().map(|name| Value::string(*name)));
+        let expected = Value::object([
+            ("corrupt", names(&corrupt)),
+            ("leaks", names(&leaks)),
+            ("network", Value::string("passive")),
+            ("sessions", Value::string(count)),
+        ]);
+        let [legacy, unified] = [false, true].map(|unified| {
+            let opts = RecordOptions {
+                root: root.clone(),
+                source_rel: "p.mb".to_string(),
+                unified,
+                ..options(temp_file("threat.cert.json"), default_master_seed())
+            };
+            let output = record(&opts).unwrap_or_else(|e| panic!("{settings} {unified}: {e}"));
+            check_certificate(&opts.out, &root, Some(&output.certificate_digest))
+                .expect("recorded certificate accepted by offline checker");
+            fs::remove_file(&opts.out).unwrap();
+            fs::remove_file(&output.digest_path).unwrap();
+            output.certificate_bytes
+        });
+        assert_eq!(legacy, unified, "{settings}");
+        let mut found = &parse_strict_canonical(&legacy).unwrap();
+        for field in ["check", "scope", "threat"] {
+            found = &found.as_object().unwrap()[field];
+        }
+        assert_eq!(
+            to_canonical_bytes(found),
+            to_canonical_bytes(&expected),
+            "{settings}"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[test]
+fn an_unrepresentable_threat_is_refused_and_replaces_no_certificate() {
+    let one = "Initiator = 1, Responder = 1";
+    let two = "Initiator = 2, Responder = 2";
+    let unrecorded =
+        |setting: &str| format!("a v1 certificate cannot record the threat setting `{setting}`");
+    for (sessions, settings, reason) in [
+        (
+            one,
+            "corrupt Responder after step echo;",
+            unrecorded("corrupt .. after step"),
+        ),
+        (
+            one,
+            "corrupt Responder; corrupt Initiator after step echo;",
+            unrecorded("corrupt .. after step"),
+        ),
+        (
+            one,
+            "leak Initiator.m after step echo;",
+            unrecorded("leak .. after step"),
+        ),
+        (one, "interleave;", unrecorded("interleave")),
+        (two, "interleave;", unrecorded("interleave")),
+        (one, "rom programmable;", unrecorded("rom programmable")),
+        (
+            "Initiator = 1, Responder = 2",
+            "",
+            "static analysis is not clean (1 diagnostic(s)); refusing to record".to_string(),
+        ),
+    ] {
+        let root = input_root(&with_threat(sessions, settings));
+        for unified in [false, true] {
+            let opts = RecordOptions {
+                root: root.clone(),
+                source_rel: "p.mb".to_string(),
+                unified,
+                ..options(temp_file("threat.cert.json"), default_master_seed())
+            };
+            assert_eq!(refusal(&opts), reason, "{settings} {unified}");
+
+            let digest = PathBuf::from(format!("{}.sha256", opts.out.display()));
+            for file in [&opts.out, &digest] {
+                fs::write(file, "an earlier record").unwrap();
+            }
+            let mut command = Command::new(env!("CARGO_BIN_EXE_milkybar-record"));
+            command.args(["--source", "p.mb", "--commit", &opts.source_commit]);
+            command.arg("--root").arg(&root);
+            command.arg("--out").arg(&opts.out);
+            command.arg("--engine-binary").arg(&opts.engine_binary);
+            if unified {
+                command.arg("--unified");
+            }
+            let run = command.output().unwrap();
+            assert_eq!(run.status.code(), Some(1), "{settings} {unified}");
+            assert_eq!(String::from_utf8(run.stdout).unwrap(), "");
+            assert_eq!(
+                String::from_utf8(run.stderr).unwrap(),
+                format!("refused: {reason}\n")
+            );
+            for file in [&opts.out, &digest] {
+                assert_eq!(fs::read_to_string(file).unwrap(), "an earlier record");
+                fs::remove_file(file).unwrap();
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 }
