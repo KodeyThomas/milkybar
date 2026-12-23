@@ -2,6 +2,8 @@ mod common;
 #[path = "common/frontend.rs"]
 #[allow(dead_code)]
 mod frontend;
+#[path = "common/frozen.rs"]
+mod frozen;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
@@ -16,6 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{protocol_files, repo_root, run_at_repo_root, temp_path, text};
+use frozen::{Frozen, Record};
 use json::Json;
 use meaning::judge_all;
 use milkybar_core::parser;
@@ -154,28 +157,63 @@ fn passes(command: &[&str]) -> Result<String, String> {
     Ok(printed)
 }
 
-fn compile(file: &str, out: &str) -> Result<Compiled, String> {
+/// What `compile` does with a root. The first line names the outcome, and those after it are what
+/// the manifest of a published protocol records.
+fn compile(file: &str, out: &str) -> Result<Record, String> {
     let output = run_at_repo_root(&[&["compile", file, "--out", out], &PROFILE[..]].concat());
     let exists = Path::new(out).exists();
     if output.status.success() {
         ensure(exists, || "compile wrote nothing".into())?;
-        return Ok(Compiled::Published);
+        return Ok(Record {
+            exit: 0,
+            lines: legacy_manifest(out)?,
+        });
     }
     let errors = String::from_utf8_lossy(&output.stderr);
     ensure(output.status.code() == Some(1) && !exists, || {
         format!("compile failed with files or another exit: {errors}")
     })?;
     let leak = "error: generated source fails the secrecy check: ";
-    if let Some(reason) = errors.lines().find_map(|line| line.strip_prefix(leak)) {
-        return Ok(Compiled::Leaks(reason.into()));
-    }
     let code = (errors.lines())
         .find_map(|line| line.strip_prefix("error[")?.split_once(']'))
         .map(|(code, _)| code);
-    match code {
-        Some("M1001") => Ok(Compiled::Unavailable),
-        Some(_) => Ok(Compiled::Rejected),
-        None => Err(format!("compile gave no reason: {errors}")),
+    let outcome = match (errors.lines().find_map(|l| l.strip_prefix(leak)), code) {
+        (Some(reason), _) => format!("leaks {reason}"),
+        (None, Some("M1001")) => "unavailable".into(),
+        (None, Some(_)) => "rejected".into(),
+        (None, None) => return Err(format!("compile gave no reason: {errors}")),
+    };
+    Ok(Record {
+        exit: 1,
+        lines: vec![outcome],
+    })
+}
+
+fn legacy_manifest(out: &str) -> Result<Vec<String>, String> {
+    let entries = fs::read_dir(out).map_err(|e| format!("{out}: {e}"))?;
+    let names = entries.map(|entry| {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        Ok(name.to_string_lossy().into_owned())
+    });
+    let names = names.collect::<Result<Vec<_>, String>>()?;
+    let mut protocols = (names.iter())
+        .filter_map(|name| name.strip_suffix(".manifest.json"))
+        .filter(|protocol| !protocol.contains('.'));
+    let (Some(protocol), None) = (protocols.next(), protocols.next()) else {
+        return Err(format!("not one manifest of a protocol: {names:?}"));
+    };
+    let path = Path::new(out).join(format!("{protocol}.manifest.json"));
+    recorded(protocol, &read_json(&path)?)
+}
+
+fn outcome(record: &Record) -> Result<Compiled, String> {
+    let first = record.lines.first().map_or("", String::as_str);
+    match (record.exit, first.split_once(' ').unwrap_or((first, ""))) {
+        (0, ("published", _)) => Ok(Compiled::Published),
+        (1, ("rejected", "")) => Ok(Compiled::Rejected),
+        (1, ("unavailable", "")) => Ok(Compiled::Unavailable),
+        (1, ("leaks", reason)) => Ok(Compiled::Leaks(reason.into())),
+        _ => Err(format!("an unknown outcome: {record}")),
     }
 }
 
@@ -224,16 +262,21 @@ fn read_json(path: &Path) -> Result<Json, String> {
     Json::parse(&text)
 }
 
-/// The threat and the goals that a protocol manifest records, without the lines of the goals.
-fn recorded(manifest: &Json) -> Result<(Json, Vec<Json>), String> {
+/// The name of a protocol, and the threat and the goals that its manifest records, without the
+/// lines of the goals.
+fn recorded(protocol: &str, manifest: &Json) -> Result<Vec<String>, String> {
     let goals = manifest.get("goals")?.arr()?.iter().map(|goal| {
         let mut goal = goal.clone();
         if let Json::Obj(fields) = &mut goal {
             fields.remove("line");
         }
-        goal
+        goal.to_string()
     });
-    Ok((manifest.get("threat")?.clone(), goals.collect()))
+    let threat = manifest.get("threat")?.to_string();
+    Ok([format!("published {protocol}"), threat]
+        .into_iter()
+        .chain(goals)
+        .collect())
 }
 
 /// The directory that a build of a protocol published in `out`, with the name of the protocol.
@@ -251,7 +294,7 @@ fn published(out: &str) -> Result<(PathBuf, String), String> {
 }
 
 /// A build runs like its source, and records what the legacy manifest did if there is one.
-fn check_build(file: &str, out: &str, legacy: Option<&str>) -> Result<(), String> {
+fn check_build(file: &str, out: &str, legacy: Option<&Record>) -> Result<(), String> {
     let (dir, protocol) = published(out)?;
     let path = dir.join("build.json");
     let outer = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -262,10 +305,9 @@ fn check_build(file: &str, out: &str, legacy: Option<&str>) -> Result<(), String
     )?;
     let nested = read_json(&dir.join(outer.get("manifest")?.str()?))?;
     if let Some(legacy) = legacy {
-        let old = Path::new(legacy).join(format!("{protocol}.manifest.json"));
-        let (old, new) = (recorded(&read_json(&old)?)?, recorded(&nested)?);
-        ensure(old == new, || {
-            format!("the manifest recorded {old:?} and records {new:?}")
+        let new = recorded(&protocol, &nested)?;
+        ensure(legacy.lines == new, || {
+            format!("the manifest recorded {legacy} and records {new:?}")
         })?;
     }
     let seeded = |target: &str| passes(&["run", target, "--seed", SEED]);
@@ -336,11 +378,13 @@ fn same_rejection(plain: &Stream, other: &Stream, analysis: usize) -> Result<(),
     )
 }
 
-fn inspect(name: &str) -> Result<(), String> {
+fn inspect(frozen: &Frozen, name: &str) -> Result<(), String> {
     let scratch = Scratch::new();
     let (old, new) = (scratch.path("old"), scratch.path("new"));
     let file = format!("examples/{name}");
-    let compiled = compile(&format!("{OLD_TEXTS}/{name}"), &old)?;
+    let old = compile(&format!("{OLD_TEXTS}/{name}"), &old)?;
+    let old = frozen.check(name, &old)?;
+    let compiled = outcome(old)?;
     let (built, stream) = build(&file, &new)?;
     ensure(is_expected(name, &compiled, &built), || {
         format!(
@@ -350,7 +394,7 @@ fn inspect(name: &str) -> Result<(), String> {
     })?;
     check_commands(&file, &built, &stream)?;
     if built == Built::Published {
-        let legacy = (compiled == Compiled::Published).then_some(old.as_str());
+        let legacy = (compiled == Compiled::Published).then_some(old);
         check_build(&file, &new, legacy)?;
     }
     Ok(())
@@ -380,7 +424,9 @@ fn every_converted_root_builds_or_is_refused_for_a_listed_reason() {
         .filter(|listed| !roots.iter().any(|root| root == *listed))
         .collect();
     assert!(gone.is_empty(), "listed without an example: {gone:?}");
-    report(&roots, inspect);
+    let frozen = Frozen::read("compile");
+    assert_eq!(frozen.records.len(), roots.len());
+    report(&roots, |name| inspect(&frozen, name));
 }
 
 /// Each secrecy error in the code generated for a legacy protocol, with the statement behind it.

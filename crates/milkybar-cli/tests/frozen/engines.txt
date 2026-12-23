@@ -1,0 +1,557 @@
+== bytes/half_key.mb --engine vm: 0
+{"goal":"secrecy Alice.k","verdict":"HOLDS"}
+{"goal":"secrecy Alice.okm","verdict":"HOLDS"}
+== bytes/halves.mb --engine vm: 2
+{"goal":"secrecy Alice.s","verdict":"VIOLATED"}
+== bytes/short_nonce.mb --engine vm: 2
+{"goal":"agreement Bob accepts with Alice on {n}","verdict":"VIOLATED"}
+{"goal":"secrecy Bob.framed","verdict":"VIOLATED"}
+== bytes/split_key.mb --engine vm: 3
+{"goal":"secrecy Alice.k_enc","verdict":"UNKNOWN"}
+== checks/paired_echo.mb --engine vm: 0
+{"goal":"secrecy Initiator.n","verdict":"HOLDS"}
+== concurrent/blind_schnorr.mb --engine vm: 2
+{"goal":"secrecy Signer.x","verdict":"UNKNOWN"}
+{"goal":"soundness Verifier accepts => knows Signer.x","verdict":"UNKNOWN"}
+{"goal":"agreement Verifier accepts with User on {R2, s2}","verdict":"VIOLATED"}
+== concurrent/musig_2of2.mb --engine vm: 2
+{"goal":"secrecy A.xa","verdict":"UNKNOWN"}
+{"goal":"soundness Verifier accepts => knows A.xa","verdict":"UNKNOWN"}
+{"goal":"soundness A accepts => knows B.xb","verdict":"UNKNOWN"}
+{"goal":"agreement Verifier accepts with A on {R, s}","verdict":"VIOLATED"}
+== concurrent/nonce_fold.mb --engine vm: 0
+{"goal":"soundness A accepts => knows B.xb","verdict":"HOLDS"}
+== concurrent/response_sum.mb --engine vm: 3
+{"goal":"soundness V accepts => knows S.x","verdict":"UNKNOWN"}
+== concurrent/unblind_offset.mb --engine vm: 0
+{"goal":"soundness U accepts => knows S.x","verdict":"HOLDS"}
+== corpus/blind_otp_secure.mb --engine vm: 0
+{"goal":"secrecy Alice.x","verdict":"HOLDS"}
+{"goal":"secrecy Alice.r","verdict":"HOLDS"}
+== corpus/blinding_inv.mb --engine vm: 2
+{"goal":"secrecy Alice.m","verdict":"HOLDS"}
+{"goal":"secrecy Alice.r","verdict":"HOLDS"}
+{"goal":"agreement Alice accepts with Bob on {M, blinded, echoed}","verdict":"VIOLATED"}
+== corpus/chaum_pedersen.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}","verdict":"VIOLATED"}
+== corpus/commit_reveal.mb --engine vm: 2
+{"goal":"secrecy Alice.choice","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {commitment, choice, blind}","verdict":"VIOLATED"}
+== corpus/commit_reveal_trusted_ok.mb --engine vm: 2
+{"goal":"secrecy Alice.choice","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {commitment, choice, blind}","verdict":"HOLDS"}
+== corpus/dh_mac_hash.mb --engine vm: 0
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.K_b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.S_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.S_b","verdict":"HOLDS"}
+{"goal":"agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {EA, EB, tag_a}","verdict":"HOLDS"}
+== corpus/dh_static_key.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.shared_a","verdict":"HOLDS"}
+{"goal":"secrecy Alice.shared_a forward","verdict":"VIOLATED"}
+== corpus/dh_unauth.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.shared_a","verdict":"VIOLATED"}
+== corpus/elgamal_exchange.mb --engine vm: 2
+{"goal":"secrecy Alice.m","verdict":"HOLDS"}
+{"goal":"secrecy Alice.r","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {M, C1, C2}","verdict":"VIOLATED"}
+== corpus/fs_challenge_binds_decoy.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/generator_basis_difference_leak.mb --engine vm: 2
+{"goal":"secrecy Alice.D","verdict":"VIOLATED"}
+== corpus/generator_basis_sum_leak.mb --engine vm: 2
+{"goal":"secrecy Alice.D","verdict":"VIOLATED"}
+== corpus/interleaving_dual_confirmation.mb --engine vm: 2
+{"goal":"agreement Bob accepts with Alice on {c, n1, t1, n2, t2}","verdict":"VIOLATED"}
+== corpus/kex_identity_point_attack.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"VIOLATED"}
+{"goal":"secrecy Bob.K_b","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {A, B, tA}","verdict":"VIOLATED"}
+== corpus/kex_static_auth_fix_ok.mb --engine vm: 0
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.K_b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.S_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.S_b","verdict":"HOLDS"}
+{"goal":"agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {EA, EB, tag_a}","verdict":"HOLDS"}
+== corpus/key_confusion_unknown_key_share.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.K_b","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {A, B, tA}","verdict":"VIOLATED"}
+== corpus/linear_secret_relation_leak.mb --engine vm: 2
+{"goal":"secrecy Alice.x","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.y","verdict":"VIOLATED"}
+== corpus/multiple_generators_distinct.mb --engine vm: 0
+{"goal":"agreement Bob accepts with Alice on {X}","verdict":"HOLDS"}
+== corpus/multiple_generators_mask_trap.mb --engine vm: 0
+{"goal":"secrecy Alice.x","verdict":"HOLDS"}
+== corpus/nonce_bias_two_equations.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"VIOLATED"}
+== corpus/nonce_deterministic_reuse.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"VIOLATED"}
+== corpus/nonce_fixed_zero.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"VIOLATED"}
+== corpus/nonce_reuse.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"VIOLATED"}
+== corpus/nonce_reuse_cross_session_role.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"VIOLATED"}
+== corpus/okamoto.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"secrecy Prover.y","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {X, R, c, s1, s2}","verdict":"VIOLATED"}
+== corpus/or_proof.mb --engine vm: 3
+{"goal":"secrecy Prover.x1","verdict":"HOLDS"}
+{"goal":"secrecy Other.x0","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x1","verdict":"UNKNOWN"}
+== corpus/or_proof_hvzk_inexpressible.mb --engine vm: 3
+{"goal":"secrecy Prover.x1","verdict":"HOLDS"}
+{"goal":"secrecy Other.x0","verdict":"HOLDS"}
+{"goal":"zero_knowledge Prover.x1","verdict":"UNSUPPORTED"}
+{"goal":"never { .. }","verdict":"UNSUPPORTED"}
+== corpus/pedersen_commitment_rerandomize.mb --engine vm: 2
+{"goal":"secrecy Alice.x","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.r","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {C, x, r}","verdict":"VIOLATED"}
+== corpus/pedersen_hiding.mb --engine vm: 0
+{"goal":"secrecy Alice.x","verdict":"HOLDS"}
+{"goal":"secrecy Alice.r","verdict":"HOLDS"}
+== corpus/pedersen_opening.mb --engine vm: 2
+{"goal":"secrecy Alice.x","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.r","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {C, x, r}","verdict":"HOLDS"}
+== corpus/prod3_leak.mb --engine vm: 3
+{"goal":"secrecy Alice.s","verdict":"UNKNOWN"}
+== corpus/product_row_single.mb --engine vm: 3
+{"goal":"secrecy Alice.a","verdict":"UNKNOWN"}
+== corpus/product_rows_unknown_factor.mb --engine vm: 3
+{"goal":"secrecy Alice.a","verdict":"UNKNOWN"}
+== corpus/ratio_composite_divisor.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"VIOLATED"}
+== corpus/reflection_role_bound_fix_ok.mb --engine vm: 0
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.K_b","verdict":"HOLDS"}
+{"goal":"agreement Alice accepts with Bob on {cA, cB, tB}","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {cA, cB, tA}","verdict":"HOLDS"}
+== corpus/reflection_symmetric.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {cA, rA}","verdict":"VIOLATED"}
+== corpus/reflection_tag_confirmation.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {cB, tA}","verdict":"VIOLATED"}
+== corpus/replay_fiat_shamir.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {X, R, s}","verdict":"VIOLATED"}
+== corpus/replay_fs_verifier_nonce_ok.mb --engine vm: 0
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {n, R, s}","verdict":"HOLDS"}
+== corpus/schnorr_fiat_shamir.mb --engine vm: 0
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+== corpus/schnorr_interactive.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {X, R, c, s}","verdict":"VIOLATED"}
+== corpus/trap_nonce_point_reuse.mb --engine vm: 0
+{"goal":"secrecy Alice.k","verdict":"HOLDS"}
+== corpus/trap_point_dlog.mb --engine vm: 0
+{"goal":"secrecy Alice.x","verdict":"HOLDS"}
+== corpus/trap_salted_commit.mb --engine vm: 0
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.salt","verdict":"HOLDS"}
+== corpus/trap_two_fresh_nonces.mb --engine vm: 0
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+== corpus/vacuous_corrupt_goal.mb --engine vm: 0
+{"goal":"secrecy Prover.x","verdict":"VACUOUS"}
+{"goal":"agreement Verifier accepts with Prover on {R, s}","verdict":"VACUOUS"}
+== corpus/vacuous_empty_verify.mb --engine vm: 2
+{"goal":"agreement Bob accepts with Alice on {m}","verdict":"VIOLATED"}
+== corpus/vacuous_verify_commuted_tautology.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/vacuous_verify_tautology.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/weak_fiat_shamir.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/weak_fs_alias_challenge.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/weak_fs_challenge_before_commit.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/weak_fs_constant_challenge.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/weak_fs_missing_message_binding.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {m, R, s}","verdict":"VIOLATED"}
+== corpus/weak_fs_random_mask.mb --engine vm: 3
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"UNKNOWN"}
+== corpus/weak_fs_statement_not_bound_random.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== corpus/weak_fs_wrapped_challenge.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== docs/chaum_pedersen.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}","verdict":"VIOLATED"}
+== docs/constant_challenge.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== docs/corrupt_goal.mb --engine vm: 0
+{"goal":"secrecy Alice.x","verdict":"VACUOUS"}
+== docs/dh_mac_hash.mb --engine vm: 0
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.K_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.K_b","verdict":"HOLDS"}
+{"goal":"secrecy Alice.S_a","verdict":"HOLDS"}
+{"goal":"secrecy Bob.S_b","verdict":"HOLDS"}
+{"goal":"agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {EA, EB, tag_a}","verdict":"HOLDS"}
+== docs/elgamal_exchange.mb --engine vm: 2
+{"goal":"secrecy Alice.m","verdict":"HOLDS"}
+{"goal":"secrecy Alice.r","verdict":"HOLDS"}
+{"goal":"secrecy Bob.b","verdict":"HOLDS"}
+{"goal":"agreement Bob accepts with Alice on {M, C1, C2}","verdict":"VIOLATED"}
+== docs/pedersen_hiding.mb --engine vm: 0
+{"goal":"secrecy Alice.x","verdict":"HOLDS"}
+{"goal":"secrecy Alice.r","verdict":"HOLDS"}
+== docs/pedersen_opening.mb --engine vm: 2
+{"goal":"secrecy Alice.x","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.r","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {C, x, r}","verdict":"HOLDS"}
+== docs/replay_fiat_shamir.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {X, R, s}","verdict":"VIOLATED"}
+== docs/trap_salted_commit.mb --engine vm: 0
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.salt","verdict":"HOLDS"}
+== docs/unsupported_goals.mb --engine vm: 3
+{"goal":"zero_knowledge Prover.x","verdict":"UNSUPPORTED"}
+{"goal":"never { .. }","verdict":"UNSUPPORTED"}
+== docs/vacuous_verify.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== docs/weak_fiat_shamir.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== goals/bad_ecdh_leak.mb --engine vm: 2
+{"goal":"secrecy Alice.a","verdict":"HOLDS"}
+{"goal":"secrecy Alice.shared","verdict":"VIOLATED"}
+== goals/bad_mask_cancel.mb --engine vm: 2
+{"goal":"secrecy Alice.x","verdict":"VIOLATED"}
+== goals/bad_nonce_reuse.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"VIOLATED"}
+== goals/blind_schnorr.mb --engine vm: 2
+{"goal":"secrecy Signer.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Signer.x","verdict":"UNKNOWN"}
+{"goal":"agreement Verifier accepts with User on {R2, s2}","verdict":"VIOLATED"}
+== goals/commit_reveal.mb --engine vm: 2
+{"goal":"secrecy Alice.choice","verdict":"VIOLATED"}
+== goals/diffie_hellman.mb --engine vm: 2
+{"goal":"secrecy Alice.shared_a","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.shared_a forward","verdict":"VIOLATED"}
+== goals/half_aggregate.mb --engine vm: 3
+{"goal":"soundness VA accepts => knows A.xa","verdict":"UNKNOWN"}
+{"goal":"soundness VB accepts => knows B.xb","verdict":"UNKNOWN"}
+== goals/musig_2of2.mb --engine vm: 2
+{"goal":"secrecy A.xa","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows A.xa","verdict":"UNKNOWN"}
+{"goal":"soundness A accepts => knows B.xb","verdict":"UNKNOWN"}
+{"goal":"agreement Verifier accepts with A on {R, s}","verdict":"VIOLATED"}
+== goals/schnorr.mb --engine vm: 2
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+{"goal":"agreement Verifier accepts with Prover on {X, R, c, s}","verdict":"VIOLATED"}
+== goals/schnorr_fiat_shamir.mb --engine vm: 0
+{"goal":"secrecy Prover.x","verdict":"HOLDS"}
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"HOLDS"}
+== goals/two_signers.mb --engine vm: 0
+{"goal":"secrecy A.xa","verdict":"HOLDS"}
+{"goal":"secrecy B.xb","verdict":"HOLDS"}
+{"goal":"soundness VA accepts => knows A.xa","verdict":"HOLDS"}
+{"goal":"soundness VB accepts => knows B.xb","verdict":"HOLDS"}
+== goals/unbound_echo.mb --engine vm: 2
+{"goal":"agreement Bob accepts with Alice on {m}","verdict":"VIOLATED"}
+== goals/unsound_no_challenge.mb --engine vm: 2
+{"goal":"soundness Verifier accepts => knows Prover.x","verdict":"VIOLATED"}
+== heldout/p01_inv_mask.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/p02_product.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/p03_related_nonce.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/p04_kdf_public.mb --engine vm: 2
+{"goal":"secrecy A.K","verdict":"VIOLATED"}
+== heldout/p05_shares.mb --engine vm: 2
+{"goal":"secrecy D.x","verdict":"VIOLATED"}
+== heldout/p06_mitm_dh.mb --engine vm: 2
+{"goal":"secrecy Bob.Kb","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.Ka","verdict":"VIOLATED"}
+{"goal":"agreement Bob accepts with Alice on {A, B}","verdict":"VIOLATED"}
+== heldout/p07_hash_of_wire_secret.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/p08_point_secret_scalar_mult.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/p09_cross_session_nonce.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/p10_inv_eq.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/p11_square.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"HOLDS"}
+{"goal":"secrecy A.y","verdict":"VIOLATED"}
+== heldout/q01_inv_plus.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/q02_inv_sum.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/q03_ecdsa_nonce_reuse.mb --engine vm: 2
+{"goal":"secrecy A.x","verdict":"VIOLATED"}
+== heldout/q04_seed_reveal.mb --engine vm: 2
+{"goal":"secrecy A.y","verdict":"VIOLATED"}
+== heldout/q05_hash_pad_dh.mb --engine vm: 2
+{"goal":"secrecy A.m","verdict":"VIOLATED"}
+== heldout/q06_point_secret.mb --engine vm: 2
+{"goal":"secrecy A.K","verdict":"VIOLATED"}
+== heldout/q07_double_hash.mb --engine vm: 2
+{"goal":"secrecy A.K","verdict":"VIOLATED"}
+== heldout/q08_xor_like.mb --engine vm: 2
+{"goal":"secrecy A.m2","verdict":"VIOLATED"}
+== heldout/q09_point_dl.mb --engine vm: 0
+{"goal":"secrecy A.x","verdict":"HOLDS"}
+== heldout/q10_challenge_resp_auth.mb --engine vm: 0
+{"goal":"secrecy A.x","verdict":"HOLDS"}
+{"goal":"agreement B accepts with A on {n}","verdict":"HOLDS"}
+== heldout/q11_no_nonce_auth.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {R, s}","verdict":"VIOLATED"}
+== heldout/r01_public_dh_tag.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {n, T}","verdict":"VIOLATED"}
+== heldout/r02_unbound_field.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {m, id}","verdict":"VIOLATED"}
+== heldout/r03_linear_tag.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {m}","verdict":"VIOLATED"}
+== heldout/r04_point_tag.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {m}","verdict":"VIOLATED"}
+== heldout/r05_mult_tag.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {m}","verdict":"VIOLATED"}
+== heldout/r06_inv_tag.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {m}","verdict":"VIOLATED"}
+== heldout/r07_two_step_relay.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {m}","verdict":"VIOLATED"}
+== heldout/r08_dh_mac_bound_tag.mb --engine vm: 2
+{"goal":"agreement B accepts with A on {m}","verdict":"VIOLATED"}
+== primitives/hash_commit.mb --engine ast: 2
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+== primitives/hash_commit.mb --engine vm: 2
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+== primitives/hash_commit.mb --engine both: 2
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+== primitives/hash_commit_group.mb --engine ast: 2
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+== primitives/hash_commit_group.mb --engine vm: 2
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+== primitives/hash_commit_group.mb --engine both: 2
+{"goal":"secrecy Alice.choice","verdict":"HOLDS"}
+{"goal":"secrecy Alice.blind","verdict":"VIOLATED"}
+== primitives/kdf_confusion.mb --engine ast: 2
+{"goal":"secrecy Client.m","verdict":"VIOLATED"}
+{"goal":"secrecy Client.ek","verdict":"VIOLATED"}
+{"goal":"secrecy Client.mk","verdict":"VIOLATED"}
+{"goal":"agreement Server accepts with Client on {c}","verdict":"UNKNOWN"}
+== primitives/kdf_confusion.mb --engine vm: 3
+{"goal":"secrecy Client.m","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.ek","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.mk","verdict":"UNKNOWN"}
+{"goal":"agreement Server accepts with Client on {c}","verdict":"UNKNOWN"}
+== primitives/kdf_confusion.mb --engine both: 2
+{"goal":"secrecy Client.m","verdict":"VIOLATED"}
+{"goal":"secrecy Client.ek","verdict":"VIOLATED"}
+{"goal":"secrecy Client.mk","verdict":"VIOLATED"}
+{"goal":"agreement Server accepts with Client on {c}","verdict":"UNKNOWN"}
+== primitives/kdf_labels.mb --engine ast: 2
+{"goal":"secrecy Client.m","verdict":"HOLDS"}
+{"goal":"secrecy Client.ek","verdict":"HOLDS"}
+{"goal":"secrecy Client.mk","verdict":"VIOLATED"}
+{"goal":"agreement Server accepts with Client on {c}","verdict":"UNKNOWN"}
+== primitives/kdf_labels.mb --engine vm: 3
+{"goal":"secrecy Client.m","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.ek","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.mk","verdict":"UNKNOWN"}
+{"goal":"agreement Server accepts with Client on {c}","verdict":"UNKNOWN"}
+== primitives/kdf_labels.mb --engine both: 2
+{"goal":"secrecy Client.m","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.ek","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.mk","verdict":"VIOLATED"}
+{"goal":"agreement Server accepts with Client on {c}","verdict":"UNKNOWN"}
+== primitives/kem_static.mb --engine ast: 2
+{"goal":"secrecy Client.k","verdict":"HOLDS"}
+{"goal":"secrecy Server.sk","verdict":"HOLDS"}
+{"goal":"secrecy Server.k","verdict":"VIOLATED"}
+== primitives/kem_static.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.sk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/kem_static.mb --engine both: 2
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.sk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"VIOLATED"}
+== primitives/kem_static_mlkem.mb --engine ast: 3
+{"goal":"secrecy Client.k","verdict":"HOLDS"}
+{"goal":"secrecy Server.sk","verdict":"HOLDS"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/kem_static_mlkem.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.sk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/kem_static_mlkem.mb --engine both: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.sk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/kem_unsigned.mb --engine ast: 2
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+{"goal":"secrecy Server.esk","verdict":"HOLDS"}
+== primitives/kem_unsigned.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.esk","verdict":"UNKNOWN"}
+== primitives/kem_unsigned.mb --engine both: 2
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+{"goal":"secrecy Server.esk","verdict":"UNKNOWN"}
+== primitives/nonce_reuse.mb --engine ast: 3
+{"goal":"secrecy Client.m2","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+== primitives/nonce_reuse.mb --engine vm: 3
+{"goal":"secrecy Client.m2","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+== primitives/nonce_reuse.mb --engine both: 3
+{"goal":"secrecy Client.m2","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+== primitives/psk_channel.mb --engine ast: 0
+{"goal":"secrecy Client.m","verdict":"HOLDS"}
+{"goal":"secrecy Client.k","verdict":"HOLDS"}
+{"goal":"secrecy Server.m","verdict":"HOLDS"}
+== primitives/psk_channel.mb --engine vm: 3
+{"goal":"secrecy Client.m","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.m","verdict":"UNKNOWN"}
+== primitives/psk_channel.mb --engine both: 3
+{"goal":"secrecy Client.m","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.m","verdict":"UNKNOWN"}
+== primitives/psk_corrupt.mb --engine ast: 2
+{"goal":"secrecy Client.m","verdict":"VIOLATED"}
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+== primitives/psk_corrupt.mb --engine vm: 3
+{"goal":"secrecy Client.m","verdict":"UNKNOWN"}
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+== primitives/psk_corrupt.mb --engine both: 2
+{"goal":"secrecy Client.m","verdict":"VIOLATED"}
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+== primitives/signed_dh.mb --engine ast: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/signed_dh.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/signed_dh.mb --engine both: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/signed_dh_bip340.mb --engine ast: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/signed_dh_bip340.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/signed_dh_bip340.mb --engine both: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/signed_kem.mb --engine ast: 2
+{"goal":"secrecy Client.k","verdict":"HOLDS"}
+{"goal":"secrecy Server.ssk","verdict":"HOLDS"}
+{"goal":"secrecy Server.k","verdict":"VIOLATED"}
+== primitives/signed_kem.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/signed_kem.mb --engine both: 2
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"VIOLATED"}
+== primitives/signed_kem_ecdsa.mb --engine ast: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/signed_kem_ecdsa.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/signed_kem_ecdsa.mb --engine both: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.k","verdict":"UNKNOWN"}
+== primitives/unbound_dh.mb --engine ast: 2
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/unbound_dh.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/unbound_dh.mb --engine both: 2
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/unbound_dh_bip340.mb --engine ast: 2
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/unbound_dh_bip340.mb --engine vm: 3
+{"goal":"secrecy Client.k","verdict":"UNKNOWN"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== primitives/unbound_dh_bip340.mb --engine both: 2
+{"goal":"secrecy Client.k","verdict":"VIOLATED"}
+{"goal":"secrecy Server.ssk","verdict":"UNKNOWN"}
+== state/ratchet.mb --engine vm: 3
+{"goal":"secrecy Alice.ck","verdict":"UNKNOWN"}
+== state/sequence.mb --engine vm: 3
+{"goal":"agreement Server accepts with Client on {seq}","verdict":"UNKNOWN"}
+== state/sequence_unchecked.mb --engine vm: 3
+{"goal":"agreement Server accepts with Client on {seq}","verdict":"UNKNOWN"}
+== timed/corrupt_after.mb --engine vm: 2
+{"goal":"secrecy Alice.k","verdict":"VIOLATED"}
+{"goal":"secrecy Alice.sa","verdict":"HOLDS"}
+{"goal":"secrecy Bob.z","verdict":"HOLDS"}
+{"goal":"agreement Alice accepts with Bob on {Y}","verdict":"VACUOUS"}
+== timed/forward_secrecy.mb --engine vm: 2
+{"goal":"secrecy Alice.k_eph","verdict":"HOLDS"}
+{"goal":"secrecy Alice.k_eph forward after step exchange","verdict":"HOLDS"}
+{"goal":"secrecy Alice.k_static forward after step exchange","verdict":"VIOLATED"}
+== timed/healing.mb --engine vm: 2
+{"goal":"secrecy Alice.k_new healing after step old","verdict":"HOLDS"}
+{"goal":"secrecy Alice.k_stale healing after step old","verdict":"VIOLATED"}
