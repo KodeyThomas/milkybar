@@ -1,7 +1,7 @@
 #[path = "common/inputs.rs"]
 mod inputs;
 
-use inputs::parse_str;
+use inputs::saved_tree;
 use milkybar_core::analyzer::analyze;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::lexer::lex;
@@ -20,7 +20,7 @@ fn proto(items: &str, body: &str) -> String {
 }
 
 fn codes(src: &str) -> Vec<&'static str> {
-    match parse_str(src) {
+    match saved_tree(src) {
         Ok(p) => (analyze(&p).into_iter())
             .filter(|d| d.severity == Severity::Error)
             .map(|d| d.code)
@@ -137,7 +137,7 @@ const SEQ: &str = "protocol Seq {
 
 #[test]
 fn state_persists_and_a_failed_block_stores_nothing() {
-    let proto = parse_str(SEQ).unwrap();
+    let proto = saved_tree(SEQ).unwrap();
     let plan = |deliveries| Replay {
         sessions: 3,
         draws: Vec::new(),
@@ -168,7 +168,7 @@ fn a_counter_overflow_aborts_the_role() {
         "state public seq: Counter = 18446744073709551614;",
     );
     let r = replay(
-        &parse_str(&src).unwrap(),
+        &saved_tree(&src).unwrap(),
         &Replay {
             sessions: 2,
             draws: Vec::new(),
@@ -186,7 +186,7 @@ fn a_counter_overflow_aborts_the_role() {
 #[test]
 fn the_engine_leaves_state_unknown() {
     let report = attack(
-        &parse_str(SEQ).unwrap(),
+        &saved_tree(SEQ).unwrap(),
         &AttackOptions::default(),
         &mut OsRng,
     )

@@ -44,7 +44,7 @@ fn confirmed(src: &str, delivered: &[&str]) {
             .map(|w| (w.slot, w.delivered.clone()))
             .collect(),
     };
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let run = replay(&proto, &plan).expect("replays");
     let sent: Vec<_> = attack_trace.wires.iter().map(|w| &w.sent).collect();
     assert_eq!(sent, run.wire.iter().map(|w| &w.sent).collect::<Vec<_>>());

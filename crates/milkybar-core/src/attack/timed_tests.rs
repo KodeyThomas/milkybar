@@ -11,10 +11,10 @@ use super::tests::{is_attack, is_holds, run_file, run_src, verdict};
 use super::timed::{self, Grant};
 use super::{AttackOptions, Verdict, attack};
 use crate::ast::Protocol;
-use crate::inputs::parse_str;
+use crate::inputs::saved_tree;
 
 fn parse(src: &str) -> Protocol {
-    parse_str(src).expect("parse")
+    saved_tree(src).expect("parse")
 }
 
 fn values<'r, R: RngCore + rand_core::CryptoRng>(
@@ -249,7 +249,7 @@ fn timed_syntax_parses() {
         let src = format!(
             "protocol P {{ role A {{}} step s {{ A {{ let k = random(Scalar); }} }} {bad} }}"
         );
-        assert!(parse_str(&src).is_err(), "{bad} must not parse");
+        assert!(saved_tree(&src).is_err(), "{bad} must not parse");
     }
 }
 

@@ -8,12 +8,12 @@ fn example(name: &str) -> String {
 }
 
 fn parse(src: &str) -> crate::ast::Protocol {
-    crate::inputs::parse_str(src).unwrap()
+    crate::inputs::saved_tree(src).unwrap()
 }
 
 fn shape_of(name: &str) -> Option<String> {
     let path = format!("{}/../../examples/{name}.mb", env!("CARGO_MANIFEST_DIR"));
-    shape(&crate::inputs::parse_str(&std::fs::read_to_string(path).unwrap()).unwrap())
+    shape(&crate::inputs::saved_tree(&std::fs::read_to_string(path).unwrap()).unwrap())
 }
 
 fn guarded(v: &Verdict) -> bool {
@@ -79,7 +79,7 @@ fn a_sum_inside_a_product_is_an_aggregate() {
     let src = std::fs::read_to_string(path).unwrap();
     let inline = src.replace("let s = sa + sb;", "let S = (sa + sb) * G;");
     assert_ne!(inline, src);
-    let s = shape(&crate::inputs::parse_str(&inline).unwrap()).expect("shape");
+    let s = shape(&crate::inputs::saved_tree(&inline).unwrap()).expect("shape");
     assert_eq!(s, "`S` in Agg sums nonces of A and B");
 }
 

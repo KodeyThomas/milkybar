@@ -82,7 +82,7 @@ fn interleave_is_inert_without_a_second_active_session() {
 
 #[test]
 fn backward_copies_schedule_sequentially() {
-    let proto = crate::inputs::parse_str(RELAY).unwrap();
+    let proto = crate::inputs::saved_tree(RELAY).unwrap();
     let seq = schedule::sequential(&proto, 3);
     assert_eq!(
         schedule::interleaved(&proto, 3, |_| None),
@@ -94,7 +94,7 @@ fn backward_copies_schedule_sequentially() {
 
 #[test]
 fn a_forward_copy_waits_for_its_send() {
-    let proto = crate::inputs::parse_str(RELAY).unwrap();
+    let proto = crate::inputs::saved_tree(RELAY).unwrap();
     let order = schedule::interleaved(&proto, 2, |k| (k == 0).then_some(2)).unwrap();
     let at = |e: Event| order.iter().position(|x| *x == e).unwrap();
     let send1 = order
@@ -106,7 +106,7 @@ fn a_forward_copy_waits_for_its_send() {
 
 #[test]
 fn a_delivery_without_its_send_is_an_error() {
-    let proto = crate::inputs::parse_str(RELAY).unwrap();
+    let proto = crate::inputs::saved_tree(RELAY).unwrap();
     let events = [Event::Deliver { slot: 0 }];
     let err = simulate_on::<_, Scalar>(&proto, &mut OsRng, 1, &[], None, None, &events)
         .err()
@@ -147,7 +147,7 @@ fn shuffles(a: &[Vec<Event>], b: &[Vec<Event>], cur: &mut Vec<Event>, out: &mut 
 }
 
 fn differential(src: &str, every_config_shuffles: bool) -> usize {
-    let proto = crate::inputs::parse_str(src).unwrap();
+    let proto = crate::inputs::saved_tree(src).unwrap();
     let mut units: Vec<Vec<Event>> = Vec::new();
     let mut cur = Vec::new();
     for e in schedule::sequential(&proto, 2) {

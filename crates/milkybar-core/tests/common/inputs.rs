@@ -1,16 +1,29 @@
-use std::collections::HashSet;
+#[path = "trees.rs"]
+mod trees;
+
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::{env, fs};
 
-use super::ast::Protocol;
+use sha2::{Digest, Sha256};
+use trees::Entry;
+
+use super::ast::{self, Protocol};
 use super::group::{Profile, twin};
 use super::parser;
-use super::span::Diagnostic;
+use super::span::{self, Diagnostic};
 
 const INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/inputs.txt");
 const END: &str = "\n%%%%\n";
+const SAVED: &str = include_str!("../trees/legacy.txt");
+
+static TREES: LazyLock<HashMap<&str, Entry<'static>>> = LazyLock::new(|| {
+    (trees::entries(SAVED).into_iter())
+        .map(|entry| (entry.sha256, entry))
+        .collect()
+});
 
 static RECORDED: LazyLock<HashSet<String>> = LazyLock::new(|| {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -51,6 +64,21 @@ pub fn recorded(source: &str) -> &str {
     source
 }
 
+/// The tree of `source` in `tests/trees`. The parser reads a text that it refuses, for its errors.
+pub fn saved_tree(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
+    let digest = Sha256::digest(source);
+    let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let Some(entry) = TREES.get(sha256.as_str()) else {
+        let source = recorded(source);
+        panic!(
+            "tests/trees/legacy.txt lacks this protocol; tests/saved_trees.rs prints its entry:\n{source}"
+        );
+    };
+    (entry.tree()).ok_or_else(|| parser::parse_str(source).expect_err("a refused text"))
+}
+
+/// For the tests of the parser itself.
+#[allow(dead_code)]
 pub fn parse_str(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
     parser::parse_str(recorded(source))
 }
