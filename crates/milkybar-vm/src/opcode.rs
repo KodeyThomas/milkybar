@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::gas::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +77,19 @@ macro_rules! isa {
                     Op::Dup(n) => DUP1 + n - 1,
                     Op::Swap(n) => SWAP1 + n - 1,
                     Op::Xop => XOP,
+                }
+            }
+        }
+
+        impl fmt::Display for Op {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self {
+                    $(Self::$variant => f.write_str(stringify!($name)),)*
+                    $(Self::$variant2 => f.write_str(stringify!($name2)),)*
+                    Self::Push(n) => write!(f, "PUSH{n}"),
+                    Self::Dup(n) => write!(f, "DUP{n}"),
+                    Self::Swap(n) => write!(f, "SWAP{n}"),
+                    Self::Xop => f.write_str("XOP"),
                 }
             }
         }

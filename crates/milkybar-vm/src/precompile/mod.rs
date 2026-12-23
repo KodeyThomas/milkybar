@@ -2,6 +2,8 @@ mod curve;
 mod field;
 mod hash;
 
+use std::fmt;
+
 use crate::gas::{
     G_EC_ADD_SW, G_EC_ADD_TE, G_EC_DBL_SW, G_EC_DBL_TE, G_EC_EQ, G_EC_MSM_SW, G_EC_MSM_TE,
     G_EC_MSM_VT_SW, G_EC_MSM_VT_TE, G_EC_NEG, G_EC_ON_CURVE, G_EC_SMUL_SW, G_EC_SMUL_TE,
@@ -34,6 +36,14 @@ macro_rules! xops {
                 match self {
                     $(XopOp::$variant => $byte,)*
                 }
+            }
+        }
+
+        impl fmt::Display for XopOp {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(match self {
+                    $(Self::$variant => stringify!($name),)*
+                })
             }
         }
     };
