@@ -502,7 +502,7 @@ fn unified_groupless_roles_match_the_runtime() {
     let examples = replay::examples();
     let runs = in_parallel(&examples, |(name, source)| {
         let root = passing(Frontend::Unified, source, group::Profile::NONE);
-        root.map(|_| name.as_str())
+        root.map(|_| name.clone())
     });
     let mut runs: Vec<_> = runs.into_iter().flatten().collect();
     runs.sort_unstable();
