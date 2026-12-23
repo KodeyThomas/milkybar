@@ -259,7 +259,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C164 | traits `c164_a_name_finds_the_functions_that_its_module_may_use`, traits `c164_the_signature_and_the_type_of_an_implementation_are_checked` | |
 | C165 | traits `c165_only_its_module_sees_inside_an_opaque_type` | |
 
-C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. C10, C17, C20 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
+C09 and C19 replace a delivery in process. `run --drop` withholds a delivery and `run --tamper` delivers another value of the same type, so neither can deliver C09's invalid byte `02`. C10, C17, C20 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
 ## Waiting
 
