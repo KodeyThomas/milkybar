@@ -2,7 +2,7 @@ use super::Verdict;
 use super::symmetric::{open, seal, static_gap};
 use super::tests::{is_holds, run_file, run_src, verdict};
 use crate::group::Profile;
-use crate::inputs::parse_str;
+use crate::inputs::saved_tree;
 use crate::term::Value;
 
 fn unknown(v: &Verdict, why: &str) -> bool {
@@ -77,7 +77,7 @@ fn with(body: &str) -> String {
 
 #[test]
 fn static_gaps_name_what_the_theory_does_not_model() {
-    let gap = |body: &str| static_gap(&parse_str(&with(body)).expect("parse"));
+    let gap = |body: &str| static_gap(&saved_tree(&with(body)).expect("parse"));
     let fresh = r#"step s { A { secret x = random(Bytes); nonce n = random(E.Nonce); let c = E.enc(k, n, "a", x); } A -> B: n; A -> B: c; }"#;
     assert_eq!(gap(fresh), None);
     let cases = [
@@ -229,7 +229,7 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
             schemes: Some(std::sync::Arc::new(Toy)),
             ..AttackOptions::default()
         };
-        attack(&parse_str(&src).unwrap(), &options, &mut rand_core::OsRng).unwrap()
+        attack(&saved_tree(&src).unwrap(), &options, &mut rand_core::OsRng).unwrap()
     };
     let r = run("psk_corrupt");
     assert!(r.replay_required);

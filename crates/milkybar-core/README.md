@@ -31,10 +31,11 @@ needs a `reveal` unless every operand is public, and it holds the nonces of all 
 
 ## Protocols in tests
 
-The tests here parse their protocols with `inputs::parse_str`. It refuses a text that is no example,
-no secp256k1 twin of one and not in `tests/inputs.txt`. `proto/tests/core_inputs.rs` reads that file,
-converts each protocol to the unified language and requires the engine input and the verdicts of the
-legacy text, or a listed difference. The two crates share the text only, because a dependency of
+The tests of the analyzer, the engine and the runtime take the saved tree of a protocol with
+`inputs::saved_tree`. The tests of the parser use `inputs::parse_str`. Both refuse a text that is no
+example, no secp256k1 twin of one and not in `tests/inputs.txt`. `proto/tests/core_inputs.rs` reads
+that file, converts each protocol to the unified language and requires the engine input and the
+verdicts of the legacy text, or a listed difference. The two crates share the text only, because a dependency of
 these tests on `milkybar-proto` would bring a second copy of the types of this crate. It gives the
 protocols of `tests/false_holds_gen.rs` the same check. After a change to a protocol in a test, run
 the test with `MILKYBAR_BLESS=1`, which adds the new text, and delete the old one.
@@ -42,8 +43,8 @@ the test with `MILKYBAR_BLESS=1`, which adds the new text, and delete the old on
 [`tests/trees/legacy.txt`](tests/trees/legacy.txt) holds the tree of each of these texts, by the
 SHA-256 of the text. [`common/trees.rs`](tests/common/trees.rs) writes and reads the format.
 `tests/saved_trees.rs` requires each entry to be the tree of the parser, spans included, and prints
-the entry of a new text. No test writes the file, and an entry is never replaced to remove a
-difference. The engine also attacks trees that the analyzer refuses, for example of a role that
+the entry of a new text, which you add by hand. No test writes the file, and an entry is never
+replaced to remove a difference. The engine also attacks trees that the analyzer refuses, for example of a role that
 `knows` a secret. They are kept as they are, and `proto/tests/refused_inputs.rs` has the unified text
 of each with its first error.
 

@@ -548,13 +548,13 @@ fn a_protocol_without_messages_needs_no_derivation_search() {
 
 #[test]
 fn b13_inv_with_no_argument_does_not_panic() {
-    let proto = crate::inputs::parse_str(
+    let proto = crate::inputs::saved_tree(
         "protocol InvPanic { role A { let x = inv(); } role B {} goal secrecy A.x; }",
     )
     .expect("parse");
     let _ = attack(&proto, &AttackOptions::default(), &mut OsRng);
 
-    let proto = crate::inputs::parse_str(
+    let proto = crate::inputs::saved_tree(
         "protocol InvPanic2 { role A { let x = inv(random(Scalar)); } role B {} step s { A -> B: x; } goal secrecy A.x; }",
     )
     .expect("parse");
@@ -563,7 +563,7 @@ fn b13_inv_with_no_argument_does_not_panic() {
 
 #[test]
 fn a_derived_delivery_never_falls_back_to_honest() {
-    let proto = crate::inputs::parse_str(
+    let proto = crate::inputs::saved_tree(
         r"protocol Fallback {
             group G = Ristretto255;
             role Prover { secret x = random(Scalar); public X = x * G; }
@@ -596,7 +596,7 @@ fn a_derived_delivery_never_falls_back_to_honest() {
 
 #[test]
 fn a_plain_run_has_no_markers() {
-    let proto = crate::inputs::parse_str(
+    let proto = crate::inputs::saved_tree(
         r"protocol Plain {
             group G = Ristretto255;
             role Prover { secret x = random(Scalar); public X = x * G; }
@@ -700,7 +700,7 @@ fn assert_oracle_attack(v: &Verdict) {
 }
 
 fn assert_fragment_ok(src: &str, verifier: &str) {
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     assert!(
         in_fragment(&proto, verifier).is_ok(),
         "{:?}",
@@ -963,7 +963,7 @@ fn r2_b7_degree_chains_and_huge_products_are_refused_fast() {
         verify Verifier { assert a14 == a14; }
         goal agreement Verifier accepts with Prover on { a };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let why = in_fragment(&proto, "Verifier").expect_err("degree chain must be refused");
     assert!(why.contains("degree above 2"), "{why}");
     let _ = attack_report(src);
@@ -995,7 +995,7 @@ fn r2_b7_degree_chains_and_huge_products_are_refused_fast() {
         verify Verifier { assert big_s == big_s; }
         goal agreement Verifier accepts with Prover on { big_s };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let why = in_fragment(&proto, "Verifier").expect_err("degree chain must be refused");
     assert!(why.contains("degree above 2"), "{why}");
     let _ = attack_report(src);
@@ -1073,7 +1073,7 @@ fn r3_b1_inhomogeneous_disagreement_finds_forgery() {
         verify Verifier { assert s * G == R + 5 * X; }
         goal agreement Verifier accepts with Prover on { tag };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     assert!(in_fragment(&proto, "Verifier").is_ok());
     let r = attack_report(src);
     assert!(
@@ -1139,7 +1139,7 @@ fn r3_b2_nullspace_multiples_find_forgery_and_no_complete_claim() {
         verify Verifier { assert R == X - 2 * m * G; }
         goal agreement Verifier accepts with Prover on { tag };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     assert!(in_fragment(&proto, "Verifier").is_ok());
     let r = attack_report(src);
     assert!(
@@ -1193,7 +1193,7 @@ fn r3_b3_generator_shadowing_is_rejected_fast() {
         verify Verifier { assert m == G * G * G; }
         goal agreement Verifier accepts with Prover on { m, G };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let why = in_fragment(&proto, "Verifier").expect_err("shadowing must be refused");
     assert!(why.contains("shadows the generator"), "{why}");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("menu report");
@@ -1212,7 +1212,7 @@ fn r3_b3_generator_shadowing_is_rejected_fast() {
         " let m = p13; } role Verifier { knows Prover.m; } step s1 { Prover -> Verifier: m; } \
          verify Verifier { assert m == m; } goal agreement Verifier accepts with Prover on { m }; }",
     );
-    let proto = crate::inputs::parse_str(&dos).expect("parse");
+    let proto = crate::inputs::saved_tree(&dos).expect("parse");
     let why = in_fragment(&proto, "Verifier").expect_err("shadowing must be refused");
     assert!(why.contains("shadows the generator"), "{why}");
     let err = attack(&proto, &AttackOptions::default(), &mut OsRng)
@@ -1239,7 +1239,7 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
         threat { sessions Prover = 2, Verifier = 2; }
         goal agreement Verifier accepts with Prover on { a };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let mut rng = OsRng;
     let honest =
         simulate::<_, Scalar>(&proto, &mut rng, 2, &[Opt::Honest, Opt::Honest], None, None)
@@ -1370,7 +1370,7 @@ fn r3_b5_public_shadowing_does_not_leak_secrets() {
         step s1 { Alice { public x = G; } }
         goal secrecy Alice.x;
     }";
-    let proto = crate::inputs::parse_str(executed).expect("parse");
+    let proto = crate::inputs::saved_tree(executed).expect("parse");
     let mut rng = OsRng;
     let run = simulate::<_, Scalar>(&proto, &mut rng, 1, &[], None, None).expect("run");
     let spec = KnowledgeSpec {
@@ -1421,7 +1421,7 @@ fn r3_b6_unknown_role_names_return_clean_errors() {
         }",
     ];
     for src in protos {
-        let proto = crate::inputs::parse_str(src).expect("parse");
+        let proto = crate::inputs::saved_tree(src).expect("parse");
         let err = attack(&proto, &AttackOptions::default(), &mut OsRng)
             .expect_err("unknown role must error");
         assert!(
@@ -1628,7 +1628,7 @@ fn r3_degree3_through_knows_is_out_of_fragment() {
         verify Verifier { assert m == Y; }
         goal agreement Verifier accepts with Prover on { m };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let why = in_fragment(&proto, "Verifier").expect_err("degree 3 must be refused");
     assert!(why.contains("degree above 2"), "{why}");
     let r = attack_report(src);
@@ -1650,7 +1650,7 @@ fn r4_b1_injective_target_confirmation_branches() {
         threat { sessions Prover = 3, Verifier = 3; }
         goal agreement Verifier accepts with Prover on { tag };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let mut rng = OsRng;
     let nslots = send_slots(&proto).len();
     let mut config = vec![Opt::Honest; nslots * 3];
@@ -1703,7 +1703,7 @@ fn r4_b1_injective_target_confirmation_branches() {
         threat { sessions Prover = 2, Verifier = 2; }
         goal agreement Verifier accepts with Prover on { tag };
     }";
-    let proto = crate::inputs::parse_str(conflict_src).expect("parse");
+    let proto = crate::inputs::saved_tree(conflict_src).expect("parse");
     let mut run = simulate::<_, Scalar>(&proto, &mut rng, 2, &[], None, None).expect("run");
     let p0_tag = run.envs[0]["Prover"]["tag"].clone();
     for s in 0..2 {
@@ -1735,7 +1735,7 @@ fn r4_b2_knows_shadowing_does_not_leak_secrets() {
         verify Verifier { assert m * G == X; }
         goal agreement Verifier accepts with Prover on { m };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let mut rng = OsRng;
     let run = simulate::<_, Scalar>(&proto, &mut rng, 1, &[], None, None).expect("run");
     assert!(
@@ -2036,7 +2036,7 @@ fn r5_b1_multi_generator_protocols_split_or_stop() {
         verify Verifier { assert C == x * G + r * H; }
         goal agreement Verifier accepts with Prover on { C, x, r };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     assert!(in_fragment(&proto, "Verifier").is_ok());
     for src in [
         src,
@@ -2303,7 +2303,7 @@ fn r7_b1_secrecy_extra_respects_budget() {
     src.push_str(
         "; } threat { sessions Alice = 8, Bob = 8; network active; } goal secrecy Alice.x; }",
     );
-    let proto = crate::inputs::parse_str(&src).expect("parse");
+    let proto = crate::inputs::saved_tree(&src).expect("parse");
     let r = attack(
         &proto,
         &AttackOptions {
@@ -2347,7 +2347,7 @@ fn r7_b1_secrecy_extra_stops_when_resolved() {
          let C = key + r * (c * G - 2 * G); } reveal Alice -> Bob: C; } \
          threat { sessions Alice = 4, Bob = 4; network active; } goal secrecy Alice.key; }",
     );
-    let proto = crate::inputs::parse_str(&src).expect("parse");
+    let proto = crate::inputs::saved_tree(&src).expect("parse");
     let r = attack(
         &proto,
         &AttackOptions {
@@ -2390,7 +2390,7 @@ fn r7_b2_dense_closure_degrades_to_unknown() {
         ));
     }
     src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
-    let proto = crate::inputs::parse_str(&src).expect("parse");
+    let proto = crate::inputs::saved_tree(&src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(r.exhaustive, "one passive configuration is exhaustive");
     assert!(
@@ -2420,7 +2420,7 @@ fn r8_b1_disjoint_and_matrix_caps_are_bounded() {
         src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
     }
     src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
-    let proto = crate::inputs::parse_str(&src).expect("parse");
+    let proto = crate::inputs::saved_tree(&src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(r.exhaustive);
     assert!(
@@ -2475,7 +2475,7 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
         " } role Bob {} step s1 { Alice { let a0 = random(Scalar); let P0 = a0 * G; } \
          Alice -> Bob: P0; } threat { network active; } goal secrecy Alice.x; }",
     );
-    let proto = crate::inputs::parse_str(&src).expect("parse");
+    let proto = crate::inputs::saved_tree(&src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
@@ -2509,7 +2509,7 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
          let a3 = random(Scalar); let P3 = a3 * G; } \
          Alice -> Bob: P0, P1, P2, P3; } threat { network active; } goal secrecy Alice.x; }",
     );
-    let proto = crate::inputs::parse_str(&multi).expect("parse");
+    let proto = crate::inputs::saved_tree(&multi).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(matches!(only(&r), Verdict::Unknown(_)), "{:?}", only(&r));
     assert!(
@@ -2537,7 +2537,7 @@ fn r8_b1_active_disjoint_point_wires_are_bounded() {
         " } role Bob {} step s1 { Alice { let a0 = random(Scalar); let P0 = a0 * G; } \
          Alice -> Bob: P0; } threat { network active; } goal secrecy Alice.x; }",
     );
-    let proto = crate::inputs::parse_str(&src).expect("parse");
+    let proto = crate::inputs::saved_tree(&src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(
         matches!(only(&r), Verdict::Unknown(_))
@@ -2575,7 +2575,7 @@ fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
     ];
     for (name, source, old_threat) in cases {
         let src = source.replace(old_threat, "sessions Prover = 3, Verifier = 3;");
-        let proto = crate::inputs::parse_str(&src).expect("parse");
+        let proto = crate::inputs::saved_tree(&src).expect("parse");
         let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         let soundness: Vec<_> = r
             .results
@@ -2609,7 +2609,7 @@ fn r9_b2_dense13_row_cap_uses_real_columns() {
             src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
         }
         src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
-        let proto = crate::inputs::parse_str(&src).expect("parse");
+        let proto = crate::inputs::saved_tree(&src).expect("parse");
         let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         assert!(
             is_holds(only(&r)),
@@ -2866,7 +2866,7 @@ fn kod36_distinct_generators_are_not_aliased() {
         verify Bob { assert G != H; }
         goal agreement Bob accepts with Alice on { X };
     }";
-    let proto = crate::inputs::parse_str(src).expect("parse");
+    let proto = crate::inputs::saved_tree(src).expect("parse");
     let run = crate::runtime::run(&proto, &crate::runtime::RunOptions::default(), &mut OsRng)
         .expect("run");
     assert!(
@@ -3304,7 +3304,7 @@ fn kod33_challenge_binding_a_decoy_wire_forges() {
 
 #[test]
 fn ws15_a_hash_in_verify_is_inside_the_fragment() {
-    let proto = crate::inputs::parse_str(
+    let proto = crate::inputs::saved_tree(
         r#"protocol HashInVerify {
             group G = Ristretto255;
             role Prover { secret x = random(Scalar); public X = x * G; }
@@ -3328,7 +3328,7 @@ fn ws15_a_hash_in_verify_is_inside_the_fragment() {
 
 #[test]
 fn ws15_a_hash_without_a_string_tag_stays_out_of_fragment() {
-    let proto = crate::inputs::parse_str(
+    let proto = crate::inputs::saved_tree(
         r"protocol UntaggedHash {
             group G = Ristretto255;
             role Prover { secret x = random(Scalar); public X = x * G; }
@@ -3348,7 +3348,7 @@ fn ws15_a_hash_without_a_string_tag_stays_out_of_fragment() {
 
 #[test]
 fn ws15_inv_in_verify_is_still_out_of_fragment() {
-    let proto = crate::inputs::parse_str(
+    let proto = crate::inputs::saved_tree(
         r"protocol InvInVerify {
             group G = Ristretto255;
             role Prover { secret x = random(Scalar); public X = x * G; }

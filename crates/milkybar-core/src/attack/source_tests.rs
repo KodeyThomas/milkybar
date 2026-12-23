@@ -96,7 +96,7 @@ fn schnorr() -> Protocol {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/goals/schnorr.mb"
     );
-    crate::inputs::parse_str(&std::fs::read_to_string(path).unwrap()).expect("parse")
+    crate::inputs::saved_tree(&std::fs::read_to_string(path).unwrap()).expect("parse")
 }
 
 fn probe(proto: &Protocol, gap: Option<&'static str>) -> (AttackReport, usize) {
