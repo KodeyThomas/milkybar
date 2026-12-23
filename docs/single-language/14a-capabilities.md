@@ -12,11 +12,11 @@ Only `scan` gives a security verdict. A successful `check`, `test`, `build` or `
 
 | Your question | Command | A success tells you | It doesn't tell you |
 |---|---|---|---|
-| Is this a valid program? | `check` | Names, types, effects and secrecy labels pass | That it can be compiled for a profile, or that it behaves |
-| Will it compile for this profile? | `check --all` | Every entry, `pub fn`, `test` and `property` lowers and passes the VM verifier. Nothing runs. | What happens when it runs |
+| Is this a valid program? | `check` | Names, types, effects and secrecy labels pass | That it can be compiled for a profile, or that it behaves as intended |
+| Will it compile for this profile? | `check --all` | Every entry, `pub fn`, `test` and `property` lowers and passes the VM verifier. Nothing runs. | What happens when it runs, or that the protocol is secure |
 | What happens in one session? | `run` | This execution passed its assertions | What another input, message or order of delivery does |
-| Do my functions behave? | `test` | Each test passed. Each property passed on the inputs it reports. | Anything about inputs that didn't run, or about the protocol |
-| Can I run it without the source? | `build`, then `run DIR` | A verified program was written and can be loaded again | That tests passed. `build` doesn't run them. |
+| Do my functions behave as intended? | `test` | Each test passed. Each property passed on the inputs it reports. | Anything about inputs that didn't run, or about the protocol |
+| Can I run it without the source? | `build`, then `run DIR` | A program that passes the VM verifier was written, and `run DIR` can load it | That tests passed, or that the protocol is secure. The VM verifier checks the compiled code, not your goals. |
 | Can an attacker break a goal? | `scan` | A [verdict](#read-a-verdict) for each goal, with its bounds or rule | Anything outside those bounds, or about goals you didn't state |
 | Does a function's run depend on a secret argument? | `lower ct` | Sampled runs had the same control flow, memory addresses and gas | That no input can leak. `NO LEAK OBSERVED` is evidence, not proof. |
 | How does a compiled role take bad input? | `fuzz` | No finding in the cases it tried | That no such input exists |
@@ -170,7 +170,7 @@ A second check can catch a mistake in one part of the tool. None of these turns 
 | A `VIOLATED` verdict | `scan` replays the attack on the VM by default. Look for `confirmed on vm-isa-2`. | If the protocol doesn't compile, the replay is skipped and the verdict stands unconfirmed. `--no-confirm-vm` turns replay off. |
 | Any verdict | `scan --engine both` also searches the compiled bytecode. A disagreement is reported conservatively. | The two engines share the solver, so they aren't independent proofs. |
 | Test results | `test --interpreter` runs the reference interpreter. `scripts/lang_tests.py test target/release/milkybar FILE --gas N` compares it with the VM. | Both run the same source, so a wrong expectation passes twice. |
-| A build | `run DIR` checks digests, formats and the VM verifier before it runs | This checks integrity, not that the program is what you meant. |
+| A build | `run DIR` checks digests, formats and the VM verifier before it runs | These check that the files are intact and the code is well-formed. They don't show that the program does what you intended, or that the protocol is secure. |
 | A recorded secrecy check | [`milkybar-cert`](../../certs/README.md) checks a certificate without depending on the attack engine | Acceptance means the record is well-formed and correctly scoped, never that the claim is true. |
 
 Milkybar doesn't export your protocol to another prover. The repository compares some of its own examples with [hand-written ProVerif models](../../examples/crosscheck/results.md). For an important claim about your protocol, write and review a separate model or proof.
