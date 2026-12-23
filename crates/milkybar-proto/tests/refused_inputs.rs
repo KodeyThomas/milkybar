@@ -1,0 +1,174 @@
+#[allow(dead_code)]
+#[path = "../../milkybar-cli/tests/common/frontend.rs"]
+mod frontend;
+#[path = "../../milkybar-core/tests/common/trees.rs"]
+mod trees;
+
+use std::collections::HashMap;
+
+use frontend::settle;
+use milkybar_core::ast::{BindingKind, Protocol, RoleItem};
+use milkybar_core::span::{self, Severity};
+use milkybar_core::{analyzer, ast};
+use milkybar_lang::{Diagnostic, codes};
+use milkybar_source::{Column, line_col};
+use sha2::{Digest, Sha256};
+use trees::entries;
+
+const TREES: &str = include_str!("../../milkybar-core/tests/trees/legacy.txt");
+const INPUTS: &str = include_str!("../../milkybar-core/tests/inputs.txt");
+const END: &str = "\n%%%%\n";
+const REFUSED: &str = include_str!("refused_inputs.txt");
+const ROOT: &str = "main.mb";
+
+mod common {
+    use std::path::{Path, PathBuf};
+
+    pub fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+}
+
+/// A recorded protocol whose tree the analyzer refuses, and its unified text, which is empty if it
+/// has none.
+struct Refused<'a> {
+    sha256: &'a str,
+    legacy: &'a str,
+    unified: &'a str,
+    text: &'a str,
+}
+
+fn refused() -> Vec<Refused<'static>> {
+    let sections = REFUSED.strip_prefix("== ").expect("a first section");
+    (sections.split("\n== "))
+        .map(|section| {
+            let mut parts = section.splitn(4, '\n');
+            let mut next = || parts.next().expect("a digest, two results and a text");
+            Refused {
+                sha256: next(),
+                legacy: next(),
+                unified: next(),
+                text: next(),
+            }
+        })
+        .collect()
+}
+
+/// The first error of the analyzer that is not about secrecy, with its bytes in the source.
+fn legacy_refusal(tree: &Protocol) -> Option<String> {
+    let errors = analyzer::analyze(tree);
+    (errors.iter())
+        .find(|d| d.severity == Severity::Error && !codes::is_secrecy(d.code))
+        .map(|d| format!("{} {}:{}", d.code, d.span.start, d.span.end))
+}
+
+/// The first error that is not about secrecy, with its place and the code there.
+fn unified_refusal(text: &str) -> String {
+    let shown = |d: &Diagnostic| {
+        let (line, column) = line_col(text, d.span.start, Column::Char);
+        let at = text.get(d.span.start..d.span.end).unwrap_or_default();
+        let at = at.lines().next().unwrap_or_default();
+        format!("{} {line}:{column} {at}", d.code)
+    };
+    match settle(ROOT, text) {
+        Err(missing) => shown(&missing),
+        Ok(Err(errors)) => (errors.iter())
+            .find(|d| !codes::is_secrecy(d.code) && d.severity == milkybar_lang::Severity::Error)
+            .map_or_else(|| "accepted".into(), shown),
+        Ok(Ok(program)) => {
+            let plan = program.plan().expect("a protocol has a plan");
+            let missing = plan.unrepresented.first();
+            missing.map_or_else(
+                || "accepted".into(),
+                |m| format!("unrepresented {}", m.construct),
+            )
+        }
+    }
+}
+
+fn trees() -> HashMap<&'static str, Protocol> {
+    (entries(TREES).iter())
+        .filter(|entry| entry.name == "input")
+        .filter_map(|entry| Some((entry.sha256, entry.tree()?)))
+        .collect()
+}
+
+#[test]
+fn every_refused_tree_has_a_refused_unified_text() {
+    let trees = trees();
+    let refused = refused();
+    let mut left: HashMap<_, _> = (trees.iter())
+        .filter_map(|(sha256, tree)| Some((*sha256, legacy_refusal(tree)?)))
+        .collect();
+    let mut wrong = Vec::new();
+    for case in &refused {
+        let legacy = left.remove(case.sha256);
+        assert_eq!(legacy.as_deref(), Some(case.legacy), "{}", case.sha256);
+        if !case.text.is_empty() {
+            let found = unified_refusal(case.text);
+            if found != case.unified {
+                wrong.push(format!("{found}, not {}\n{}", case.unified, case.text));
+            }
+        }
+    }
+    assert!(left.is_empty(), "without a unified text: {left:?}");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The texts are those of the converter for as long as it exists.
+#[test]
+fn the_unified_text_of_a_refused_tree_is_its_converted_source() {
+    let trees = trees();
+    let mut expected = String::new();
+    for source in INPUTS.split_terminator(END) {
+        let digest = Sha256::digest(source);
+        let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let Some(legacy) = trees.get(&*sha256).and_then(legacy_refusal) else {
+            continue;
+        };
+        if expected.contains(&sha256) {
+            continue;
+        }
+        let (unified, text) = match milkybar_convert::convert(source) {
+            Ok(text) => (unified_refusal(&text), text),
+            Err(milkybar_convert::Error::Unconvertible(what)) => (what.to_string(), String::new()),
+            Err(error) => panic!("{error:?}: {source}"),
+        };
+        expected += &format!("== {sha256}\n{legacy}\n{unified}\n{text}\n");
+    }
+    assert!(
+        REFUSED == expected,
+        "refused_inputs.txt must be:\n{expected}"
+    );
+}
+
+/// The engine reads these trees as they are: what a role knows here stays a secret.
+#[test]
+fn a_known_value_that_is_not_public_keeps_its_kind_and_is_refused() {
+    let trees = trees();
+    let mut found = 0;
+    for case in &refused() {
+        if !case.legacy.starts_with("M0306 ") {
+            continue;
+        }
+        found += 1;
+        let tree = &trees[case.sha256];
+        let is_known = |owner: &str, var: &str| {
+            let mut items = tree.roles.iter().flat_map(|role| &role.items);
+            items.any(|item| {
+                matches!(item, RoleItem::Knows(k) if k.owner.name == owner && k.var.name == var)
+            })
+        };
+        let mut kinds = (tree.roles.iter()).flat_map(|role| {
+            let bindings = role.items.iter().filter_map(|item| match item {
+                RoleItem::Binding(b) if is_known(&role.name.name, &b.name.name) => Some(b.kind),
+                _ => None,
+            });
+            bindings.collect::<Vec<_>>()
+        });
+        let is_hidden = |kind| matches!(kind, BindingKind::Secret | BindingKind::Let);
+        assert!(kinds.any(is_hidden), "{}", case.text);
+        assert!(case.unified.starts_with(codes::EFFECT), "{}", case.unified);
+    }
+    assert_eq!(found, 11);
+}
