@@ -756,6 +756,48 @@ fn c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well() {
     }
 }
 
+const DECLARED_ONLY: &str = "protocol Declared {
+  sig S = ed25519;
+  role A { secret kept = random(Bytes<32>); secret shown = random(Bytes<32>); }
+  role B {}
+  step s { reveal A -> B: shown; }
+  threat { sessions A = 1, B = 1; network active; }
+  goal secrecy A.kept;
+  goal secrecy A.shown;
+}
+";
+
+#[test]
+fn c143_an_unused_ecdsa_declaration_leaves_every_goal_of_a_scan_unknown() {
+    let ws = Workspace::new("scan-declared-only");
+    let scheme = "ecdsa_secp256k1";
+    let ecdsa = DECLARED_ONLY.replace("ed25519", scheme);
+    for (source, code, expected) in [
+        (DECLARED_ONLY, 2, ["HOLDS", "VIOLATED"]),
+        (&ecdsa, 3, ["UNKNOWN", "UNKNOWN"]),
+    ] {
+        ws.write("p.mb", source);
+        let checked = ws.stream("check p.mb");
+        assert!(checked.ok, "{source}: {checked:?}");
+        let out = ws.run("scan p.mb --json");
+        assert_eq!(out.status.code(), Some(code), "{source}: {}", text(&out));
+        let goals: Vec<_> = (String::from_utf8(out.stdout).unwrap().lines())
+            .map(|goal| json::Json::parse(goal).unwrap())
+            .collect();
+        let field = |name| -> Vec<_> {
+            (goals.iter())
+                .map(|goal| goal.get(name).unwrap().str().unwrap())
+                .collect()
+        };
+        assert_eq!(field("goal"), ["secrecy A.kept", "secrecy A.shown"]);
+        assert_eq!(field("verdict"), expected, "{source}");
+        for reason in field("reason") {
+            let blamed = reason.contains(&format!("`S` ({scheme})"));
+            assert_eq!(blamed, source == ecdsa, "{source}: {reason}");
+        }
+    }
+}
+
 #[test]
 fn c143_a_scheme_without_an_implementation_passes_only_check() {
     let ws = Workspace::new("unavailable");

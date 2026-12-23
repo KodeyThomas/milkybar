@@ -172,7 +172,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C88 | families `c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run` | |
 | C89 | families `c89_an_early_or_wrong_opening_stops_the_replay`, families `c89_fifo_delivers_what_a_replay_is_supplied_with_by_hand` | |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
-| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
+| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink`, variants `c91_the_subject_of_a_match_is_a_sink_in_an_imported_function` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
 | C93 | labels `c93_a_release_covers_its_result_only`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` (reasons and constants) | |
 | C94 | labels `c91_c94_labels_cross_an_import`, labels `e11_the_audit_finds_the_sites_of_every_module` | |
@@ -224,7 +224,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C140 | symmetric `c140_a_failed_decryption_ends_the_role_at_its_site`, cli `c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run` | |
 | C141 | keys `c141_both_schemes_sign_the_message_of_the_specification` | |
 | C142 | keys `c142_both_ends_derive_the_key_of_the_specification`, keys `c142_a_zero_ciphertext_or_key_rejects_the_entry_at_the_operation` | |
-| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check`, cli `c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well` | |
+| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check`, cli `c143_an_unused_ecdsa_declaration_leaves_every_goal_of_a_scan_unknown`, cli `c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well` | |
 | C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
 | C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one`, state `c145_a_forged_ciphertext_leaves_the_counter_for_a_genuine_one` | |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
@@ -246,7 +246,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_every_command_rejects_a_lone_carriage_return` | |
 | C168 | placement `c168_a_statement_draws_under_constant_bounds`, setup `c168_a_skipped_draw_takes_nothing_from_the_stream`, setup `c168_a_rejected_entry_keeps_only_the_draws_it_made`, cli `c168_a_loop_draws_what_the_same_bindings_draw` | |
 | C169 | placement `c169_a_send_stands_directly_in_its_step` | |
-| C170 | reports `d4_1_a_failure_in_an_import_names_every_open_call` (both engines), reports `d4_2_a_role_block_and_both_checks_name_their_call`, reports `d4_2_an_event_handler_names_its_call`, reports `d4_3_a_generic_function_names_the_call_of_its_instance` (both engines), reports `d4_4_an_operator_relates_its_implementation_before_the_calls` (both engines), reports `d4_5_a_contract_relates_the_call_or_return_it_judges_first` (both engines), reports `d4_6_a_property_relates_its_declaration_before_the_call_and_hides_a_secret` (both engines), reports `d4_7_gas_relates_no_call_and_memory_relates_its_calls` (both engines), reports `d4_9_the_stream_is_the_same_in_a_pipe_and_on_a_terminal` (both engines) | |
+| C170 | reports `d4_1_a_failure_in_an_import_names_every_open_call` (both engines), reports `d4_2_a_role_block_and_both_checks_name_their_call`, reports `d4_2_an_event_handler_names_its_call`, reports `d4_3_a_generic_function_names_the_call_of_its_instance` (both engines), reports `d4_4_an_operator_relates_its_implementation_before_the_calls` (both engines), reports `d4_5_a_contract_relates_the_call_or_return_it_judges_first` (both engines), reports `d4_6_a_property_relates_its_declaration_before_the_call_and_hides_a_secret` (both engines), reports `d4_7_gas_relates_no_call_and_memory_relates_its_calls` (both engines), reports `d4_9_the_stream_is_the_same_in_a_pipe_and_on_a_terminal` (both engines), reports `c170_a_failure_in_an_import_names_its_calls_in_every_place` (both engines), reports `c170_exhausted_memory_in_an_import_names_its_calls_in_every_place` (both engines), reports `c170_exhausted_gas_in_an_import_names_only_the_entry_in_every_place` (both engines) | |
 | C171 | reports `d4_8_a_type_mismatch_relates_the_declaration_of_each_type` | |
 | C172 | builds `d5_1_a_build_fails_like_a_run_from_source`, builds `d5_2_a_build_names_the_places_and_calls_in_other_files`, builds `a_build_of_a_protocol_with_handlers_fails_like_a_run_from_source` | |
 | C173 | builds `d5_3_a_build_reports_without_its_sources` | |

@@ -856,6 +856,99 @@ fn a_refused_project_file_is_shown_once_and_read_again() {
 }
 
 #[test]
+fn a_project_file_that_turns_invalid_takes_its_targets_away() {
+    let disk = Workspace::new("invalidated");
+    let calling = "import \"rules.mb\" as rules;
+fn f() -> bool { return rules::accepted(true); }
+";
+    let wrong = &format!("{calling}fn wrong() -> u8 {{ return true; }}\n");
+    let worse = &format!("{wrong}fn worse() -> u8 {{ return false; }}\n");
+    let rules = &disk.write("rules.mb", RULES);
+    let target = &disk.write("target.mb", wrong);
+    let loose = &disk.write("loose.mb", calling);
+    let file = &disk.write("milkybar.json", &project(&["target.mb"]));
+    let call = position(calling, "accepted", Utf16);
+    let save = |uri: &str| about("textDocument/didSave", uri);
+    let session = in_steps(vec![
+        &|| vec![initialize_in(&disk.uri())],
+        &|| vec![symbols(1, target)],
+        &|| vec![open(loose, calling), at(2, REFERENCES, loose, call)],
+        &|| {
+            disk.write("milkybar.json", &project(&["target.mb", "../loose.mb"]));
+            vec![save(loose), at(3, REFERENCES, loose, call)]
+        },
+        &|| {
+            disk.write("target.mb", worse);
+            vec![save(target), symbols(4, target)]
+        },
+        &|| vec![change(loose, 2, wrong), at(5, REFERENCES, loose, call)],
+        &|| {
+            fs::remove_file(disk.0.join("milkybar.json")).unwrap();
+            vec![save(target), symbols(6, target)]
+        },
+        &|| vec![save(loose), at(7, REFERENCES, loose, call)],
+        &|| vec![open(target, wrong), at(8, REFERENCES, loose, call)],
+    ]);
+
+    let is_wrong = |uri: &str, id| {
+        let [finding] = session.shown(uri, id) else {
+            panic!("one finding in {uri} for {id}")
+        };
+        assert_eq!(text_of(finding, "code"), "L0204");
+        let message = "type mismatch: expected `u8`, found `bool`";
+        assert_eq!(text_of(finding, "message"), message);
+        let range = finding.get("range").unwrap();
+        assert_eq!(selected(wrong, range, Utf16), "true");
+    };
+    let callers = |id| {
+        let places = session.answer(id).arr().unwrap().iter();
+        places.map(|p| text_of(p, "uri")).collect::<Vec<_>>()
+    };
+    is_wrong(target, 1);
+    assert_eq!(session.answer(1).arr().unwrap().len(), 2);
+    is_wrong(target, 2);
+    assert!(session.shown(loose, 2).is_empty());
+    assert_eq!(callers(2), [loose, rules, rules, target]);
+
+    let is_refusal = |m: &Json| m.get("method") == Ok(&"window/showMessage".into());
+    let refusals: Vec<_> = (0..session.0.len())
+        .filter(|&at| is_refusal(&session.0[at]))
+        .collect();
+    let [refusal] = refusals[..] else {
+        panic!("one refusal")
+    };
+    assert!((session.index(2)..session.index(3)).contains(&refusal));
+    let refusal = session.0[refusal].get("params").unwrap();
+    let expected = format!(
+        "invalid project file {}: `targets[1].root` needs a relative path with forward slashes and without `.`, `..`, an empty part, a backslash or a colon, got \"../loose.mb\"",
+        path_of(file)
+    );
+    assert_eq!(text_of(refusal, "message"), expected);
+
+    for id in 3..=7 {
+        assert!(session.shown(target, id).is_empty(), "{id}");
+    }
+    for id in [4, 6] {
+        assert_eq!(session.answer(id), &Json::Arr(Vec::new()), "{id}");
+    }
+    for id in [3, 5, 7] {
+        assert_eq!(callers(id), [loose, rules, rules], "{id}");
+    }
+    is_wrong(loose, 5);
+    is_wrong(loose, 7);
+
+    is_wrong(target, 8);
+    assert_eq!(callers(8), [loose, rules, rules, target]);
+    let uri = &target.as_str().into();
+    let of_target = |m: &&Json| m.get("params").and_then(|p| p.get("uri")) == Ok(uri);
+    let findings = (session.0.iter().filter(of_target)).map(|m| {
+        let shown = m.get("params").unwrap().get("diagnostics").unwrap();
+        shown.arr().unwrap().len()
+    });
+    assert_eq!(findings.collect::<Vec<_>>(), [1, 0, 1]);
+}
+
+#[test]
 fn symbols_have_the_shape_that_the_client_reads() {
     let uri = "file:///d8/approval.mb";
     let nested = session(Utf8, [open(uri, APPROVAL), symbols(1, uri)]);

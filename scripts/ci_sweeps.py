@@ -12,8 +12,6 @@ SECP256K1_PART = "unified_secp256k1_roles_match_the_runtime_part"
 ISOLATED = [
     *(f"{SECP256K1_PART}_{part}" for part in (1, 2, 3, 4)),
     "unified_roles_match_the_runtime",
-    "generated_secp256k1_roles_match_the_runtime",
-    "generated_roles_match_the_runtime",
 ]
 SWEEP_BINARIES = [
     PROTO,
@@ -37,8 +35,6 @@ FALLBACK_SECONDS = {
     f"{PROTO} {SECP256K1_PART}_3": 110,
     f"{PROTO} {SECP256K1_PART}_4": 160,
     f"{PROTO} unified_roles_match_the_runtime": 210,
-    f"{PROTO} generated_secp256k1_roles_match_the_runtime": 80,
-    f"{PROTO} generated_roles_match_the_runtime": 40,
     PROTO: 45,
     "milkybar-core::attack_replay": 70,
     "milkybar-lower::prims": 60,

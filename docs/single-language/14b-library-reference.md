@@ -1,0 +1,361 @@
+# 14b · Library reference
+
+[Plan](README.md) / [Grammar reference](12-grammar-reference.md) / [Known limitations](12a-known-limitations.md)
+
+Find the operation, import its `std/` path, and check [how it reports failure](#check-how-it-fails) before you rely on it. This is [quorum.mb](../../examples/unified/quorum.mb), cut down to the import and its use:
+
+```milkybar
+import "std/collections/count.mb" as count;
+
+fn approved(votes: [bool; 4]) -> bool {
+    return count::count_true(votes) >= 3;
+}
+
+test "three of four votes approve" {
+    assert approved([true, false, true, true]);
+    assert !approved([true, false, false, true]);
+}
+```
+
+`milkybar test` runs the test in the file you name, not the tests inside the modules it imports. If an assertion fails, the report points at it.
+
+The library ships inside `milkybar`, so there's nothing to install. `std/` paths are resolved from the [manifest](../../lib/lang/manifest.txt) ([N1](SPEC.md#names)).
+
+## Find a module
+
+| You want to | Import | Section |
+|---|---|---|
+| Write code that works over several number types | `std/algebra.mb` | [Mathematics](#mathematics) |
+| Use fractions, residues, vectors, polynomials or extension fields | `std/rational.mb` and [others](#mathematics) | [Mathematics](#mathematics) |
+| Use a prime-order group or your own curve | `std/groups/…`, `std/curve.mb` | [Groups, curves and encodings](#groups-curves-and-encodings) |
+| Count flags | `std/collections/count.mb` | [Collections](#collections) |
+| Hash | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
+| Authenticate, derive keys or encrypt | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
+| Agree on a key | `std/x25519.mb`, `std/dhkem_x25519_hkdf_sha256.mb`, `std/ecdh_secp256k1.mb` | [Key agreement](#key-agreement) |
+| Sign and verify | `std/ed25519_sig.mb`, `std/bip340.mb`, `std/ecdsa_secp256k1.mb` | [Signatures](#signatures) |
+
+If your program is a protocol with goals, start with [declared primitives](#declared-primitives-and-library-calls) instead. `scan` has a theory for those, not for library code.
+
+## Before you depend on a module
+
+Being able to import a module doesn't make it a supported interface. No module has a version or an adopted compatibility promise. This page sorts them by what they were written for.
+
+| Kind | Modules | What to expect |
+|---|---|---|
+| Named by the specification | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1` | The [specification](SPEC.md#supported-mathematical-domains) describes their types and operations. |
+| General library | `collections/count`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
+| Low-level arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You can call them, but you have to get encodings, subgroup checks and variable-time functions right yourself. |
+| Compiler and VM support | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs. |
+| Closed to your code | `counter`, `groups/none` | An import is refused as unsupported. Use `Counter` and `hash` directly. |
+
+`Option`, `Result`, `Vec` and `Checked` belong to the language. You don't import them.
+
+Only items marked `pub` cross a module boundary. The tables below list every one.
+
+### What an import pulls in
+
+An arrow points from a module to one it imports. It matters when you audit: a release in an imported module takes effect in your program too ([E11, E12](SPEC.md#secrecy-labels)).
+
+Rounded teal boxes are the general library, amber hexagons are low-level arithmetic, and dashed double-sided boxes are compiler and VM support.
+
+Hashing, key derivation and DHKEM:
+
+```mermaid
+flowchart TB
+    dhkem([dhkem_x25519_hkdf_sha256]) --> x25519([x25519])
+    dhkem --> hkdf([hkdf_sha256])
+    hkdf --> hmac([hmac_sha256])
+    hmac --> sha256([sha256])
+    classDef general fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    class dhkem,x25519,hkdf,hmac,sha256 general
+```
+
+Ed25519 and Ristretto255:
+
+```mermaid
+flowchart TB
+    mbsed[[mbs_ed25519]] --> edsig([ed25519_sig])
+    edsig --> sha512([sha512])
+    edsig --> ed{{ed25519}}
+    rist{{ristretto255}} --> ed
+    ed --> prims[[prims]]
+    classDef general fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    classDef low fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef support fill:#f3f4f6,stroke:#4b5563,color:#111827,stroke-dasharray:4 3
+    class edsig,sha512 general
+    class ed,rist low
+    class mbsed,prims support
+```
+
+secp256k1:
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "diagramPadding": 4}}}%%
+flowchart TB
+    mbsbip[[mbs_bip340]] --> bip([bip340])
+    bip --> secp{{secp256k1}}
+    bip --> sha256([sha256])
+    ecdh([ecdh_secp256k1]) ~~~ mbsbip
+    ecdh --> secp
+    ecdsa([ecdsa_secp256k1]) --> secp
+    ecdsa --> sha256
+    secp --> prims[[prims]]
+    classDef general fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    classDef low fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef support fill:#f3f4f6,stroke:#4b5563,color:#111827,stroke-dasharray:4 3
+    class bip,sha256,ecdsa,ecdh general
+    class secp low
+    class mbsbip,prims support
+```
+
+`mb_sealed` imports `chacha20_poly1305` and `mb_wire`. The mathematics modules build on `std/algebra.mb`. The two group modules also import the arithmetic for their curve and its `mb_` adapter.
+
+## Check how it fails
+
+There isn't one error convention. Look up the operation.
+
+| You get | Where | What to do |
+|---|---|---|
+| `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it. The variant says why. |
+| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `Polynomial::degree` | `match` on it. |
+| A structure with `ok: bool` | Signatures, ECDH, DHKEM, low-level arithmetic | Test `ok` before you read any other field. |
+| `bool` | `…_verify` and `…_eq` functions | `false` doesn't say what was wrong. Assert it if the entry must reject. |
+| A trap or failed assertion | Checked integer overflow, `/` by an element with no inverse, `expand` above 8,160 bytes, `shake256` above 512 bytes | Check the bound first. You can't catch either. |
+| Empty `bytes` | `chacha20_poly1305::dec`, `mb_sealed::open` | See below. |
+
+A residue is one you can handle in place:
+
+```milkybar
+import "std/residue.mb" as residue;
+
+test "the clock wraps" {
+    let hour: residue::Residue<12> = residue::Residue::reduce(11u256);
+    let later: residue::Residue<12> = residue::Residue::reduce(3u256);
+    let sum = residue::Residue::add(hour, later);
+    assert(residue::Residue::value(sum) == 2u256);
+}
+```
+
+Give `later` the type `residue::Residue<24>` and it's a type error: two moduli don't mix (case C28).
+
+### An empty decryption result is ambiguous
+
+`chacha20_poly1305::dec` returns empty `bytes` when the tag doesn't verify or the input is shorter than a tag. It also returns empty `bytes` when it successfully opens an empty message. You can't tell these apart from the result. The module's own [tests](../../lib/lang/chacha20_poly1305.mb) show both.
+
+If your message can be empty, encrypt a marker byte in front of it. Then success always has at least one byte:
+
+```milkybar
+import "std/chacha20_poly1305.mb" as aead;
+
+test "a marker byte separates failure from an empty message" {
+    let key: [u8; 32] = [1u8; 32];
+    let nonce: [u8; 12] = [2u8; 12];
+    let marker: bytes = b"\x01";
+    let message: bytes = b"";
+    let sealed = aead::enc(key, nonce, b"note", marker + message);
+    let opened = aead::dec(key, nonce, b"note", sealed);
+    assert(len(opened) == 1);
+    assert(len(aead::dec(key, nonce, b"other", sealed)) == 0);
+}
+```
+
+The sender and receiver must both use this format. The fixed key and nonce are for the test only.
+
+A declared primitive doesn't have this problem. If `E.dec` fails, the entry rejects at that line, and there's no value to inspect ([Y8](SPEC.md#declared-primitives)).
+
+### Failed results that still hold bytes
+
+| Call | What happens | What to do |
+|---|---|---|
+| `kem::key`, `kem::decaps` | With `ok` false, `k` is still filled in | Never use `k` without testing `ok`. |
+| `x25519::x25519` | A small-order `u` gives 32 zero bytes and no flag | Reject an all-zero result, or use the DHKEM module. |
+| `mbs_bip340_pk`, `mbs_bip340_sign` | A zero or out-of-range key gives all-zero bytes and no flag | Call `bip340_key` or `bip340_sign` and test `ok`. |
+| `ed25519::decode` | Accepts small-order and mixed-order points | Use `decode_strict` if you need the prime-order subgroup. |
+
+## Secrets and results
+
+A library function's result is secret when a secret argument reaches it, unless the body releases it ([E10](SPEC.md#secrecy-labels)). Some results you'd expect to be public aren't:
+
+| From a secret key | Label of the result |
+|---|---|
+| `ed25519_public_key`, `ed25519_sign`, `ecdsa_public_key`, `bip340_sign`, `x25519::base`, `kem::pk`, `hmac::mac`, `aead::enc` | Secret |
+| `bip340_key`, `ecdsa_sign` | Public, released inside the module |
+
+To publish a secret result, write `declassify(value, "reason")` ([E11](SPEC.md#secrecy-labels)). `milkybar audit` lists your releases and the ones in imported modules.
+
+A function that branches on an argument refuses a secret one at the call. That includes `Field::inverse`, `multiply` and `power` for the scalar `k`, `Modular` operations, `Polynomial::degree` and decoders of the encoding wrappers. The secrecy check looks at what a secret can influence inside a program. It isn't a statement about your hardware or your protocol.
+
+## Declared primitives and library calls
+
+A protocol can declare a primitive, or call the module behind it. They aren't interchangeable.
+
+| Declaration | Module behind it | Differences |
+|---|---|---|
+| `mac M = hmac_sha256;` | `std/hmac_sha256.mb` | A declared tag under a secret key can be sent. A library tag needs a release. |
+| `kdf K = hkdf_sha256;` | `std/hkdf_sha256.mb` | The declaration has fixed types and frames each item. |
+| `aead E = chacha20_poly1305;` | `std/chacha20_poly1305.mb` | The declaration adds a type byte, rejects on failure and lets a ciphertext under a secret key be sent. |
+| `sig S = ed25519;`, `sig S = bip340;` | `std/mbs_ed25519.mb`, `std/mbs_bip340.mb` | A declared `pk` is public. |
+| `kem Q = dhkem_x25519_hkdf_sha256;` | `std/dhkem_x25519_hkdf_sha256.mb` | A declared failure rejects the entry. A library failure sets `ok` to false. |
+| `sig S = ecdsa_secp256k1;` | None | `check` accepts it, but the protocol can't be built or run ([Y11](SPEC.md#declared-primitives)). `std/ecdsa_secp256k1.mb` runs as ordinary code. |
+
+`scan` has a symbolic theory for declarations. A library call that uses arrays, integers, branches or loops isn't in the [engine input](SPEC.md#values-outside-the-engine-input), so every goal of that protocol is `UNSUPPORTED` ([K2](SPEC.md#values-outside-the-engine-input)). Use declarations when you have goals. Even then, only secrecy goals can be `HOLDS` ([limitations](12a-known-limitations.md#protocols-with-steps)). The library calls suit tests, pure functions and [role templates](SPEC.md#which-participant-is-this), which can't use declared primitives.
+
+## Mathematics
+
+Associated functions are written through the type, as in `rational::Rational::add(a, b)`. Shape and capacity mismatches are compile errors. Checked integer elements and coefficients trap on overflow.
+
+### `std/algebra.mb`
+
+| Export | Contents |
+|---|---|
+| `Equal`, `Additive`, `AdditiveGroup` | `equal`; `zero`, `add`; `neg` |
+| `Semiring`, `Ring`, `Field` | `one`, `mul`; negation with multiplication; `inverse(a) -> Option<Self>` |
+| `PrimeField` | `MODULUS`, `value` |
+| `Module`, `Group`, `Pairing` | `Scalar`, `scale`; `generator`; `pair` |
+| `Codec` | `SIZE`, `encode(value) -> Option<[u8; SIZE]>`, `decode(wire) -> Option<Self>` |
+| `ArithmeticError` | `InvalidModulus`, `NotCanonical`, `ModulusMismatch`, `NotInvertible`, `ZeroDenominator`, `DivisionByZero`, `OutOfRange` |
+| `sum(xs)`, `multiply(k, x)`, `power(x, k)` | Array sum, repeated addition and exponentiation |
+| `bytes_of`, `integer_of` | Big-endian conversion between `UInt<B>` and `[u8; N]`, used by other modules |
+
+The module implements the traits for unsigned integers (`Semiring`), signed integers (`Ring`) and named fields (`PrimeField`), and `Codec` for the built-in types. No module implements `Pairing`; [pairing.mb](../../examples/unified/pairing.mb) shows your own. See [M13](SPEC.md#traits-and-associated-items) and [M16](SPEC.md#operators-on-user-types).
+
+### Number and polynomial types
+
+| Module and type | Exports | Failure and limits |
+|---|---|---|
+| `std/rational.mb`: `Rational<Int<B>>`, trait `SignedInteger` | `new(n, d)`, `numerator`, `denominator`, `add`, `sub`, `mul`, `div`, `neg`; `==`; `Codec` | `Result` with `ZeroDenominator`, `DivisionByZero` or `OutOfRange`. None traps. [M6](SPEC.md#rings-and-fractions) |
+| `std/residue.mb`: `Residue<M>`, M ≥ 2 | `new`, `reduce`, `value`; `+ - * ==`; `Codec` | `new` gives `NotCanonical`. No division (case C29). [M5](SPEC.md#rings-and-fractions), [M22](SPEC.md#wide-moduli) |
+| `std/residue.mb`: `Modular<B>` | `new(x, m)`, `reduce(x, m)`, `value`, `modulus`, `add`, `sub`, `mul`, `equal`, `neg`, `pow`, `inverse` | `Result` with `InvalidModulus`, `NotCanonical`, `ModulusMismatch` or `NotInvertible`; `neg` and `pow` can't fail. No operators or `Codec`. Large `pow` can exceed the gas limit. [M23](SPEC.md#runtime-moduli) |
+| `std/linear.mb`: `Vector<T, N>`, field `coords` | `from_array`, `dot`; `+ -` and scaling as `T` allows | [M8](SPEC.md#vectors-and-matrices) |
+| `std/linear.mb`: `Matrix<T, R, C>`, field `rows` | `from_rows`, `transpose`, `apply`, `mul`; `+ -` and scaling as `T` allows | [M8](SPEC.md#vectors-and-matrices) |
+| `std/polynomial.mb`: `Polynomial<T, N>`, field `coeffs` | `from_coeffs`, `degree`, `evaluate`, `mul`; `+ -` and scaling as `T` allows | `degree` is `None` for zero. `mul` gives capacity N + M − 1. [M9](SPEC.md#polynomials) |
+| `std/quotient.mb`: trait `Modulus`, `Quotient<P>`, field `coeffs` | `Base`, `DEGREE`, `tail()`; `from_coeffs`; `+ - *`, scaling; over a field `inverse` and `/` | `inverse` gives `None`; `/` then traps. Irreducibility isn't checked. [M18](SPEC.md#quotient-rings-and-extension-fields) |
+| `std/binary.mb`: `Binary<F>`, F ≥ 2 | `new`, `reduce`, `value`; `+ - * / ==`, `inverse`; `Codec` | `new` gives `NotCanonical`; `inverse` gives `None`; `/` then traps. Irreducibility isn't checked. [M24](SPEC.md#binary-fields) |
+
+The [library README](../../lib/lang/README.md) gives costs for the large cases.
+
+## Groups, curves and encodings
+
+| Module | Exports | Failure and limits |
+|---|---|---|
+| `std/groups/ristretto255.mb` | `Scalar`, opaque `Point` with `Group`, `Equal`, `Codec` | A point is 32 bytes; 32 zero bytes are the identity. |
+| `std/groups/secp256k1.mb` | `Scalar`, opaque `Point` with `Group`, `Equal`, `Codec` | A point is 33 bytes. The identity has no encoding, so `encode` gives `None`. |
+| `std/curve.mb` | trait `Curve`, `Coordinates<T>` (`x`, `y`), `Point<C>` with `new`, `coordinates`, `Group`, `Equal`, and `Codec` if the base field has it | `new` gives `None` off the curve or outside the subgroup. `coordinates` gives `None` for the identity. `generator()` traps if your coordinates aren't a point. [M19](SPEC.md#groups-and-curves) |
+| `std/encoding.mb` | `BigEndian<F>` and `LittleEndian<F>` with `new`, `value`, `Equal`, `Codec`; `decode_bytes<T>(wire)` | Decoding gives `None` for a wrong length or a non-canonical value. On the `default` profile a payload is limited to about 1,000 bytes. [M25](SPEC.md#canonical-encodings) |
+
+In a protocol with a `group` line you already have `Scalar` and `Point`. Elsewhere, import the group module and write `g::Scalar` ([M21](SPEC.md#legacy-group-declarations), case C73). `scan` doesn't model an imported group that no `group` line names. For encodings in use, see [packed.mb](../../examples/unified/packed.mb).
+
+## Collections
+
+`std/collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`. It takes any length including zero, never traps and doesn't branch on a flag. It costs about 250 gas per flag, and a secret flag makes the count secret. You can't build it as an entry, since an array of `bool` has no entry layout.
+
+## Hashes
+
+| Module | Exports |
+|---|---|
+| `std/sha256.mb` | `sha256_msg(msg: bytes) -> [u8; 32]`; `Sha256State` with `sha256_init`, `sha256_update_bytes`, `sha256_update_arr32`, `sha256_final`; `sha256_hmac32_1`, `sha256_hmac32_2`, `sha256_hmac32_4` |
+| `std/sha512.mb` | `sha512_msg(msg: bytes) -> [u8; 64]`; `Sha512State` with `sha512_init`, `sha512_update_bytes`, `sha512_update_arr32`, `sha512_final` |
+| `std/keccak.mb` | `sha3_256`, `keccak_256`, `shake256(msg, out_len) -> [u8; 512]`; `keccak_f`, `load_state`, `store_state`; `eq32`, `eq200`, `eq_prefix512` |
+
+Treat the state structures as opaque: their fields are readable, but only the functions keep them consistent. `shake256` pads its array with zeros after `out_len`. `keccak_256` is original Keccak, not SHA3-256.
+
+[commit_reveal.mb](../../examples/unified/commit_reveal.mb) builds a commitment with the streaming SHA-256 functions.
+
+## MAC, key derivation and encryption
+
+| Module | Signature | Notes |
+|---|---|---|
+| `std/hmac_sha256.mb` | `mac(key: bytes, msg: bytes) -> [u8; 32]` | Compare tags as `[u8; 32]`; that `==` is constant-time. |
+| `std/hmac_sha256.mb` | `bytes32(a: [u8; 32]) -> bytes` | Converts an array to `bytes`. |
+| `std/hkdf_sha256.mb` | `extract(salt: bytes, ikm: bytes) -> [u8; 32]` | RFC 5869 |
+| `std/hkdf_sha256.mb` | `expand(prk: bytes, info: bytes, l: u64) -> bytes` | Traps if `l` > 8,160. |
+| `std/chacha20_poly1305.mb` | `enc(key: [u8; 32], nonce: [u8; 12], ad: bytes, m: bytes) -> bytes` | Ciphertext followed by a 16-byte tag |
+| `std/chacha20_poly1305.mb` | `dec(key: [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> bytes` | [Empty on failure](#an-empty-decryption-result-is-ambiguous) |
+
+You choose every nonce. Never reuse one with the same key; the library doesn't check.
+
+A role can't keep a `bytes` value. Compute with it inside a function and hand back fixed arrays ([X10](SPEC.md#byte-buffers)).
+
+## Key agreement
+
+| Module | Signature | Failure |
+|---|---|---|
+| `std/x25519.mb` | `x25519(k: secret [u8; 32], u: [u8; 32]) -> [u8; 32]`, `base(k)` | [No check](#failed-results-that-still-hold-bytes) for a zero result |
+| `std/dhkem_x25519_hkdf_sha256.mb` | `pk(sk)`, `encaps(pk, r)`, `key(pk, r)`, `decaps(sk, c)`; `Shared { ok, k }` | `key` and `decaps` set `ok` to false for an all-zero Diffie-Hellman output. |
+| `std/ecdh_secp256k1.mb` | `ecdh_shared(public_der: bytes, scalar: secret bytes) -> EcdhRes { ok, b }`, `ecdh_eq(r, want)` | `ok` is false for a bad key, point or scalar, and `b` is zero. |
+
+In the DHKEM module `r` is the ephemeral secret key itself, so use a fresh one each time. A changed ciphertext normally gives a different key, not a failure. Confirm the key with a MAC or AEAD ([Y10](SPEC.md#declared-primitives)). `public_der` is a SubjectPublicKeyInfo in strict DER, and the result is the x coordinate, so derive a key from it before use.
+
+## Signatures
+
+| Module | Signatures | Format |
+|---|---|---|
+| `std/ed25519_sig.mb` | `ed25519_public_key(seed) -> Ed25519Key { ok, b }`, `ed25519_sign(seed, msg) -> Ed25519Sig { ok, b }`, `ed25519_verify(pk, msg, sig) -> bool`, `ed25519_key_eq`, `ed25519_sig_eq` | RFC 8032. 32-byte seed and key, 64-byte signature. Verification is strict about encodings and subgroup. |
+| `std/bip340.mb` | `bip340_key(sk) -> Bip340Key { ok, b }`, `bip340_sign(sk, msg, aux) -> Bip340Sig { ok, b }`, `bip340_verify(pk, msg, sig) -> bool`, `bip340_key_eq`, `bip340_sig_eq` | BIP 340. x-only key, 32-byte `aux`, 64-byte signature. |
+| `std/ecdsa_secp256k1.mb` | `ecdsa_public_key(sk) -> EcdsaKeyRes { ok, e }`, `ecdsa_sign(sk, msg) -> EcdsaSig { ok, len, b }`, `ecdsa_verify(pk, msg, sig) -> bool`, `ecdsa_der_eq` | SHA-256, deterministic (RFC 6979). `e` is a compressed point; `b` holds `len` bytes of DER. |
+
+Seeds, secret keys and `aux` are `secret bytes`; messages, public keys and signatures passed to `verify` are `bytes`. A wrong-length or out-of-range secret sets `ok` to false. ECDSA signing emits low S, but verification also accepts high S, so don't treat signature bytes as a unique identifier.
+
+## Low-level curve arithmetic
+
+Prefer the group or signature modules. If you do need these: names ending in `_vartime` run in time that depends on their inputs, so give them public data only. `emul` and `pmul` are written to be constant-time in the scalar. `pmul` still compares its point with the generator, so the point must be public.
+
+| Module | Group | Exports |
+|---|---|---|
+| `std/ed25519.mb` | Types and constants | `FRes`, `EPoint`, `ERes`, `P`, `L`, `D`, `SQRTM1`, `B`, `ED_DESC` |
+| | Integers | `borrow_mask`, `ct_eq_mask`, `ct_select`, `ct_reduce`, `addmod`, `submod`, `mulmod`, `powmod` |
+| | Field | `fe_add`, `fe_sub`, `fe_mul`, `fe_inv`, `fe_pow_p58`, `fres_bad`, `fadd`, `fsub`, `fmul`, `fneg`, `finv` |
+| | Scalar | `sadd`, `ssub`, `smul`, `sneg`, `sinv`, `sreduce`, `sreduce_wide`, `sreduce_le64` |
+| | Points | `identity`, `eadd`, `eneg`, `emul`, `emul_vartime`, `emul_double_vartime`, `epoint_eq`, `emul_checked` |
+| | Bytes | `from_le32`, `to_le32`, `encode`, `decode`, `decode_strict`, `eres_bad`, `eq32` |
+| `std/secp256k1.mb` | Types and constants | `FRes`, `Point`, `PRes`, `Enc`, `P`, `N`, `G`, `INF`, `SECP_DESC` |
+| | Integers | `borrow_mask`, `ct_eq_mask`, `ct_select`, `ct_reduce`, `addmod`, `submod`, `mulmod`, `powmod` |
+| | Field and scalar | `fres_bad`, `fadd`, `fsub`, `fmul`, `fneg`, `finv`, `sadd`, `ssub`, `smul`, `sneg`, `sinv`, `sreduce_wide` |
+| | Points | `pneg`, `pdbl`, `padd`, `pmul`, `pmul_double_vartime`, `pmul_checked`, `point_eq` |
+| | Bytes | `from_be32`, `to_be32`, `be_at`, `encode`, `decode`, `enc_eq`, `pres_bad` |
+| `std/ristretto255.mb` | All | `rist_le_at`, `rist_sqrt_ratio`, `rist_decode`, `rist_encode`, `rist_eq`, `rist_from_uniform` |
+
+## Compiler and VM support
+
+These are listed so you can recognise them in a trace or an audit. Don't build an interface on them.
+
+| Module | Used for | Exports |
+|---|---|---|
+| `std/prims.mb` | VM precompiles. A secret modulus, or a secret scalar to a `_vt` function, is refused (case C94). | Types `PrimRes`, `PrimCurve`, `PrimSw`, `PrimTe`, `PrimSwRes`, `PrimTeRes`; `prim_fadd`, `prim_fsub`, `prim_fmul`, `prim_finv`, `prim_fpow`, `prim_fsqrt`; `prim_sw_add`, `prim_sw_dbl`, `prim_sw_on_curve`, `prim_sw_to_affine`, `prim_sw_smul`, `prim_sw_smul_vt`, `prim_sw_msm_vt2`; `prim_te_add`, `prim_te_dbl`, `prim_te_neg`, `prim_te_on_curve`, `prim_te_smul`, `prim_te_smul_vt`, `prim_te_msm_vt2` |
+| `std/mb_wire.mb` | Hash framing | `mb_le`, `mb_bytes32`, `mb_item`, `mb_id`, `mb_item_bytes` |
+| `std/mb_sealed.mb` | Plaintext format of a declared `aead` | `seal`, `open` |
+| `std/mb_ristretto255.mb`, `std/mb_secp256k1.mb` | Protocol wire format; the two export the same names | `MBG_Q`, `MBG_POINT_LEN`, `MBG_WIDE_LEN`; `mbg_domain`, `mbg_scalar_encode`, `mbg_scalar_from32`, `mbg_scalar_from_wide`, `mbg_encode`, `mbg_decode`, `mbg_encodable`, `mbg_wire_bytes`, `mbg_point_bytes`, `mbg_item_point`, `mbg_add`, `mbg_neg`, `mbg_mul`, `mbg_eq`, `mbg_generator`; `mb_item_scalar`, `mb_hash_bytes`, `mb_hash_scalar`, `mb_scalar_from_wide`, `mb_scalar_decode` |
+| `std/mbs_ed25519.mb` | Declared `sig` with fixed-size arrays; also used by the specification's [handler example](SPEC.md#which-participant-is-this) | `mbs_ed25519_pk`, `mbs_ed25519_sign`, `mbs_ed25519_verify` |
+| `std/mbs_bip340.mb` | Declared `sig` with fixed-size arrays; signs with an all-zero `aux` | `mbs_bip340_pk`, `mbs_bip340_sign`, `mbs_bip340_verify` |
+| `std/counter.mb` (not importable) | The `Counter` type | `Counter`, `next`, `be_bytes`, `item` |
+| `std/groups/none.mb` (not importable) | `hash` without a group | `digest`, `default_digest` |
+
+## What the tests show
+
+A test shows what happened for its inputs. No library module is formally verified.
+
+Agreement between the interpreter and the VM:
+
+| Modules | Evidence |
+|---|---|
+| `algebra`, `binary`, `curve`, `residue`, both group modules | Each module's tests [agree on both](../../crates/milkybar-proto/tests/curve.rs). |
+| `linear`, `polynomial`, `quotient`, `rational`, `encoding` | Each module's tests run on the [interpreter](../../crates/milkybar-lang/tests/preview_library.rs). Separate tests compare both engines: [linear](../../crates/milkybar-proto/tests/linear.rs), [polynomial](../../crates/milkybar-proto/tests/polynomial.rs), [quotient](../../crates/milkybar-proto/tests/quotient.rs), [rational](../../crates/milkybar-proto/tests/rational.rs), [encoding](../../crates/milkybar-proto/tests/collections.rs). |
+| All other modules | Each module's tests [run on both](../../scripts/check-lower-libs.sh), with pinned gas. |
+
+Comparison with results produced elsewhere:
+
+| Modules | Reference |
+|---|---|
+| `keccak`, `ristretto255`, `ed25519`, `secp256k1`, `mb_ristretto255`, `mb_secp256k1` | [Pinned and generated vectors](../../conformance/README.md), run by [check-lang-libs.sh](../../scripts/check-lang-libs.sh) |
+| `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | RFC 8032, BIP 340 and Wycheproof files, run by [check-lang-signatures.py](../../scripts/check-lang-signatures.py) |
+| `sha256`, `sha512`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Published examples inside each module's own tests, with no pinned external file |
+
+[check-lower-libs.sh](../../scripts/check-lower-libs.sh) also samples constant-time behaviour of `emul`, `pmul`, the signing and key functions, `ecdh_shared` and `decaps`. A clean sample isn't a proof.
+
+The VM runs these tests without extra options. On the interpreter, some tests of the curve, signature and `prims` files run out of the default fuel. That's a budget failure, not a wrong result ([interpreter budget](12a-known-limitations.md#interpreter-budget)).
+
+## Proposed, not available
+
+[13b](13b-standard-library.md) proposes option and result helpers, byte readers, more collection functions, a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
+
+If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page in the same pull request.

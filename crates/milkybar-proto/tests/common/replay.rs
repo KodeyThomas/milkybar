@@ -1,5 +1,5 @@
-//! The tests of the generated text and those of the roles that `Program::for_replay` records read
-//! their protocols here. The tests of other crates include this file.
+//! The tests of the roles that `Program::for_replay` records read their protocols here. The tests
+//! of other crates include this file.
 
 #![allow(dead_code)]
 
@@ -7,48 +7,28 @@ use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use milkybar_core::analyzer;
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{self, twin};
-use milkybar_core::parser::parse_str;
-use milkybar_core::span::Severity;
 use milkybar_lang::{InterpOptions, codes, ir, module, preview};
-use milkybar_proto::artifact::{self, Artifacts};
-use milkybar_proto::drive::{self, Executor, Interp, Rejection, Stop};
+use milkybar_proto::Generated;
+use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_proto::plan::Program;
-use milkybar_proto::{Generated, generate};
 use milkybar_vm::Profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Frontend {
-    Legacy,
     Unified,
-}
-
-/// Runs a test on both frontends. The captured output of a failure ends with the one that fails.
-pub fn on_both(test: impl Fn(Frontend)) {
-    for frontend in [Frontend::Legacy, Frontend::Unified] {
-        eprintln!("frontend: {frontend:?}");
-        test(frontend);
-    }
 }
 
 impl Frontend {
     /// The protocol of `source`, also if it leaks a secret.
     pub fn read(self, source: &str) -> Result<Root, String> {
-        match self {
-            Self::Legacy => (parse_str(source))
-                .map(|protocol| Root::Legacy(Box::new(protocol)))
-                .map_err(|errors| format!("{errors:?}")),
-            Self::Unified => Root::unified(load(source, module::std_file)?),
-        }
+        Root::unified(load(source, module::std_file)?)
     }
 }
 
-pub enum Root {
-    Legacy(Box<Protocol>),
-    Unified(Box<Program>),
-}
+pub struct Root(pub Program);
 
 impl Root {
     /// The protocol of `program`, if the engine input holds it exactly.
@@ -56,43 +36,28 @@ impl Root {
         let plan = program.plan().ok_or("no protocol plan")?;
         match plan.unrepresented.first() {
             Some(missing) => Err(format!("the engine cannot read {}", missing.construct)),
-            None => Ok(Self::Unified(Box::new(program))),
+            None => Ok(Self(program)),
         }
     }
 
     pub fn protocol(&self) -> &Protocol {
-        match self {
-            Self::Legacy(protocol) => protocol,
-            Self::Unified(program) => &program.plan().expect("a protocol plan").engine_input,
-        }
+        &self.0.plan().expect("a protocol plan").engine_input
     }
 
     pub fn has_errors(&self) -> bool {
-        match self {
-            Self::Legacy(protocol) => (analyzer::analyze(protocol).iter())
-                .any(|diagnostic| diagnostic.severity == Severity::Error),
-            Self::Unified(program) => !program.plan().expect("a protocol plan").leaks.is_empty(),
-        }
+        !self.0.plan().expect("a protocol plan").leaks.is_empty()
     }
 
     pub fn lower(&self, profile: &Profile) -> Result<(Generated, Artifacts), String> {
-        match self {
-            Self::Legacy(protocol) => {
-                let record = generate(protocol).map_err(|error| error.message)?;
-                let artifacts = artifact::lower(&record, profile)?;
-                Ok((record, artifacts))
-            }
-            Self::Unified(program) => program.for_replay(profile),
-        }
+        self.0.for_replay(profile)
     }
 
     /// As `lower`, or none for a protocol that no VM runs, such as one with an ECDSA signature.
     /// Every other one must lower.
     pub fn lowered(&self, profile: &Profile) -> Option<(Generated, Artifacts)> {
-        let is_refused = || match self {
-            Self::Legacy(protocol) => generate(protocol).is_err(),
-            Self::Unified(program) => (program.direct())
-                .is_err_and(|errors| errors.iter().any(|d| d.code == codes::NOT_COMPILABLE)),
+        let is_refused = || {
+            (self.0.direct())
+                .is_err_and(|errors| errors.iter().any(|d| d.code == codes::NOT_COMPILABLE))
         };
         match self.lower(profile) {
             Ok(lowered) => Some(lowered),
@@ -108,36 +73,25 @@ impl Root {
     /// each inlined call. The interpreter runs those of `Program::direct`, which do not.
     pub fn interpreted(&self, record: &Generated) -> Result<Generated, String> {
         let mut record = record.clone();
-        if let Self::Unified(program) = self {
-            let direct = program.direct().map_err(|errors| format!("{errors:?}"))?;
-            let roles = direct.ok_or("no protocol")?.roles;
-            for (role, own) in record.roles.iter_mut().zip(roles) {
-                for (entry, own) in role.entries.iter_mut().zip(own.entries) {
-                    entry.takes_state = own.takes_state;
-                }
-                (role.state, role.state_len, role.labels) = (own.state, own.state_len, own.labels);
+        let direct = self.0.direct().map_err(|errors| format!("{errors:?}"))?;
+        let roles = direct.ok_or("no protocol")?.roles;
+        for (role, own) in record.roles.iter_mut().zip(roles) {
+            for (entry, own) in role.entries.iter_mut().zip(own.entries) {
+                entry.takes_state = own.takes_state;
             }
+            (role.state, role.state_len, role.labels) = (own.state, own.state_len, own.labels);
         }
         Ok(record)
     }
 
-    /// The roles on the interpreter. `record` is from `interpreted`, or from `lower` for roles
+    /// The roles on the interpreter. Their record is from `interpreted`, or from `lower` for roles
     /// that call no function.
-    pub fn interpreter(
-        &self,
-        record: &Generated,
-        options: InterpOptions,
-    ) -> Result<Box<dyn Executor>, String> {
-        match self {
-            Self::Legacy(_) => Ok(Box::new(Interp::new(record, options)?)),
-            Self::Unified(program) => {
-                let direct = program.direct().map_err(|errors| format!("{errors:?}"))?;
-                Ok(Box::new(Interpreted {
-                    program: direct.ok_or("no protocol")?.program().clone(),
-                    options,
-                }))
-            }
-        }
+    pub fn interpreter(&self, options: InterpOptions) -> Result<Box<dyn Executor>, String> {
+        let direct = self.0.direct().map_err(|errors| format!("{errors:?}"))?;
+        Ok(Box::new(Interpreted {
+            program: direct.ok_or("no protocol")?.program().clone(),
+            options,
+        }))
     }
 }
 

@@ -18,7 +18,7 @@ This page lists what a valid program, or one that the [specification](SPEC.md) d
 | Stage `unsupported`, often with `L0460` | The construct is not available. The program is not run or published in part ([S2](SPEC.md#status)). |
 | Stage `limited`, often with `L0214` | The program needs more than its profile allows ([T3](SPEC.md#types)) |
 | Verdict `UNSUPPORTED` | No analysis exists for the goal or for a construct in the protocol ([J7](SPEC.md#verdicts)) |
-| Verdict `UNKNOWN` | An analysis ran and did not decide the goal |
+| Verdict `UNKNOWN` | The goal was not decided. A search may have run without settling it, or the engine may not search this shape at all. The printed reason says which. |
 
 None of these is evidence that a protocol is secure, and neither is a successful `check`, `test`, `build` or `run` ([O2](SPEC.md#outcomes)).
 
@@ -80,7 +80,13 @@ A function build has no session, so `run` refuses it. `lower exec` runs its entr
 
 ### Interpreter budget
 
-`test --interpreter` runs with 10,000,000 units of fuel and 64 MiB of memory unless `--fuel` and `--mem` are given. `lib/lang/secp256k1.mb` and `lib/lang/ed25519.mb` need more, so their tests are reported as `limited`. The [library page](../../lib/lang/README.md) has the commands with enough of both, which CI runs. The VM needs no option.
+`test --interpreter` runs with 10,000,000 units of fuel and 64 MiB of memory unless `--fuel` and `--mem` are given. That isn't enough for some tests of these files in `lib/lang`. They stop with `V0001`, out of fuel:
+
+`bip340.mb`, `ecdh_secp256k1.mb`, `ecdsa_secp256k1.mb`, `ed25519.mb`, `ed25519_sig.mb`, `mbs_bip340.mb`, `mbs_ed25519.mb`, `prims.mb`, `secp256k1.mb`
+
+The tests of the other modules outside `unified/` fit the default, including those of `x25519.mb` and `dhkem_x25519_hkdf_sha256.mb`. None ran out of memory.
+
+The higher values that CI passes, such as `--fuel 2000000000` on the [library page](../../lib/lang/README.md), are ceilings chosen for its scripts. They aren't measurements of what a test needs. The VM needs no option.
 
 ### Differences from the former `compile`
 
@@ -110,11 +116,21 @@ No analysis exists for them. `scan` checks the program, then reports every goal 
 
 ### Protocols with steps
 
-| Situation | Verdict | Rules |
+A protocol can check, run and still not be analysed. The tables separate the two: constructs that `scan` can't read, and constructs that it reads but doesn't decide every goal about.
+
+| `scan` can't read it | Verdict | Rules |
 |---|---|---|
 | The protocol uses anything that the engine input does not hold. Examples are integers, arrays, structures, `!`, `&&`, `if`, `match`, loops and mutable variables. | Every goal is `UNSUPPORTED`. The reason names the first such construct. | [K2](SPEC.md#values-outside-the-engine-input), C109 |
 | Values of a group that is imported and not named by the `group` line | Every goal is `UNSUPPORTED` | K2 |
 | `zero_knowledge` and `never` | `UNSUPPORTED`. Other goals keep their verdicts. | [J6](SPEC.md#secrecy-agreement-and-soundness), C122 |
+
+| `scan` reads it, with limits | Verdict | Rules |
+|---|---|---|
+| Persistent state: `state`, `set`, a `Counter`, an ordering such as `<`, or `be_bytes` | Every goal is `UNKNOWN`, and nothing is searched | [J4](SPEC.md#secrecy-agreement-and-soundness), [J7](SPEC.md#verdicts) |
+| Byte strings built with a literal, `++` or a slice, in a protocol that declares a primitive or a `psk` | Every goal is `UNKNOWN`, and nothing is searched | J7 |
+| Byte strings built without a primitive | A goal with no attack found can be `HOLDS` only for secrecy, or for agreement under `network passive`. Secrecy under an active attacker is also `UNKNOWN` if a role that receives a byte string builds one. | J7 |
+| A declared `sig`, `mac`, `kdf`, `aead` or `kem`, or a `psk` | Agreement and soundness are never `HOLDS`. A `VIOLATED` that the VM replay doesn't confirm, including under `--no-confirm-vm`, is `UNKNOWN`. | [Y5](SPEC.md#declared-primitives), J7 |
+| Signing responses that concurrent sessions might forge, such as aggregated nonces or blind signatures | Agreement and soundness are `UNKNOWN` unless the [concurrency guard](../../README.md#model-and-limits) lifts | J7 |
 | `interleave` together with any `after step` | A `healing` goal is `UNKNOWN`, and no secrecy goal is `HOLDS` | [J10](SPEC.md#compromise-after-a-step), C129 |
 | A goal that depends on ECDSA or on a decapsulation failure of ML-KEM | Never `HOLDS` | [Y11](SPEC.md#declared-primitives), C143 |
 | An attack that cannot be replayed on the VM because a scheme has no implementation | `UNKNOWN` | Y11 |

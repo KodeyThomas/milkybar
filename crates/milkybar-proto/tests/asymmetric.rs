@@ -2,11 +2,10 @@ mod common;
 
 use common::expected::Expected;
 use common::session::{Run, Script, blocked_or_rejected, load, program, replayed, text};
-use milkybar_core::parser::parse_str;
 use milkybar_lang::codes;
 use milkybar_proto::drive::Abort;
-use milkybar_proto::manifest::{direct_to_json, to_json};
-use milkybar_proto::{AssertKind, DRAW_LEN, artifact, generate};
+use milkybar_proto::manifest::direct_to_json;
+use milkybar_proto::{AssertKind, DRAW_LEN};
 use milkybar_vm::Profile;
 
 /// `K.expand(prk, info)` of Y7 for the infos `"sig"`, `"kem"` and `"coins"`.
@@ -256,9 +255,6 @@ fn the_manifest_records_the_primitives_and_the_longest_input() {
         step s { A { let t = S.sign(sk, \"label\", X, vk); } A -> B: t; }
     }";
     let profile = Profile::default_profile();
-    let generated = generate(&parse_str(source).unwrap()).unwrap();
-    let old = artifact::lower(&generated, &profile).unwrap();
-    let old = to_json(&generated, &old, &profile, "p.mb", source);
     let program = program(source);
     let direct = program.direct().unwrap().unwrap();
     let new = direct_to_json(&direct, &direct.lower(&profile).unwrap(), &profile).unwrap();
@@ -271,8 +267,7 @@ fn the_manifest_records_the_primitives_and_the_longest_input() {
         ("primitives", "\"primitives\": [", "]"),
         ("capacity", "\"bytes_capacity_words\": ", ","),
     ] {
-        assert_eq!(part(&new, from, to), part(&old, from, to));
-        expected.same(name, &part(&old, from, to), &part(&new, from, to));
+        expected.same(name, &part(&new, from, to));
     }
     expected.finish();
     assert!(part(&new, "\"primitives\": [", "]").contains("std/mbs_ed25519.mb"));

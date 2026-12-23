@@ -275,11 +275,22 @@ const NARROW: [&str; 3] = [
     "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fu256",
 ];
 
+const UNSIGNED_BITS: [u64; 10] = [8, 16, 32, 64, 128, 256, 512, 768, 1024, 4096];
+
+fn unsigned_type(bits: u64) -> String {
+    if bits <= 256 {
+        format!("u{bits}")
+    } else {
+        format!("UInt<{bits}>")
+    }
+}
+
 #[test]
 fn c166_a_new_value_is_canonical_at_any_unsigned_width() {
     let profile = Profile::default_profile();
     for field in NARROW.into_iter().chain(FIELDS.map(|f| f.declared)) {
-        for ty in ["u8", "u256", "UInt<512>", "UInt<768>", "UInt<1024>"] {
+        for type_bits in UNSIGNED_BITS {
+            let ty = unsigned_type(type_bits);
             let mut program = unified(&format!(
                 "field F = {field};
                  fn f(x: {ty}) -> UInt<1024> {{
@@ -295,14 +306,12 @@ fn c166_a_new_value_is_canonical_at_any_unsigned_width() {
             let one = Integer::from(1);
             let power = Integer::power_of_two;
             let mut values = vec![Integer::ZERO, one.clone(), &m - &one, m.clone(), &m + &one];
-            for bits in [8, 256, 512, 768, 1024] {
+            for bits in UNSIGNED_BITS {
                 values.extend([&power(bits) - &one, power(bits), &power(bits) + &one]);
                 values.push(&power(bits) + &(&m - &one));
             }
-            for x in values {
-                let Some(arg) = argument(&param, &x) else {
-                    continue;
-                };
+            for x in values.into_iter().filter(|x| x.bit_len() <= type_bits) {
+                let arg = argument(&param, &x).unwrap();
                 let expected = if x < m { x.clone() } else { power(1023) };
                 let end = agree(&program, &lowered, &[arg], &profile);
                 assert_eq!(end, Ok(wide(expected, 4)), "{field} {ty} {x}");
@@ -315,7 +324,8 @@ fn c166_a_new_value_is_canonical_at_any_unsigned_width() {
 fn e10_a_new_value_of_a_secret_runs_one_trace() {
     let profile = Profile::default_profile();
     for field in [NARROW[0], NARROW[2], FIELDS[0].declared, FIELDS[3].declared] {
-        for ty in ["u256", "UInt<1024>"] {
+        for bits in UNSIGNED_BITS {
+            let ty = unsigned_type(bits);
             let source = |result: &str| {
                 format!(
                     "field F = {field};
@@ -330,7 +340,7 @@ fn e10_a_new_value_of_a_secret_runs_one_trace() {
             let param = program.funcs[0].params[0].1.clone();
             let m = program.fields[0].modulus();
             let lowered = lowered(&mut program, "f");
-            let top = &Integer::power_of_two(if ty == "u256" { 256 } else { 1024 }) - &1.into();
+            let top = &Integer::power_of_two(bits) - &1.into();
             let values: Vec<_> = [0.into(), 1.into(), &m - &1.into(), m, top]
                 .iter()
                 .filter_map(|x| argument(&param, x))
