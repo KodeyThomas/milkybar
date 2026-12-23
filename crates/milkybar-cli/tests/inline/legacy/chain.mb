@@ -1,0 +1,15 @@
+protocol Chain {
+        group G = Ristretto255;
+        hash H = sha256;
+        role A { secret x = random(Scalar); public X = x * G; nonce b = random(Bytes<33>); }
+        role B { knows A.X; }
+        step s {
+            A { let c = hash("a\"\\é", x, b); let e = H.hash("e", hash("i", X, 7), 0x01)[0..5]; }
+            A -> B: c, e;
+            B { let k = hash_scalar("k", e, X, c); let same = hash("e", hash("i", X, 7), 0x01)[0..5] == e; }
+            B -> A: k;
+        }
+        verify A { assert k == hash_scalar("k", e, x * G, c); }
+        verify B { assert same; }
+        verify { assert hash("k", A.X) == H.hash("k", B.X); }
+    }

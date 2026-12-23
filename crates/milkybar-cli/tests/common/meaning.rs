@@ -3,10 +3,9 @@ use std::collections::HashMap;
 use std::fmt::{self, Debug, Display};
 use std::slice;
 
-use milkybar_convert::{expression, print};
 use milkybar_core::ast::{Protocol, StepItem};
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_core::{analyzer, lexer, parser, span};
+use milkybar_core::{analyzer, span};
 use milkybar_lang::{Diagnostic, InterpOptions, Severity, Span, codes};
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, Stop, interpret};
@@ -19,7 +18,9 @@ use milkybar_vm::Profile;
 use milkybar_vm::verifier::ISA_VERSION;
 use rand_core::RngCore;
 
+use crate::expression::plain;
 use crate::frontend::{Settled, unavailable};
+use crate::input::same_engine_input;
 
 const SEED: [u8; 32] = [0x5a; 32];
 
@@ -72,7 +73,7 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    fn lines(&self) -> Vec<String> {
+    pub fn lines(&self) -> Vec<String> {
         let entries = self.entries.iter().map(|(role, kind, receives, draws)| {
             format!("entry of {role}: {kind:?}, receives {receives}, draws {draws}")
         });
@@ -156,20 +157,29 @@ impl Finding {
         Self {
             code,
             error,
-            name: printed(name),
+            name: plain(name),
             statement: statement(source, start),
+        }
+    }
+
+    /// An error as `Display` prints it.
+    #[allow(dead_code)]
+    pub fn saved(line: &'static str) -> Self {
+        let mut parts = line.splitn(3, " | ");
+        let mut next = || parts.next().expect("a code, a statement and a name");
+        Self {
+            code: next(),
+            error: true,
+            statement: next().into(),
+            name: next().into(),
         }
     }
 }
 
-/// An expression without the parentheses that it does not need, and any other text word by word.
-fn printed(text: &str) -> String {
-    let holder = format!("protocol P {{ verify {{ assert {text}; }} }}");
-    let parsed = (lexer::lex(&holder).ok()).and_then(|tokens| parser::parse_raw(&tokens).ok());
-    (parsed.iter().flat_map(|p| &p.verifies))
-        .flat_map(|verify| &verify.asserts)
-        .find_map(|assert| expression(&assert.expr).ok())
-        .unwrap_or_else(|| text.split_whitespace().collect::<Vec<_>>().join(" "))
+impl Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} | {} | {}", self.code, self.statement, self.name)
+    }
 }
 
 /// The blocks around `at`, and the number of the statement in the innermost one. Each name that a
@@ -280,13 +290,6 @@ fn same_secrecy(old: &[Finding], new: &[Finding]) -> Result<(), String> {
         return Ok(());
     }
     same("the secrecy report", &secrecy(old), &secrecy(new))
-}
-
-fn same_lines(what: &str, old: &[String], new: &[String]) -> Result<(), String> {
-    for (old, new) in old.iter().zip(new) {
-        same(what, old, new)?;
-    }
-    same(&format!("the length of {what}"), &old.len(), &new.len())
 }
 
 /// Every delivery, how each role ends, and the check over all roles.
@@ -568,15 +571,18 @@ fn same_vm_run(recorded: &[String], new: &str, program: &Program) -> Result<(), 
     })
 }
 
-/// Printing splits the sends and writes the type of a binding of literals.
-fn same_engine_input(protocol: &Protocol, program: &Program) -> Result<(), String> {
+fn same_input(protocol: &Protocol, program: &Program) -> Result<(), String> {
     let plan = program.plan().expect("a protocol has a plan");
-    let lines = |protocol| {
-        let text = print(protocol).map_err(|e| format!("{e} in the engine input"))?;
-        Ok::<_, String>(text.lines().map(str::to_string).collect::<Vec<_>>())
-    };
-    let (before, after) = (lines(protocol)?, lines(&plan.engine_input)?);
-    same_lines("the engine input", &before, &after)
+    same_engine_input(protocol, &plan.engine_input)
+}
+
+pub fn findings(source: &str, found: &[span::Diagnostic]) -> Vec<Finding> {
+    (found.iter())
+        .map(|d| {
+            let error = d.severity == span::Severity::Error;
+            Finding::new(source, d.code, error, d.span.start, d.span.end)
+        })
+        .collect()
 }
 
 /// A legacy protocol, analysed and run once for all texts that are compared with it.
@@ -588,26 +594,35 @@ pub struct Legacy {
 }
 
 impl Legacy {
-    pub fn new(source: String) -> Self {
-        let (protocol, found) = match parser::parse_str(&source) {
-            Ok(protocol) => {
-                let found = analyzer::analyze(&protocol);
-                (Some(protocol), found)
-            }
-            Err(errors) => (None, errors),
-        };
-        let findings = (found.iter())
-            .map(|d| {
-                let error = d.severity == span::Severity::Error;
-                Finding::new(&source, d.code, error, d.span.start, d.span.end)
-            })
-            .collect();
+    /// The protocol of `source`, whose tree is `protocol`.
+    pub fn new(source: String, protocol: Protocol) -> Self {
+        let findings = findings(&source, &analyzer::analyze(&protocol));
         Self {
             source,
-            protocol,
+            protocol: Some(protocol),
             findings,
             recorded: OnceCell::new(),
         }
+    }
+
+    /// A source without a tree, because of `errors`.
+    pub fn refused(source: String, errors: Vec<Finding>) -> Self {
+        Self {
+            source,
+            protocol: None,
+            findings: errors,
+            recorded: OnceCell::new(),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn findings(&self) -> &[Finding] {
+        &self.findings
+    }
+
+    #[allow(dead_code)]
+    pub fn tree(&self) -> Option<&Protocol> {
+        self.protocol.as_ref()
     }
 
     /// The same protocol, whose texts are compared with `recorded` instead of a new run.
@@ -677,7 +692,7 @@ pub fn compare_analysis(
         ("secrecy", same_secrecy(&old.findings, &after)),
     ];
     if let (Some(protocol), Some(program)) = (&old.protocol, analysed) {
-        stages.push(("scan", same_engine_input(protocol, program)));
+        stages.push(("scan", same_input(protocol, program)));
     }
     differences(root, stages)
 }
@@ -713,7 +728,7 @@ pub fn compare(root: &str, old: &Legacy, new: &str, settled: &Settled) -> Vec<Di
             ]),
             (Err(reason), _) => stages.push(("run", Err(reason.clone()))),
         }
-        stages.push(("scan", same_engine_input(protocol, program)));
+        stages.push(("scan", same_input(protocol, program)));
     }
     differences(root, stages)
 }

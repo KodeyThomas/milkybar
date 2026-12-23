@@ -1,0 +1,9 @@
+protocol P {
+    role A {}
+
+    role B {}
+
+    verify B { assert true; }
+
+    verify A {}
+}

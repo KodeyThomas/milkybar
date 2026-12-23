@@ -1,0 +1,57 @@
+protocol Kept {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        state secret key: Scalar = random(Scalar);
+        state public P: Point = G;
+        state public n: Counter = 254;
+        state public tag: Bytes<8> = b"\x01\x02\x03\x04\x05\x06\x07\x08";
+    }
+
+    role B { state public seen: Counter = 0; }
+
+    step one {
+        A {
+            let before = n;
+            set n = n + 1;
+            let b = be_bytes(n);
+            set tag = b;
+            set key = hash_scalar("next", key, n, before);
+            set P = x * G + P;
+            assert before < n;
+            assert be_bytes(before) != b;
+        }
+        A -> B: n;
+        A -> B: P;
+        A -> B: tag;
+        B {
+            assert seen < n;
+            assert n <= 255;
+            set seen = n;
+        }
+    }
+
+    step two {
+        B { let ok = seen == n; }
+        B -> A: ok;
+        A {
+            assert ok;
+            set n = n + 1;
+            let again = n;
+        }
+        A -> B: again;
+    }
+
+    verify A {
+        assert n >= again;
+        assert n > 254;
+    }
+
+    verify B {
+        assert again != n;
+        assert seen + 1 == again;
+    }
+
+    verify { assert be_bytes(A.n) == be_bytes(B.again); }
+}

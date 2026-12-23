@@ -1,0 +1,21 @@
+protocol Frames {
+    role A {
+        public id: Bytes<32> = random(Bytes<32>);
+        let tag = b"\x01\x02" ++ b"\x78\x22\x5c";
+    }
+
+    role B { knows A.id; }
+
+    step s {
+        A { let head = tag[1..4] ++ id; }
+        A -> B: head;
+        A -> B: tag;
+    }
+
+    verify B {
+        assert head[3..35] == id;
+        assert tag == b"\x01\x02\x78\x22\x5c";
+    }
+
+    verify { assert A.head == B.head; }
+}

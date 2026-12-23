@@ -1,8 +1,12 @@
+#[path = "../../milkybar-cli/tests/common/expression.rs"]
+mod expression;
 #[path = "../../milkybar-core/tests/common/false_holds.rs"]
 mod false_holds;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/frontend.rs"]
 mod frontend;
+#[path = "../../milkybar-cli/tests/common/input.rs"]
+mod input;
 #[path = "common/inverses.rs"]
 mod inverses;
 #[path = "../../milkybar-cli/tests/common/judge.rs"]
@@ -10,18 +14,22 @@ mod judge;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/meaning.rs"]
 mod meaning;
+#[path = "../../milkybar-cli/tests/common/parsed.rs"]
+mod parsed;
+#[path = "../../milkybar-core/tests/common/trees.rs"]
+mod trees;
 
 use std::path::Path;
 
-use frontend::settle;
+use frontend::{Settled, settle};
 use judge::judge_all;
-use meaning::{Finding, Legacy, compare_analysis, unified_findings};
+use meaning::{Finding, compare_analysis, unified_findings};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Profile, twin};
 use milkybar_core::span::Span;
-use milkybar_core::{lexer, parser};
+use milkybar_core::{analyzer, ast, lexer, parser, span};
 use milkybar_lang::{Diagnostic, Severity, codes, module, preview};
 use milkybar_proto::plan::{Program, as_written};
 
@@ -316,6 +324,32 @@ fn no_inverses(_: &Protocol) -> Vec<Span> {
     Vec::new()
 }
 
+/// Requires the comparisons that need neither the legacy parser nor the converter to give the
+/// answers of those that use them.
+fn expect_same_answers(source: &str, text: &str, settled: &Settled, program: Option<&Program>) {
+    let expect_shown = |text: Option<&str>| {
+        let text = text.unwrap_or_default();
+        assert_eq!(expression::plain(text), parsed::printed(text), "{source}");
+    };
+    let tree = parser::parse_str(source);
+    let errors = match &tree {
+        Ok(protocol) => analyzer::analyze(protocol),
+        Err(errors) => errors.clone(),
+    };
+    for error in &errors {
+        expect_shown(source.get(error.span.start..error.span.end));
+    }
+    for error in settled.as_ref().err().into_iter().flatten() {
+        expect_shown(text.get(error.span.start..error.span.end));
+    }
+    if let (Ok(tree), Some(plan)) = (&tree, program.and_then(Program::plan))
+        && let Some(is_same) = parsed::same_print(tree, &plan.engine_input)
+    {
+        let compared = input::same_engine_input(tree, &plan.engine_input);
+        assert_eq!(compared.is_ok(), is_same, "{compared:?}\n{source}");
+    }
+}
+
 /// Compares what the engine reads of a legacy protocol with what it reads of its converted text.
 /// Where the legacy frontend has no error, the unified one must refuse exactly the operands that
 /// `inverses` names (E10), and everything else is compared as if it had not.
@@ -331,7 +365,7 @@ fn judge(source: &str, inverses: Inverses) -> Judged {
             _ => Judged::BothRefuse,
         };
     }
-    let old = Legacy::new(source.into());
+    let old = parsed::legacy(source.into());
     let legacy = old.refusal();
     let differs = |unified, what| {
         Judged::Differs(Difference {
@@ -349,6 +383,7 @@ fn judge(source: &str, inverses: Inverses) -> Judged {
         Err(missing) => return differs(Some(missing.code), missing.message),
     };
     let program = analysed(&text);
+    expect_same_answers(source, &text, &settled, program.as_ref());
     let unrepresented = (program.iter())
         .filter_map(Program::plan)
         .find_map(|plan| plan.unrepresented.first());

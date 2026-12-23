@@ -1,0 +1,32 @@
+protocol Relay {
+    role A {
+        knows B.start;
+        public seed = start;
+    }
+
+    role B {
+        public start = true;
+        knows A.seed;
+        secret k = false;
+    }
+
+    step hop {
+        A {
+            let on = seed;
+            let off = on == false;
+        }
+        A -> B: on;
+        A -> B: off;
+    }
+
+    step back {
+        B {
+            let again = on;
+            let again = on;
+        }
+        B -> A: again;
+        A { assert again == on; }
+    }
+
+    verify B { assert (on == seed) == true; }
+}

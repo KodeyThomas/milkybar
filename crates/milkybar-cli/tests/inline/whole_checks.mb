@@ -1,0 +1,16 @@
+protocol P {
+    role A { public on = true; }
+
+    role B { knows A.on; }
+
+    verify {}
+
+    verify A {}
+
+    verify { assert A.on == B.on; }
+
+    verify {
+        assert B.on;
+        assert true;
+    }
+}
