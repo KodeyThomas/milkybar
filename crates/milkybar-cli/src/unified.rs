@@ -1676,7 +1676,8 @@ fn second(x: bool) -> bool { return width(b\"ab\") == 2u64 && flip(x); }";
 
     #[test]
     fn every_entry_of_a_set_is_verified_as_it_would_be_alone() {
-        let program = milkybar_lang::compile(ENTRIES).unwrap();
+        let loaded = preview::check(milkybar_lang::module::SOURCE, |_| Some(ENTRIES.into()));
+        let program = loaded.checked.unwrap().program;
         let profile = Profile::default_profile();
         let entries = ["first", "second"].map(|name| (name, EntryShape::new()));
         let mut set = Lowerer::new(&program).entries(&entries, &profile).unwrap();

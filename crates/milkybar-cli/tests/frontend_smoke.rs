@@ -7,7 +7,7 @@ use milkybar_core::runtime::OsRng;
 use milkybar_host::SplitMix64;
 use milkybar_host::oracle::RunOptions;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, U256, call_function, module, preview, secrecy};
+use milkybar_lang::{Diagnostic, InterpOptions, U256, call_function, module, preview, secrecy};
 use milkybar_proto::plan::Program;
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
@@ -59,22 +59,14 @@ fn mutate(rng: &mut SplitMix64, src: &str) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
-fn check_lang(src: &str) {
-    let _ = milkybar_lang::compile(src);
-}
-
-fn program(src: &str) -> Option<Program> {
+fn program(src: &str) -> Result<Program, Vec<Diagnostic>> {
     let loaded = preview::check("root.mb", |path| match path {
         "root.mb" => Some(src.to_string()),
         _ => module::std_file(path),
     });
-    let checked = loaded.checked.ok()?;
+    let checked = loaded.checked?;
     secrecy::check(&checked.audited());
-    Program::new("root.mb", loaded.sources, checked).ok()
-}
-
-fn check_unified(src: &str) {
-    program(src);
+    Program::new("root.mb", loaded.sources, checked).map_err(|rejected| rejected.diagnostics)
 }
 
 fn on_main_stack(f: fn()) {
@@ -101,21 +93,20 @@ fn mutated_sources() {
         "lib/lang/unified/groups",
     ];
     let as_written: fn(&Path) -> PathBuf = Path::to_path_buf;
-    for (front_end, dirs, form) in [
+    for (dirs, form) in [
         (
-            check_unified as fn(&str),
             &["examples"][..],
             old_text::legacy_form as fn(&Path) -> PathBuf,
         ),
-        (check_lang, &["examples/lang", "lib/lang"], as_written),
-        (check_unified, &unified, as_written),
+        (&["examples/lang", "lib/lang"], as_written),
+        (&unified, as_written),
     ] {
         let seeds = sources(dirs, form);
         for _ in 0..2000 {
             let seed = &seeds[below(&mut rng, seeds.len())];
             let src = mutate(&mut rng, seed);
             assert!(
-                !std::panic::catch_unwind(|| front_end(&src)).is_err(),
+                std::panic::catch_unwind(|| program(&src)).is_ok(),
                 "front end panicked on:\n{src}"
             );
         }
@@ -177,24 +168,18 @@ fn nesting_bombs() {
         )),
     ] {
         too_deep(&src);
-        let diags = milkybar_lang::compile(&src).unwrap_err();
-        assert_eq!(diags.len(), 1, "{diags:?}");
-        assert!(
-            diags[0].message.contains("nesting exceeds"),
-            "{}",
-            diags[0].message
-        );
     }
 }
 
 fn run_lang(body: &str, expected: u64) {
     let src = format!("fn f(x: u64) -> u64 {{ {body} }}");
-    let program = milkybar_lang::compile(&src).unwrap_or_else(|d| panic!("{d:?}"));
+    let program = program(&src).unwrap_or_else(|d| panic!("{d:?}"));
+    let program = &program.checked().program;
     let args = vec![Value::Int(U256::from_u64(1))];
-    let interpreted = call_function(&program, "f", args, &InterpOptions::default());
+    let interpreted = call_function(program, "f", args, &InterpOptions::default());
     assert!(matches!(interpreted, Ok(Value::Int(v)) if v == U256::from_u64(expected)));
     let profile = Profile::researcher(10_000_000);
-    let lowered = milkybar_lower::lower_program(&program, "f", &profile).expect("lowers");
+    let lowered = milkybar_lower::lower_program(program, "f", &profile).expect("lowers");
     let executed = lowered
         .artifact
         .execute(lowered.entry, &[VmU256::from_u64(1)], &profile);
@@ -210,7 +195,7 @@ fn trees_at_the_depth_limit_pass_later_stages() {
 }
 
 fn at_the_limit() {
-    let n = milkybar_lang::parser::MAX_DEPTH - 4;
+    let n = milkybar_source::scan::MAX_DEPTH - 4;
     run_lang(
         &format!("return {}x{};", "(".repeat(n), " + 1u64)".repeat(n)),
         1 + n as u64,
@@ -226,7 +211,6 @@ fn at_the_limit() {
         1,
     );
 
-    let n = milkybar_source::scan::MAX_DEPTH - 4;
     for e in [
         format!("{}s * G{}", "(".repeat(n), " + G)".repeat(n)),
         vec!["s * G"; n].join(" + "),
@@ -234,7 +218,7 @@ fn at_the_limit() {
         let src = format!(
             "protocol P {{ group G = Ristretto255; role A {{ secret s = random(Scalar); let x = {e}; }} }}"
         );
-        let program = program(&src).expect("a program");
+        let program = program(&src).unwrap_or_else(|d| panic!("{d:?}"));
         let input = &program.plan().expect("a plan").engine_input;
         milkybar_core::analyzer::analyze(input);
         milkybar_host::oracle::run(input, &RunOptions::default(), &mut OsRng).expect("runs");

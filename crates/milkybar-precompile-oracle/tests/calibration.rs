@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use milkybar_lang::U256 as LangU256;
+use milkybar_lang::ir::Program;
 use milkybar_lang::value::Value;
-use milkybar_lower::{EntryShape, lower_entries};
+use milkybar_lang::{InterpOptions, U256 as LangU256, call_function, module, preview};
+use milkybar_lower::{EntryShape, LoweredSet, lower_entries};
 use milkybar_vm::gas::*;
 use milkybar_vm::precompile::*;
 use milkybar_vm::{Outcome, Profile, U256};
@@ -190,7 +191,31 @@ fn measure_op((op, mode, _, _): &Case, words: &[U256]) -> f64 {
     }
 }
 
-fn throughput() -> Vec<(&'static str, f64)> {
+/// A program whose time and gas give the gas per nanosecond, lowered for its entry `k_entry`.
+struct Workload {
+    name: &'static str,
+    program: Program,
+    set: LoweredSet,
+    args: Vec<U256>,
+}
+
+impl Workload {
+    fn run(&self, profile: &Profile) -> Outcome {
+        (self.set.artifact)
+            .execute(self.set.entries[0].function_index, &self.args, profile)
+            .expect("runs")
+    }
+}
+
+fn argument() -> Value {
+    Value::Int(LangU256 { limbs: word(9).0 })
+}
+
+fn workload_profile() -> Profile {
+    Profile::researcher(1 << 40)
+}
+
+fn workloads() -> Vec<Workload> {
     let file = |f: &str| {
         let path = format!("{}/../../{f}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(path).expect("workload readable")
@@ -199,7 +224,7 @@ fn throughput() -> Vec<(&'static str, f64)> {
         (
             "keccak_f flat",
             &["examples/lang/keccak_flat.mb"],
-            "keccak_f([a as u64; 25])[0] as u256",
+            "keccak_f([(a & 0xFFFFFFFFFFFFFFFFu256) as u64; 25])[0] as u256",
         ),
         (
             "modmul256 mulmod",
@@ -207,34 +232,61 @@ fn throughput() -> Vec<(&'static str, f64)> {
             "mulmod(a, a + 1u256, P)",
         ),
     ];
-    let profile = Profile::researcher(1 << 40);
     workloads
-        .iter()
+        .into_iter()
         .map(|(name, files, body)| {
             let mut source: String = files.iter().map(|f| file(f)).collect::<Vec<_>>().join("\n");
             source.push_str(&format!(
                 "\nfn k_entry(a: u256) -> u256 {{ return {body}; }}\n"
             ));
-            let program = milkybar_lang::compile(&source).expect("workload compiles");
-            let set = lower_entries(&program, &[("k_entry", EntryShape::new())], &profile)
-                .expect("workload lowers");
-            let manifest = &set.entries[0];
-            let a = Value::Int(LangU256 { limbs: word(9).0 });
-            let args = manifest.encode_args(&[a]).expect("scalar arg");
-            let run = || {
-                set.artifact
-                    .execute(manifest.function_index, &args, &profile)
-                    .expect("runs")
-            };
-            let Outcome::Success { gas_used, .. } = run() else {
+            let loaded = preview::check(module::SOURCE, |_| Some(source.clone()));
+            let program = loaded.checked.expect("workload compiles").program;
+            let entries = [("k_entry", EntryShape::new())];
+            let set =
+                lower_entries(&program, &entries, &workload_profile()).expect("workload lowers");
+            let args = set.entries[0].encode_args(&[argument()]);
+            Workload {
+                name,
+                program,
+                args: args.expect("scalar arg"),
+                set,
+            }
+        })
+        .collect()
+}
+
+fn throughput() -> Vec<(&'static str, f64)> {
+    let profile = workload_profile();
+    workloads()
+        .iter()
+        .map(|workload| {
+            let name = workload.name;
+            let Outcome::Success { gas_used, .. } = workload.run(&profile) else {
                 panic!("{name} did not succeed")
             };
             let ns = time(|| {
-                black_box(run());
+                black_box(workload.run(&profile));
             });
-            (*name, gas_used as f64 / ns)
+            (name, gas_used as f64 / ns)
         })
         .collect()
+}
+
+#[test]
+fn a_workload_gives_the_value_of_the_interpreter() {
+    for workload in workloads() {
+        let name = workload.name;
+        let options = InterpOptions::default();
+        let value = call_function(&workload.program, "k_entry", vec![argument()], &options);
+        let Ok(Value::Int(expected)) = value else {
+            panic!("{name}: {value:?}")
+        };
+        let outcome = workload.run(&workload_profile());
+        let Outcome::Success { output, .. } = &outcome else {
+            panic!("{name}: {outcome:?}")
+        };
+        assert_eq!(*output, U256(expected.limbs).to_be_bytes(), "{name}");
+    }
 }
 
 fn round(g: f64) -> u64 {

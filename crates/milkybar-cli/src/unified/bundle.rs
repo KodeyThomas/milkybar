@@ -1098,12 +1098,15 @@ impl Bundle {
 
 #[cfg(test)]
 mod tests {
+    use milkybar_lang::preview;
+
     use super::*;
     use crate::exec::{ArtifactSidecar, sidecar_json};
 
     fn draft<'a>(sources: &'a SourceMap, profile: &'a Profile) -> Draft<'a> {
         let (_, root, text) = sources.files().next().unwrap();
-        let program = milkybar_lang::compile(text).unwrap();
+        let loaded = preview::check(root, |_| Some(text.to_string()));
+        let program = loaded.checked.unwrap().program;
         let lowered = milkybar_lower::lower_program(&program, "f", profile).unwrap();
         let (shared, map) =
             ArtifactSidecar::with_site_map(sources, lowered.sites(), &lowered.rejection_tags, []);
