@@ -342,6 +342,8 @@ version = "0.1.0"
 dependencies = [
  "milkybar-cert",
  "milkybar-core",
+ "milkybar-lang",
+ "milkybar-proto",
  "rand_core",
  "sha2",
 ]

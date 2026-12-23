@@ -6,7 +6,7 @@ use milkybar_record::{RecordOptions, default_master_seed, parse_seed_arg, record
 
 fn usage() -> ! {
     eprintln!(
-        "usage: milkybar-record --root <dir> --source <rel-path> --out <certificate> --engine-binary <path> --commit <40-hex> [--goal-index N] [--budget N] [--seed <0x64-hex>]"
+        "usage: milkybar-record --root <dir> --source <rel-path> --out <certificate> --engine-binary <path> --commit <40-hex> [--goal-index N] [--budget N] [--seed <0x64-hex>] [--unified]"
     );
     process::exit(2);
 }
@@ -21,6 +21,7 @@ fn main() {
     let mut goal_index = 0usize;
     let mut budget = 20000usize;
     let mut master = default_master_seed();
+    let mut unified = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -68,6 +69,7 @@ fn main() {
                     }
                 };
             }
+            "--unified" => unified = true,
             _ => usage(),
         }
     }
@@ -81,6 +83,7 @@ fn main() {
     let options = RecordOptions {
         root,
         source_rel: source,
+        unified,
         goal_index,
         budget,
         master,

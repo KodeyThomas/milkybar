@@ -18,6 +18,8 @@ ed25519-dalek = "2.2.0"
 k256 = { version = "0.13.4", features = ["ecdsa", "schnorr", "expose-field"] }
 keccak = "0.1.6"
 milkybar-core = { path = "../crates/milkybar-core", features = ["oracle"] }
+milkybar-lang = { path = "../crates/milkybar-lang" }
+milkybar-proto = { path = "../crates/milkybar-proto" }
 rand_core = "0.6.4"
 serde_json = "1.0"
 sha2 = "0.10.9"
