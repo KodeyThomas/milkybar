@@ -5,7 +5,6 @@ mod expression;
 mod families;
 #[path = "common/frontend.rs"]
 mod frontend;
-#[allow(dead_code)]
 #[path = "common/input.rs"]
 mod input;
 #[path = "common/judge.rs"]
@@ -14,6 +13,8 @@ mod judge;
 mod meaning;
 #[path = "common/parsed.rs"]
 mod parsed;
+#[path = "common/saved.rs"]
+mod saved;
 #[path = "../../milkybar-core/tests/common/trees.rs"]
 mod trees;
 
@@ -27,11 +28,13 @@ use families::{
 };
 use frontend::{Settled, settle};
 use judge::judge_all;
-use meaning::{Difference, compare};
+use meaning::{Difference, compare, schedule};
 use milkybar_core::span::Severity;
 use milkybar_core::{analyzer, ast, lexer, parser, span};
 use milkybar_lang::Diagnostic;
 use milkybar_proto::manifest::sha256_hex;
+use milkybar_proto::plan::legacy;
+use trees::entries;
 
 fn unified(path: &str, legacy: &str) -> Result<(String, Settled), Diagnostic> {
     let text = milkybar_convert::convert(legacy).unwrap_or_else(|e| panic!("{path}: {e:?}"));
@@ -221,45 +224,68 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
     assert!(differences.is_empty(), "{}", listed(&differences));
 }
 
-const INLINE: &str = "crates/milkybar-cli/tests/inline/legacy";
+const INLINE: &str = "crates/milkybar-cli/tests/inline";
+const INLINE_TREES: &str = include_str!("inline/trees.txt");
 
-fn texts_in(dir: &str) -> Vec<(String, String)> {
-    let dir = repo_root().join(dir);
-    let read = |name: String| {
-        let text = std::fs::read_to_string(dir.join(&name)).expect("a protocol");
-        (name, text)
-    };
-    protocol_files(&dir).into_iter().map(read).collect()
+fn read(path: &str) -> String {
+    std::fs::read_to_string(repo_root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 #[test]
-fn print_the_inline_protocols() {
-    let print = |mark: &str, text: &str| {
-        for line in text.lines() {
-            println!("{mark}|{line}");
-        }
+fn the_saved_inline_protocols_are_those_of_the_legacy_parser_and_the_converter() {
+    let names = protocol_files(&repo_root().join(INLINE).join("legacy"));
+    let entries = entries(INLINE_TREES);
+    assert_eq!(names.len(), entries.len());
+    for (name, entry) in names.iter().zip(&entries) {
+        let source = read(&format!("{INLINE}/legacy/{name}"));
+        assert_eq!(entry.name, format!("inline/{name}"));
+        assert_eq!(entry.sha256, sha256_hex(source.as_bytes()), "{name}");
+        let tree = parser::parse_str(&source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(entry.text, trees::write(&tree), "{name}");
+        assert_eq!(entry.tree(), Some(tree), "{name}");
+        let converted = milkybar_convert::convert(&source);
+        let converted = converted.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(read(&format!("{INLINE}/{name}")), converted, "{name}");
+    }
+}
+
+#[test]
+fn the_saved_errors_are_those_of_the_legacy_parser() {
+    let mut names = saved::refused().collect::<Vec<_>>();
+    names.sort_unstable();
+    let texts = "crates/milkybar-cli/tests/conversion";
+    let without_a_tree: Vec<_> = protocol_files(&repo_root().join(texts))
+        .into_iter()
+        .filter(|name| parser::parse_str(&read(&format!("{texts}/{name}"))).is_err())
+        .collect();
+    assert_eq!(names, without_a_tree);
+    for name in names {
+        let source = read(&format!("{texts}/{name}"));
+        let (kept, live) = (saved::legacy(name, source.clone()), parsed::legacy(source));
+        assert_eq!(kept.findings(), live.findings(), "{name}");
+    }
+}
+
+#[test]
+fn the_legacy_plan_of_a_protocol_without_values_has_the_saved_schedule() {
+    let source = read(&format!("{INLINE}/legacy/stateless.mb"));
+    let legacy = |source: &str| {
+        let protocol = parser::parse_str(source).unwrap();
+        schedule(&legacy::translate(&protocol).unwrap().sequence)
     };
-    for (name, source) in texts_in(INLINE) {
-        let old = parsed::legacy(source.clone());
-        let tree = (old.tree()).map_or_else(
-            || format!("refused {}", old.refusal().unwrap_or("nothing")),
-            trees::write,
-        );
-        let sha256 = sha256_hex(source.as_bytes());
-        print("TREES", &format!("== inline/{name} {sha256}\n{tree}"));
-        let text = milkybar_convert::convert(&source);
-        let text = text.unwrap_or_else(|e| format!("ERROR {e:?}"));
-        print("TEXTS", &format!("== {name}\n{text}"));
+    let (_, settled) = unified("stateless.mb", &source).unwrap();
+    let program = settled.unwrap();
+    let sequence = &program.plan().unwrap().sequence;
+    assert_eq!(schedule(sequence), legacy(&source));
+    for (from, to) in [
+        (" verify A {}", ""),
+        ("verify A {}", "verify A {} verify B {}"),
+    ] {
+        let changed = source.replace(from, to);
+        assert_ne!(changed, source);
+        let same = schedule(sequence) == legacy(&changed);
+        assert_eq!(same, !to.is_empty(), "{changed}");
     }
-    let old = texts_in("crates/milkybar-cli/tests/conversion");
-    for (name, source) in old.into_iter().chain(texts_in(INLINE)) {
-        let old = parsed::legacy(source);
-        if old.tree().is_none() {
-            let errors: Vec<_> = old.findings().iter().map(ToString::to_string).collect();
-            print("ERRORS", &format!("== {name}: 1\n{}", errors.join("\n")));
-        }
-    }
-    panic!("printed");
 }
 
 #[test]

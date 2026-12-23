@@ -7,10 +7,11 @@ use crate::meaning::{Finding, Legacy};
 use crate::trees::{Entry, entries};
 
 const EXAMPLES: &str = include_str!("../../../milkybar-core/tests/trees/legacy.txt");
+const INLINE: &str = include_str!("../inline/trees.txt");
 const REFUSALS: &str = include_str!("../frozen/refusals.txt");
 
 static TREES: LazyLock<HashMap<&str, Entry<'static>>> = LazyLock::new(|| {
-    (entries(EXAMPLES).into_iter())
+    (entries(EXAMPLES).into_iter().chain(entries(INLINE)))
         .map(|entry| (entry.sha256, entry))
         .collect()
 });

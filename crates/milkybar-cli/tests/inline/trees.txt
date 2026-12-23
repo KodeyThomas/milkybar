@@ -1,0 +1,286 @@
+== inline/chain.mb 4974b127677ee469b6b5c812aeae6bb7bee0e889780f9db55ddff2c7e6b4e7a0
+"Chain" 9:14
+["G" 31:32 "Ristretto255" 35:47 - 25:48]
+-
+[]
+[]
+["H" 62:63 "sha256" 66:72 57:73]
+["A" 87:88 [Binding Secret false "x" 98:99 - Call "random" 102:108 [Ident "Scalar" 109:115] 102:116 91:117 Binding Public false "X" 125:126 - Binary Mul Ident "x" 129:130 Ident "G" 133:134 129:134 118:135 Binding Nonce false "b" 142:143 - Call "random" 146:152 [Ident "Bytes<33>" 153:162] 146:163 136:164] 82:166 "B" 180:181 [Knows "A" 190:191 "X" 192:193 184:194] 175:196]
+["s" 210:211 [RoleBlock "A" 226:227 [Binding Let false "c" 234:235 - Call "hash" 238:242 [String "a\"\\é" 243:252 Ident "x" 254:255 Ident "b" 257:258] 238:259 230:260 Binding Let false "e" 265:266 - Slice Call "hash" 269:275 [String "e" 276:279 Call "hash" 281:285 [String "i" 286:289 Ident "X" 291:292 Int 7 294:295] 281:296 Bytes [1] 298:302] 269:303 0 5 269:309 261:310] 226:312 Send false "A" 325:326 "B" 330:331 ["c" 333:334 "e" 336:337] 325:338 RoleBlock "B" 351:352 [Binding Let false "k" 359:360 - Call "hash_scalar" 363:374 [String "k" 375:378 Ident "e" 380:381 Ident "X" 383:384 Ident "c" 386:387] 363:388 355:389 Binding Let false "same" 394:398 - Binary Eq Slice Call "hash" 401:405 [String "e" 406:409 Call "hash" 411:415 [String "i" 416:419 Ident "X" 421:422 Int 7 424:425] 411:426 Bytes [1] 428:432] 401:433 0 5 401:439 Ident "e" 443:444 401:444 390:445] 351:447 Send false "B" 460:461 "A" 465:466 ["k" 468:469] 460:470] 205:480]
+[+"A" 496:497 [Binary Eq Ident "k" 507:508 Call "hash_scalar" 512:523 [String "k" 524:527 Ident "e" 529:530 Binary Mul Ident "x" 532:533 Ident "G" 536:537 532:537 Ident "c" 539:540] 512:541 507:541 500:542] 489:544 +"B" 560:561 [Ident "same" 571:575 564:576] 553:578 - [Binary Eq Call "hash" 603:607 [String "k" 608:611 Qualified "A" 613:614 "X" 615:616 613:616] 603:617 Call "hash" 621:627 [String "k" 628:631 Qualified "B" 633:634 "X" 635:636 633:636] 621:637 603:637 596:638] 587:640]
+-
+[]
+0:646
+== inline/chain_secp256k1.mb a93efd87b24a934b087966d66419a12309c3a4487e0e730d5d78fae8db1702fb
+"Chain" 9:14
+["G" 31:32 "Secp256k1" 35:44 +"sec1_compressed" 54:69 "sha256" 75:81 25:82]
+-
+[]
+[]
+["H" 96:97 "sha256" 100:106 91:107]
+["A" 121:122 [Binding Secret false "x" 132:133 - Call "random" 136:142 [Ident "Scalar" 143:149] 136:150 125:151 Binding Public false "X" 159:160 - Binary Mul Ident "x" 163:164 Ident "G" 167:168 163:168 152:169 Binding Nonce false "b" 176:177 - Call "random" 180:186 [Ident "Bytes<33>" 187:196] 180:197 170:198] 116:200 "B" 214:215 [Knows "A" 224:225 "X" 226:227 218:228] 209:230]
+["s" 244:245 [RoleBlock "A" 260:261 [Binding Let false "c" 268:269 - Call "hash" 272:276 [String "a\"\\é" 277:286 Ident "x" 288:289 Ident "b" 291:292] 272:293 264:294 Binding Let false "e" 299:300 - Slice Call "hash" 303:309 [String "e" 310:313 Call "hash" 315:319 [String "i" 320:323 Ident "X" 325:326 Int 7 328:329] 315:330 Bytes [1] 332:336] 303:337 0 5 303:343 295:344] 260:346 Send false "A" 359:360 "B" 364:365 ["c" 367:368 "e" 370:371] 359:372 RoleBlock "B" 385:386 [Binding Let false "k" 393:394 - Call "hash_scalar" 397:408 [String "k" 409:412 Ident "e" 414:415 Ident "X" 417:418 Ident "c" 420:421] 397:422 389:423 Binding Let false "same" 428:432 - Binary Eq Slice Call "hash" 435:439 [String "e" 440:443 Call "hash" 445:449 [String "i" 450:453 Ident "X" 455:456 Int 7 458:459] 445:460 Bytes [1] 462:466] 435:467 0 5 435:473 Ident "e" 477:478 435:478 424:479] 385:481 Send false "B" 494:495 "A" 499:500 ["k" 502:503] 494:504] 239:514]
+[+"A" 530:531 [Binary Eq Ident "k" 541:542 Call "hash_scalar" 546:557 [String "k" 558:561 Ident "e" 563:564 Binary Mul Ident "x" 566:567 Ident "G" 570:571 566:571 Ident "c" 573:574] 546:575 541:575 534:576] 523:578 +"B" 594:595 [Ident "same" 605:609 598:610] 587:612 - [Binary Eq Call "hash" 637:641 [String "k" 642:645 Qualified "A" 647:648 "X" 649:650 647:650] 637:651 Call "hash" 655:661 [String "k" 662:665 Qualified "B" 667:668 "X" 669:670 667:670] 655:671 637:671 630:672] 621:674]
+-
+[]
+0:680
+== inline/frames.mb 2ebbf77a87ba569b4264fd177d2fe8468bef1b13acd601663c639290e6016210
+"Frames" 9:15
+[]
+-
+[]
+[]
+[]
+["A" 35:36 [Binding Public false "id" 46:48 +"Bytes" 50:55 Call "random" 58:64 [Ident "Bytes" 65:70] 58:71 39:72 Binding Let false "tag" 77:80 - Binary Concat Bytes [1 2] 83:89 Bytes [120 34 92] 93:101 83:101 73:102] 30:104 "B" 122:123 [Knows "A" 132:133 "id" 134:136 126:137] 117:139]
+["s" 157:158 [RoleBlock "A" 161:162 [Binding Let false "head" 169:173 - Binary Concat Slice Ident "tag" 176:179 1 4 176:185 Ident "id" 189:191 176:191 165:192] 161:194 Send false "A" 195:196 "B" 200:201 ["head" 203:207 "tag" 209:212] 195:213] 152:215]
+[+"B" 235:236 [Binary Eq Slice Ident "head" 246:250 3 35 246:257 Ident "id" 261:263 246:263 239:264 Binary Eq Ident "tag" 272:275 Bytes [1 2 120 34 92] 279:291 272:291 265:292] 228:294 - [Binary Eq Qualified "A" 323:324 "head" 325:329 323:329 Qualified "B" 333:334 "head" 335:339 333:339 323:339 316:340] 307:342]
+-
+[]
+0:352
+== inline/kept.mb 0856a3c97f9fe426e9593fef92e73cb8ac338cbfcdbcbeed53e94a176961acbc
+"Kept" 9:13
+["G" 30:31 "Ristretto255" 34:46 - 24:47]
+-
+[]
+[]
+[]
+["A" 61:62 [Binding Secret false "x" 84:85 - Call "random" 88:94 [Ident "Scalar" 95:101] 88:102 77:103 Binding Secret true "key" 129:132 +"Scalar" 134:140 Call "random" 143:149 [Ident "Scalar" 150:156] 143:157 116:158 Binding Public true "P" 184:185 +"Point" 187:192 Ident "G" 195:196 171:197 Binding Public true "n" 223:224 +"Counter" 226:233 Int 254 236:239 210:240 Binding Public true "tag" 266:269 +"Bytes<8>" 271:279 Bytes [1 2 3 4 5 6 7 8] 282:300 253:301] 56:311 "B" 325:326 [Binding Public true "seen" 342:346 +"Counter" 348:355 Int 0 358:359 329:360] 320:362]
+["one" 376:379 [RoleBlock "A" 394:395 [Binding Let false "before" 418:424 - Ident "n" 427:428 414:429 Set "n" 450:451 Binary Add Ident "n" 454:455 Int 1 458:459 454:459 446:460 Binding Let false "b" 481:482 - Call "be_bytes" 485:493 [Ident "n" 494:495] 485:496 477:497 Set "tag" 518:521 Ident "b" 524:525 514:526 Set "key" 547:550 Call "hash_scalar" 553:564 [String "next" 565:571 Ident "key" 573:576 Ident "n" 578:579 Ident "before" 581:587] 553:588 543:589 Set "P" 610:611 Binary Add Binary Mul Ident "x" 614:615 Ident "G" 618:619 614:619 Ident "P" 622:623 614:623 606:624 Assert Binary Lt Ident "before" 648:654 Ident "n" 657:658 648:658 641:659 Assert Binary Neq Call "be_bytes" 683:691 [Ident "before" 692:698] 683:699 Ident "b" 703:704 683:704 676:705] 394:719 Send false "A" 732:733 "B" 737:738 ["n" 740:741 "P" 743:744 "tag" 746:749] 732:750 RoleBlock "B" 763:764 [Assert Binary Lt Ident "seen" 774:778 Ident "n" 781:782 774:782 767:783 Assert Binary Le Ident "n" 791:792 Int 255 796:799 791:799 784:800 Set "seen" 805:809 Ident "n" 812:813 801:814] 763:816] 371:826 "two" 840:843 [RoleBlock "B" 858:859 [Binding Let false "ok" 866:868 - Binary Eq Ident "seen" 871:875 Ident "n" 879:880 871:880 862:881] 858:883 Send false "B" 884:885 "A" 889:890 ["ok" 892:894] 884:895 RoleBlock "A" 908:909 [Assert Ident "ok" 919:921 912:922 Set "n" 927:928 Binary Add Ident "n" 931:932 Int 1 935:936 931:936 923:937 Binding Let false "again" 942:947 - Ident "n" 950:951 938:952] 908:954 Send false "A" 955:956 "B" 960:961 ["again" 963:968] 955:969] 835:979]
+[+"A" 995:996 [Binary Ge Ident "n" 1006:1007 Ident "again" 1011:1016 1006:1016 999:1017 Binary Gt Ident "n" 1025:1026 Int 254 1029:1032 1025:1032 1018:1033] 988:1035 +"B" 1051:1052 [Binary Neq Ident "again" 1062:1067 Ident "n" 1071:1072 1062:1072 1055:1073 Binary Eq Binary Add Ident "seen" 1081:1085 Int 1 1088:1089 1081:1089 Ident "again" 1093:1098 1081:1098 1074:1099] 1044:1101 - [Binary Eq Call "be_bytes" 1126:1134 [Qualified "A" 1135:1136 "n" 1137:1138 1135:1138] 1126:1139 Call "be_bytes" 1143:1151 [Qualified "B" 1152:1153 "again" 1154:1159 1152:1159] 1143:1160 1126:1160 1119:1161] 1110:1163]
+-
+[]
+0:1169
+== inline/keys.mb ffdd61a9d4aba63577ec2f29915ea82e7ad483419838aae97c86928f4539ae80
+"Keys" 9:13
+["G" 30:31 "Ristretto255" 34:46 - 24:47]
+-
+[Mac "M" 60:61 "hmac_sha256" 64:75 56:76 Kdf "K" 89:90 "hkdf_sha256" 93:104 85:105 Aead "E" 119:120 "chacha20_poly1305" 123:140 114:141]
+["k" 154:155 "E.Key" 157:162 ["A" 170:171 "B" 173:174] 150:175 "j" 188:189 "M.Key" 191:196 ["C" 204:205 "B" 207:208 "A" 210:211] 184:212]
+[]
+["A" 226:227 [Binding Secret false "x" 237:238 - Call "random" 241:247 [Ident "Scalar" 248:254] 241:255 230:256 Binding Public false "X" 264:265 - Binary Mul Ident "x" 268:269 Ident "G" 272:273 268:273 257:274 Binding Nonce false "n" 281:282 - Call "random" 285:291 [Ident "E.Nonce" 292:299] 285:300 275:301] 221:303 "B" 317:318 [Knows "A" 327:328 "X" 329:330 321:331 Binding Public false "id" 339:341 - Call "random" 344:350 [Ident "Bytes<5>" 351:359] 344:360 332:361] 312:363 "C" 377:378 [Knows "B" 387:388 "id" 389:391 381:392] 372:394]
+["s" 408:409 [Send false "B" 424:425 "A" 429:430 ["id" 432:434] 424:435 RoleBlock "A" 448:449 [Binding Let false "c" 456:457 - Call "E.enc" 460:465 [Ident "k" 466:467 Ident "n" 469:470 String "é" 472:476 Ident "x" 478:479] 460:480 452:481 Binding Let false "prk" 486:489 - Call "K.extract" 492:501 [Ident "id" 502:504 Ident "k" 506:507] 492:508 482:509] 448:511 Send false "A" 524:525 "B" 529:530 ["n" 532:533 "c" 535:536] 524:537 RoleBlock "B" 550:551 [Binding Let false "y" 558:559 +"Scalar" 561:567 Call "E.dec" 570:575 [Ident "k" 576:577 Ident "n" 579:580 String "é" 582:586 Ident "c" 588:589] 570:590 554:591 Binding Let false "t" 596:597 - Call "M.mac" 600:605 [Ident "j" 606:607 Ident "y" 609:610 Ident "id" 612:614 Ident "c" 616:617 Bytes [1 2] 619:625] 600:626 592:627] 550:629 Send false "B" 642:643 "A" 647:648 ["t" 650:651] 642:652 Send false "B" 653:654 "C" 658:659 ["c" 661:662] 653:663] 403:673 "r" 687:688 [RoleBlock "A" 703:704 [Binding Nonce false "o" 729:730 - Call "random" 733:739 [Ident "E.Nonce" 740:747] 733:748 723:749 Binding Let false "d" 770:771 - Call "E.enc" 774:779 [Ident "k" 780:781 Ident "o" 783:784 Ident "t" 786:787 Ident "X" 789:790] 774:791 766:792 Binding Let false "q" 813:814 - Call "K.extract" 817:826 [String "salt" 827:833 Ident "d" 835:836 Int 7 838:839] 817:840 809:841 Binding Let false "u" 862:863 +"M.Key" 865:870 Call "K.expand" 873:881 [Ident "q" 882:883 Ident "id" 885:887] 873:888 858:889 Binding Let false "f" 910:911 +"E.Nonce" 913:920 Call "K.expand" 923:931 [Ident "q" 932:933 String "n" 935:938] 923:939 906:940 Binding Let false "e" 961:962 - Call "E.enc" 965:970 [Ident "k" 971:972 Ident "f" 974:975 String "k" 977:980 Ident "u" 982:983] 965:984 957:985] 703:999 Send false "A" 1012:1013 "B" 1017:1018 ["o" 1020:1021 "d" 1023:1024 "e" 1026:1027] 1012:1028] 682:1038 "q" 1052:1053 [RoleBlock "B" 1068:1069 [Binding Let false "Y" 1092:1093 +"Point" 1095:1100 Call "E.dec" 1103:1108 [Ident "k" 1109:1110 Ident "o" 1112:1113 Ident "t" 1115:1116 Ident "d" 1118:1119] 1103:1120 1088:1121 Binding Let false "p" 1142:1143 - Call "K.extract" 1146:1155 [String "salt" 1156:1162 Ident "d" 1164:1165 Int 7 1167:1168] 1146:1169 1138:1170 Binding Let false "w" 1191:1192 +"M.Key" 1194:1199 Call "K.expand" 1202:1210 [Ident "p" 1211:1212 Ident "id" 1214:1216] 1202:1217 1187:1218 Binding Let false "un" 1239:1241 +"E.Nonce" 1243:1250 Call "K.expand" 1253:1261 [Ident "p" 1262:1263 String "n" 1265:1268] 1253:1269 1235:1270 Binding Let false "v" 1291:1292 +"M.Key" 1294:1299 Call "E.dec" 1302:1307 [Ident "k" 1308:1309 Ident "un" 1311:1313 String "k" 1315:1318 Ident "e" 1320:1321] 1302:1322 1287:1323 Binding Let false "same" 1344:1348 - Binary Eq Ident "v" 1351:1352 Ident "w" 1356:1357 1351:1357 1340:1358] 1068:1372] 1047:1382]
+[+"A" 1398:1399 [Binary Eq Ident "t" 1409:1410 Call "M.mac" 1414:1419 [Ident "j" 1420:1421 Ident "x" 1423:1424 Ident "id" 1426:1428 Ident "c" 1430:1431 Bytes [1 2] 1433:1439] 1414:1440 1409:1440 1402:1441] 1391:1443 +"B" 1459:1460 [Ident "same" 1470:1474 1463:1475 Binary Eq Ident "Y" 1483:1484 Ident "X" 1488:1489 1483:1489 1476:1490] 1452:1492 +"C" 1508:1509 [Binary Eq Call "M.mac" 1519:1524 [Ident "j" 1525:1526 Ident "c" 1528:1529] 1519:1530 Call "M.mac" 1534:1539 [Ident "j" 1540:1541 Ident "c" 1543:1544] 1534:1545 1519:1545 1512:1546] 1501:1548 - [Binary Eq Qualified "A" 1573:1574 "u" 1575:1576 1573:1576 Qualified "B" 1580:1581 "w" 1582:1583 1580:1583 1573:1583 1566:1584] 1557:1586]
+-
+[]
+0:1592
+== inline/keys_secp256k1.mb 1e7751cdd774d7039c79486d8e8afcab0365a0265842140b14c6196f74d5a9d8
+"Keys" 9:13
+["G" 30:31 "Secp256k1" 34:43 +"sec1_compressed" 53:68 "sha256" 74:80 24:81]
+-
+[Mac "M" 94:95 "hmac_sha256" 98:109 90:110 Kdf "K" 123:124 "hkdf_sha256" 127:138 119:139 Aead "E" 153:154 "chacha20_poly1305" 157:174 148:175]
+["k" 188:189 "E.Key" 191:196 ["A" 204:205 "B" 207:208] 184:209 "j" 222:223 "M.Key" 225:230 ["C" 238:239 "B" 241:242 "A" 244:245] 218:246]
+[]
+["A" 260:261 [Binding Secret false "x" 271:272 - Call "random" 275:281 [Ident "Scalar" 282:288] 275:289 264:290 Binding Public false "X" 298:299 - Binary Mul Ident "x" 302:303 Ident "G" 306:307 302:307 291:308 Binding Nonce false "n" 315:316 - Call "random" 319:325 [Ident "E.Nonce" 326:333] 319:334 309:335] 255:337 "B" 351:352 [Knows "A" 361:362 "X" 363:364 355:365 Binding Public false "id" 373:375 - Call "random" 378:384 [Ident "Bytes<5>" 385:393] 378:394 366:395] 346:397 "C" 411:412 [Knows "B" 421:422 "id" 423:425 415:426] 406:428]
+["s" 442:443 [Send false "B" 458:459 "A" 463:464 ["id" 466:468] 458:469 RoleBlock "A" 482:483 [Binding Let false "c" 490:491 - Call "E.enc" 494:499 [Ident "k" 500:501 Ident "n" 503:504 String "é" 506:510 Ident "x" 512:513] 494:514 486:515 Binding Let false "prk" 520:523 - Call "K.extract" 526:535 [Ident "id" 536:538 Ident "k" 540:541] 526:542 516:543] 482:545 Send false "A" 558:559 "B" 563:564 ["n" 566:567 "c" 569:570] 558:571 RoleBlock "B" 584:585 [Binding Let false "y" 592:593 +"Scalar" 595:601 Call "E.dec" 604:609 [Ident "k" 610:611 Ident "n" 613:614 String "é" 616:620 Ident "c" 622:623] 604:624 588:625 Binding Let false "t" 630:631 - Call "M.mac" 634:639 [Ident "j" 640:641 Ident "y" 643:644 Ident "id" 646:648 Ident "c" 650:651 Bytes [1 2] 653:659] 634:660 626:661] 584:663 Send false "B" 676:677 "A" 681:682 ["t" 684:685] 676:686 Send false "B" 687:688 "C" 692:693 ["c" 695:696] 687:697] 437:707 "r" 721:722 [RoleBlock "A" 737:738 [Binding Nonce false "o" 763:764 - Call "random" 767:773 [Ident "E.Nonce" 774:781] 767:782 757:783 Binding Let false "d" 804:805 - Call "E.enc" 808:813 [Ident "k" 814:815 Ident "o" 817:818 Ident "t" 820:821 Ident "X" 823:824] 808:825 800:826 Binding Let false "q" 847:848 - Call "K.extract" 851:860 [String "salt" 861:867 Ident "d" 869:870 Int 7 872:873] 851:874 843:875 Binding Let false "u" 896:897 +"M.Key" 899:904 Call "K.expand" 907:915 [Ident "q" 916:917 Ident "id" 919:921] 907:922 892:923 Binding Let false "f" 944:945 +"E.Nonce" 947:954 Call "K.expand" 957:965 [Ident "q" 966:967 String "n" 969:972] 957:973 940:974 Binding Let false "e" 995:996 - Call "E.enc" 999:1004 [Ident "k" 1005:1006 Ident "f" 1008:1009 String "k" 1011:1014 Ident "u" 1016:1017] 999:1018 991:1019] 737:1033 Send false "A" 1046:1047 "B" 1051:1052 ["o" 1054:1055 "d" 1057:1058 "e" 1060:1061] 1046:1062] 716:1072 "q" 1086:1087 [RoleBlock "B" 1102:1103 [Binding Let false "Y" 1126:1127 +"Point" 1129:1134 Call "E.dec" 1137:1142 [Ident "k" 1143:1144 Ident "o" 1146:1147 Ident "t" 1149:1150 Ident "d" 1152:1153] 1137:1154 1122:1155 Binding Let false "p" 1176:1177 - Call "K.extract" 1180:1189 [String "salt" 1190:1196 Ident "d" 1198:1199 Int 7 1201:1202] 1180:1203 1172:1204 Binding Let false "w" 1225:1226 +"M.Key" 1228:1233 Call "K.expand" 1236:1244 [Ident "p" 1245:1246 Ident "id" 1248:1250] 1236:1251 1221:1252 Binding Let false "un" 1273:1275 +"E.Nonce" 1277:1284 Call "K.expand" 1287:1295 [Ident "p" 1296:1297 String "n" 1299:1302] 1287:1303 1269:1304 Binding Let false "v" 1325:1326 +"M.Key" 1328:1333 Call "E.dec" 1336:1341 [Ident "k" 1342:1343 Ident "un" 1345:1347 String "k" 1349:1352 Ident "e" 1354:1355] 1336:1356 1321:1357 Binding Let false "same" 1378:1382 - Binary Eq Ident "v" 1385:1386 Ident "w" 1390:1391 1385:1391 1374:1392] 1102:1406] 1081:1416]
+[+"A" 1432:1433 [Binary Eq Ident "t" 1443:1444 Call "M.mac" 1448:1453 [Ident "j" 1454:1455 Ident "x" 1457:1458 Ident "id" 1460:1462 Ident "c" 1464:1465 Bytes [1 2] 1467:1473] 1448:1474 1443:1474 1436:1475] 1425:1477 +"B" 1493:1494 [Ident "same" 1504:1508 1497:1509 Binary Eq Ident "Y" 1517:1518 Ident "X" 1522:1523 1517:1523 1510:1524] 1486:1526 +"C" 1542:1543 [Binary Eq Call "M.mac" 1553:1558 [Ident "j" 1559:1560 Ident "c" 1562:1563] 1553:1564 Call "M.mac" 1568:1573 [Ident "j" 1574:1575 Ident "c" 1577:1578] 1568:1579 1553:1579 1546:1580] 1535:1582 - [Binary Eq Qualified "A" 1607:1608 "u" 1609:1610 1607:1610 Qualified "B" 1614:1615 "w" 1616:1617 1614:1617 1607:1617 1600:1618] 1591:1620]
+-
+[]
+0:1626
+== inline/refused/keys_scalar_sent.mb 867a27266b08fe6a9dddc15014629268f11a42700e998588b03a501d2733c2fa
+"Keys" 9:13
+["G" 30:31 "Ristretto255" 34:46 - 24:47]
+-
+[Mac "M" 60:61 "hmac_sha256" 64:75 56:76 Kdf "K" 89:90 "hkdf_sha256" 93:104 85:105 Aead "E" 119:120 "chacha20_poly1305" 123:140 114:141]
+["k" 154:155 "E.Key" 157:162 ["A" 170:171 "B" 173:174] 150:175 "j" 188:189 "M.Key" 191:196 ["C" 204:205 "B" 207:208 "A" 210:211] 184:212]
+[]
+["A" 226:227 [Binding Secret false "x" 237:238 - Call "random" 241:247 [Ident "Scalar" 248:254] 241:255 230:256 Binding Public false "X" 264:265 - Binary Mul Ident "x" 268:269 Ident "G" 272:273 268:273 257:274 Binding Nonce false "n" 281:282 - Call "random" 285:291 [Ident "E.Nonce" 292:299] 285:300 275:301] 221:303 "B" 317:318 [Knows "A" 327:328 "X" 329:330 321:331 Binding Public false "id" 339:341 - Call "random" 344:350 [Ident "Bytes<5>" 351:359] 344:360 332:361] 312:363 "C" 377:378 [Knows "B" 387:388 "id" 389:391 381:392] 372:394]
+["s" 408:409 [Send false "B" 424:425 "A" 429:430 ["id" 432:434] 424:435 RoleBlock "A" 448:449 [Binding Let false "c" 456:457 - Call "E.enc" 460:465 [Ident "k" 466:467 Ident "n" 469:470 String "é" 472:476 Ident "x" 478:479] 460:480 452:481 Binding Let false "prk" 486:489 - Call "K.extract" 492:501 [Ident "id" 502:504 Ident "k" 506:507] 492:508 482:509] 448:511 Send false "A" 524:525 "B" 529:530 ["n" 532:533 "c" 535:536] 524:537 RoleBlock "B" 550:551 [Binding Let false "y" 558:559 +"Scalar" 561:567 Call "E.dec" 570:575 [Ident "k" 576:577 Ident "n" 579:580 String "é" 582:586 Ident "c" 588:589] 570:590 554:591 Binding Let false "t" 596:597 - Call "M.mac" 600:605 [Ident "j" 606:607 Ident "y" 609:610 Ident "id" 612:614 Ident "c" 616:617 Bytes [1 2] 619:625] 600:626 592:627] 550:629 Send false "B" 642:643 "A" 647:648 ["t" 650:651] 642:652 Send false "B" 653:654 "A" 658:659 ["y" 661:662] 653:663 Send false "B" 664:665 "C" 669:670 ["c" 672:673] 664:674] 403:684 "r" 698:699 [RoleBlock "A" 714:715 [Binding Nonce false "o" 740:741 - Call "random" 744:750 [Ident "E.Nonce" 751:758] 744:759 734:760 Binding Let false "d" 781:782 - Call "E.enc" 785:790 [Ident "k" 791:792 Ident "o" 794:795 Ident "t" 797:798 Ident "X" 800:801] 785:802 777:803 Binding Let false "q" 824:825 - Call "K.extract" 828:837 [String "salt" 838:844 Ident "d" 846:847 Int 7 849:850] 828:851 820:852 Binding Let false "u" 873:874 +"M.Key" 876:881 Call "K.expand" 884:892 [Ident "q" 893:894 Ident "id" 896:898] 884:899 869:900 Binding Let false "f" 921:922 +"E.Nonce" 924:931 Call "K.expand" 934:942 [Ident "q" 943:944 String "n" 946:949] 934:950 917:951 Binding Let false "e" 972:973 - Call "E.enc" 976:981 [Ident "k" 982:983 Ident "f" 985:986 String "k" 988:991 Ident "u" 993:994] 976:995 968:996] 714:1010 Send false "A" 1023:1024 "B" 1028:1029 ["o" 1031:1032 "d" 1034:1035 "e" 1037:1038] 1023:1039] 693:1049 "q" 1063:1064 [RoleBlock "B" 1079:1080 [Binding Let false "Y" 1103:1104 +"Point" 1106:1111 Call "E.dec" 1114:1119 [Ident "k" 1120:1121 Ident "o" 1123:1124 Ident "t" 1126:1127 Ident "d" 1129:1130] 1114:1131 1099:1132 Binding Let false "p" 1153:1154 - Call "K.extract" 1157:1166 [String "salt" 1167:1173 Ident "d" 1175:1176 Int 7 1178:1179] 1157:1180 1149:1181 Binding Let false "w" 1202:1203 +"M.Key" 1205:1210 Call "K.expand" 1213:1221 [Ident "p" 1222:1223 Ident "id" 1225:1227] 1213:1228 1198:1229 Binding Let false "un" 1250:1252 +"E.Nonce" 1254:1261 Call "K.expand" 1264:1272 [Ident "p" 1273:1274 String "n" 1276:1279] 1264:1280 1246:1281 Binding Let false "v" 1302:1303 +"M.Key" 1305:1310 Call "E.dec" 1313:1318 [Ident "k" 1319:1320 Ident "un" 1322:1324 String "k" 1326:1329 Ident "e" 1331:1332] 1313:1333 1298:1334 Binding Let false "same" 1355:1359 - Binary Eq Ident "v" 1362:1363 Ident "w" 1367:1368 1362:1368 1351:1369] 1079:1383] 1058:1393]
+[+"A" 1409:1410 [Binary Eq Ident "t" 1420:1421 Call "M.mac" 1425:1430 [Ident "j" 1431:1432 Ident "x" 1434:1435 Ident "id" 1437:1439 Ident "c" 1441:1442 Bytes [1 2] 1444:1450] 1425:1451 1420:1451 1413:1452] 1402:1454 +"B" 1470:1471 [Ident "same" 1481:1485 1474:1486 Binary Eq Ident "Y" 1494:1495 Ident "X" 1499:1500 1494:1500 1487:1501] 1463:1503 +"C" 1519:1520 [Binary Eq Call "M.mac" 1530:1535 [Ident "j" 1536:1537 Ident "c" 1539:1540] 1530:1541 Call "M.mac" 1545:1550 [Ident "j" 1551:1552 Ident "c" 1554:1555] 1545:1556 1530:1556 1523:1557] 1512:1559 - [Binary Eq Qualified "A" 1584:1585 "u" 1586:1587 1584:1587 Qualified "B" 1591:1592 "w" 1593:1594 1591:1594 1584:1594 1577:1595] 1568:1597]
+-
+[]
+0:1603
+== inline/refused/relay_repeated.mb 9244d2913c1ff75593ae9c226f93064f7bd0cc26354eb0133d7d8736b3a2d339
+"Relay" 9:14
+[]
+-
+[]
+[]
+[]
+["A" 104:105 [Knows "B" 114:115 "start" 116:121 108:122 Binding Public false "seed" 130:134 - Ident "start" 137:142 123:143] 99:145 "B" 298:299 [Binding Public false "start" 309:314 - Bool true 317:321 302:322 Knows "A" 329:330 "seed" 331:335 323:336 Binding Secret false "k" 344:345 - Bool false 348:353 337:354] 293:356]
+["hop" 26:29 [RoleBlock "A" 32:33 [Binding Let false "on" 40:42 - Ident "seed" 45:49 36:50 Binding Let false "off" 55:58 - Binary Eq Ident "on" 61:63 Bool false 67:72 61:72 51:73] 32:75 Send false "A" 76:77 "B" 81:82 ["on" 84:86 "off" 88:91] 76:92] 21:94 "back" 201:205 [RoleBlock "B" 208:209 [Binding Let false "again" 216:221 - Ident "on" 224:226 212:227 Binding Let false "again" 232:237 - Ident "on" 240:242 228:243] 208:245 Send false "B" 246:247 "A" 251:252 ["again" 254:259] 246:260 RoleBlock "A" 261:262 [Assert Binary Eq Ident "again" 272:277 Ident "on" 281:283 272:283 265:284] 261:286] 196:288]
+[+"B" 157:158 [Binary Eq Binary Eq Ident "on" 169:171 Ident "seed" 175:179 168:180 Bool true 184:188 168:188 161:189] 150:191]
+-
+[]
+0:358
+== inline/refused/relay_repeated_leak.mb 2ba790524c2919d5584166d6d39098fb85a02e6722fc240a631227b778243635
+"Relay" 9:14
+[]
+-
+[]
+[]
+[]
+["A" 115:116 [Knows "B" 125:126 "start" 127:132 119:133 Binding Public false "seed" 141:145 - Ident "start" 148:153 134:154] 110:156 "B" 309:310 [Binding Public false "start" 320:325 - Bool true 328:332 313:333 Knows "A" 340:341 "seed" 342:346 334:347 Binding Secret false "k" 355:356 - Bool false 359:364 348:365] 304:367]
+["hop" 26:29 [RoleBlock "A" 32:33 [Binding Let false "on" 40:42 - Ident "seed" 45:49 36:50 Binding Let false "off" 55:58 - Binary Eq Ident "on" 61:63 Bool false 67:72 61:72 51:73] 32:75 Send false "A" 76:77 "B" 81:82 ["on" 84:86 "off" 88:91] 76:92 Send false "B" 93:94 "A" 98:99 ["k" 101:102] 93:103] 21:105 "back" 212:216 [RoleBlock "B" 219:220 [Binding Let false "again" 227:232 - Ident "on" 235:237 223:238 Binding Let false "again" 243:248 - Ident "on" 251:253 239:254] 219:256 Send false "B" 257:258 "A" 262:263 ["again" 265:270] 257:271 RoleBlock "A" 272:273 [Assert Binary Eq Ident "again" 283:288 Ident "on" 292:294 283:294 276:295] 272:297] 207:299]
+[+"B" 168:169 [Binary Eq Binary Eq Ident "on" 180:182 Ident "seed" 186:190 179:191 Bool true 195:199 179:199 172:200] 161:202]
+-
+[]
+0:369
+== inline/refused/relay_unknown.mb a15b89440ef9bd54197a26b1e2e43b933e7f79ace9f02c0364d0223cc04b6f39
+"Relay" 9:14
+[]
+-
+[]
+[]
+[]
+["A" 104:105 [Knows "B" 114:115 "start" 116:121 108:122 Binding Public false "seed" 130:134 - Ident "start" 137:142 123:143] 99:145 "B" 283:284 [Binding Public false "start" 294:299 - Bool true 302:306 287:307 Knows "A" 314:315 "seed" 316:320 308:321 Binding Secret false "k" 329:330 - Bool false 333:338 322:339] 278:341]
+["hop" 26:29 [RoleBlock "A" 32:33 [Binding Let false "on" 40:42 - Ident "seed" 45:49 36:50 Binding Let false "off" 55:58 - Binary Eq Ident "on" 61:63 Bool false 67:72 61:72 51:73] 32:75 Send false "A" 76:77 "B" 81:82 ["on" 84:86 "off" 88:91] 76:92] 21:94 "back" 201:205 [RoleBlock "B" 208:209 [Binding Let false "again" 216:221 - Ident "onn" 224:227 212:228] 208:230 Send false "B" 231:232 "A" 236:237 ["again" 239:244] 231:245 RoleBlock "A" 246:247 [Assert Binary Eq Ident "again" 257:262 Ident "on" 266:268 257:268 250:269] 246:271] 196:273]
+[+"B" 157:158 [Binary Eq Binary Eq Ident "on" 169:171 Ident "seed" 175:179 168:180 Bool true 184:188 168:188 161:189] 150:191]
+-
+[]
+0:343
+== inline/refused/relay_unknown_leak.mb 4cc5252d4b0cffd3612937e76c191f0d258437bd5b9681c6d6ba7fc4bfe263a9
+"Relay" 9:14
+[]
+-
+[]
+[]
+[]
+["A" 115:116 [Knows "B" 125:126 "start" 127:132 119:133 Binding Public false "seed" 141:145 - Ident "start" 148:153 134:154] 110:156 "B" 294:295 [Binding Public false "start" 305:310 - Bool true 313:317 298:318 Knows "A" 325:326 "seed" 327:331 319:332 Binding Secret false "k" 340:341 - Bool false 344:349 333:350] 289:352]
+["hop" 26:29 [RoleBlock "A" 32:33 [Binding Let false "on" 40:42 - Ident "seed" 45:49 36:50 Binding Let false "off" 55:58 - Binary Eq Ident "on" 61:63 Bool false 67:72 61:72 51:73] 32:75 Send false "A" 76:77 "B" 81:82 ["on" 84:86 "off" 88:91] 76:92 Send false "B" 93:94 "A" 98:99 ["k" 101:102] 93:103] 21:105 "back" 212:216 [RoleBlock "B" 219:220 [Binding Let false "again" 227:232 - Ident "onn" 235:238 223:239] 219:241 Send false "B" 242:243 "A" 247:248 ["again" 250:255] 242:256 RoleBlock "A" 257:258 [Assert Binary Eq Ident "again" 268:273 Ident "on" 277:279 268:279 261:280] 257:282] 207:284]
+[+"B" 168:169 [Binary Eq Binary Eq Ident "on" 180:182 Ident "seed" 186:190 179:191 Bool true 195:199 179:199 172:200] 161:202]
+-
+[]
+0:354
+== inline/refused/sealed_hidden_sent.mb 372caa574f34bc1ad059ffdc7a08a2643eefc5f088282e05ae29edd5a7bc291b
+"Sealed" 9:15
+["G" 28:29 "Ristretto255" 32:44 - 22:45]
+-
+[Sig "S" 54:55 "ed25519" 58:65 50:66 Sig "T" 75:76 "bip340" 79:85 71:86 Kem "Q" 95:96 "dhkem_x25519_hkdf_sha256" 99:123 91:124]
+[]
+[]
+["A" 134:135 [Binding Secret false "sk" 145:147 - Call "random" 150:156 [Ident "S.Sk" 157:161] 150:162 138:163 Binding Public false "vk" 171:173 - Call "S.pk" 176:180 [Ident "sk" 181:183] 176:184 164:185 Binding Secret false "x" 193:194 - Call "random" 197:203 [Ident "Scalar" 204:210] 197:211 186:212] 129:214 "B" 224:225 [Knows "A" 234:235 "vk" 236:238 228:239 Binding Secret false "d" 247:248 - Call "random" 251:257 [Ident "Q.Sk" 258:262] 251:263 240:264 Binding Public false "e" 272:273 - Call "Q.pk" 276:280 [Ident "d" 281:282] 276:283 265:284] 219:286]
+["s" 296:297 [RoleBlock "B" 308:309 [Binding Secret false "tk" 319:321 - Call "random" 324:330 [Ident "T.Sk" 331:335] 324:336 312:337 Binding Let false "tv" 342:344 - Call "T.pk" 347:351 [Ident "tk" 352:354] 347:355 338:356 Binding Let false "own" 361:364 - Call "T.sign" 367:373 [Ident "tk" 374:376 Ident "e" 378:379 Ident "vk" 381:383] 367:384 357:385] 308:387 Send false "B" 396:397 "A" 401:402 ["e" 404:405 "tv" 407:409 "own" 411:414] 396:415 RoleBlock "A" 424:425 [Assert Call "T.verify" 447:455 [Ident "tv" 456:458 Ident "e" 460:461 Ident "vk" 463:465 Ident "own" 467:470] 447:471 440:472 Binding Secret false "r" 492:493 - Call "random" 496:502 [Ident "Q.Coins" 503:510] 496:511 485:512 Binding Let false "c" 529:530 - Call "Q.encaps" 533:541 [Ident "e" 542:543 Ident "r" 545:546] 533:547 525:548 Binding Let false "k" 565:566 - Call "Q.key" 569:574 [Ident "e" 575:576 Ident "r" 578:579] 569:580 561:581 Binding Let false "t" 598:599 - Call "S.sign" 602:608 [Ident "sk" 609:611 String "a\"\\é" 613:622 Ident "c" 624:625 Binary Mul Ident "x" 627:628 Ident "G" 631:632 627:632 Int 7 634:635 Bytes [1 2] 637:643] 602:644 594:645 Binding Let false "hidden" 662:668 - Call "S.sign" 671:677 [Ident "sk" 678:680 Ident "x" 682:683] 671:684 658:685 Binding Let false "ok" 702:704 - Call "S.verify" 707:715 [Ident "vk" 716:718 Ident "x" 720:721 Ident "hidden" 723:729] 707:730 698:731 Binding Let false "h" 748:749 - Call "hash" 752:756 [String "t" 757:760 Ident "vk" 762:764 Ident "t" 766:767 Ident "c" 769:770] 752:771 744:772] 424:782 Send false "A" 791:792 "B" 796:797 ["c" 799:800 "t" 802:803 "ok" 805:807 "h" 809:810] 791:811 Send false "A" 820:821 "B" 825:826 ["hidden" 828:834] 820:835 RoleBlock "B" 844:845 [Binding Let false "k" 852:853 - Call "Q.decaps" 856:864 [Ident "d" 865:866 Ident "c" 868:869] 856:870 848:871 Binding Let false "same" 876:880 - Binary Eq Ident "h" 883:884 Call "hash" 888:892 [String "t" 893:896 Ident "vk" 898:900 Ident "t" 902:903 Ident "c" 905:906] 888:907 883:907 872:908] 844:910] 291:916]
+[+"B" 928:929 [Ident "same" 939:943 932:944 Ident "ok" 952:954 945:955 Binary Eq Call "S.verify" 963:971 [Ident "vk" 972:974 String "t" 976:979 Ident "c" 981:982 Ident "t" 984:985] 963:986 Bool false 990:995 963:995 956:996] 921:998 +"A" 1010:1011 [Call "S.verify" 1021:1029 [Ident "vk" 1030:1032 String "a\"\\é" 1034:1043 Ident "c" 1045:1046 Binary Mul Ident "x" 1048:1049 Ident "G" 1052:1053 1048:1053 Int 7 1055:1056 Bytes [1 2] 1058:1064 Ident "t" 1066:1067] 1021:1068 1014:1069] 1003:1071]
++["A" 1094:1095 1 "B" 1101:1102 1] +"active" 1116:1122 false [] [] [] false false 1076:1125
+[Secrecy "A" 1143:1144 "k" 1145:1146 false - 1130:1147 Agreement "A" 1167:1168 "B" 1182:1183 ["e" 1189:1190] true 1152:1193]
+0:1195
+== inline/refused/sealed_key_hashed.mb fb92bec1229e77b45a33c735ccb3fd6f85a9e6c343127f0fbb2458d84c58164b
+"Sealed" 9:15
+["G" 28:29 "Ristretto255" 32:44 - 22:45]
+-
+[Sig "S" 54:55 "ed25519" 58:65 50:66 Sig "T" 75:76 "bip340" 79:85 71:86 Kem "Q" 95:96 "dhkem_x25519_hkdf_sha256" 99:123 91:124]
+[]
+[]
+["A" 134:135 [Binding Secret false "sk" 145:147 - Call "random" 150:156 [Ident "S.Sk" 157:161] 150:162 138:163 Binding Public false "vk" 171:173 - Call "S.pk" 176:180 [Ident "sk" 181:183] 176:184 164:185 Binding Secret false "x" 193:194 - Call "random" 197:203 [Ident "Scalar" 204:210] 197:211 186:212] 129:214 "B" 224:225 [Knows "A" 234:235 "vk" 236:238 228:239 Binding Secret false "d" 247:248 - Call "random" 251:257 [Ident "Q.Sk" 258:262] 251:263 240:264 Binding Public false "e" 272:273 - Call "Q.pk" 276:280 [Ident "d" 281:282] 276:283 265:284] 219:286]
+["s" 296:297 [RoleBlock "B" 308:309 [Binding Secret false "tk" 319:321 - Call "random" 324:330 [Ident "T.Sk" 331:335] 324:336 312:337 Binding Let false "tv" 342:344 - Call "T.pk" 347:351 [Ident "tk" 352:354] 347:355 338:356 Binding Let false "own" 361:364 - Call "T.sign" 367:373 [Ident "tk" 374:376 Ident "e" 378:379 Ident "vk" 381:383] 367:384 357:385] 308:387 Send false "B" 396:397 "A" 401:402 ["e" 404:405 "tv" 407:409 "own" 411:414] 396:415 RoleBlock "A" 424:425 [Assert Call "T.verify" 447:455 [Ident "tv" 456:458 Ident "e" 460:461 Ident "vk" 463:465 Ident "own" 467:470] 447:471 440:472 Binding Secret false "r" 492:493 - Call "random" 496:502 [Ident "Q.Coins" 503:510] 496:511 485:512 Binding Let false "c" 529:530 - Call "Q.encaps" 533:541 [Ident "e" 542:543 Ident "r" 545:546] 533:547 525:548 Binding Let false "k" 565:566 - Call "Q.key" 569:574 [Ident "e" 575:576 Ident "r" 578:579] 569:580 561:581 Binding Let false "t" 598:599 - Call "S.sign" 602:608 [Ident "sk" 609:611 String "a\"\\é" 613:622 Ident "c" 624:625 Binary Mul Ident "x" 627:628 Ident "G" 631:632 627:632 Int 7 634:635 Bytes [1 2] 637:643] 602:644 594:645 Binding Let false "hidden" 662:668 - Call "S.sign" 671:677 [Ident "sk" 678:680 Ident "x" 682:683] 671:684 658:685 Binding Let false "ok" 702:704 - Call "S.verify" 707:715 [Ident "vk" 716:718 Ident "x" 720:721 Ident "hidden" 723:729] 707:730 698:731 Binding Let false "h" 748:749 - Call "hash" 752:756 [String "t" 757:760 Ident "k" 762:763] 752:764 744:765] 424:775 Send false "A" 784:785 "B" 789:790 ["c" 792:793 "t" 795:796 "ok" 798:800 "h" 802:803] 784:804 Send true "A" 820:821 "B" 825:826 ["hidden" 828:834] 813:835 RoleBlock "B" 844:845 [Binding Let false "k" 852:853 - Call "Q.decaps" 856:864 [Ident "d" 865:866 Ident "c" 868:869] 856:870 848:871 Binding Let false "same" 876:880 - Binary Eq Ident "h" 883:884 Call "hash" 888:892 [String "t" 893:896 Ident "vk" 898:900 Ident "t" 902:903 Ident "c" 905:906] 888:907 883:907 872:908] 844:910] 291:916]
+[+"B" 928:929 [Ident "same" 939:943 932:944 Ident "ok" 952:954 945:955 Binary Eq Call "S.verify" 963:971 [Ident "vk" 972:974 String "t" 976:979 Ident "c" 981:982 Ident "t" 984:985] 963:986 Bool false 990:995 963:995 956:996] 921:998 +"A" 1010:1011 [Call "S.verify" 1021:1029 [Ident "vk" 1030:1032 String "a\"\\é" 1034:1043 Ident "c" 1045:1046 Binary Mul Ident "x" 1048:1049 Ident "G" 1052:1053 1048:1053 Int 7 1055:1056 Bytes [1 2] 1058:1064 Ident "t" 1066:1067] 1021:1068 1014:1069] 1003:1071]
++["A" 1094:1095 1 "B" 1101:1102 1] +"active" 1116:1122 false [] [] [] false false 1076:1125
+[Secrecy "A" 1143:1144 "k" 1145:1146 false - 1130:1147 Agreement "A" 1167:1168 "B" 1182:1183 ["e" 1189:1190] true 1152:1193]
+0:1195
+== inline/refused/sealed_key_sent.mb eaa6eceb78433393bb39500a7cbda6b9ad6ab2f8d91b26045951dff153886f8f
+"Sealed" 9:15
+["G" 28:29 "Ristretto255" 32:44 - 22:45]
+-
+[Sig "S" 54:55 "ed25519" 58:65 50:66 Sig "T" 75:76 "bip340" 79:85 71:86 Kem "Q" 95:96 "dhkem_x25519_hkdf_sha256" 99:123 91:124]
+[]
+[]
+["A" 134:135 [Binding Secret false "sk" 145:147 - Call "random" 150:156 [Ident "S.Sk" 157:161] 150:162 138:163 Binding Public false "vk" 171:173 - Call "S.pk" 176:180 [Ident "sk" 181:183] 176:184 164:185 Binding Secret false "x" 193:194 - Call "random" 197:203 [Ident "Scalar" 204:210] 197:211 186:212] 129:214 "B" 224:225 [Knows "A" 234:235 "vk" 236:238 228:239 Binding Secret false "d" 247:248 - Call "random" 251:257 [Ident "Q.Sk" 258:262] 251:263 240:264 Binding Public false "e" 272:273 - Call "Q.pk" 276:280 [Ident "d" 281:282] 276:283 265:284] 219:286]
+["s" 296:297 [RoleBlock "B" 308:309 [Binding Secret false "tk" 319:321 - Call "random" 324:330 [Ident "T.Sk" 331:335] 324:336 312:337 Binding Let false "tv" 342:344 - Call "T.pk" 347:351 [Ident "tk" 352:354] 347:355 338:356 Binding Let false "own" 361:364 - Call "T.sign" 367:373 [Ident "tk" 374:376 Ident "e" 378:379 Ident "vk" 381:383] 367:384 357:385] 308:387 Send false "B" 396:397 "A" 401:402 ["e" 404:405 "tv" 407:409 "own" 411:414] 396:415 RoleBlock "A" 424:425 [Assert Call "T.verify" 447:455 [Ident "tv" 456:458 Ident "e" 460:461 Ident "vk" 463:465 Ident "own" 467:470] 447:471 440:472 Binding Secret false "r" 492:493 - Call "random" 496:502 [Ident "Q.Coins" 503:510] 496:511 485:512 Binding Let false "c" 529:530 - Call "Q.encaps" 533:541 [Ident "e" 542:543 Ident "r" 545:546] 533:547 525:548 Binding Let false "k" 565:566 - Call "Q.key" 569:574 [Ident "e" 575:576 Ident "r" 578:579] 569:580 561:581 Binding Let false "t" 598:599 - Call "S.sign" 602:608 [Ident "sk" 609:611 String "a\"\\é" 613:622 Ident "c" 624:625 Binary Mul Ident "x" 627:628 Ident "G" 631:632 627:632 Int 7 634:635 Bytes [1 2] 637:643] 602:644 594:645 Binding Let false "hidden" 662:668 - Call "S.sign" 671:677 [Ident "sk" 678:680 Ident "x" 682:683] 671:684 658:685 Binding Let false "ok" 702:704 - Call "S.verify" 707:715 [Ident "vk" 716:718 Ident "x" 720:721 Ident "hidden" 723:729] 707:730 698:731 Binding Let false "h" 748:749 - Call "hash" 752:756 [String "t" 757:760 Ident "vk" 762:764 Ident "t" 766:767 Ident "c" 769:770] 752:771 744:772] 424:782 Send false "A" 791:792 "B" 796:797 ["c" 799:800 "t" 802:803 "ok" 805:807 "h" 809:810 "k" 812:813] 791:814 Send true "A" 830:831 "B" 835:836 ["hidden" 838:844] 823:845 RoleBlock "B" 854:855 [Binding Let false "k" 862:863 - Call "Q.decaps" 866:874 [Ident "d" 875:876 Ident "c" 878:879] 866:880 858:881 Binding Let false "same" 886:890 - Binary Eq Ident "h" 893:894 Call "hash" 898:902 [String "t" 903:906 Ident "vk" 908:910 Ident "t" 912:913 Ident "c" 915:916] 898:917 893:917 882:918] 854:920] 291:926]
+[+"B" 938:939 [Ident "same" 949:953 942:954 Ident "ok" 962:964 955:965 Binary Eq Call "S.verify" 973:981 [Ident "vk" 982:984 String "t" 986:989 Ident "c" 991:992 Ident "t" 994:995] 973:996 Bool false 1000:1005 973:1005 966:1006] 931:1008 +"A" 1020:1021 [Call "S.verify" 1031:1039 [Ident "vk" 1040:1042 String "a\"\\é" 1044:1053 Ident "c" 1055:1056 Binary Mul Ident "x" 1058:1059 Ident "G" 1062:1063 1058:1063 Int 7 1065:1066 Bytes [1 2] 1068:1074 Ident "t" 1076:1077] 1031:1078 1024:1079] 1013:1081]
++["A" 1104:1105 1 "B" 1111:1112 1] +"active" 1126:1132 false [] [] [] false false 1086:1135
+[Secrecy "A" 1153:1154 "k" 1155:1156 false - 1140:1157 Agreement "A" 1177:1178 "B" 1192:1193 ["e" 1199:1200] true 1162:1203]
+0:1205
+== inline/refused/sealed_secret_signed.mb ffbe028759fc5470eac9249b254d13e50780d889bf919b8edb34f5900f36e93d
+"Sealed" 9:15
+["G" 28:29 "Ristretto255" 32:44 - 22:45]
+-
+[Sig "S" 54:55 "ed25519" 58:65 50:66 Sig "T" 75:76 "bip340" 79:85 71:86 Kem "Q" 95:96 "dhkem_x25519_hkdf_sha256" 99:123 91:124]
+[]
+[]
+["A" 134:135 [Binding Secret false "sk" 145:147 - Call "random" 150:156 [Ident "S.Sk" 157:161] 150:162 138:163 Binding Public false "vk" 171:173 - Call "S.pk" 176:180 [Ident "sk" 181:183] 176:184 164:185 Binding Secret false "x" 193:194 - Call "random" 197:203 [Ident "Scalar" 204:210] 197:211 186:212] 129:214 "B" 224:225 [Knows "A" 234:235 "vk" 236:238 228:239 Binding Secret false "d" 247:248 - Call "random" 251:257 [Ident "Q.Sk" 258:262] 251:263 240:264 Binding Public false "e" 272:273 - Call "Q.pk" 276:280 [Ident "d" 281:282] 276:283 265:284] 219:286]
+["s" 296:297 [RoleBlock "B" 308:309 [Binding Secret false "tk" 319:321 - Call "random" 324:330 [Ident "T.Sk" 331:335] 324:336 312:337 Binding Let false "tv" 342:344 - Call "T.pk" 347:351 [Ident "tk" 352:354] 347:355 338:356 Binding Let false "own" 361:364 - Call "T.sign" 367:373 [Ident "tk" 374:376 Ident "e" 378:379 Ident "vk" 381:383] 367:384 357:385] 308:387 Send false "B" 396:397 "A" 401:402 ["e" 404:405 "tv" 407:409 "own" 411:414] 396:415 RoleBlock "A" 424:425 [Assert Call "T.verify" 447:455 [Ident "tv" 456:458 Ident "e" 460:461 Ident "vk" 463:465 Ident "own" 467:470] 447:471 440:472 Binding Secret false "r" 492:493 - Call "random" 496:502 [Ident "Q.Coins" 503:510] 496:511 485:512 Binding Let false "c" 529:530 - Call "Q.encaps" 533:541 [Ident "e" 542:543 Ident "r" 545:546] 533:547 525:548 Binding Let false "k" 565:566 - Call "Q.key" 569:574 [Ident "e" 575:576 Ident "r" 578:579] 569:580 561:581 Binding Let false "t" 598:599 - Call "S.sign" 602:608 [Ident "sk" 609:611 String "a\"\\é" 613:622 Ident "c" 624:625 Ident "x" 627:628 Int 7 630:631 Bytes [1 2] 633:639] 602:640 594:641 Binding Let false "hidden" 658:664 - Call "S.sign" 667:673 [Ident "sk" 674:676 Ident "x" 678:679] 667:680 654:681 Binding Let false "ok" 698:700 - Call "S.verify" 703:711 [Ident "vk" 712:714 Ident "x" 716:717 Ident "hidden" 719:725] 703:726 694:727 Binding Let false "h" 744:745 - Call "hash" 748:752 [String "t" 753:756 Ident "vk" 758:760 Ident "t" 762:763 Ident "c" 765:766] 748:767 740:768] 424:778 Send false "A" 787:788 "B" 792:793 ["c" 795:796 "t" 798:799 "ok" 801:803 "h" 805:806] 787:807 Send true "A" 823:824 "B" 828:829 ["hidden" 831:837] 816:838 RoleBlock "B" 847:848 [Binding Let false "k" 855:856 - Call "Q.decaps" 859:867 [Ident "d" 868:869 Ident "c" 871:872] 859:873 851:874 Binding Let false "same" 879:883 - Binary Eq Ident "h" 886:887 Call "hash" 891:895 [String "t" 896:899 Ident "vk" 901:903 Ident "t" 905:906 Ident "c" 908:909] 891:910 886:910 875:911] 847:913] 291:919]
+[+"B" 931:932 [Ident "same" 942:946 935:947 Ident "ok" 955:957 948:958 Binary Eq Call "S.verify" 966:974 [Ident "vk" 975:977 String "t" 979:982 Ident "c" 984:985 Ident "t" 987:988] 966:989 Bool false 993:998 966:998 959:999] 924:1001 +"A" 1013:1014 [Call "S.verify" 1024:1032 [Ident "vk" 1033:1035 String "a\"\\é" 1037:1046 Ident "c" 1048:1049 Binary Mul Ident "x" 1051:1052 Ident "G" 1055:1056 1051:1056 Int 7 1058:1059 Bytes [1 2] 1061:1067 Ident "t" 1069:1070] 1024:1071 1017:1072] 1006:1074]
++["A" 1097:1098 1 "B" 1104:1105 1] +"active" 1119:1125 false [] [] [] false false 1079:1128
+[Secrecy "A" 1146:1147 "k" 1148:1149 false - 1133:1150 Agreement "A" 1170:1171 "B" 1185:1186 ["e" 1192:1193] true 1155:1196]
+0:1198
+== inline/relay.mb ad15001ad7c6ca18e0630dd10032d35aa29a0925ea67cb21765fd294822e2d73
+"Relay" 9:14
+[]
+-
+[]
+[]
+[]
+["A" 104:105 [Knows "B" 114:115 "start" 116:121 108:122 Binding Public false "seed" 130:134 - Ident "start" 137:142 123:143] 99:145 "B" 282:283 [Binding Public false "start" 293:298 - Bool true 301:305 286:306 Knows "A" 313:314 "seed" 315:319 307:320 Binding Secret false "k" 328:329 - Bool false 332:337 321:338] 277:340]
+["hop" 26:29 [RoleBlock "A" 32:33 [Binding Let false "on" 40:42 - Ident "seed" 45:49 36:50 Binding Let false "off" 55:58 - Binary Eq Ident "on" 61:63 Bool false 67:72 61:72 51:73] 32:75 Send false "A" 76:77 "B" 81:82 ["on" 84:86 "off" 88:91] 76:92] 21:94 "back" 201:205 [RoleBlock "B" 208:209 [Binding Let false "again" 216:221 - Ident "on" 224:226 212:227] 208:229 Send false "B" 230:231 "A" 235:236 ["again" 238:243] 230:244 RoleBlock "A" 245:246 [Assert Binary Eq Ident "again" 256:261 Ident "on" 265:267 256:267 249:268] 245:270] 196:272]
+[+"B" 157:158 [Binary Eq Binary Eq Ident "on" 169:171 Ident "seed" 175:179 168:180 Bool true 184:188 168:188 161:189] 150:191]
+-
+[]
+0:342
+== inline/sealed.mb 49d0952230f6fa4c1390d9f48b0179a1f8ab1d2eb2a08ed052536b38c4837ffc
+"Sealed" 9:15
+["G" 28:29 "Ristretto255" 32:44 - 22:45]
+-
+[Sig "S" 54:55 "ed25519" 58:65 50:66 Sig "T" 75:76 "bip340" 79:85 71:86 Kem "Q" 95:96 "dhkem_x25519_hkdf_sha256" 99:123 91:124]
+[]
+[]
+["A" 134:135 [Binding Secret false "sk" 145:147 - Call "random" 150:156 [Ident "S.Sk" 157:161] 150:162 138:163 Binding Public false "vk" 171:173 - Call "S.pk" 176:180 [Ident "sk" 181:183] 176:184 164:185 Binding Secret false "x" 193:194 - Call "random" 197:203 [Ident "Scalar" 204:210] 197:211 186:212] 129:214 "B" 224:225 [Knows "A" 234:235 "vk" 236:238 228:239 Binding Secret false "d" 247:248 - Call "random" 251:257 [Ident "Q.Sk" 258:262] 251:263 240:264 Binding Public false "e" 272:273 - Call "Q.pk" 276:280 [Ident "d" 281:282] 276:283 265:284] 219:286]
+["s" 296:297 [RoleBlock "B" 308:309 [Binding Secret false "tk" 319:321 - Call "random" 324:330 [Ident "T.Sk" 331:335] 324:336 312:337 Binding Let false "tv" 342:344 - Call "T.pk" 347:351 [Ident "tk" 352:354] 347:355 338:356 Binding Let false "own" 361:364 - Call "T.sign" 367:373 [Ident "tk" 374:376 Ident "e" 378:379 Ident "vk" 381:383] 367:384 357:385] 308:387 Send false "B" 396:397 "A" 401:402 ["e" 404:405 "tv" 407:409 "own" 411:414] 396:415 RoleBlock "A" 424:425 [Assert Call "T.verify" 447:455 [Ident "tv" 456:458 Ident "e" 460:461 Ident "vk" 463:465 Ident "own" 467:470] 447:471 440:472 Binding Secret false "r" 492:493 - Call "random" 496:502 [Ident "Q.Coins" 503:510] 496:511 485:512 Binding Let false "c" 529:530 - Call "Q.encaps" 533:541 [Ident "e" 542:543 Ident "r" 545:546] 533:547 525:548 Binding Let false "k" 565:566 - Call "Q.key" 569:574 [Ident "e" 575:576 Ident "r" 578:579] 569:580 561:581 Binding Let false "t" 598:599 - Call "S.sign" 602:608 [Ident "sk" 609:611 String "a\"\\é" 613:622 Ident "c" 624:625 Binary Mul Ident "x" 627:628 Ident "G" 631:632 627:632 Int 7 634:635 Bytes [1 2] 637:643] 602:644 594:645 Binding Let false "hidden" 662:668 - Call "S.sign" 671:677 [Ident "sk" 678:680 Ident "x" 682:683] 671:684 658:685 Binding Let false "ok" 702:704 - Call "S.verify" 707:715 [Ident "vk" 716:718 Ident "x" 720:721 Ident "hidden" 723:729] 707:730 698:731 Binding Let false "h" 748:749 - Call "hash" 752:756 [String "t" 757:760 Ident "vk" 762:764 Ident "t" 766:767 Ident "c" 769:770] 752:771 744:772] 424:782 Send false "A" 791:792 "B" 796:797 ["c" 799:800 "t" 802:803 "ok" 805:807 "h" 809:810] 791:811 Send true "A" 827:828 "B" 832:833 ["hidden" 835:841] 820:842 RoleBlock "B" 851:852 [Binding Let false "k" 859:860 - Call "Q.decaps" 863:871 [Ident "d" 872:873 Ident "c" 875:876] 863:877 855:878 Binding Let false "same" 883:887 - Binary Eq Ident "h" 890:891 Call "hash" 895:899 [String "t" 900:903 Ident "vk" 905:907 Ident "t" 909:910 Ident "c" 912:913] 895:914 890:914 879:915] 851:917] 291:923]
+[+"B" 935:936 [Ident "same" 946:950 939:951 Ident "ok" 959:961 952:962 Binary Eq Call "S.verify" 970:978 [Ident "vk" 979:981 String "t" 983:986 Ident "c" 988:989 Ident "t" 991:992] 970:993 Bool false 997:1002 970:1002 963:1003] 928:1005 +"A" 1017:1018 [Call "S.verify" 1028:1036 [Ident "vk" 1037:1039 String "a\"\\é" 1041:1050 Ident "c" 1052:1053 Binary Mul Ident "x" 1055:1056 Ident "G" 1059:1060 1055:1060 Int 7 1062:1063 Bytes [1 2] 1065:1071 Ident "t" 1073:1074] 1028:1075 1021:1076] 1010:1078]
++["A" 1101:1102 1 "B" 1108:1109 1] +"active" 1123:1129 false [] [] [] false false 1083:1132
+[Secrecy "A" 1150:1151 "k" 1152:1153 false - 1137:1154 Agreement "A" 1174:1175 "B" 1189:1190 ["e" 1196:1197] true 1159:1200]
+0:1202
+== inline/sealed_revealed.mb 3a3648ee5e5d60d23b4a705285526502216c96f0c68219d27d055ae07bebeed4
+"Sealed" 9:15
+["G" 28:29 "Ristretto255" 32:44 - 22:45]
+-
+[Sig "S" 54:55 "ed25519" 58:65 50:66 Sig "T" 75:76 "bip340" 79:85 71:86 Kem "Q" 95:96 "dhkem_x25519_hkdf_sha256" 99:123 91:124]
+[]
+[]
+["A" 134:135 [Binding Secret false "sk" 145:147 - Call "random" 150:156 [Ident "S.Sk" 157:161] 150:162 138:163 Binding Public false "vk" 171:173 - Call "S.pk" 176:180 [Ident "sk" 181:183] 176:184 164:185 Binding Secret false "x" 193:194 - Call "random" 197:203 [Ident "Scalar" 204:210] 197:211 186:212] 129:214 "B" 224:225 [Knows "A" 234:235 "vk" 236:238 228:239 Binding Secret false "d" 247:248 - Call "random" 251:257 [Ident "Q.Sk" 258:262] 251:263 240:264 Binding Public false "e" 272:273 - Call "Q.pk" 276:280 [Ident "d" 281:282] 276:283 265:284] 219:286]
+["s" 296:297 [RoleBlock "B" 308:309 [Binding Secret false "tk" 319:321 - Call "random" 324:330 [Ident "T.Sk" 331:335] 324:336 312:337 Binding Let false "tv" 342:344 - Call "T.pk" 347:351 [Ident "tk" 352:354] 347:355 338:356 Binding Let false "own" 361:364 - Call "T.sign" 367:373 [Ident "tk" 374:376 Ident "e" 378:379 Ident "vk" 381:383] 367:384 357:385] 308:387 Send false "B" 396:397 "A" 401:402 ["e" 404:405 "tv" 407:409 "own" 411:414] 396:415 RoleBlock "A" 424:425 [Assert Call "T.verify" 447:455 [Ident "tv" 456:458 Ident "e" 460:461 Ident "vk" 463:465 Ident "own" 467:470] 447:471 440:472 Binding Secret false "r" 492:493 - Call "random" 496:502 [Ident "Q.Coins" 503:510] 496:511 485:512 Binding Let false "c" 529:530 - Call "Q.encaps" 533:541 [Ident "e" 542:543 Ident "r" 545:546] 533:547 525:548 Binding Let false "k" 565:566 - Call "Q.key" 569:574 [Ident "e" 575:576 Ident "r" 578:579] 569:580 561:581 Binding Let false "t" 598:599 - Call "S.sign" 602:608 [Ident "sk" 609:611 String "a\"\\é" 613:622 Ident "c" 624:625 Binary Mul Ident "x" 627:628 Ident "G" 631:632 627:632 Int 7 634:635 Bytes [1 2] 637:643] 602:644 594:645 Binding Let false "hidden" 662:668 - Call "S.sign" 671:677 [Ident "sk" 678:680 Ident "x" 682:683] 671:684 658:685 Binding Let false "ok" 702:704 - Call "S.verify" 707:715 [Ident "vk" 716:718 Ident "x" 720:721 Ident "hidden" 723:729] 707:730 698:731 Binding Let false "h" 748:749 - Call "hash" 752:756 [String "t" 757:760 Ident "vk" 762:764 Ident "t" 766:767 Ident "c" 769:770] 752:771 744:772] 424:782 Send false "A" 791:792 "B" 796:797 ["c" 799:800 "t" 802:803 "ok" 805:807 "h" 809:810] 791:811 Send true "A" 819:820 "B" 824:825 ["sk" 827:829] 812:830 Send true "A" 846:847 "B" 851:852 ["hidden" 854:860] 839:861 RoleBlock "B" 870:871 [Binding Let false "k" 878:879 - Call "Q.decaps" 882:890 [Ident "d" 891:892 Ident "c" 894:895] 882:896 874:897 Binding Let false "same" 902:906 - Binary Eq Ident "h" 909:910 Call "hash" 914:918 [String "t" 919:922 Ident "vk" 924:926 Ident "t" 928:929 Ident "c" 931:932] 914:933 909:933 898:934] 870:936] 291:942]
+[+"B" 954:955 [Ident "same" 965:969 958:970 Ident "ok" 978:980 971:981 Binary Eq Call "S.verify" 989:997 [Ident "vk" 998:1000 String "t" 1002:1005 Ident "c" 1007:1008 Ident "t" 1010:1011] 989:1012 Bool false 1016:1021 989:1021 982:1022] 947:1024 +"A" 1036:1037 [Call "S.verify" 1047:1055 [Ident "vk" 1056:1058 String "a\"\\é" 1060:1069 Ident "c" 1071:1072 Binary Mul Ident "x" 1074:1075 Ident "G" 1078:1079 1074:1079 Int 7 1081:1082 Bytes [1 2] 1084:1090 Ident "t" 1092:1093] 1047:1094 1040:1095] 1029:1097]
++["A" 1120:1121 1 "B" 1127:1128 1] +"active" 1142:1148 false [] [] [] false false 1102:1151
+[Secrecy "A" 1169:1170 "k" 1171:1172 false - 1156:1173 Agreement "A" 1193:1194 "B" 1208:1209 ["e" 1215:1216] true 1178:1219]
+0:1221
+== inline/sealed_secp256k1.mb 9d83e04985fb58a0b47b4e98cdf8dce2592141a996319521e2d65c6e36e1a6c3
+"Sealed" 9:15
+["G" 28:29 "Secp256k1" 32:41 +"sec1_compressed" 51:66 "sha256" 72:78 22:79]
+-
+[Sig "S" 88:89 "ed25519" 92:99 84:100 Sig "T" 109:110 "bip340" 113:119 105:120 Kem "Q" 129:130 "dhkem_x25519_hkdf_sha256" 133:157 125:158]
+[]
+[]
+["A" 168:169 [Binding Secret false "sk" 179:181 - Call "random" 184:190 [Ident "S.Sk" 191:195] 184:196 172:197 Binding Public false "vk" 205:207 - Call "S.pk" 210:214 [Ident "sk" 215:217] 210:218 198:219 Binding Secret false "x" 227:228 - Call "random" 231:237 [Ident "Scalar" 238:244] 231:245 220:246] 163:248 "B" 258:259 [Knows "A" 268:269 "vk" 270:272 262:273 Binding Secret false "d" 281:282 - Call "random" 285:291 [Ident "Q.Sk" 292:296] 285:297 274:298 Binding Public false "e" 306:307 - Call "Q.pk" 310:314 [Ident "d" 315:316] 310:317 299:318] 253:320]
+["s" 330:331 [RoleBlock "B" 342:343 [Binding Secret false "tk" 353:355 - Call "random" 358:364 [Ident "T.Sk" 365:369] 358:370 346:371 Binding Let false "tv" 376:378 - Call "T.pk" 381:385 [Ident "tk" 386:388] 381:389 372:390 Binding Let false "own" 395:398 - Call "T.sign" 401:407 [Ident "tk" 408:410 Ident "e" 412:413 Ident "vk" 415:417] 401:418 391:419] 342:421 Send false "B" 430:431 "A" 435:436 ["e" 438:439 "tv" 441:443 "own" 445:448] 430:449 RoleBlock "A" 458:459 [Assert Call "T.verify" 481:489 [Ident "tv" 490:492 Ident "e" 494:495 Ident "vk" 497:499 Ident "own" 501:504] 481:505 474:506 Binding Secret false "r" 526:527 - Call "random" 530:536 [Ident "Q.Coins" 537:544] 530:545 519:546 Binding Let false "c" 563:564 - Call "Q.encaps" 567:575 [Ident "e" 576:577 Ident "r" 579:580] 567:581 559:582 Binding Let false "k" 599:600 - Call "Q.key" 603:608 [Ident "e" 609:610 Ident "r" 612:613] 603:614 595:615 Binding Let false "t" 632:633 - Call "S.sign" 636:642 [Ident "sk" 643:645 String "a\"\\é" 647:656 Ident "c" 658:659 Binary Mul Ident "x" 661:662 Ident "G" 665:666 661:666 Int 7 668:669 Bytes [1 2] 671:677] 636:678 628:679 Binding Let false "hidden" 696:702 - Call "S.sign" 705:711 [Ident "sk" 712:714 Ident "x" 716:717] 705:718 692:719 Binding Let false "ok" 736:738 - Call "S.verify" 741:749 [Ident "vk" 750:752 Ident "x" 754:755 Ident "hidden" 757:763] 741:764 732:765 Binding Let false "h" 782:783 - Call "hash" 786:790 [String "t" 791:794 Ident "vk" 796:798 Ident "t" 800:801 Ident "c" 803:804] 786:805 778:806] 458:816 Send false "A" 825:826 "B" 830:831 ["c" 833:834 "t" 836:837 "ok" 839:841 "h" 843:844] 825:845 Send true "A" 861:862 "B" 866:867 ["hidden" 869:875] 854:876 RoleBlock "B" 885:886 [Binding Let false "k" 893:894 - Call "Q.decaps" 897:905 [Ident "d" 906:907 Ident "c" 909:910] 897:911 889:912 Binding Let false "same" 917:921 - Binary Eq Ident "h" 924:925 Call "hash" 929:933 [String "t" 934:937 Ident "vk" 939:941 Ident "t" 943:944 Ident "c" 946:947] 929:948 924:948 913:949] 885:951] 325:957]
+[+"B" 969:970 [Ident "same" 980:984 973:985 Ident "ok" 993:995 986:996 Binary Eq Call "S.verify" 1004:1012 [Ident "vk" 1013:1015 String "t" 1017:1020 Ident "c" 1022:1023 Ident "t" 1025:1026] 1004:1027 Bool false 1031:1036 1004:1036 997:1037] 962:1039 +"A" 1051:1052 [Call "S.verify" 1062:1070 [Ident "vk" 1071:1073 String "a\"\\é" 1075:1084 Ident "c" 1086:1087 Binary Mul Ident "x" 1089:1090 Ident "G" 1093:1094 1089:1094 Int 7 1096:1097 Bytes [1 2] 1099:1105 Ident "t" 1107:1108] 1062:1109 1055:1110] 1044:1112]
++["A" 1135:1136 1 "B" 1142:1143 1] +"active" 1157:1163 false [] [] [] false false 1117:1166
+[Secrecy "A" 1184:1185 "k" 1186:1187 false - 1171:1188 Agreement "A" 1208:1209 "B" 1223:1224 ["e" 1230:1231] true 1193:1234]
+0:1236
+== inline/stateless.mb a1859f7a8ecf441b7aeba33a6c7a233f7e893ca7361ca3e2dd2240c549efe8ac
+"P" 9:10
+[]
+-
+[]
+[]
+[]
+["A" 18:19 [] 13:22 "B" 28:29 [] 23:32]
+[]
+[+"B" 40:41 [Bool true 51:55 44:56] 33:58 +"A" 66:67 [] 59:70]
+-
+[]
+0:72
+== inline/whole_check_of_a_secret.mb 8ab8532ff752211b69adfd9db70158dbe51cdae457fe462e374876a78ea11897
+"P" 9:10
+[]
+-
+[]
+[]
+[]
+["A" 18:19 [Binding Secret false "k" 29:30 - Bool true 33:37 22:38] 13:40 "B" 46:47 [] 41:50]
+["s" 56:57 [RoleBlock "B" 60:61 [Binding Let false "ok" 68:70 - Bool true 73:77 64:78] 60:80] 51:82]
+[- [Qualified "A" 107:108 "k" 109:110 107:110 100:111] 91:113 +"B" 121:122 [] 114:125]
+-
+[]
+0:127
+== inline/whole_checks.mb 287023e7e89ce50fe2afe189d4d39835eb6e7cc354468ed13b7f3bb8495880c0
+"P" 9:10
+[]
+-
+[]
+[]
+[]
+["A" 28:29 [Binding Public false "on" 39:41 - Bool true 44:48 32:49] 23:51 "B" 69:70 [Knows "A" 79:80 "on" 81:83 73:84] 64:86]
+[]
+[- [] 13:22 +"A" 59:60 [] 52:63 - [Binary Eq Qualified "A" 111:112 "on" 113:115 111:115 Qualified "B" 119:120 "on" 121:123 119:123 111:123 104:124] 95:126 - [Qualified "B" 143:144 "on" 145:147 143:147 136:148 Bool true 156:160 149:161] 127:163]
+-
+[]
+0:165

@@ -72,7 +72,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | builds | [milkybar-cli/tests/unified/builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs), a source and its build through the built command |
 | reports | [milkybar-cli/tests/unified/diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), the built command with JSON, in a pipe and on a terminal |
-| roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan, and every session on the interpreter and on the VM |
+| roots | [milkybar-cli/tests/inline_protocols.rs](../../crates/milkybar-cli/tests/inline_protocols.rs), a converted protocol against its saved legacy tree and sessions, on the interpreter and on the VM |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 | lsp | [milkybar-cli/src/lsp/tests.rs](../../crates/milkybar-cli/src/lsp/tests.rs) |
 | lsp_cli | [milkybar-cli/tests/lsp_cli.rs](../../crates/milkybar-cli/tests/lsp_cli.rs), the built command |

@@ -13,7 +13,7 @@ cost the same. engines.txt and the `vm_replay` in scan.txt depend on the lowered
 
 sessions.txt is what the legacy generator gives, run by the interpreter with the seed 0x5a..5a.
   Examples: CI run 51304983483, which built 4f96c925608dd4a6eaf1e2593f54f03ef1549cd7.
-  Protocols inside unified_roots.rs (inline/): CI run 51315315705, which built
+  Protocols of tests/inline (inline/): CI run 51315315705, which built
   51c4a5e40a9d9386d1cf9bfd5e2d240a1427917b.
   The parser, the generator and tests/conversion of both are those of
   27b284b844f61c85138c1dc0e987f02d95a311fb.
