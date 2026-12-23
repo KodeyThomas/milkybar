@@ -66,6 +66,7 @@ jobs:
 
   workspace-build:
     name: workspace build and checks
+    needs: test-plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -73,17 +74,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: workspace
-      - uses: taiki-e/install-action@nextest
-      - run: cargo build --workspace --all-targets --release --locked
+          save-if: false
+      # With the test targets, which the shards below build, this is `--all-targets`.
+      - env:
+          TARGETS: ${{ fromJSON(needs.test-plan.outputs.plan).build }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          cargo build --workspace --release --locked "${targets[@]}"
       # Blocking on any change of a work count or output size that scripts/scaling-baseline.txt
       # does not record (docs/single-language/01b-scaling.md).
       - run: scripts/measure-scaling.sh --check
-      # The tests that the shards below must run, each exactly once.
-      - run: cargo nextest list --workspace --release --locked --message-format json > "$RUNNER_TEMP/tests.json"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: test-list
-          path: ${{ runner.temp }}/tests.json
       - run: cargo test --workspace --release --locked --doc
       - name: Checker dependency guard
         run: |
@@ -108,19 +108,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: workspace
-          save-if: false
+          # The unit tests need the dependencies of every crate.
+          save-if: ${{ contains(matrix.targets, '--lib') }}
       - uses: taiki-e/install-action@nextest
       - env:
           TARGETS: ${{ matrix.targets }}
           FILTER: ${{ matrix.filter }}
+          REPORT: ${{ runner.temp }}/report/workspace-${{ matrix.shard }}
         run: |
           read -ra targets <<< "$TARGETS"
           cargo nextest run --profile workspace --workspace --release --locked --no-fail-fast "${targets[@]}" -E "$FILTER"
-      - run: cp target/nextest/workspace/junit.xml "$RUNNER_TEMP/workspace-${{ matrix.shard }}.xml"
+          mkdir "$RUNNER_TEMP/report"
+          cp target/nextest/workspace/junit.xml "$REPORT.xml"
+          # Every test of the binaries built here, whichever shard runs it.
+          cargo nextest list --workspace --release --locked "${targets[@]}" --message-format json > "$REPORT.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: test-times-workspace-${{ matrix.shard }}
-          path: ${{ runner.temp }}/workspace-${{ matrix.shard }}.xml
+          name: test-report-workspace-${{ matrix.shard }}
+          path: ${{ runner.temp }}/report
 
   examples:
     name: examples and corpus
@@ -158,22 +163,21 @@ jobs:
           test "${{ needs.examples.result }}" = success
           test "${{ needs.sweeps.result }}" = success
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v8
         with:
-          name: test-list
-          path: ${{ runner.temp }}
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: test-times-*
+          pattern: test-report-*
           path: ${{ runner.temp }}/test-times
           merge-multiple: true
-      # Blocking: every listed test ran in exactly one shard.
-      - run: python3 scripts/ci_sweeps.py --reports "$RUNNER_TEMP/test-times" --check-coverage "$RUNNER_TEMP/tests.json"
+      # Blocking: every test of every target in the workspace ran in exactly one shard.
+      - run: |
+          cargo metadata --no-deps --locked --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          python3 scripts/ci_sweeps.py --reports "$RUNNER_TEMP/test-times" --check-coverage "$RUNNER_TEMP/metadata.json"
       - uses: actions/cache/save@v4
         if: github.event_name == 'push'
         with:
           path: ${{ runner.temp }}/test-times
-          key: test-times-v1-${{ github.run_id }}
+          key: test-times-v2-${{ github.run_id }}
 
   test-plan:
     runs-on: ubuntu-latest
@@ -185,8 +189,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/test-times
-          key: test-times-v1-${{ github.run_id }}
-          restore-keys: test-times-v1-
+          key: test-times-v2-${{ github.run_id }}
+          restore-keys: test-times-v2-
       - run: python3 -B scripts/test_ci_sweeps.py
       - id: plan
         run: |
@@ -210,14 +214,18 @@ jobs:
       - env:
           TARGETS: ${{ matrix.targets }}
           FILTER: ${{ matrix.filter }}
+          REPORT: ${{ runner.temp }}/report/sweeps-${{ matrix.shard }}
         run: |
           read -ra targets <<< "$TARGETS"
           cargo nextest run --profile sweeps --release --locked --no-fail-fast "${targets[@]}" -E "$FILTER"
-      - run: cp target/nextest/sweeps/junit.xml "$RUNNER_TEMP/sweeps-${{ matrix.shard }}.xml"
+          mkdir "$RUNNER_TEMP/report"
+          cp target/nextest/sweeps/junit.xml "$REPORT.xml"
+          # Every test of the binaries built here, whichever shard runs it.
+          cargo nextest list --release --locked "${targets[@]}" --message-format json > "$REPORT.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: test-times-sweeps-${{ matrix.shard }}
-          path: ${{ runner.temp }}/sweeps-${{ matrix.shard }}.xml
+          name: test-report-sweeps-${{ matrix.shard }}
+          path: ${{ runner.temp }}/report
 
   engines:
     name: engine differential and wall clock
