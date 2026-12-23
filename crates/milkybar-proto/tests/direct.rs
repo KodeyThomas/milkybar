@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use common::expected::{self, Expected, without_code};
 use common::{APPROVAL, RULES, imported};
-use milkybar_lang::{InterpOptions, Span, codes, ir, lexer, module};
+use milkybar_lang::{
+    Diagnostic, InterpOptions, Span, codes, ir, lexer, module, pretty_program, preview,
+};
 use milkybar_lower::{
     DifferentialVerdict, EntryShape, InterpTestOutcome, LoweredSet, Lowerer, run_tests_differential,
 };
@@ -132,6 +134,66 @@ fn rejection<'p>(program: &'p Program, run: &Run, role: usize) -> (&'p str, Asse
 const CLIENT: usize = 0;
 const SERVER: usize = 1;
 
+const UNIT_RESULT: &str = " -> ()";
+
+/// The functions of each kept program that have the result `()`, by the line of their header.
+const UNIT_RESULTS: [&[(usize, &str)]; 7] = [
+    &[(41, "Server_verify")],
+    &[(51, "Server_verify")],
+    &[(26, "Client_verify"), (70, "Server_verify")],
+    &[(55, "Client_verify")],
+    &[],
+    &[
+        (26, "Client_verify"),
+        (55, "Server_verify"),
+        (61, "verify_global"),
+    ],
+    &[(22, "Client_verify"), (47, "verify_global")],
+];
+
+fn library_or(text: &str, path: &str) -> Option<String> {
+    match path {
+        module::SOURCE => Some(text.to_string()),
+        _ => module::std_file(path),
+    }
+}
+
+fn unified(text: &str) -> Result<ir::Program, Vec<Diagnostic>> {
+    let loaded = preview::check(module::SOURCE, |path| library_or(text, path));
+    loaded.checked.map(|checked| checked.program)
+}
+
+/// `text` with spaces in place of each result `()`, so that every offset and line stays. The
+/// unified frontend refuses that spelling and nothing else in `text`, and a function without a
+/// result has the same meaning (G4).
+fn without_unit_results(text: &str, case: usize) -> String {
+    let headers = UNIT_RESULTS[case];
+    let found: Vec<_> = (text.match_indices(UNIT_RESULT))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(found.len(), headers.len(), "case {case}");
+    let refused = unified(text).err().unwrap_or_default();
+    let refused: Vec<_> = (refused.iter())
+        .map(|d| (d.code, d.message.as_str(), d.span))
+        .collect();
+    let message = "type `()` is not supported in the Preview subset";
+    let expected: Vec<_> = (found.iter().map(|at| at + UNIT_RESULT.len()))
+        .map(|end| (codes::UNSUPPORTED, message, Span::new(end - 2, end)))
+        .collect();
+    assert_eq!(refused, expected, "case {case}");
+
+    let mut adapted = text.to_string();
+    for (at, (line, name)) in found.into_iter().zip(headers) {
+        assert_eq!(Span::new(at, at).line_col(text).0, *line, "case {case}");
+        let header = text.lines().nth(line - 1).unwrap();
+        let is_header = header.starts_with(&format!("fn {name}(")) && header.ends_with(") -> () {");
+        assert!(is_header, "case {case}: {header}");
+        let end = at + UNIT_RESULT.len();
+        adapted.replace_range(at..end, &" ".repeat(UNIT_RESULT.len()));
+    }
+    adapted
+}
+
 /// The implementation text that the generator gave for a protocol.
 struct Kept {
     text: String,
@@ -141,9 +203,10 @@ struct Kept {
 }
 
 impl Kept {
-    fn read(expected: &Expected, case: usize) -> Self {
+    /// The kept text in the legacy frontend, and without its results `()` in the unified one.
+    fn read(expected: &Expected, case: usize) -> [Self; 2] {
         let number = |text: &str| text.parse::<usize>().unwrap();
-        let statements = (expected.section(&format!("{case} statements")).lines())
+        let statements: Vec<_> = (expected.section(&format!("{case} statements")).lines())
             .map(|line| {
                 let (lines, at) = line.split_once(" at ").unwrap();
                 let (first, last) = lines.split_once('-').unwrap();
@@ -153,15 +216,64 @@ impl Kept {
             })
             .collect();
         let text = expected.section(&format!("{case} program"));
-        let loaded = milkybar_lang::compile_root(module::SOURCE, |path| match path {
-            module::SOURCE => Some(text.clone()),
-            _ => module::std_file(path),
-        });
-        let program = loaded.program.unwrap();
-        Self {
+        let adapted = without_unit_results(&text, case);
+        let legacy = milkybar_lang::compile_root(module::SOURCE, |path| library_or(&text, path));
+        let unified = unified(&adapted).unwrap();
+        [(text, legacy.program.unwrap()), (adapted, unified)].map(|(text, program)| Self {
             text,
             program,
-            statements,
+            statements: statements.clone(),
+        })
+    }
+
+    fn without_spans(&self) -> String {
+        let text = pretty_program(&self.program);
+        let mut parts = text.split(" /* @");
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |text, part| {
+            text + part.split_once(" */").expect("a span ends").1
+        })
+    }
+
+    /// The line of a place of the text, or the offset of any other place, which is larger.
+    fn line(&self, at: Span) -> usize {
+        if at.start > self.text.len() {
+            return at.start;
+        }
+        at.line_col(&self.text).0
+    }
+
+    /// Requires that `other` is the same program and has the same code, with each instruction and
+    /// each rejection tag on the same line.
+    fn assert_same_program(&self, code: &Artifacts, other: &Self, other_code: &Artifacts) {
+        let [mine, others] = [self, other].map(Self::without_spans);
+        for (mine, other) in mine.lines().zip(others.lines()) {
+            assert_eq!(mine, other);
+        }
+        assert_eq!(mine.lines().count(), others.lines().count());
+
+        assert_eq!(code.all().count(), other_code.all().count());
+        for (mine, others) in code.all().zip(other_code.all()) {
+            assert_eq!(mine.bytes, others.bytes);
+            let hashes = |set: &LoweredSet| -> Vec<_> {
+                set.entries.iter().map(|e| e.artifact_hash).collect()
+            };
+            assert_eq!(hashes(mine), hashes(others));
+            let places = [(self, mine), (other, others)].map(|(kept, set)| {
+                let positions = set.source_map.iter();
+                let positions: BTreeSet<_> = positions
+                    .map(|pos| (pos.function, pos.pc, kept.line(pos.span)))
+                    .collect();
+                let tags: Vec<_> = (set.rejection_tags.iter())
+                    .map(|t| {
+                        let line = kept.line(t.span);
+                        (t.tag, t.function.clone(), t.scope, line, t.blame)
+                    })
+                    .collect();
+                (positions, tags)
+            });
+            assert!(!places[0].0.is_empty());
+            assert_eq!(places[0], places[1]);
         }
     }
 
@@ -384,11 +496,14 @@ fn entries_have_the_kept_layouts_manifests_and_sessions() {
         let (manifest, _) = manifest.split_once("\"source_map\"").unwrap();
         expected.same(&format!("{case} manifest"), &without_code(manifest));
         assert_attributed(&source, &program, &artifacts);
-        let kept = Kept::read(&programs, case);
-        let compiled = kept.lower(&direct, &profile);
-        assert_eq!(compiled.all().count(), artifacts.all().count(), "{source}");
-        for (old, new) in compiled.all().zip(artifacts.all()) {
-            kept.assert_same_code(&source, old, new);
+        let both = Kept::read(&programs, case);
+        let compiled = both.each_ref().map(|kept| kept.lower(&direct, &profile));
+        both[0].assert_same_program(&compiled[0], &both[1], &compiled[1]);
+        for (kept, compiled) in both.iter().zip(&compiled) {
+            assert_eq!(compiled.all().count(), artifacts.all().count(), "{source}");
+            for (old, new) in compiled.all().zip(artifacts.all()) {
+                kept.assert_same_code(&source, old, new);
+            }
         }
 
         let bytes: [Option<&[u8]>; 4] = [Some(&[0]), Some(&[1]), Some(&[2]), None];
@@ -399,16 +514,20 @@ fn entries_have_the_kept_layouts_manifests_and_sessions() {
             sessions += &run_text(&script, &on_both(&direct, &script));
             let options = InterpOptions::default();
             let mut vm = Vm::new(&artifacts, profile.clone());
-            let mut kept_vm = Vm::new(&compiled, profile.clone());
+            let mut kept_vms = (compiled.each_ref()).map(|code| Vm::new(code, profile.clone()));
             let compared = |symbol: &str, args: &[&[u8]]| {
                 let ended = vm.execute(symbol, args);
-                kept.assert_same_end(&kept_vm.execute(symbol, args), &ended);
-                let interpreted = drive::interpret(&kept.program, &options, symbol, args);
-                kept.assert_same_end(&interpreted, &ended);
+                for (kept, kept_vm) in both.iter().zip(&mut kept_vms) {
+                    kept.assert_same_end(&kept_vm.execute(symbol, args), &ended);
+                    let interpreted = drive::interpret(&kept.program, &options, symbol, args);
+                    kept.assert_same_end(&interpreted, &ended);
+                }
                 ended
             };
             direct_run(&direct, &script, compared).unwrap();
-            assert_eq!(vm.gas, kept_vm.gas, "{source} {script:?}");
+            for kept_vm in &kept_vms {
+                assert_eq!(vm.gas, kept_vm.gas, "{source} {script:?}");
+            }
         }
         expected.same(&format!("{case} sessions"), &sessions);
     }
