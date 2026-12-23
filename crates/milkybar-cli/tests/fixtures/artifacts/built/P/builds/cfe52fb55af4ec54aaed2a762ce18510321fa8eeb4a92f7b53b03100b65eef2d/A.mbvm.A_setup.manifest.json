@@ -1,0 +1,1 @@
+{"artifact_sha256":"51464a91c0d9a348b0a0293db6c15fc404742ff569ca9b284f2cd00824af124c","entry":2,"format":"milkybar-lower-manifest-3","map_sha256":"55aa9499730b3ae3670b0a9850cc62ca5ef7b6b8a76024245d15cb9bdd014eac","params":[],"rejection_tags":[],"result_words":null,"ret":"[u8; 8]","source_function":0,"source_path":"p.mb","symbol":"A_setup"}

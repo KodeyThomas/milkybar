@@ -1,0 +1,183 @@
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "3c9fbd52bd54fe6c44e24d8d4206c724f599a9867a6ebb8004801f83e981089b",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "A",
+      "state_len": 8,
+      "state": [
+        { "var": "n", "type": "u64", "offset": 0, "len": 8, "label": "public", "secret": false }
+      ],
+      "artifact": "A.mbvm",
+      "artifact_sha256": "51464a91c0d9a348b0a0293db6c15fc404742ff569ca9b284f2cd00824af124c",
+      "functions": [
+        { "name": "A_setup", "index": 0, "body_sha256": "8fa11924246c7dda721ed477d4754a04b735972fabc5be77919cce548b1e9e1f" },
+        { "name": "A_step_s_0", "index": 1, "body_sha256": "621344ad7dbe76f7bacb5ce844318bbf5fad1c94d914c5ec034b29a2e8add2b6" },
+        { "name": "<entry A_setup>", "index": 2, "body_sha256": "882e87e8827a5c337913ca4b920f9258c5d08a1977c3aabf4e2f0cfe7775dab3" },
+        { "name": "<entry A_step_s_0>", "index": 3, "body_sha256": "4ebd9564fcc74cfa863832de474617f816edd729e5429008b9c5ac4679e1b08e" }
+      ],
+      "entries": [
+        {
+          "symbol": "A_setup",
+          "kind": "setup",
+          "step": null,
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "function_index": 2,
+          "source_function": 0,
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 8]",
+          "rejections": []
+        },
+        {
+          "symbol": "A_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 8,
+          "outbox": [
+            { "message": 0, "var": "n", "type": "u64", "offset": 0, "len": 8 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "function_index": 3,
+          "source_function": 1,
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 8]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 16]",
+          "rejections": []
+        }
+      ]
+    },
+    {
+      "name": "B",
+      "state_len": 16,
+      "state": [
+        { "var": "n", "type": "u64", "offset": 0, "len": 8, "label": "received", "secret": false },
+        { "var": "x", "type": "u64", "offset": 8, "len": 8, "label": "let", "secret": false }
+      ],
+      "artifact": "B.mbvm",
+      "artifact_sha256": "2b89e5c9556d004cf02eae1ca9ae87d0b8d208125182cd0a3e8b79819f371c84",
+      "functions": [
+        { "name": "rates.mb::per_head", "index": 0, "body_sha256": "5b3fcba3b03c51e1e4f73f3ed51c72f83d41095f3f9ee922d4afa961933fa649" },
+        { "name": "share", "index": 1, "body_sha256": "d99ce2ffde6d86720d07658e8c19b4c0ae43e1972632d23f51db76642ac7cb7a" },
+        { "name": "B_step_s_0", "index": 2, "body_sha256": "b4b29eac7051776ddeaa7bf3dbd0068f7e57fbcb1178ac7a1a4e23fdf745fcd0" },
+        { "name": "B_verify", "index": 3, "body_sha256": "c3cd513c6e8be29dca697ca8938798c02fe181538e87873da056b0010b41febb" },
+        { "name": "<entry B_step_s_0>", "index": 4, "body_sha256": "26df153b562b12ced973e2bc9a1d6751384c32c2cb03d028310cdaca7eeb4a17" },
+        { "name": "<entry B_verify>", "index": 5, "body_sha256": "1ace80fd64e6ee5157f4fa330c4dbe085dfd5ae0bdfbc1d4b5d7f04d42db65c9" }
+      ],
+      "entries": [
+        {
+          "symbol": "B_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 8,
+          "inbox": [
+            { "message": 0, "var": "n", "type": "u64", "offset": 0, "len": 8 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "function_index": 4,
+          "source_function": 2,
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 8]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 16]",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 6, "message": null, "secret": false }
+          ]
+        },
+        {
+          "symbol": "B_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "function_index": 5,
+          "source_function": 3,
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 16]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 7, "message": null, "secret": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "A", "to": "B", "var": "n", "type": "u64", "encoding": "u64-be", "len": 8, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["A_setup", "A_step_s_0", "B_step_s_0", "B_verify"],
+  "global_verify": {
+    "symbol": "verify_global",
+    "roles": ["A", "B"],
+    "artifact": "P.verify_global.mbvm",
+    "artifact_sha256": "dcfa7f9ac8cec331109068f1eed586cf980eaa83a2ed4ad1fad92f33f42e8245",
+    "functions": [
+      { "name": "verify_global", "index": 0, "body_sha256": "9153c1dd07c034109916f7e60e776a76299183e82aabe818912f5f8eb9e426fb" },
+      { "name": "<entry>", "index": 1, "body_sha256": "d08a267fdb17ea4a0c1f63c89b6d44bed0bce339d16befe1b9161a498a4dc958" }
+    ],
+    "function_index": 1,
+    "source_function": 0,
+    "nargs": 2,
+    "args": [
+      { "name": "state_A", "type": "[u8; 8]", "first_word": 0, "words": 1 },
+      { "name": "state_B", "type": "[u8; 16]", "first_word": 1, "words": 1 }
+    ],
+    "result": "()",
+    "rejections": [
+      { "tag": 1, "kind": "assert", "line": 8, "message": null, "secret": false }
+    ]
+  },
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "p.mb", "start": 0, "end": 287, "sha256": "3c9fbd52bd54fe6c44e24d8d4206c724f599a9867a6ebb8004801f83e981089b" },
+    { "path": "rates.mb", "start": 288, "end": 388, "sha256": "e2d0152cc307e0acdc575693824eea7bb54e494833b1c107df9a3aa6113355dc" }
+  ],
+  "source_map": []
+}

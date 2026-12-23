@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::Path;
 
 use milkybar_proto::manifest::sha256_hex;
 
@@ -627,5 +628,316 @@ fn d5_8_a_file_that_the_build_does_not_list_is_not_read() {
     ws.write("copy/Extra.mbvm.map.json", "{");
     for build in ["o/Approval", "copy"] {
         assert_eq!(ws.passes(&format!("run {build} --unified")), expected);
+    }
+}
+
+fn with_earlier_artifacts(name: &str) -> Workspace {
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let from = entry.unwrap().path();
+            let to = to.join(from.file_name().unwrap());
+            if from.is_dir() {
+                copy(&from, &to);
+            } else {
+                fs::copy(&from, &to).unwrap();
+            }
+        }
+    }
+    let ws = Workspace::new(name);
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/artifacts");
+    for part in [
+        "lower",
+        "compiled",
+        "compiled-inline",
+        "built",
+        "built-inline",
+    ] {
+        copy(&artifacts.join(part), &ws.0.join(part));
+    }
+    ws
+}
+
+fn formats(ws: &Workspace, dir: &str) -> BTreeSet<String> {
+    (ws.files(dir).into_iter())
+        .filter(|(path, _)| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .map(|(_, bytes)| {
+            let json = Json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+            json.get("format").unwrap().str().unwrap().to_string()
+        })
+        .collect()
+}
+
+fn assert_executes(ws: &Workspace, command: &str, expected: &str) {
+    let out = ws.run(&format!("lower exec {command} --profile default"));
+    let has_returned = expected.starts_with("outcome: RETURN\n");
+    assert_eq!(out.status.success(), has_returned, "{}", text(&out));
+    let shown = String::from_utf8(out.stdout).unwrap();
+    let outcome = shown.find("outcome: ").map(|at| &shown[at..]);
+    let expected = format!("{expected}gas_limit: 10000000000\n");
+    assert_eq!(outcome, Some(&*expected), "{command}");
+}
+
+#[test]
+fn c60_entries_from_earlier_compilers_run_outside_a_build() {
+    let ws = with_earlier_artifacts("c60_frozen");
+    let before = ws.files("");
+    let inline = "milkybar-lower-manifest-2";
+    let protocol = "milkybar-proto-manifest-5";
+    for (dir, expected) in [
+        ("lower", &[inline][..]),
+        ("compiled-inline", &[inline, protocol]),
+        (
+            "compiled",
+            &[
+                "milkybar-lower-manifest-3",
+                "milkybar-lower-map-1",
+                protocol,
+            ],
+        ),
+    ] {
+        assert!(formats(&ws, dir).iter().eq(expected), "{dir}");
+    }
+
+    for (args, expected) in [
+        (
+            "--arg 4 --arg 5",
+            "outcome: RETURN\nclass: RETURN\nresult: 25\ngas_used: 156\n",
+        ),
+        (
+            "--arg 5 --arg 5",
+            "outcome: REVERT\nclass: REJECTION\nrejection: assert in below at line 2 (tag 1)\n\
+             gas_used: 105\n",
+        ),
+        (
+            "--arg 0 --arg 5",
+            "outcome: TRAP User(5) at pc 36\nclass: UNKNOWN\nexhaustion: false\n\
+             trap_site: below line 3\ngas_used: 106\n",
+        ),
+    ] {
+        assert_executes(&ws, &format!("lower/below.mbvm {args}"), expected);
+    }
+    for dir in ["compiled", "compiled-inline"] {
+        let entry = format!("{dir}/B.mbvm --entry B_step_s_0 --arg");
+        assert_executes(
+            &ws,
+            &format!("{entry} 01"),
+            "outcome: RETURN\nclass: RETURN\nresult: 0x01\ngas_used: 893\n",
+        );
+        assert_executes(
+            &ws,
+            &format!("{entry} 00"),
+            "outcome: REVERT\nclass: REJECTION\n\
+             rejection: assert in B_step_s_0 at line 34 (tag 2)\ngas_used: 669\n",
+        );
+        let out = ws.run(&format!("run {dir} --unified"));
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty(), "nothing ran");
+        let reason = format!("{dir} holds no build: it has neither `build.json` nor `current`");
+        assert!(text(&out).contains(&reason), "{}", text(&out));
+    }
+    assert_eq!(ws.files(""), before);
+}
+
+#[test]
+fn c174_builds_from_earlier_compilers_run_as_they_did() {
+    let ws = with_earlier_artifacts("c174_frozen");
+    let events = r#"{ "format": "milkybar-events-1", "events": [] }"#;
+    ws.write("events.json", events);
+    let before = ws.files("");
+    let build = "milkybar-build-1";
+    let inline = "milkybar-lower-manifest-2";
+    let protocol = "milkybar-proto-manifest-5";
+    for (dir, expected) in [
+        ("built/share", &[build, inline][..]),
+        ("built-inline/Approval", &[build, inline, protocol]),
+        (
+            "built/P",
+            &[
+                build,
+                "milkybar-lower-manifest-3",
+                "milkybar-lower-map-1",
+                protocol,
+            ],
+        ),
+    ] {
+        assert!(formats(&ws, dir).iter().eq(expected), "{dir}");
+    }
+
+    for (home, transcript) in [
+        ("built-inline/Approval", super::TRANSCRIPT),
+        (
+            "built/P",
+            "protocol P\n  [s] A -> B send n: 0000000000000004\n  verify B: PASS\n  verify: PASS\n",
+        ),
+    ] {
+        assert_eq!(ws.passes(&format!("run {home} --unified")), transcript);
+        let build = ws.selected(home);
+        let command = format!("run {} --unified", build.display());
+        assert_eq!(ws.passes(&command), transcript);
+        for policy in ["replay-v1", "fifo-v1"] {
+            let out = ws.run(&format!("{command} --events events.json --policy {policy}"));
+            assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+            assert!(out.stdout.is_empty(), "nothing ran");
+            assert!(text(&out).contains("takes no `--events`"), "{}", text(&out));
+        }
+    }
+    ws.assert_unsupported_build("built/share", "is a function build");
+
+    for (home, entry, expected) in [
+        (
+            "built/P",
+            "B.mbvm --entry B_step_s_0 --arg 0000000000000004",
+            "outcome: RETURN\nclass: RETURN\nresult: 0x00000000000000040000000000000019\n\
+             gas_used: 9111\n",
+        ),
+        (
+            "built/P",
+            "B.mbvm --entry B_step_s_0 --arg 0000000000000005",
+            "outcome: REVERT\nclass: REJECTION\n\
+             rejection: assert in B_step_s_0 at line 6 (tag 1)\ngas_used: 3990\n",
+        ),
+        (
+            "built/P",
+            "B.mbvm --entry B_step_s_0 --arg 0000000000000000",
+            "outcome: REVERT\nclass: REJECTION\n\
+             rejection: assert in rates.mb::per_head at line 0 (tag 1)\ngas_used: 3882\n",
+        ),
+        (
+            "built/share",
+            "share.mbvm --arg 4",
+            "outcome: RETURN\nclass: RETURN\nresult: 25\ngas_used: 226\n",
+        ),
+        (
+            "built/share",
+            "share.mbvm --arg 0",
+            "outcome: REVERT\nclass: REJECTION\n\
+             rejection: assert in rates.mb::per_head at line 0 (tag 1)\ngas_used: 158\n",
+        ),
+        (
+            "built-inline/Approval",
+            "Server.mbvm --entry Server_verify --arg 0101",
+            "outcome: RETURN\nclass: RETURN\nresult: ()\ngas_used: 432\n",
+        ),
+        (
+            "built-inline/Approval",
+            "Server.mbvm --entry Server_verify --arg 0100",
+            "outcome: REVERT\nclass: REJECTION\n\
+             rejection: assert in Server_verify at line 13 (tag 1)\ngas_used: 438\n",
+        ),
+    ] {
+        let build = ws.selected(home);
+        assert_executes(&ws, &format!("{}/{entry}", build.display()), expected);
+    }
+    assert_eq!(ws.files(""), before);
+}
+
+#[test]
+fn damaged_artifacts_from_earlier_compilers_never_run() {
+    let ws = with_earlier_artifacts("damaged_frozen");
+    let below = "lower exec lower/below.mbvm --profile default --arg 4 --arg 5";
+    let step = "lower exec compiled/B.mbvm --profile default --entry B_step_s_0 --arg 01";
+    let refuses = |command: &str, reason: &str| {
+        let out = ws.run(command);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(out.stdout.is_empty(), "nothing ran");
+        assert!(text(&out).contains(reason), "{reason}: {}", text(&out));
+    };
+    let step_manifest = "compiled/B.mbvm.B_step_s_0.manifest.json";
+    for (command, file, from, to, reason) in [
+        (
+            below,
+            "lower/below.mbvm.manifest.json",
+            "\"artifact_sha256\":\"a0",
+            "\"artifact_sha256\":\"b0",
+            "does not match manifest artifact_sha256=b0",
+        ),
+        (
+            below,
+            "lower/below.mbvm.manifest.json",
+            "[\"below\",0,51]",
+            "[\"below\",0,50]",
+            "`below` is not at positions 0 to 50",
+        ),
+        (
+            step,
+            step_manifest,
+            "milkybar-lower-manifest-3",
+            "milkybar-lower-manifest-2",
+            "missing field `functions`",
+        ),
+        (
+            step,
+            step_manifest,
+            "milkybar-lower-manifest-3",
+            "milkybar-lower-manifest-4",
+            "the manifest needs `milkybar-lower-map-2`",
+        ),
+        (
+            step,
+            "compiled/B.mbvm.map.json",
+            "[274,34]",
+            "[274,35]",
+            "does not match manifest map_sha256",
+        ),
+    ] {
+        let original = fs::read(ws.0.join(file)).unwrap();
+        ws.change(file, from, to);
+        refuses(command, reason);
+        fs::write(ws.0.join(file), original).unwrap();
+    }
+    fs::remove_file(ws.0.join("compiled/B.mbvm.map.json")).unwrap();
+    refuses(step, "failed to read source map");
+
+    let map = "B.mbvm.map.json";
+    let verify = "Server.mbvm.Server_verify.manifest.json";
+    for (home, file, from, to, reason) in [
+        (
+            "built/P",
+            map,
+            "[\"share\",58,76]",
+            "[\"share\",58,77]",
+            "`share` is not at positions 58 to 77",
+        ),
+        (
+            "built/P",
+            map,
+            "[64,2]",
+            "[4,2]",
+            "position 4 is out of order",
+        ),
+        (
+            "built/P",
+            map,
+            "milkybar-lower-map-1",
+            "milkybar-lower-map-2",
+            "the manifest needs `milkybar-lower-map-1`",
+        ),
+        (
+            "built-inline/Approval",
+            verify,
+            "[630,13]",
+            "[636,13]",
+            "position 636 is outside every function",
+        ),
+        (
+            "built-inline/Approval",
+            verify,
+            "approval_imported.mb",
+            "other.mb",
+            "it names another root",
+        ),
+    ] {
+        ws.copy_selected(home, "copy");
+        ws.change(&format!("copy/{file}"), from, to);
+        let stale = format!("`{file}` does not match its recorded digest");
+        refuses("run copy --unified", &stale);
+        ws.copy_selected(home, "copy");
+        ws.change_payload("copy", file, from, to);
+        refuses("run copy --unified", reason);
+        fs::remove_dir_all(ws.0.join("copy")).unwrap();
     }
 }

@@ -1,0 +1,143 @@
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "Legacy",
+  "source_sha256": "84f76dbbe6df597648dd1d4cd9f20e8fccb7da095bce7f234b88b9b22c32f033",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "Ristretto255",
+    "encoding": "ristretto255",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "A",
+      "state_len": 1,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "A.mbvm",
+      "artifact_sha256": "fdce3acd29a50f57127226cebc3cd04d524f1e1029cc90beb03f1fe5743cb302",
+      "functions": [
+        { "name": "A_step_s_0", "index": 0, "body_sha256": "cdd1e84612c5c23752281a06d95f38aa434899abda10ad43fd592c2ebfefcbf5" },
+        { "name": "<entry>", "index": 1, "body_sha256": "7bdc3e87852c8a238eecf88459d44b5b4d621f97cb2d666ef8e0fd2fa09fc686" }
+      ],
+      "entries": [
+        {
+          "symbol": "A_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "function_index": 1,
+          "source_function": 0,
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 2]",
+          "rejections": []
+        }
+      ]
+    },
+    {
+      "name": "B",
+      "state_len": 1,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "received", "secret": false }
+      ],
+      "artifact": "B.mbvm",
+      "artifact_sha256": "cfd81608a78a6e48884c9b44fa70833dd934e531e1e1056cbadd6fe6704d444a",
+      "functions": [
+        { "name": "B_step_s_0", "index": 0, "body_sha256": "c35fe164249189d38a250e7ca0f936836f90ff636a8abcd40713bbdaf915dddf" },
+        { "name": "B_verify", "index": 1, "body_sha256": "75de85923ea3b16684c2991372d415e7e66a4011373b5eefed5a126c4dcf0e35" },
+        { "name": "<entry B_step_s_0>", "index": 2, "body_sha256": "1a3e547d83c2219cd9e4de2bfb0e54fa47b567634359aaed62ac8b2c190c04c1" },
+        { "name": "<entry B_verify>", "index": 3, "body_sha256": "1893193b14b83e52049ebd784c146946bc98bc8895fa119547c47a51c72531f2" }
+      ],
+      "entries": [
+        {
+          "symbol": "B_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "function_index": 2,
+          "source_function": 0,
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 1]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 4, "message": 0, "secret": false },
+            { "tag": 2, "kind": "assert", "line": 4, "message": null, "secret": false }
+          ]
+        },
+        {
+          "symbol": "B_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "function_index": 3,
+          "source_function": 1,
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 1]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 5, "message": null, "secret": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "A", "to": "B", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["A_step_s_0", "B_step_s_0", "B_verify"],
+  "global_verify": null,
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "legacy.mb", "start": 0, "end": 137, "sha256": "84f76dbbe6df597648dd1d4cd9f20e8fccb7da095bce7f234b88b9b22c32f033" }
+  ],
+  "source_map": [
+    { "first": 16, "last": 16, "start": 63, "end": 76, "line": 4 },
+    { "first": 17, "last": 17, "start": 79, "end": 89, "line": 4 },
+    { "first": 30, "last": 33, "start": 79, "end": 89, "line": 4 },
+    { "first": 34, "last": 34, "start": 94, "end": 103, "line": 4 },
+    { "first": 42, "last": 42, "start": 123, "end": 132, "line": 5 }
+  ]
+}

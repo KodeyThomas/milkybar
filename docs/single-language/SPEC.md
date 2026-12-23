@@ -3182,9 +3182,14 @@ Example **single property record** for four attempts in the `small_cap` example.
 |---|---|
 | Existing `milkybar-proto-manifest-5`, `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` or `milkybar-lower-map-1` | Keep the legacy reader and validation rules. Never rewrite on read. |
 | `milkybar-build-1` with supported nested formats | Validate the complete bundle before selecting its entry |
+| `milkybar-event-manifest-1` without the fields for role families, or without `fifo-v1` in `policies` | Refuse before execution. Rebuild from source. |
 | Unknown format, unsupported language revision, ISA or gas schedule | Report unsupported before execution. Never fall back to a legacy parser. |
 | Missing file, duplicate path, digest mismatch or incompatible profile | Reject without executing or replacing a previously selected build |
 | New producer with a different compiler version | Compiler identity alone does not determine compatibility. Validate the declared formats and limits. |
+
+The first row covers standalone entries and nested files alike. A standalone entry is bytecode with its entry manifest and, for `milkybar-lower-manifest-3`, its map. `lower exec` reads one wherever it is, also in a directory that `compile` wrote. Such a directory holds a `milkybar-proto-manifest-5` but no `build.json`, so it is a set of standalone entries and not a build. No command has run one as a session, and `run` reports that it holds no build. The same protocol manifest is read inside a `milkybar-build-1`, also one from an earlier compiler with older entry manifests.
+
+Builds of protocols with handlers are the one exception to keeping old readers. Preview compilers wrote two earlier layouts of `milkybar-event-manifest-1`, one before role families (H7) and one before `fifo-v1` (H8). Neither is retained. Never fill in a missing field or policy with a default.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
