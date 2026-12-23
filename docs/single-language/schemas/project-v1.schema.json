@@ -5,7 +5,7 @@
   "required": ["format", "language", "targets"],
   "properties": {
     "format": { "const": "milkybar-project-1" },
-    "language": { "const": "unified-0.3" },
+    "language": { "enum": ["milkybar-0.1", "unified-0.3"] },
     "out": { "$ref": "#/$defs/path" },
     "targets": {
       "type": "array",

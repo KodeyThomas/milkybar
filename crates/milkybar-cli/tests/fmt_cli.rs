@@ -254,7 +254,7 @@ fn standard_input_is_formatted_to_standard_output() {
 
 const PROJECT: &str = r#"{
   "format": "milkybar-project-1",
-  "language": "unified-0.3",
+  "language": "milkybar-0.1",
   "targets": [
     { "name": "one", "root": "src/one.mb" },
     { "name": "two", "root": "src/two.mb" }

@@ -836,6 +836,41 @@ fn c174_builds_from_earlier_compilers_run_as_they_did() {
 }
 
 #[test]
+fn a_rebuild_keeps_a_build_with_the_older_language_name() {
+    let ws = with_earlier_artifacts("older_language");
+    let home = "built-inline/Approval";
+    let language = |build: &Path| {
+        let manifest = fs::read_to_string(build.join("build.json")).unwrap();
+        let manifest = stream::assert_build_manifest(&manifest);
+        manifest.get("language").unwrap().str().unwrap().to_string()
+    };
+    let (older, before) = (ws.selected(home), ws.files(&format!("{home}/builds")));
+    let pointer = fs::read(ws.0.join(home).join("current")).unwrap();
+    assert_eq!(language(&older), "unified-0.3");
+
+    ws.passes("build approval_imported.mb --out built-inline");
+    let newer = ws.selected(home);
+    assert_ne!(newer, older);
+    assert_eq!(language(&newer), "milkybar-0.1");
+    let after = ws.files(&format!("{home}/builds"));
+    for (path, bytes) in &before {
+        assert_eq!(after.get(path), Some(bytes), "{}", path.display());
+    }
+    for build in [&older, &newer] {
+        let command = format!("run {}", build.display());
+        assert_eq!(ws.passes(&command), super::TRANSCRIPT);
+    }
+
+    fs::write(ws.0.join(home).join("current"), pointer).unwrap();
+    assert_eq!(ws.passes(&format!("run {home}")), super::TRANSCRIPT);
+    let manifest = older.join("build.json");
+    ws.change(manifest.to_str().unwrap(), "unified-0.3", "milkybar-0.1");
+    let err = ws.fails(&format!("run {home}"), 1);
+    let reason = "`build.json` does not match the build's name";
+    assert!(err.contains(reason), "{err}");
+}
+
+#[test]
 fn damaged_artifacts_from_earlier_compilers_never_run() {
     let ws = with_earlier_artifacts("damaged_frozen");
     let below = "lower exec lower/below.mbvm --profile default --arg 4 --arg 5";

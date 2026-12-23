@@ -1,6 +1,6 @@
 {
   "format": "milkybar-project-1",
-  "language": "unified-0.3",
+  "language": "milkybar-0.1",
   "targets": [
     { "name": "approval", "root": "approval.mb" },
     { "name": "approval_imported", "root": "approval_imported.mb" },

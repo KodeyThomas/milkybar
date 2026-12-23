@@ -4,7 +4,9 @@ The `milkybar` binary. `milkybar --help` prints grouped commands, and
 `milkybar <command> [action] --help` (or `-h`, or `milkybar help <command> [action]`)
 explains one command or nested action (for example `milkybar help lower exec`).
 An unknown help topic exits `1` with an error (and a suggestion when unambiguous)
-on stderr and nothing on stdout. `milkybar --version` prints the version.
+on stderr and nothing on stdout. `milkybar --version` prints the compiler version, and on a
+second line the names of the [language revision](../../docs/single-language/SPEC.md#language-revision)
+that it accepts in a build or a project file.
 
 Every command parses its arguments with one parser (`src/flags.rs`), before it
 reads any file. Flags and operands may come in any order, and a flag's value
@@ -1005,7 +1007,7 @@ need not repeat them. `examples/unified/milkybar.json` is one:
 ```json
 {
   "format": "milkybar-project-1",
-  "language": "unified-0.3",
+  "language": "milkybar-0.1",
   "out": "build",
   "targets": [
     { "name": "approval", "root": "src/approval.mb" },
@@ -1041,7 +1043,8 @@ A target gives the output, the build and the exit code of the explicit command w
 directory. `out` defaults to `build`, `profile` to `default`, and `entry` to the protocol of the
 root. The file follows a [closed schema](../../docs/single-language/schemas/project-v1.schema.json)
 and is validated before any root is read. An invalid file is a usage error that
-says what is wrong, and another `format` or `language` is reported as unsupported. No command looks for a
+says what is wrong, and another `format` or `language` is reported as unsupported. `unified-0.3` is an
+older name for the language `milkybar-0.1` and is still accepted. No command looks for a
 project file by itself. The [language server](#language-server) reads the one in the folder
 that the editor names. The rules are
 [O10 to O12](../../docs/single-language/SPEC.md#project-files).

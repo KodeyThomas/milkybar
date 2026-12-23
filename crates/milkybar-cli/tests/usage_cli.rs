@@ -108,7 +108,9 @@ fn version_and_grouped_help() {
     let out = milkybar(&["--version"]);
     assert!(out.status.success());
     let version = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(version, format!("milkybar {}\n", env!("CARGO_PKG_VERSION")));
+    let compiler = concat!("milkybar ", env!("CARGO_PKG_VERSION"));
+    let expected = format!("{compiler}\nlanguage: milkybar-0.1, unified-0.3\n");
+    assert_eq!(version, expected);
     let help = milkybar(&["--help"]);
     assert!(help.status.success());
     let usage = String::from_utf8(help.stdout).unwrap();

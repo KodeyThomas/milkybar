@@ -31,7 +31,9 @@ use crate::exec::{
 use crate::json::Json;
 
 const FORMAT: &str = "milkybar-build-1";
-pub const LANGUAGE: &str = "unified-0.3";
+const LANGUAGE: &str = "milkybar-0.1";
+/// Every name of the one language revision that this compiler reads.
+pub const LANGUAGE_NAMES: [&str; 2] = [LANGUAGE, "unified-0.3"];
 const ISA: &str = "vm-isa-2";
 const GAS_SCHEDULE: &str = "mb-vm-gas-v2";
 const MANIFEST: &str = "build.json";
@@ -597,15 +599,16 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         std::str::from_utf8(manifest).map_err(|_| format!("`{MANIFEST}` is not UTF-8"))?;
     let json = Json::parse(manifest).map_err(|e| format!("`{MANIFEST}` is malformed: {e}"))?;
     for (key, supported) in [
-        ("format", FORMAT),
-        ("language", LANGUAGE),
-        ("isa", ISA),
-        ("gas_schedule", GAS_SCHEDULE),
+        ("format", &[FORMAT][..]),
+        ("language", &LANGUAGE_NAMES),
+        ("isa", &[ISA]),
+        ("gas_schedule", &[GAS_SCHEDULE]),
     ] {
         let found = json.get(key)?.str()?;
-        if found != supported {
+        if !supported.contains(&found) {
             return Err(unsupported(format!(
-                "unsupported build {key} `{found}` (expected `{supported}`)"
+                "unsupported build {key} `{found}` (expected `{}`)",
+                supported.join("` or `")
             )));
         }
     }

@@ -5,7 +5,7 @@
   "required": ["format", "language", "compiler", "root", "entry", "kind", "isa", "gas_schedule", "profile", "contracts", "sources", "files", "manifest"],
   "properties": {
     "format": { "const": "milkybar-build-1" },
-    "language": { "const": "unified-0.3" },
+    "language": { "enum": ["milkybar-0.1", "unified-0.3"] },
     "compiler": {
       "type": "string",
       "minLength": 1

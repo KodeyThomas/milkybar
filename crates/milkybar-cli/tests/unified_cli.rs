@@ -4599,6 +4599,7 @@ fn a_build_records_its_inputs_and_repeats_exactly() {
     let build = ws.selected("o/Approval");
     let text = fs::read_to_string(build.join("build.json")).unwrap();
     let manifest = assert_build_manifest(&text);
+    assert_eq!(manifest.get("language").unwrap().str(), Ok("milkybar-0.1"));
     let digests = |key: &str| -> Vec<(String, String)> {
         (manifest.get(key).unwrap().arr().unwrap().iter())
             .map(|f| {
@@ -4907,7 +4908,8 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
     let nested = fs::read_to_string(ws.0.join("copy/Approval.manifest.json")).unwrap();
     for (from, to, status) in [
         ("milkybar-build-1", "milkybar-build-2", "unsupported"),
-        ("unified-0.3", "unified-0.4", "unsupported"),
+        ("milkybar-0.1", "milkybar-0.2", "unsupported"),
+        ("milkybar-0.1", "unified-0.4", "unsupported"),
         ("vm-isa-2", "vm-isa-3", "unsupported"),
         ("mb-vm-gas-v2", "mb-vm-gas-v3", "unsupported"),
         ("\"name\":\"default\"", "\"name\":\"custom\"", "unsupported"),
@@ -4938,6 +4940,16 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
         assert!(out.stderr.is_empty(), "{to}: nothing ran");
     }
+    let named = |language| manifest.replace("milkybar-0.1", language);
+    ws.write("copy/build.json", &named("milkybar-0.2"));
+    ws.assert_unsupported_build(
+        "copy",
+        "unsupported build language `milkybar-0.2` (expected `milkybar-0.1` or `unified-0.3`)",
+    );
+    let older = named("unified-0.3");
+    assert_build_manifest(&older);
+    ws.write("copy/build.json", &older);
+    assert_eq!(ws.passes("run copy"), TRANSCRIPT);
     for (from, to, status) in [
         ("proto-manifest-5", "proto-manifest-6", "unsupported"),
         ("\"threat\": null", "\"threat\": {}", "unsupported"),

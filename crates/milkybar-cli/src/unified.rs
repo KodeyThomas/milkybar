@@ -46,6 +46,7 @@ use crate::lower::hex_of;
 use crate::options::{faults, named_profile};
 use crate::timing::{phase, work_counts};
 use crate::tty::print_gas;
+pub use bundle::LANGUAGE_NAMES;
 pub use fuzz::fuzz;
 pub use scan::scan;
 
