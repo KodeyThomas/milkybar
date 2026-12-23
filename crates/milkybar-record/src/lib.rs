@@ -14,7 +14,7 @@ use milkybar_cert::model::{
 use milkybar_cert::rules::{is_valid_relative_path, parse_secrecy_goal_text};
 use milkybar_cert::schema::EVIDENCE_MANIFEST_FORMAT;
 use milkybar_cert::{ATTACK_WORK_TOTAL_V1, SECRECY_EXTRA_CAP_V1, validate_evidence_bundle};
-use milkybar_core::ast::{GoalKind, MAX_SESSIONS, Protocol, StepItem};
+use milkybar_core::ast::{GoalKind, MAX_SESSIONS, Protocol, StepItem, ThreatDecl};
 use milkybar_core::attack::{
     AttackOptions, AttackReport, MAX_ATTACK_WORK, MAX_SECRECY_EXTRA, Verdict,
 };
@@ -208,29 +208,56 @@ fn source_name(mut name: String) -> String {
     name
 }
 
-fn settings_for(proto: &Protocol) -> SettingsInfo {
+/// The threat model in the terms of a v1 certificate, which has no field for a compromise after a
+/// step, for `interleave` or for `rom`.
+fn settings_for(proto: &Protocol) -> Result<SettingsInfo, RecordError> {
     let mut sessions = 1usize;
     let mut passive = false;
     let mut corrupt = BTreeSet::new();
     let mut leaks = BTreeSet::new();
-    if let Some(t) = &proto.threat {
-        for (_, n) in &t.sessions {
+    if let Some(ThreatDecl {
+        sessions: counts,
+        network: _,
+        passive: is_passive,
+        corrupt: corrupted,
+        corrupt_after,
+        leaks: leaked,
+        interleave,
+        rom_programmable,
+        span: _,
+    }) = &proto.threat
+    {
+        let unrecorded = [
+            (!corrupt_after.is_empty(), "corrupt .. after step"),
+            (
+                leaked.iter().any(|l| l.after_step.is_some()),
+                "leak .. after step",
+            ),
+            (*interleave, "interleave"),
+            (*rom_programmable, "rom programmable"),
+        ];
+        if let Some((_, setting)) = unrecorded.iter().find(|(declared, _)| *declared) {
+            return Err(err(format!(
+                "a v1 certificate cannot record the threat setting `{setting}`"
+            )));
+        }
+        for (_, n) in counts {
             sessions = sessions.max(*n as usize);
         }
-        passive = t.passive;
-        for c in &t.corrupt {
+        passive = *is_passive;
+        for c in corrupted {
             corrupt.insert(source_name(c.name.clone()));
         }
-        for l in &t.leaks {
+        for l in leaked {
             leaks.insert(source_name(format!("{}.{}", l.owner.name, l.var.name)));
         }
     }
-    SettingsInfo {
+    Ok(SettingsInfo {
         sessions,
         passive,
         corrupt: corrupt.into_iter().collect(),
         leaks: leaks.into_iter().collect(),
-    }
+    })
 }
 
 fn count_slots(proto: &Protocol) -> usize {
@@ -335,7 +362,7 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
             "goal declaration does not match `goal secrecy <Role>.<ident>;` with ASCII identifiers and no reserved verdict tokens",
         ));
     }
-    let settings = settings_for(&ast);
+    let settings = settings_for(&ast)?;
     let slots = count_slots(&ast);
     if slots == 0 {
         return Err(err("protocol has no send slots"));
