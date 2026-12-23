@@ -2,7 +2,7 @@
 # Lower every lib/lang library outside unified/ and every examples/lang program, and run its `test` blocks on the
 # interpreter and on the VM (`milkybar test --unified`), which must agree on each. Then run `milkybar lower ct` on every
 # lib/lang function with a `secret` parameter (WS14 M6), its secrets taken from the qualifiers.
-# Exit 1 on any disagreement, warning, lowering error, failing test, or a leak or unknown result in a
+# Exit 1 on any disagreement, warning but L0428, lowering error, failing test, or a leak or unknown result in a
 # well-typed entry. Every library imports what it uses (WS17 M7) and runs as a root.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256,
 # each from a unified build that must do what `lower run` does with the same entry.

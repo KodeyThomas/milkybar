@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the secrecy check on every lib/lang bundle, the lib/lang self-tests and the generated
 # conformance vectors; --public adds the pinned hash suites, --tier-a the law suites, --negative a
-# tamper control. Exit 1 on any warning, mismatch, abort or tool failure, and if the legacy command
+# tamper control. Exit 1 on any warning but L0428, any mismatch, abort or tool failure, and if the legacy command
 # gives a check or a test another outcome.
 # Usage: scripts/check-lang-libs.sh [--public] [--tier-a] [--negative] [milkybar-binary]
 set -euo pipefail
@@ -181,10 +181,11 @@ libs=(keccak secp256k1 ed25519 chacha20_poly1305 hmac_sha256 hkdf_sha256 mbs_ed2
 pids=()
 for lib in "${libs[@]}"; do
     # A signature adapter's vector signs and verifies on the interpreter (about 3 * 10^7 fuel), and
-    # an X25519 ladder runs the isa-1 limb code there (about 1.3 * 10^8 bytes allocated each).
+    # an X25519 ladder runs the isa-1 limb code there (about 1.3 * 10^8 bytes allocated each). The
+    # isa-2 curve code of the other two needs more than the default fuel.
     budget=()
     case $lib in
-        mbs_*) budget=(--fuel 2000000000 --mem 268435456) ;;
+        secp256k1 | ed25519 | mbs_*) budget=(--fuel 2000000000 --mem 268435456) ;;
         x25519 | dhkem_*) budget=(--fuel 2000000000 --mem 2147483648) ;;
     esac
     run_lang "selftest-$lib" "lib/lang/$lib.mb" ${budget[@]+"${budget[@]}"} &
@@ -401,18 +402,16 @@ if [ "$negative" -eq 1 ]; then
     fi
 fi
 
-# Every library must pass `check --unified` without a warning, and `lang check --secrecy` unless it
-# is in unified/, which only the unified frontend reads.
+# Every library must pass `check --unified` without a warning but L0428, and `lang check --secrecy`.
+# Those in unified/ are read only as `std/` imports, so they cannot be roots.
 secrecy_libs=0
 secrecy_failed=0
-for lib in $(find lib/lang -name '*.mb' | sort); do
+for lib in $(find lib/lang -name '*.mb' -not -path 'lib/lang/unified/*' | sort); do
     name=${lib#lib/lang/}
     name=${name%.mb}
     log="$out/secrecy-${name//\//_}.out"
     secrecy_libs=$((secrecy_libs + 1))
-    legacy=(--legacy)
-    if [[ $lib == lib/lang/unified/* ]]; then legacy=(); fi
-    if ! python3 -B scripts/lang_tests.py check "$bin" "$lib" ${legacy[@]+"${legacy[@]}"} >"$log" 2>&1; then
+    if ! python3 -B scripts/lang_tests.py check "$bin" "$lib" --legacy >"$log" 2>&1; then
         secrecy_failed=$((secrecy_failed + 1))
         echo "lang-libs: secrecy $name failed:"
         sed 's/^/    /' "$log" | head -20

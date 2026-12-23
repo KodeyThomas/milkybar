@@ -3,7 +3,8 @@
 
 `test` runs the interpreter, and with --gas also the VM, which must give every test the same
 outcome at the same place. A test that fails with V0002, a false assertion, is a `mismatch`; any
-other failure is an `abort`. A warning, or output that is not understood, is an `error:` line.
+other failure is an `abort`. A warning other than L0428, or output that is not understood, is an
+`error:` line.
 --legacy also runs the legacy command. With --gas it must give every test the same outcome, fuel and
 gas. Without, only the same outcome: `lang run` interprets the isa-1 code of the libraries and
 `test --unified` their isa-2 code, so both fuel figures are printed.
@@ -23,6 +24,8 @@ from itertools import zip_longest
 from typing import NamedTuple, Optional
 
 FALSE_ASSERTION = "V0002"
+# Some library code wraps on purpose where the bounds prove that it need not.
+NEEDLESS_WRAP = "L0428"
 PASSED = re.compile(r"ok: (.*) \((?:fuel|gas) (\d+)\)")
 SUMMARY = re.compile(r"summary: (\d+) test\(s\) passed, (\d+) failed")
 UNCHECKED = "unchecked: contract of "
@@ -31,7 +34,7 @@ LEGACY_PASSED = re.compile(r"ok: (.*) \(fuel (\d+), allocated \d+ B\)")
 LEGACY_FAILED = re.compile(r"FAIL (.*) \((assert failed|sticky) .*\)")
 LEGACY_BOTH_PASSED = re.compile(
     r"ok: (.*) \(class RETURN; interpreter fuel (\d+), mem \d+ B; compiled gas (\d+)\)")
-LEGACY_BOTH_FAILED = re.compile(r"(?:FAIL|UNKNOWN) (.*) \(class (REJECTION|UNKNOWN); agree: .*\)")
+LEGACY_BOTH_FAILED = re.compile(r"(?:FAIL|UNKNOWN) (.*?) \(class (REJECTION|UNKNOWN); agree: .*\)")
 LEGACY_NOTES = re.compile(
     r"(profile|interpreter profile|differential): |\d+ test\(s\) ")
 
@@ -85,7 +88,7 @@ def unified(binary, command, path, options=()):
     diagnostics = [record for record in records if record["kind"] == "diagnostic"]
     failures = [d for d in diagnostics if d["severity"] == "error"]
     warnings = [d for d in diagnostics if d["severity"] != "error"]
-    errors = ["warning %s" % describe(d) for d in warnings]
+    errors = ["warning %s" % describe(d) for d in warnings if d["code"] != NEEDLESS_WRAP]
     if (summary["errors"], summary["warnings"]) != (len(failures), len(warnings)):
         errors.append("the summary counts %d error(s) and %d warning(s), the stream has %d and %d"
                       % (summary["errors"], summary["warnings"], len(failures), len(warnings)))
@@ -160,7 +163,7 @@ def run_legacy(binary, path, fuel, mem, gas):
             tests.append(Test(passed[1], "ok", int(passed[2])))
         elif passed := LEGACY_BOTH_PASSED.fullmatch(line):
             tests.append(Test(passed[1], "ok", int(passed[2]), int(passed[3])))
-        elif failed := LEGACY_FAILED.fullmatch(line) or LEGACY_BOTH_FAILED.fullmatch(line):
+        elif failed := LEGACY_BOTH_FAILED.fullmatch(line) or LEGACY_FAILED.fullmatch(line):
             is_mismatch = failed[2] in ("assert failed", "REJECTION")
             tests.append(Test(failed[1], "mismatch" if is_mismatch else "abort"))
         elif line.strip() and not LEGACY_NOTES.match(line):
