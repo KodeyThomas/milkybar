@@ -52,6 +52,58 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
+const LABELLED: &str = r#"
+struct Share { key: secret u64, id: public u64, tag: [secret u8; 2] }
+fn split(k: secret u64, n: public u64) -> Share {
+    let mask: secret u64 = declassify(k ^ n, "r");
+    let mut tag: secret [u8; 2] = declassify([1u8; 2], "r");
+    for i in 0..2 { tag[i] = 3u8; }
+    return declassify(Share { key: mask, id: n, tag: tag }, "r");
+}
+fn open(s: Share) -> public u64 {
+    if declassify(s.key == 0, "r") { return declassify(s.id, "r"); }
+    assert(declassify(s.id < 100, "r"));
+    return declassify(s.key +% s.id, "r");
+}
+test "a share opens" {
+    let s = declassify(split(6, 3), "r");
+    assert(declassify(s.tag == [3, 3] && open(s) == 8, "r"));
+}
+test "a share is refused" { assert(declassify(open(split(1, 200)) == 0, "r")); }
+"#;
+
+type Drivers = Vec<(String, Result<Vec<u8>, String>)>;
+
+fn drivers(program: &ir::Program) -> Drivers {
+    let drivers = lower_test_drivers(program, &Profile::researcher(1_000_000_000_000));
+    let bytes = drivers.into_iter().map(|d| {
+        let lowered = d.driver.map(|l| l.bytes);
+        (d.name, lowered.map_err(|e| format!("{e:?}")))
+    });
+    bytes.collect()
+}
+
+#[test]
+fn labels_and_releases_in_a_source_leave_the_bytecode_unchanged() {
+    let plain = LABELLED
+        .replace("secret ", "")
+        .replace("public ", "")
+        .replace("declassify", "")
+        .replace(", \"r\"", "");
+    let [labelled, plain] = [LABELLED, &plain].map(|source| {
+        let checked = preview::check("m.mb", |_| Some(source.to_string())).checked;
+        checked
+            .unwrap_or_else(|e| panic!("{source}: {e:?}"))
+            .program
+    });
+    assert_eq!(labelled.funcs[0].labels.params[0], Some(Label::Secret));
+    assert_eq!(plain.funcs[0].labels.params[0], None);
+    let expected = drivers(&plain);
+    assert_eq!(expected.len(), 2);
+    assert!(expected.iter().all(|(_, d)| d.is_ok()), "{expected:?}");
+    assert_eq!(drivers(&labelled), expected);
+}
+
 fn qualify(label: Label, ty: &mut Type) {
     if *ty != Type::Unit && !matches!(ty, Type::Qualified(..)) {
         *ty = Type::Qualified(label, Box::new(mem::replace(ty, Type::Unit)));
@@ -115,7 +167,7 @@ fn annotate(program: &mut Program) {
 
 #[test]
 fn qualifiers_and_declassify_leave_library_bytecode_unchanged() {
-    let mut drivers = 0;
+    let mut lowered = 0;
     for (label, source) in sources() {
         let tokens = lexer::lex(&source).expect("lex");
         let plain = parser::parse(&tokens).expect("parse");
@@ -126,23 +178,11 @@ fn qualifiers_and_declassify_leave_library_bytecode_unchanged() {
         annotate(&mut annotated);
         let annotated_ir = check(&annotated)
             .unwrap_or_else(|diags| panic!("{label}: annotated program rejected: {diags:?}"));
-        let profile = Profile::researcher(1_000_000_000_000);
-        let bytes = |ir| {
-            lower_test_drivers(ir, &profile)
-                .into_iter()
-                .map(|d| {
-                    (
-                        d.name,
-                        d.driver.map(|l| l.bytes).map_err(|e| format!("{e:?}")),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let expected = bytes(&plain_ir);
-        assert_eq!(bytes(&annotated_ir), expected, "{label}");
-        drivers += expected.iter().filter(|(_, d)| d.is_ok()).count();
+        let expected = drivers(&plain_ir);
+        assert_eq!(drivers(&annotated_ir), expected, "{label}");
+        lowered += expected.iter().filter(|(_, d)| d.is_ok()).count();
     }
-    assert!(drivers >= 120, "only {drivers} drivers lowered");
+    assert!(lowered >= 120, "only {lowered} drivers lowered");
 }
 
 fn release(e: &mut ir::Expr) {
@@ -200,26 +240,17 @@ fn label_program(program: &mut ir::Program) {
 }
 
 #[test]
-fn labels_and_releases_leave_the_bytecode_of_unified_modules_unchanged() {
-    let profile = Profile::researcher(1_000_000_000_000);
-    let bytes = |program: &ir::Program| -> Vec<_> {
-        let drivers = lower_test_drivers(program, &profile).into_iter();
-        let bytes = drivers.map(|d| {
-            let lowered = d.driver.map(|l| l.bytes);
-            (d.name, lowered.map_err(|e| format!("{e:?}")))
-        });
-        bytes.collect()
-    };
-    let mut drivers = 0;
+fn labels_and_releases_leave_the_bytecode_of_the_library_unchanged() {
+    let mut lowered = 0;
     for (file, _) in stdlib::FILES {
         let root = format!("std/{file}");
         let checked = preview::check(&root, module::std_file).checked;
         let plain = checked.unwrap_or_else(|e| panic!("{root}: {e:?}")).program;
         let mut labelled = plain.clone();
         label_program(&mut labelled);
-        let expected = bytes(&plain);
-        assert_eq!(bytes(&labelled), expected, "{root}");
-        drivers += expected.iter().filter(|(_, d)| d.is_ok()).count();
+        let expected = drivers(&plain);
+        assert_eq!(drivers(&labelled), expected, "{root}");
+        lowered += expected.iter().filter(|(_, d)| d.is_ok()).count();
     }
-    assert!(drivers >= 120, "only {drivers} drivers lowered");
+    assert!(lowered >= 120, "only {lowered} drivers lowered");
 }

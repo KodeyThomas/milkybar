@@ -3245,7 +3245,7 @@ fn unsupported(span: Span, what: &'static str) -> LowerError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use milkybar_lang::compile;
+    use milkybar_lang::preview;
 
     #[test]
     fn internal_signature_word_limit_boundary() {
@@ -3255,7 +3255,8 @@ fn over_param(a: [u8; 65536]) -> u8 { return 0u8; }
 fn over_ret(a: u8) -> [u8; 65536] { return [0u8; 65536]; }
 fn entry() -> u8 { return 0u8; }
 ";
-        let program = compile(source).expect("boundary functions compile");
+        let loaded = preview::check("main.mb", |_| Some(source.to_string()));
+        let program = loaded.checked.expect("the source checks").program;
         let layout = Layout::of(&program);
         let func = |name: &str| {
             program

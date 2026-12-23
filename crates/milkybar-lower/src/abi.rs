@@ -884,13 +884,18 @@ pub(crate) fn entry_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use milkybar_lang::compile;
+    use milkybar_lang::preview;
+
+    fn compile(source: &str) -> ir::Program {
+        let loaded = preview::check("main.mb", |_| Some(source.to_string()));
+        loaded.checked.expect("the source checks").program
+    }
 
     #[test]
     fn entry_fixed_bytes_word_limit_boundary() {
         let max_len = u64::from(u16::MAX) * 32;
         let at_source = format!("fn f(a: [u8; {max_len}]) -> u8 {{ return a[0]; }}");
-        let at_program = compile(&at_source).expect("boundary entry compiles");
+        let at_program = compile(&at_source);
         let at_func = at_program
             .funcs
             .iter()
@@ -906,7 +911,7 @@ mod tests {
 
         let over_len = max_len + 1;
         let over_source = format!("fn f(a: [u8; {over_len}]) -> u8 {{ return a[0]; }}");
-        let over_program = compile(&over_source).expect("over-boundary entry compiles");
+        let over_program = compile(&over_source);
         let over_func = over_program
             .funcs
             .iter()
