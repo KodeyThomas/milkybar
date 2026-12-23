@@ -1,7 +1,7 @@
 #[path = "common/trees.rs"]
 mod trees;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::panic::catch_unwind;
 
@@ -86,7 +86,7 @@ fn a_mutated_tree_never_stops_the_analyzer() {
         .map(|entry| (entry.name, words(entry.text)))
         .collect();
     let mut rng = Sha256CtrDrbg::new([0x6d; 32]);
-    let (mut trees, mut codes) = (0, BTreeSet::new());
+    let (mut trees, mut codes) = (0, BTreeMap::new());
     while trees < 5000 {
         let (name, words) = &saved[below(&mut rng, saved.len())];
         let Some(tree) = mutated(words, &mut rng) else {
@@ -95,7 +95,9 @@ fn a_mutated_tree_never_stops_the_analyzer() {
         trees += 1;
         let found = catch_unwind(|| analyze(&tree));
         let found = found.unwrap_or_else(|_| panic!("{name}:\n{}", trees::write(&tree)));
-        codes.extend(found.iter().map(|d| d.code));
+        for d in &found {
+            *codes.entry(d.code).or_insert(0) += 1;
+        }
     }
     println!("tree mutations reach {} codes: {codes:?}", codes.len());
 }

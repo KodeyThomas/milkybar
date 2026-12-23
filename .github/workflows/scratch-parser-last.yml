@@ -35,10 +35,13 @@ jobs:
             cargo test --release --locked -p milkybar-core --test false_holds_gen
       - name: Write the records
         run: |
+          cargo test --release --locked -p milkybar-source --test tokens
           cargo test --release --locked -p milkybar-cli --test frontend_smoke write_the -- --nocapture
           cargo test --release --locked -p milkybar-proto --test core_trees
           cd records && sha256sum -- * && wc -c -- *
+          grep -c '^== ' generated.txt
           grep '^== ' generated.txt | awk '{print $2}' | sort | uniq -c
+          grep '^== ' stopped.txt
           grep '^== ' mutated.txt
       - uses: actions/upload-artifact@v7
         with:

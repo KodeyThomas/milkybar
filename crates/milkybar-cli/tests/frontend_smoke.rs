@@ -10,7 +10,9 @@ use milkybar_core::{analyzer, ast, parser, span};
 use milkybar_host::SplitMix64;
 use milkybar_host::oracle::RunOptions;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, U256, call_function, module, preview, secrecy};
+use milkybar_lang::{
+    Diagnostic, InterpOptions, U256, call_function, codes, module, preview, secrecy,
+};
 use milkybar_proto::plan::Program;
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
@@ -126,11 +128,9 @@ fn mutated_sources() {
 }
 
 fn findings(source: &str, tree: &ast::Protocol) -> (Vec<&'static str>, String) {
-    let errors: Vec<_> = (analyzer::analyze(tree).into_iter())
-        .filter(|d| d.severity == span::Severity::Error)
-        .collect();
-    let codes = errors.iter().map(|d| d.code).collect();
-    let shown: Vec<_> = (errors.iter())
+    let found = analyzer::analyze(tree);
+    let codes = found.iter().map(|d| d.code).collect();
+    let shown: Vec<_> = (found.iter())
         .map(|d| {
             let at = source.get(d.span.start..d.span.end).unwrap_or_default();
             format!("{} `{}`", d.code, at.lines().next().unwrap_or_default())
@@ -143,27 +143,24 @@ fn findings(source: &str, tree: &ast::Protocol) -> (Vec<&'static str>, String) {
     (codes, shown)
 }
 
-/// What the legacy parser read of the mutated texts that this test gave it before #525, and of the
-/// next ones of the same seed.
-#[test]
-fn write_the_answer_to_an_escaped_character_of_two_bytes() {
-    for value in ["b\"\\é\"", "\"\\é\""] {
-        let src = format!("test \"t\" {{ assert {value} == {value}; }}");
-        let found = std::panic::catch_unwind(|| {
-            let loaded = preview::check("root.mb", |_| Some(src.clone()));
-            let errors = loaded.checked.err().unwrap_or_default();
-            let spans = errors.iter().map(|d| (d.code, d.span.start, d.span.end));
-            let spans: Vec<_> = spans.collect();
-            let is_whole = |&(_, start, end): &(_, usize, usize)| src.get(start..end).is_some();
-            format!(
-                "{spans:?}, whole characters: {}",
-                spans.iter().all(is_whole)
-            )
-        });
-        println!("escaped {value}: {:?}", found.map_err(|_| "PANIC"));
-    }
+/// The bytes of the character inside which the legacy lexer sliced the source. Any other panic is
+/// unexpected and goes on.
+fn split_character(stopped: Box<dyn std::any::Any + Send>) -> (String, usize, usize) {
+    let Some(reason) = stopped.downcast_ref::<String>().cloned() else {
+        std::panic::resume_unwind(stopped);
+    };
+    let bytes = (reason.split_once("is not a char boundary; it is inside "))
+        .and_then(|(_, inside)| inside.split_once(" (bytes ")?.1.split_once(" of string)"))
+        .and_then(|(bytes, _)| bytes.split_once(".."))
+        .and_then(|(start, end)| Some((start.parse().ok()?, end.parse().ok()?)));
+    let Some((start, end)) = bytes else {
+        std::panic::resume_unwind(stopped);
+    };
+    (reason, start, end)
 }
 
+/// What the legacy parser read of the mutated texts that this test gave it before #525, and of the
+/// next ones of the same seed.
 #[test]
 fn write_the_mutated_protocols() {
     on_main_stack(record_the_mutated_protocols);
@@ -179,8 +176,13 @@ fn record_the_mutated_protocols() {
     let mut codes = BTreeSet::new();
     let (mut read, mut refused, mut unified) = (0, 0, 0);
     let (mut texts, mut trees_text) = (String::new(), String::new());
-    for n in 0..60_000 {
+    let (mut stopped_texts, mut outcomes) = (String::new(), [0; 4]);
+    const POPULATION: usize = 60_000;
+    for n in 0..POPULATION {
         if n == 2000 {
+            println!(
+                "before #525: [read, refused, stopped, with a unified error there] = {outcomes:?}"
+            );
             println!(
                 "before #525: {read} of 2000 texts read, {refused} with errors, {unified} programs"
             );
@@ -188,11 +190,39 @@ fn record_the_mutated_protocols() {
         }
         let seed = &seeds[below(&mut rng, seeds.len())];
         let src = mutate(&mut rng, seed);
-        let Ok(parsed) = std::panic::catch_unwind(|| parser::parse_str(&src)) else {
-            let unified = std::panic::catch_unwind(|| program(&src).is_some());
-            println!("text {n} stops the legacy lexer; the unified frontend: {unified:?}");
-            continue;
+        let parsed = match std::panic::catch_unwind(|| parser::parse_str(&src)) {
+            Ok(parsed) => parsed,
+            Err(stopped) => {
+                let (reason, start, end) = split_character(stopped);
+                let is_escaped = src.as_bytes()[start - 1] == b'\\';
+                let start = start - usize::from(is_escaped);
+                let loaded = preview::check("root.mb", |path| match path {
+                    "root.mb" => Some(src.clone()),
+                    _ => module::std_file(path),
+                });
+                let errors = loaded
+                    .checked
+                    .expect_err("a text without a bad byte literal");
+                let is_whole = |d: &Diagnostic| src.get(d.span.start..d.span.end).is_some();
+                assert!(errors.iter().all(is_whole), "{errors:?}\n{src}");
+                let there: Vec<_> = (errors.iter())
+                    .filter(|d| (d.span.start, d.span.end) == (start, end))
+                    .map(|d| d.code)
+                    .collect();
+                println!(
+                    "text {n}: the legacy lexer stops: {reason}; escaped: {is_escaped}; unified there: {there:?}, {} errors, the first {} at {:?}",
+                    errors.len(),
+                    errors[0].code,
+                    errors[0].span
+                );
+                outcomes[3] += usize::from(there == [codes::BAD_ESCAPE]);
+                let sha256 = sha256_hex(src.as_bytes());
+                stopped_texts += &format!("== text {n}, {start}..{end} {sha256}\n{src}\n");
+                outcomes[2] += 1;
+                continue;
+            }
         };
+        outcomes[usize::from(parsed.is_err())] += 1;
         let Ok(tree) = parsed else {
             continue;
         };
@@ -203,7 +233,9 @@ fn record_the_mutated_protocols() {
         }
         let (mut found, name) = findings(&src, &tree);
         if n < 2000 {
-            refused += usize::from(!found.is_empty());
+            refused += usize::from(
+                (analyzer::analyze(&tree).iter()).any(|d| d.severity == span::Severity::Error),
+            );
         }
         if src.len() > 3000 || src.contains("%%%%") || src.contains("\n== ") {
             continue;
@@ -224,10 +256,15 @@ fn record_the_mutated_protocols() {
         texts += &format!("{src}{END}");
         trees_text += &format!("== {name} {sha256}\n{}\n", trees::write(&tree));
     }
+    println!(
+        "all {POPULATION}: [read, refused, stopped, of them with one unified error there] = {outcomes:?}"
+    );
+    assert_eq!(outcomes[..3].iter().sum::<usize>(), POPULATION);
     println!("kept: {} codes: {kept:?}", kept.len());
     let records = PathBuf::from(std::env::var_os("RECORDS").expect("RECORDS"));
     std::fs::write(records.join("mutated_sources.txt"), texts).unwrap();
     std::fs::write(records.join("mutated.txt"), trees_text).unwrap();
+    std::fs::write(records.join("stopped.txt"), stopped_texts).unwrap();
 }
 
 fn too_deep(src: &str) {
