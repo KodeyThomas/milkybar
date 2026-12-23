@@ -224,7 +224,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C140 | symmetric `c140_a_failed_decryption_ends_the_role_at_its_site`, cli `c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run` | |
 | C141 | keys `c141_both_schemes_sign_the_message_of_the_specification` | |
 | C142 | keys `c142_both_ends_derive_the_key_of_the_specification`, keys `c142_a_zero_ciphertext_or_key_rejects_the_entry_at_the_operation` | |
-| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check`, cli `c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well` | |
+| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check`, cli `c143_an_unused_ecdsa_declaration_leaves_every_goal_of_a_scan_unknown`, cli `c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well` | |
 | C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
 | C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one`, state `c145_a_forged_ciphertext_leaves_the_counter_for_a_genuine_one` | |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
