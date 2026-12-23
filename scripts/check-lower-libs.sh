@@ -86,35 +86,81 @@ done
 
 # Constant-time cross-check (WS14 M6). Struct values do not cross the entry ABI (M7), so each
 # `secret`-annotated function runs through a wrapper with the same `secret` parameters; public
-# points and keys are fixed in the wrapper. Each wrapper imports its library from `std/`.
-# Fields: `lower ct` flags | wrapper.
-ct_entries='|import "std/ed25519.mb" as ed; fn ct_emul_base(k: secret u256) -> u256 { return ed::emul(k, ed::B).x; }
-|import "std/ed25519.mb" as ed; fn ct_emul(k: secret u256) -> u256 { let p = ed::EPoint { x: ed::fe_add(ed::B.x, ed::B.x), y: ed::fe_add(ed::B.y, ed::B.y), z: 2u256, t: ed::fe_add(ed::B.t, ed::B.t) }; return ed::emul(k, p).x; }
-|import "std/secp256k1.mb" as secp; fn ct_pmul_base(k: secret u256) -> u256 { return secp::pmul(k, secp::G).x; }
-|import "std/secp256k1.mb" as secp; fn ct_pmul(k: secret u256) -> u256 { return secp::pmul(k, secp::pdbl(secp::G)).x; }
---bytes-arg sk=1|import "std/ecdsa_secp256k1.mb" as ecdsa; fn ct_ecdsa_public_key(sk: secret bytes) -> [u8; 65] { return ecdsa::ecdsa_public_key(sk).e.b; }
---bytes-arg sk=1 --bytes-arg msg=1|import "std/ecdsa_secp256k1.mb" as ecdsa; fn ct_ecdsa_sign(sk: secret bytes, msg: bytes) -> [u8; 72] { return ecdsa::ecdsa_sign(sk, msg).b; }
---bytes-arg scalar=1|import "std/ecdh_secp256k1.mb" as ecdh; fn ct_ecdh_shared(scalar: secret bytes) -> [u8; 32] { return ecdh::ecdh_shared(b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00\x02\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80" + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b", scalar).b; }
---bytes-arg sk=1|import "std/bip340.mb" as bip; fn ct_bip340_key(sk: secret bytes) -> [u8; 32] { return bip::bip340_key(sk).b; }
---bytes-arg sk=1 --bytes-arg msg=1 --bytes-arg aux=1|import "std/bip340.mb" as bip; fn ct_bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> [u8; 64] { return bip::bip340_sign(sk, msg, aux).b; }
---bytes-arg seed=1|import "std/ed25519_sig.mb" as edsig; fn ct_ed25519_public_key(seed: secret bytes) -> [u8; 32] { return edsig::ed25519_public_key(seed).b; }
---bytes-arg seed=1 --bytes-arg msg=1|import "std/ed25519_sig.mb" as edsig; fn ct_ed25519_sign(seed: secret bytes, msg: bytes) -> [u8; 64] { return edsig::ed25519_sign(seed, msg).b; }
---samples 8|import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_shared(sk: secret [u8; 32]) -> [u8; 32] { return kem::decaps(sk, [9u8; 32]).k; }'
-secret_params() { grep -oE '[a-z_0-9]+: secret [a-z0-9]+' <<<"$1" | tr '\n' ' '; }
-# Every annotated function needs a wrapper with the same `secret` parameters.
-while IFS=: read -r file _ signature; do
-    name=$(sed -E 's/^fn ([a-z_0-9]+).*/\1/' <<<"$signature")
-    wrapper=$(grep -F "fn ct_$name(" <<<"$ct_entries" | cut -d"|" -f2 || true)
-    if [ -z "$wrapper" ] || [ "$(secret_params "$wrapper")" != "$(secret_params "$signature")" ]; then
-        echo "FAIL ct $name ($file): no wrapper with its \`secret\` parameters in check-lower-libs.sh"
-        failures=$((failures + 1))
-    fi
-done < <(grep -rnE --include='*.mb' '^fn [a-z_0-9]+\(.*: secret ' lib/lang)
-while IFS='|' read -r flags wrapper; do
+# points and keys are fixed in the wrapper. A wrapper imports its library from `std/`. One without
+# an import calls a private function, and runs at the end of a copy of the library.
+# Fields: library:function | `lower ct` flags | wrapper.
+ct_entries='ed25519.mb:emul_base||fn ct_emul_base(k: secret u256) -> u256 { return emul_base(k).x; }
+ed25519.mb:emul||import "std/ed25519.mb" as ed; fn ct_emul_generator(k: secret u256) -> u256 { return ed::emul(k, ed::B).x; }
+ed25519.mb:emul||import "std/ed25519.mb" as ed; fn ct_emul(k: secret u256) -> u256 { let p = ed::EPoint { x: ed::fe_add(ed::B.x, ed::B.x), y: ed::fe_add(ed::B.y, ed::B.y), z: 2u256, t: ed::fe_add(ed::B.t, ed::B.t) }; return ed::emul(k, p).x; }
+secp256k1.mb:pmul_base||fn ct_pmul_base(k: secret u256) -> u256 { return pmul_base(k).x; }
+secp256k1.mb:pmul||import "std/secp256k1.mb" as secp; fn ct_pmul_generator(k: secret u256) -> u256 { return secp::pmul(k, secp::G).x; }
+secp256k1.mb:pmul||import "std/secp256k1.mb" as secp; fn ct_pmul(k: secret u256) -> u256 { return secp::pmul(k, secp::pdbl(secp::G)).x; }
+ecdsa_secp256k1.mb:ecdsa_public_key|--bytes-arg sk=1|import "std/ecdsa_secp256k1.mb" as ecdsa; fn ct_ecdsa_public_key(sk: secret bytes) -> [u8; 65] { return ecdsa::ecdsa_public_key(sk).e.b; }
+ecdsa_secp256k1.mb:ecdsa_sign|--bytes-arg sk=1 --bytes-arg msg=1|import "std/ecdsa_secp256k1.mb" as ecdsa; fn ct_ecdsa_sign(sk: secret bytes, msg: bytes) -> [u8; 72] { return ecdsa::ecdsa_sign(sk, msg).b; }
+ecdh_secp256k1.mb:ecdh_shared|--bytes-arg scalar=1|import "std/ecdh_secp256k1.mb" as ecdh; fn ct_ecdh_shared(scalar: secret bytes) -> [u8; 32] { return ecdh::ecdh_shared(b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00\x02\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80" + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b", scalar).b; }
+bip340.mb:bip340_key|--bytes-arg sk=1|import "std/bip340.mb" as bip; fn ct_bip340_key(sk: secret bytes) -> [u8; 32] { return bip::bip340_key(sk).b; }
+bip340.mb:bip340_sign|--bytes-arg sk=1 --bytes-arg msg=1 --bytes-arg aux=1|import "std/bip340.mb" as bip; fn ct_bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> [u8; 64] { return bip::bip340_sign(sk, msg, aux).b; }
+ed25519_sig.mb:ed25519_public_key|--bytes-arg seed=1|import "std/ed25519_sig.mb" as edsig; fn ct_ed25519_public_key(seed: secret bytes) -> [u8; 32] { return edsig::ed25519_public_key(seed).b; }
+ed25519_sig.mb:ed25519_sign|--bytes-arg seed=1 --bytes-arg msg=1|import "std/ed25519_sig.mb" as edsig; fn ct_ed25519_sign(seed: secret bytes, msg: bytes) -> [u8; 64] { return edsig::ed25519_sign(seed, msg).b; }
+mbs_bip340.mb:mbs_bip340_pk||import "std/mbs_bip340.mb" as mbs; fn ct_mbs_bip340_pk(sk: secret [u8; 32]) -> [u8; 32] { return mbs::mbs_bip340_pk(sk); }
+mbs_bip340.mb:mbs_bip340_sign|--bytes-arg msg=1|import "std/mbs_bip340.mb" as mbs; fn ct_mbs_bip340_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] { return mbs::mbs_bip340_sign(sk, msg); }
+mbs_ed25519.mb:mbs_ed25519_pk||import "std/mbs_ed25519.mb" as mbs; fn ct_mbs_ed25519_pk(sk: secret [u8; 32]) -> [u8; 32] { return mbs::mbs_ed25519_pk(sk); }
+mbs_ed25519.mb:mbs_ed25519_sign|--bytes-arg msg=1|import "std/mbs_ed25519.mb" as mbs; fn ct_mbs_ed25519_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] { return mbs::mbs_ed25519_sign(sk, msg); }
+x25519.mb:x25519||import "std/x25519.mb" as x; fn ct_x25519(k: secret [u8; 32]) -> [u8; 32] { return x::x25519(k, [9u8; 32]); }
+x25519.mb:base||import "std/x25519.mb" as x; fn ct_x25519_base(k: secret [u8; 32]) -> [u8; 32] { return x::base(k); }
+dhkem_x25519_hkdf_sha256.mb:dhkem_shared|--bytes-arg context=2|fn ct_dhkem_shared(dh: secret [u8; 32], context: bytes) -> [u8; 32] { return dhkem_shared(dh, context).k; }
+dhkem_x25519_hkdf_sha256.mb:pk||import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_pk(sk: secret [u8; 32]) -> [u8; 32] { return kem::pk(sk); }
+dhkem_x25519_hkdf_sha256.mb:encaps||import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_encaps(r: secret [u8; 32]) -> [u8; 32] { return kem::encaps([9u8; 32], r); }
+dhkem_x25519_hkdf_sha256.mb:key||import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_key(r: secret [u8; 32]) -> [u8; 32] { return kem::key([9u8; 32], r).k; }
+dhkem_x25519_hkdf_sha256.mb:decaps|--samples 8|import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_decaps(sk: secret [u8; 32]) -> [u8; 32] { return kem::decaps(sk, [9u8; 32]).k; }'
+secret_params() { grep -oE '[a-z_0-9]+: secret [^,)]+' <<<"$1" | tr '\n' ' '; }
+# Prints library:function for each function that no wrapper among the entries $1 calls with the same
+# `secret` parameters, and library:line for a `secret` that is not in a signature on one line.
+unwrapped() {
+    local declares='^(pub )?fn ([a-z_0-9]+)\(' library line signature name target wrapper found
+    while IFS=: read -r library line signature; do
+        name=$line
+        if [[ $signature =~ $declares ]]; then
+            name=${BASH_REMATCH[2]}
+        fi
+        found=0
+        while IFS='|' read -r target _ wrapper; do
+            if [ "$target" = "$library:$name" ] && [[ $wrapper =~ [^a-z_0-9]$name\( ]] &&
+                [ "$(secret_params "$wrapper")" = "$(secret_params "$signature")" ]; then
+                found=1
+            fi
+        done <<<"$1"
+        if [ "$found" = 0 ]; then
+            echo "$library:$name"
+        fi
+    done < <(grep -rnE --include='*.mb' '^[^/"]*: secret ' lib/lang | sed 's|^lib/lang/||')
+}
+for target in $(unwrapped "$ct_entries"); do
+    echo "FAIL ct $target: no wrapper with its \`secret\` parameters in check-lower-libs.sh"
+    failures=$((failures + 1))
+done
+# The same check must report every function above if its wrapper is gone or takes its secrets as
+# public.
+wrapped=$(cut -d'|' -f1 <<<"$ct_entries" | sort -u)
+unreported=$(for entries in "" "${ct_entries//: secret /: }"; do
+    comm -13 <(unwrapped "$entries" | sort -u) <(echo "$wrapped")
+done)
+if [ -n "$unreported" ]; then
+    echo "FAIL ct wrappers: the check passes without a wrapper for ${unreported//$'\n'/, }"
+    failures=$((failures + 1))
+else
+    echo "ok ct wrappers: each of $(wc -l <<<"$wrapped") functions is reported without its wrapper"
+fi
+cp -R lib/lang "$work/lang"
+while IFS='|' read -r target flags wrapper; do
     entry=$(sed -E 's/.*fn (ct_[a-z_0-9]+)\(.*/\1/' <<<"$wrapper")
-    printf '%s\n' "$wrapper" >"$work/$entry.mb"
+    source=$work/$entry.mb
+    if [[ $wrapper != import* ]]; then
+        source=$work/lang/${target%:*}
+    fi
+    printf '%s\n' "$wrapper" >>"$source"
     read -ra extra <<<"$flags"
-    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" "${budget[@]}" ${extra[@]+"${extra[@]}"} 2>&1); then
+    if out=$("$bin" lower ct "$source" --entry "$entry" "${budget[@]}" ${extra[@]+"${extra[@]}"} 2>&1); then
         classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
         echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
     else
