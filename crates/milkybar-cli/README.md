@@ -1052,22 +1052,26 @@ that the editor names. The rules are
 ### `milkybar debug`
 
 ```sh
+milkybar debug examples/goals/schnorr.mb
 milkybar debug examples/goals/schnorr.mb --out trace.json
 ```
 
 `debug` checks and lowers the protocol as `run` does, runs one honest session on the VM under the
-default profile, and writes what ran to a file for the [debugger](../../gui/README.md). It takes no
-seed, profile or fault, opens no viewer and no connection, and prints `wrote trace.json`.
+default profile, and opens the [debugger](../../gui/README.md) in your default browser. It prints
+the path to the local page. No server or separate GUI build is needed. The page and its fonts
+stay in a temporary directory; remove that directory when done. If the browser cannot launch,
+open the printed path manually. The command takes no seed, profile or fault.
 
-`--out` is required and names a file that does not exist yet. An existing file or symlink is an
+`--out` writes JSON instead, prints `wrote trace.json` and opens no browser.
+It names a file that does not exist yet. An existing file or symlink is an
 error and stays as it is, and a missing directory is not created. The file is created only after
 the session has been recorded, and is removed if it cannot be written in full. Neither the source
 nor `--out` can be `-`.
 
 | Code | Meaning |
 |---|---|
-| 0 | The trace was written. An entry in it can still have failed: read its `status`. |
-| 1 | Usage, read, check or write error, or nothing to record. There is no new file. |
+| 0 | The browser launcher succeeded or the trace was exported. An entry can still have failed. |
+| 1 | Usage, read, check, write or launch error, or nothing to record. |
 
 A root without a protocol, a protocol with [handlers](#handlers-and-events), one that does not fit
 the default profile and a build directory cannot be recorded.

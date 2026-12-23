@@ -131,7 +131,7 @@ window.MilkybarTrace = (() => {
 </div>`;
 
   /** Shows a trace that `validate` accepted, over the whole window. Returns a function that closes it. */
-  function open(trace, onClose) {
+  function open(trace, onClose, closeLabel = 'Back to demo') {
     const { protocol, files, entries } = trace;
     // Position `starts[n]` is entry n before its first instruction. Each captured instruction is one further.
     const starts = [];
@@ -164,6 +164,7 @@ window.MilkybarTrace = (() => {
       row.tabIndex = -1;
       return row;
     });
+    $('[data-tv="close"]').firstChild.textContent = closeLabel + ' ';
     $('.tv-entries').append(...rows);
     $('.tv-protocol').textContent = protocol;
     $('.tv-file').textContent = $('.tv-file').title = files[0];

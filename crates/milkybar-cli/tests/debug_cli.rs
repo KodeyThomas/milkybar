@@ -75,6 +75,49 @@ fn schnorr() -> String {
     fs::read_to_string(repo_root().join("examples/goals/schnorr.mb")).unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn debug_opens_the_recorded_session_unless_exporting() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let dir = Directory::with_schnorr("launch");
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    dir.write(opener, "#!/bin/sh\nprintf '%s' \"$1\" > opened\n");
+    fs::set_permissions(dir.0.join(opener), fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_milkybar"))
+            .current_dir(&dir.0)
+            .env("PATH", &dir.0)
+            .env("TMPDIR", &dir.0)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let exported = run(&["debug", "schnorr.mb", "--out", "session.json"]);
+    assert!(exported.status.success(), "{}", text(&exported));
+    assert!(!dir.0.join("opened").exists());
+    let launched = run(&["debug", "schnorr.mb"]);
+    assert!(launched.status.success(), "{}", text(&launched));
+    let path = dir.read("opened");
+    let html = fs::read_to_string(&path).unwrap();
+    assert!(html.contains(dir.read("session.json").trim()));
+    assert!(html.contains("MilkybarTrace.open("));
+    assert!(String::from_utf8(launched.stdout).unwrap().contains(&path));
+    dir.write(opener, "#!/bin/sh\nexit 1\n");
+    let failed = run(&["debug", "schnorr.mb"]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(
+        String::from_utf8(failed.stderr)
+            .unwrap()
+            .contains("open the browser")
+    );
+}
+
 struct Message {
     role: String,
     direction: String,

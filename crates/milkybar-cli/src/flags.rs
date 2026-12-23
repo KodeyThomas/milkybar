@@ -307,16 +307,16 @@ const COMMANDS: &[Command] = &[
     Command {
         group: Group::Programs,
         path: &["debug"],
-        summary: "Record one session for the debugger",
+        summary: "Open one session in the debugger or export its trace",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[opt(
             "--out",
             "TRACE.json",
-            "file to create for the trace (required); an existing file is never replaced",
+            "export JSON instead of opening the debugger; never replace an existing file",
         )],
         shared: &[],
-        notes: "Check and lower the protocol as `run` does, run one session on the VM under the default\nprofile, and write the entries that ran to a new file as `milkybar-debug-1` JSON. The trace\nholds names, opcodes, source positions and message sizes. It holds no values, stack words,\nseed or source text, and no flag adds them. Exits 0 once the trace is written, even if an\nentry in it failed, and 1 on any error, which leaves no file. Nothing is opened, served or\nsent.",
+        notes: "Run one VM session under the default profile and open a local page in your browser.\nThe printed path stays in temporary storage. No server is started. Use --out on headless\nmachines to write milkybar-debug-1 JSON instead. The trace contains names, opcodes,\nsource positions and message sizes, not values, stack words, seed or source text.\nA failed entry is still recorded. Launch or export errors exit 1.",
     },
     Command {
         group: Group::Programs,

@@ -1,8 +1,16 @@
 # Milkybar debugger
 
-The debugger opens local traces from `milkybar debug`. It starts with a separate demo: 22 recorded runs of [`examples/goals/schnorr.mb`](../examples/goals/schnorr.mb) in which an attacker delivers, alters or drops each message.
+Run one session and open it directly in your browser:
 
-## Open a run
+```sh
+milkybar debug examples/goals/schnorr.mb
+```
+
+The CLI includes the viewer. It prints the local page path, starts no server and needs no separate GUI build. The page stays in temporary storage so it can be reopened.
+
+## Export a run or use the demo
+
+The standalone demo includes 22 recorded runs of [`examples/goals/schnorr.mb`](../examples/goals/schnorr.mb) in which an attacker delivers, alters or drops each message.
 
 From the repository root, with `milkybar` on your path, choose an output file that doesn't already exist:
 
