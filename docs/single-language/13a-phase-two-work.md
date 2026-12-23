@@ -1,12 +1,12 @@
 # 13a · Phase 2 work items
 
-[Plan](README.md) / [Phase 2 proposal](13-phase-two.md) / [Known limitations](12a-known-limitations.md)
+[Plan](README.md) / [Phase 2 proposal](13-phase-two.md) / [Standard library](13b-standard-library.md) / [Known limitations](12a-known-limitations.md)
 
 **Status** — proposal, not normative. Syntax marked *proposed* is not accepted by any version and is not in the [specification](SPEC.md).
 
 ## How to read an item
 
-Names such as 2E1 combine the phase, the area and a number. They are not rules of the specification, where E1 and F1 mean something else.
+Names such as 2E2 combine the phase, the area and a number. They are not rules of the specification, where E2 and F2 mean something else. Areas E to J are on this page. Area K, the standard library, has [its own](13b-standard-library.md).
 
 | Evidence | Meaning |
 |---|---|
@@ -18,23 +18,21 @@ No program was built or run for this proposal. Every item also has to meet the [
 
 ## E. Language and mathematics
 
-Integers, fields, residues, fractions, vectors, matrices, polynomials, quotient rings, curves and pairings [already exist](08-library.md). The gaps are in everyday use, not in the list of domains.
+Integers, fields, residues, fractions, vectors, matrices, polynomials, quotient rings, curves and pairings [already exist](08-library.md). The gaps are in everyday use, not in the list of domains. The library closes most of them. This section has only what needs a compiler change.
 
 | Item | Gap today | Evidence | Proposal | Needs |
 |---|---|---|---|---|
-| **2E1** Library helpers | [commit_reveal.mb](../../examples/unified/commit_reveal.mb) and [reconstruct.mb](../../examples/unified/reconstruct.mb) define the same `is_some` and `filled` | Source | A library module for `Option`, `Result` and arrays of options. No compiler change. | — |
-| **2E2** Shorter error handling | Each fallible step needs another nested `match`. Its arms are single expressions. | Source, [grammar](12-grammar-reference.md#expressions) | One way to return early from a function with an error. Compare a postfix operator with a `let ... else` statement before choosing. | 2E1, to see what a library alone solves |
+| **2E2** Shorter error handling | Each fallible step needs another nested `match`. Its arms are single expressions. | Source, [grammar](12-grammar-reference.md#expressions) | One way to return early from a function with an error. Compare a postfix operator with a `let ... else` statement before choosing. | [2K2](13b-standard-library.md#work-items), to see what a library alone solves |
 | **2E3** Protocol hash in tests | A test, property or contract cannot reach `hash`, because the hash belongs to the protocol ([Y2](SPEC.md#hashes)) | Source, [hash.rs](../../crates/milkybar-lang/src/preview/hash.rs) | Let a test name the suite. The digest is the one that the role computes. | — |
 
 **Example for 2E2.** Three friends split a bill. Adding 1/2 and 1/3 exactly takes three nested `match` blocks today: one for each fraction and one for the sum.
 
 **Accept when**
 
-- 2E1: both examples import the module. Their results and wire bytes stay the same, and a change in gas is explained. `None`, an empty array and a full array are tested.
 - 2E2: the bill example has no nested `match`. An early return keeps the label of a secret condition, so [E10](SPEC.md#secrecy-labels) still refuses it. Both engines agree.
 - 2E3: a tagged digest from a test equals the one from a role. Another suite gives another digest. A test without a suite is still refused.
 
-Other gaps in the [language table](12a-known-limitations.md#language) wait until a reference program needs them.
+The former 2E1, small library helpers, is now 2K2 and 2K3. Other gaps in the [language table](12a-known-limitations.md#language) wait until a reference program needs them. The [language blockers](13b-standard-library.md#language-blockers) of the library are listed with it.
 
 ## F. Composition and many parties
 
@@ -157,13 +155,13 @@ A reference program is a small, complete and useful application of a published t
 
 | Item | Program | Shows | Blocked by |
 |---|---|---|---|
-| **2J1** Release log | A user checks that a software release is in a public log, with the Merkle tree hash of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) | Generic functions, hashes, exact bytes. A reusable `std/` module for inclusion proofs. | Nothing |
-| **2J2** Shared expenses | Flatmates split bills and settle up without losing a cent | Fractions, distinct types, properties, messages | Nothing. 2E1 and 2E2 make it shorter. |
-| **2J3** Sensor channel | A thermometer sends readings with a counter under a shared key. The server refuses altered and repeated ones. | Declared primitives, state, several sessions, goals | 2H1 to show it, 2E3 to test it, 2G2 and 2G3 for the verdicts. 2G5 for repeated readings. |
+| **2J1** Release log | A user checks that a software release is in a public log, with the Merkle tree hash of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) | Generic functions, hashes, exact bytes | [2K6](13b-standard-library.md#work-items), which owns the Merkle module |
+| **2J2** Shared expenses | Flatmates split bills and settle up without losing a cent | Fractions, distinct types, properties, messages | Nothing. 2K2 and 2E2 make it shorter. |
+| **2J3** Sensor channel | A thermometer sends readings with a counter under a shared key. The server refuses altered and repeated ones. | Declared primitives, state, several sessions, goals | 2H1 to show it, 2E3 to test it, 2K8 for the counter check, 2G2 and 2G3 for the verdicts. 2G5 for repeated readings. |
 | **2J4** Committee vote | Five members sign votes, and three approvals open a fund | Families, signatures, timeouts, agreement of members | 2F1 to 2F3. 2G4 for more than one order. |
 | **2J5** Post-quantum handshake | The signed KEM exchange with ML-KEM | An unavailable scheme becoming available | 2H4 |
 
-2J1 and 2J2 can start first, and their obstacles should reorder the other items.
+2J2 can start first. 2J1 follows with the Merkle part of 2K6. Their obstacles should reorder the other items.
 
 **What each page reports**
 

@@ -49,4 +49,4 @@ The numbers correspond to the design topics. Use the [dependency order](09-migra
 
 ## After the migration
 
-[13 · Phase 2 proposal](13-phase-two.md) suggests what to build next, starting from what users can and cannot do today. [13a · Work items](13a-phase-two-work.md) has the evidence and acceptance criteria. Both are drafts for the maintainer. They are not normative and schedule nothing before R8.
+[13 · Phase 2 proposal](13-phase-two.md) suggests what to build next, starting from what users can and cannot do today. [13a · Work items](13a-phase-two-work.md) has the evidence and acceptance criteria, and [13b · Standard library](13b-standard-library.md) covers the library in the same way. All three are drafts for the maintainer. They are not normative and schedule nothing before R8.
