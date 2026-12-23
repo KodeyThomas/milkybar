@@ -1,9 +1,8 @@
 mod common;
 
-use milkybar_core::ast::{self, GoalDecl};
+use milkybar_core::ast::{self, GoalDecl, MAX_EXPAND_DEPTH};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_core::expand::MAX_EXPAND_DEPTH;
 use milkybar_lang::{Diagnostic, module, preview};
 use milkybar_proto::plan::{Plan, Program, Rejected, compile};
 

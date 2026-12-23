@@ -354,6 +354,10 @@ pub fn bytes_width(name: &str) -> Option<u64> {
 
 pub const MAX_SESSIONS: u32 = 8;
 
+/// How deep the calls of helpers may nest when they are inlined, and how many nodes that may add.
+pub const MAX_EXPAND_DEPTH: usize = 32;
+pub const MAX_EXPAND_NODES: usize = 8192;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreatDecl {
     pub sessions: Vec<(Ident, u32)>,
