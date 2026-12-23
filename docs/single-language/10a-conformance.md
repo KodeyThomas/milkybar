@@ -41,6 +41,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | counters | [milkybar-lang/tests/preview_state.rs](../../crates/milkybar-lang/tests/preview_state.rs) |
 | state | [milkybar-proto/tests/state.rs](../../crates/milkybar-proto/tests/state.rs), several sessions of a protocol on the interpreter and on the VM |
 | digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
+| keys | [milkybar-proto/tests/asymmetric.rs](../../crates/milkybar-proto/tests/asymmetric.rs), every session on the interpreter and on the VM under two profiles |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
@@ -210,6 +211,9 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
 | C133 | digests `c133_a_scalar_digest_joins_two_counters` | |
 | C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
+| C141 | keys `c141_both_schemes_sign_the_message_of_the_specification` | |
+| C142 | keys `c142_both_ends_derive_the_key_of_the_specification`, keys `c142_a_zero_ciphertext_or_key_rejects_the_entry_at_the_operation` | |
+| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check`, cli `c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well` | |
 | C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
 | C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one` (a signed message, not a ciphertext) | The forged `ct` of the `aead` |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
@@ -254,4 +258,3 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 |---|---|---|
 | Scheduling | B9 | C51, C52, C81, C85, C87–C89 |
 | Symmetric | R1 | C107, C121, C132, C135–C140, C145 |
-| Asymmetric | R1 | C141–C143 |

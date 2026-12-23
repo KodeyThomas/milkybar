@@ -10,6 +10,7 @@ mod group;
 mod hash;
 mod length;
 mod operator;
+mod primitive;
 mod setup;
 mod shape;
 mod traits;
@@ -33,7 +34,7 @@ use crate::pretty::binop_str;
 use crate::preview::group::member;
 use crate::preview::{
     Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Template,
-    Verify, linked_hash,
+    Verify, linked_hash, linked_primitive,
 };
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Severity, Span};
@@ -1267,6 +1268,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if let Some(curve) = linked_hash(name) {
             return Some(Resolved::Hash(curve));
         }
+        if linked_primitive(name).is_some() {
+            return Some(Resolved::Primitive(name.into()));
+        }
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
@@ -1432,6 +1436,10 @@ impl<'a, N: Size> Checker<'a, N> {
             Resolved::Hash(curve) => {
                 let hashed = self.check_hash(args, ExprFlow { scope, edges })?;
                 (Builtin::Hash, hashed, self.digest_type(curve, span)?)
+            }
+            Resolved::Primitive(name) => {
+                let call = linked_primitive(&name)?;
+                self.check_primitive(&call, args, span, ExprFlow { scope, edges })?
             }
             Resolved::Int(f) => {
                 arity(self, f.name(), 2)?;
@@ -2487,6 +2495,7 @@ impl<'a, N: Size> Checker<'a, N> {
             span: protocol.span,
             groups: protocol.groups.clone(),
             hashes: protocol.hashes.clone(),
+            primitives: protocol.primitives.clone(),
             roles: (protocol.roles.iter().enumerate())
                 .map(|(id, role)| Role {
                     size: origins.get(id).and_then(Origin::size),
@@ -3998,6 +4007,8 @@ enum Resolved {
     Join,
     BeBytes,
     Hash(Option<Curve>),
+    /// An operation of a declared primitive, by its linked name.
+    Primitive(String),
     Int(IntFn),
     Free(FieldFn),
     Associated(usize, Result<FieldFn, String>),

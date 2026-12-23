@@ -2110,10 +2110,10 @@ impl<'a> Ctx<'a> {
         mut flow_of: impl FnMut(&mut Self, &Expr) -> Flow,
     ) -> Flow {
         let ty = args.first().and_then(|ty| match &ty.kind {
-            ExprKind::Ident(name) => Ty::from_name(name),
+            ExprKind::Ident(name) => Some(self.ty_of_name(name)),
             _ => None,
         });
-        let Some(ty) = ty else {
+        let Some(ty) = ty.filter(|ty| *ty != Ty::Error) else {
             self.error(
                 codes::UNKNOWN_TYPE,
                 "a value outside the engine input needs a type",

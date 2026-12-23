@@ -1,0 +1,36 @@
+// Ground truth (derived by hand): signed_kem.mb without the signature.
+//   Server sends its ephemeral epk in the clear and Client encapsulates to
+//   whatever key arrives.
+//   secrecy Client.k: VIOLATED (in the ideal model): the attacker replaces epk
+//     with its own pk(esk'), decapsulates Client's c and learns k.
+//   secrecy Server.esk: HOLDS, esk is on no wire.
+// Expected milkybar: VIOLATED (replayed on the VM, WS20 part a M5b), HOLDS.
+protocol KemUnsigned {
+    group G = Ristretto255;
+    kem Q = dhkem_x25519_hkdf_sha256;
+
+    role Server {}
+    role Client {}
+
+    step offer {
+        Server {
+            secret esk = random(Q.Sk);
+            let epk = Q.pk(esk);
+        }
+        Server -> Client: epk;
+    }
+
+    step answer {
+        Client {
+            secret r = random(Q.Coins);
+            let c = Q.encaps(epk, r);
+            secret k = Q.key(epk, r);
+        }
+        Client -> Server: c;
+    }
+
+    threat { sessions Client = 2, Server = 2; network active; }
+
+    goal secrecy Client.k;
+    goal secrecy Server.esk;
+}

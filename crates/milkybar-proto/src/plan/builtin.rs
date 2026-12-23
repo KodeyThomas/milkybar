@@ -1,5 +1,5 @@
 use milkybar_lang::ir::{self, Builtin, Expr, FieldFn, expr_type};
-use milkybar_lang::preview::{counter, group};
+use milkybar_lang::preview::{Operation, Primitive, counter, group};
 use milkybar_lang::{Bits, TARGET_ISA, Type};
 
 fn returns(program: &ir::Program, ty: &Type, output: &Type, fallible: bool) -> bool {
@@ -23,36 +23,77 @@ fn is_option(program: &ir::Program, ty: &Type, some: &Type) -> bool {
     })
 }
 
+/// Whether Y3 encodes a value of type `ty`.
+fn is_encoded(program: &ir::Program, ty: &Type) -> bool {
+    match ty {
+        Type::Field(id) => (program.fields.get(*id))
+            .is_some_and(|field| group::member(&field.name) == Some("Scalar")),
+        Type::Struct(id) => (program.structs.get(*id)).is_some_and(|def| {
+            def.fixed_bytes().is_some() || group::member(&def.name) == Some("Point")
+        }),
+        _ => false,
+    }
+}
+
 fn is_hash(program: &ir::Program, args: &[Expr], ty: &Type) -> bool {
-    let width = |ty: &Type| ty.fixed_bytes(&program.structs).copied();
-    let is_scalar = |ty: &Type| {
-        matches!(ty, Type::Field(id) if (program.fields.get(*id))
-            .is_some_and(|field| group::member(&field.name) == Some("Scalar")))
-    };
-    let is_point = |ty: &Type| {
-        matches!(ty, Type::Struct(id) if (program.structs.get(*id))
-            .is_some_and(|def| group::member(&def.name) == Some("Point")))
-    };
     let is_counter = |ty: &Type| {
         matches!(ty, Type::Struct(id) if (program.structs.get(*id))
             .is_some_and(|def| def.name == counter::TYPE))
     };
     let is_hashed = |operand: &Expr| {
         let ty = expr_type(operand);
-        width(&ty).is_some() || is_scalar(&ty) || is_point(&ty) || is_counter(&ty)
+        is_encoded(program, &ty) || is_counter(&ty)
     };
     let [Expr::Bytes { value: tag, .. }, operands @ ..] = args else {
         return false;
     };
-    !tag.is_empty()
-        && !operands.is_empty()
-        && operands.iter().all(is_hashed)
-        && (width(ty) == Some(32) || is_scalar(ty))
+    let is_digest = match ty {
+        Type::Struct(id) => (program.structs.get(*id))
+            .is_some_and(|def| def.fixed_bytes() == Some(&32) && def.declared().is_none()),
+        _ => is_encoded(program, ty),
+    };
+    !tag.is_empty() && !operands.is_empty() && operands.iter().all(is_hashed) && is_digest
+}
+
+fn is_operation(program: &ir::Program, primitive: Primitive, args: &[Expr], ty: &Type) -> bool {
+    let declared = |ty: &Type| match ty {
+        Type::Struct(id) => program.structs.get(*id)?.declared(),
+        _ => None,
+    };
+    let Some((name, _)) = declared(&Type::Struct(primitive.declaration)) else {
+        return false;
+    };
+    let is = |ty: &Type, item| declared(ty) == Some((name, item));
+    let operand = |e: &Expr, item| is(&expr_type(e), item);
+    let are_items = |items: &[Expr]| {
+        let is_item =
+            |e: &Expr| matches!(e, Expr::Bytes { .. }) || is_encoded(program, &expr_type(e));
+        !items.is_empty() && items.iter().all(is_item)
+    };
+    match (primitive.operation, args) {
+        (Operation::Pk, [sk]) => operand(sk, "Sk") && is(ty, "Pk"),
+        (Operation::Sign, [sk, items @ ..]) => {
+            operand(sk, "Sk") && are_items(items) && is(ty, "Sig")
+        }
+        (Operation::Verify, [pk, items @ .., sig]) => {
+            operand(pk, "Pk") && are_items(items) && operand(sig, "Sig") && *ty == Type::Bool
+        }
+        (Operation::Encaps, [pk, coins]) => {
+            operand(pk, "Pk") && operand(coins, "Coins") && is(ty, "Ct")
+        }
+        (Operation::Key, [pk, coins]) => {
+            operand(pk, "Pk") && operand(coins, "Coins") && is(ty, "Key")
+        }
+        (Operation::Decaps, [sk, ct]) => operand(sk, "Sk") && operand(ct, "Ct") && is(ty, "Key"),
+        _ => false,
+    }
 }
 
 pub(super) fn is_typed(program: &ir::Program, builtin: Builtin, args: &[Expr], ty: &Type) -> bool {
-    if builtin == Builtin::Hash {
-        return is_hash(program, args, ty);
+    match builtin {
+        Builtin::Hash => return is_hash(program, args, ty),
+        Builtin::Primitive(primitive) => return is_operation(program, primitive, args, ty),
+        _ => {}
     }
     let types: Vec<_> = args.iter().map(expr_type).collect();
     match (builtin, types.as_slice()) {

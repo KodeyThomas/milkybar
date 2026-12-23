@@ -60,6 +60,9 @@ pub const HASH: &str = "$hash";
 
 pub const HASH_SCALAR: &str = "$hash_scalar";
 
+/// A call of this name around a byte literal is a string literal among the operands of a primitive.
+pub const TEXT: &str = "$text";
+
 pub const BE_BYTES: &str = "$be_bytes";
 
 /// The field of a `Bytes<N>` that holds its bytes, which no source can name.

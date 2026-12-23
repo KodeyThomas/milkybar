@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use milkybar_lang::ast::UnOp;
 use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt};
-use milkybar_lang::preview::Curve;
+use milkybar_lang::preview::{Curve, Operation};
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
@@ -18,6 +18,8 @@ pub struct Flow {
     /// The assertions over a secret, nested ones included.
     pub secret_checks: Vec<Span>,
     pub released: Vec<Span>,
+    /// The secret operands of the signature checks, whose time depends on them.
+    pub verified: Vec<Span>,
     pub(super) assignments: Assignments,
 }
 
@@ -203,7 +205,9 @@ struct Tracker<'a> {
     stored: HashMap<Span, BTreeMap<usize, Roots>>,
     secret_checks: Vec<Span>,
     released: Vec<Span>,
+    verified: Vec<Span>,
     scalar: Option<Type>,
+    releases: bool,
     uniform: Vec<bool>,
     changed: bool,
     relabelled: bool,
@@ -241,6 +245,10 @@ pub(super) fn track(
         stored: HashMap::new(),
         secret_checks: Vec::new(),
         released: Vec::new(),
+        verified: Vec::new(),
+        releases: scalar.is_some()
+            || algebra.has_groups()
+            || program.structs.iter().any(|def| def.declared().is_some()),
         scalar: scalar.map(Type::Field),
         uniform: vec![false; sequence.bindings.len()],
         changed: false,
@@ -257,6 +265,7 @@ impl Tracker<'_> {
         self.relabelled = false;
         self.secret_checks.clear();
         self.released.clear();
+        self.verified.clear();
         let (sequence, global) = (self.sequence, self.global);
         for t in &sequence.transitions {
             for action in &t.body {
@@ -288,6 +297,7 @@ impl Tracker<'_> {
             labels,
             secret_checks: self.secret_checks,
             released: self.released,
+            verified: self.verified,
             assignments: Assignments::new(self.stored),
         }
     }
@@ -430,6 +440,49 @@ impl Tracker<'_> {
                 .is_empty()
         {
             self.release(e.span());
+        } else {
+            self.settle_operation(reader, e, locals)?;
+        }
+        Ok(())
+    }
+
+    /// Drops the operands of an operation whose result is public although one of them is secret.
+    fn settle_operation(
+        &mut self,
+        reader: Option<usize>,
+        e: &mut Expr,
+        locals: &Locals<'_>,
+    ) -> Result<(), Diagnostic> {
+        let Expr::Builtin {
+            builtin: Builtin::Primitive(primitive),
+            args,
+            span,
+            ..
+        } = e
+        else {
+            return Ok(());
+        };
+        let mut secret = Vec::with_capacity(args.len());
+        for arg in &*args {
+            secret.push(!self.read(reader, arg, locals)?.is_empty());
+        }
+        if primitive.operation == Operation::Verify {
+            for (arg, _) in args.iter().zip(secret).filter(|(_, secret)| *secret) {
+                if !self.verified.contains(&arg.span()) {
+                    self.verified.push(arg.span());
+                }
+            }
+            args.clear();
+            return Ok(());
+        }
+        let is_public = match primitive.operation {
+            Operation::Sign => !secret[1..].contains(&true),
+            Operation::Mac | Operation::Enc => secret[0],
+            operation => operation.is_public(),
+        };
+        if is_public && secret.contains(&true) {
+            self.release(*span);
+            args.clear();
         }
         Ok(())
     }
@@ -441,7 +494,7 @@ impl Tracker<'_> {
         locals: &mut Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut value = Cow::Borrowed(value);
-        if self.scalar.is_some() || self.algebra.has_groups() {
+        if self.releases {
             self.settle(reader, value.to_mut(), locals)?;
         }
         self.read(reader, &value, locals)

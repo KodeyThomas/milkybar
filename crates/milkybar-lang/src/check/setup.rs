@@ -195,6 +195,7 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn check_drawn(&mut self, ty: &ir::Type<N>, span: Span) {
+        self.refuse_derived_draw(ty, span);
         if self.is_counter(ty) {
             let message = "a `Counter` cannot be drawn";
             let error = Diagnostic::error(codes::COUNTER_OP, message, span);

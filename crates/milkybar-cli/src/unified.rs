@@ -389,7 +389,7 @@ pub fn unread(message: String) -> Finding {
 
 fn source_finding(d: Diagnostic) -> Finding {
     let status = match d.code {
-        codes::LANG_UNSUPPORTED => Status::Unsupported,
+        codes::LANG_UNSUPPORTED | codes::NOT_COMPILABLE => Status::Unsupported,
         codes::LANG_LIMIT => Status::Limited,
         _ => Status::Failed,
     };

@@ -12,20 +12,12 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCHEDULING: &str = "Scheduling";
 
-const REFUSED: &[(&str, &str, &str, &str)] = &[
-    (
-        "Symmetric",
-        "protocol P { ",
-        "mac M = hmac_sha256;",
-        " role A {} role B {} }",
-    ),
-    (
-        "Asymmetric",
-        "protocol P { ",
-        "kem K = ml_kem_768;",
-        " role A {} role B {} }",
-    ),
-];
+const REFUSED: &[(&str, &str, &str, &str)] = &[(
+    "Symmetric",
+    "protocol P { ",
+    "mac M = hmac_sha256;",
+    " role A {} role B {} }",
+)];
 
 type Test = (String, String);
 

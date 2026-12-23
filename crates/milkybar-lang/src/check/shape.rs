@@ -2,6 +2,7 @@ use super::counter::LEN as BE_BYTES_LEN;
 use super::{Checker, Choice, Resolved, Scope};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
+use crate::preview::linked_primitive;
 use crate::span::Span;
 use crate::types::{Bits, Type};
 
@@ -217,6 +218,7 @@ impl<N: Size> Checker<'_, N> {
             Resolved::Join => self.join_type(args, scope)?,
             Resolved::BeBytes => Type::Struct(self.fixed_bytes(BE_BYTES_LEN.into(), span)?),
             Resolved::Hash(curve) => self.digest_type(curve, span)?,
+            Resolved::Primitive(name) => self.primitive_type(&linked_primitive(&name)?)?,
             Resolved::Free(f) => match self.known_type(args.first()?, scope)? {
                 Type::Field(id) => self.field_result(id, f, span)?,
                 _ => return None,

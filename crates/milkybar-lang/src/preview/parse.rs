@@ -7,6 +7,7 @@ mod group;
 mod hash;
 mod helper;
 mod label;
+mod primitive;
 mod role;
 mod setup;
 mod stmt;
@@ -33,6 +34,7 @@ use crate::types::{Bits, Variant};
 use crate::{codes, constant, lexer, parser, token};
 
 use family::steps_and_family;
+use group::Algorithms;
 use helper::Effects;
 pub(super) use traits::Impl;
 
@@ -471,7 +473,9 @@ impl Parser<'_> {
         let mut tokens = Vec::new();
         let mut depth = 0usize;
         let mut angles = 0usize;
-        for token in &self.tokens[start..] {
+        let mut next = start;
+        let mut ends = Vec::new();
+        while let Some(token) = self.tokens.get(next) {
             match token.kind {
                 TokenKind::Gt | TokenKind::Ge | TokenKind::Shr if angles == 0 && depth == 0 => {
                     break;
@@ -487,12 +491,18 @@ impl Parser<'_> {
                 TokenKind::RBracket | TokenKind::RParen => depth -= 1,
                 _ => {}
             }
-            let Some(token) = type_token(token)? else {
+            let read = match self.declared_type(next) {
+                Some(declared) => Some((declared, next + 3)),
+                None => type_token(token)?.map(|token| (token, next + 1)),
+            };
+            let Some((token, end)) = read else {
                 break;
             };
             tokens.push(token);
+            ends.push(end);
+            next = end;
         }
-        let end = &self.tokens[(start + tokens.len()).min(self.tokens.len() - 1)];
+        let end = &self.tokens[next.min(self.tokens.len() - 1)];
         tokens.push(token::Token::new(token::TokenKind::Eof, span(end.span)));
         let parser::TypePrefix { ty, len, splits } =
             parser::parse_type_prefix(&tokens).map_err(|errors| {
@@ -503,9 +513,10 @@ impl Parser<'_> {
                 error
             })?;
         let mut at = tokens[0].span.merge(tokens[len - 1].span);
-        self.mark_type(start, start + len);
+        let next = ends[len - 1];
+        self.mark_type(start, next);
         if splits {
-            at.end = self.split_angle(start + len);
+            at.end = self.split_angle(next);
         }
         self.refuse_role_label(&ty, at);
         if !supported(&ty) {
@@ -514,7 +525,7 @@ impl Parser<'_> {
                 .unsupported
                 .push(unsupported(&format!("type `{text}`"), at));
         }
-        Ok((ty, start + len))
+        Ok((ty, next))
     }
 
     /// Takes the `>` off the token `at`, which is `>>` or `>=`, and gives where the rest starts.
@@ -594,6 +605,7 @@ impl Parser<'_> {
         {
             return self.tagged_hash(&name, args, at);
         }
+        let is_dotted = matches!(&e.kind, ExprKind::Call { name, .. } if name.contains('.'));
         let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
         Ok(match e.kind {
             ExprKind::Bool(value) => Expr::Bool { value, span: at },
@@ -656,7 +668,10 @@ impl Parser<'_> {
                     .map(|arg| self.type_arg(arg))
                     .collect::<Result<_, _>>()?,
                 args: (args.into_iter())
-                    .map(|arg| self.expression(arg))
+                    .map(|arg| match arg.kind {
+                        ExprKind::Str(text) if is_dotted => self.text_operand(text, arg.span),
+                        _ => self.expression(arg),
+                    })
                     .collect::<Result<_, _>>()?,
                 span: at,
             },
@@ -1337,7 +1352,11 @@ impl Parser<'_> {
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.in_protocol = true;
         self.event_driven = self.declares_handlers();
-        let (groups, hashes) = self.algorithms()?;
+        let Algorithms {
+            groups,
+            hashes,
+            primitives,
+        } = self.algorithms()?;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
         let mut handlers = Vec::new();
@@ -1445,6 +1464,7 @@ impl Parser<'_> {
             span: at,
             groups,
             hashes,
+            primitives,
             roles,
             instances,
             setup: vec![setup],

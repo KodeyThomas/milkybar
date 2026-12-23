@@ -37,6 +37,11 @@ pub enum Repr {
     Counter,
     /// A `Bytes<N>` of this width.
     Bytes(usize),
+    /// A type of a declared primitive, such as `S.Sk`, with its width.
+    Declared {
+        name: String,
+        len: usize,
+    },
     Array(Box<Self>, usize),
     /// A structure, an `enum` if it has variants or a `Vec`, with the fields of `ir::StructDef`.
     Struct {
@@ -282,8 +287,13 @@ impl Repr {
                     return Ok(Self::Counter);
                 }
                 if let Some(width) = def.fixed_bytes() {
-                    let width = usize::try_from(*width).map_err(|_| too_long())?;
-                    return Ok(Self::Bytes(width));
+                    let len = usize::try_from(*width).map_err(|_| too_long())?;
+                    return Ok(if def.declared().is_some() {
+                        let name = def.name.clone();
+                        Self::Declared { name, len }
+                    } else {
+                        Self::Bytes(len)
+                    });
                 }
                 if let Some(element) = Element::of_type(&def.name) {
                     let name = def.name.clone();
@@ -341,7 +351,7 @@ impl Repr {
                 }
             }
             Self::Counter => Self::COUNT.checked_len(side)?,
-            Self::Bytes(len) => *len,
+            Self::Bytes(len) | Self::Declared { len, .. } => *len,
             Self::Array(elem, len) => elem.checked_len(side)?.checked_mul(*len)?,
             Self::Struct {
                 codec: Some(len), ..
@@ -433,7 +443,9 @@ impl Repr {
     pub fn draw_len(&self) -> Option<usize> {
         match self.underlying() {
             Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
-            Self::Bytes(len) => Some(*len).filter(|&len| len <= DRAW_LEN),
+            Self::Bytes(len) | Self::Declared { len, .. } => {
+                Some(*len).filter(|&len| len <= DRAW_LEN)
+            }
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
@@ -499,9 +511,12 @@ impl Repr {
 
     pub fn name(&self) -> Cow<'_, str> {
         match self {
-            Self::Bool | Self::Scalar(_) | Self::Point(_) | Self::Counter | Self::Bytes(_) => {
-                self.storage().name()
-            }
+            Self::Bool
+            | Self::Scalar(_)
+            | Self::Point(_)
+            | Self::Counter
+            | Self::Bytes(_)
+            | Self::Declared { .. } => self.storage().name(),
             _ => self.source_name(),
         }
     }
@@ -515,9 +530,10 @@ impl Repr {
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
-            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
-                name.into()
-            }
+            Self::Field { name, .. }
+            | Self::Element { name, .. }
+            | Self::Declared { name, .. }
+            | Self::Struct { name, .. } => name.into(),
         }
     }
 
@@ -530,7 +546,7 @@ impl Repr {
             Self::Scalar(curve) => Encoding::Scalar(*curve),
             Self::Point(curve) => Encoding::Point(*curve),
             Self::Counter => Self::COUNT.encoding(),
-            Self::Bytes(len) => Encoding::Bytes(*len),
+            Self::Bytes(len) | Self::Declared { len, .. } => Encoding::Bytes(*len),
             Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
             Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
             Self::Wide(int) => Encoding::Wide(*int),
@@ -573,9 +589,10 @@ impl Repr {
             Self::Int(bits) => ast::Type::I(*bits),
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
-            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
-                ast::Type::Named(name.clone())
-            }
+            Self::Field { name, .. }
+            | Self::Element { name, .. }
+            | Self::Declared { name, .. }
+            | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
             Self::Counter => ast::Type::Named(counter::TYPE.into()),
             Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
@@ -605,8 +622,11 @@ impl Repr {
                 fields: vec![(VALUE.into(), Self::COUNT.zero(at))],
                 span: at.0,
             },
-            Self::Bytes(len) => Expr::StructLit {
-                name: typed_name(*len),
+            Self::Bytes(len) | Self::Declared { len, .. } => Expr::StructLit {
+                name: match self {
+                    Self::Declared { name, .. } => name.clone(),
+                    _ => typed_name(*len),
+                },
                 fields: vec![(CONTENT.to_string(), at.zeros(*len))],
                 span: at.0,
             },
@@ -746,7 +766,7 @@ impl Repr {
                 };
                 Self::COUNT.decode(at, from, offset, value, stmts);
             }
-            Self::Bytes(len) => {
+            Self::Bytes(len) | Self::Declared { len, .. } => {
                 let content = Place::Field {
                     base: Box::new(to),
                     field: CONTENT.to_string(),
@@ -881,7 +901,8 @@ impl Repr {
             | Self::Struct { .. }
             | Self::Element { .. }
             | Self::Counter
-            | Self::Bytes(_) => value,
+            | Self::Bytes(_)
+            | Self::Declared { .. } => value,
             _ => to.release(at, value),
         };
         match self {
@@ -981,7 +1002,7 @@ impl Repr {
                 };
                 Self::COUNT.encode(at, count, to, offset, stmts);
             }
-            Self::Bytes(len) => {
+            Self::Bytes(len) | Self::Declared { len, .. } => {
                 let content = Expr::Field {
                     base: Box::new(value),
                     field: CONTENT.to_string(),

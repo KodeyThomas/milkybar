@@ -554,6 +554,10 @@ impl<N: Clone> Cx<'_, N> {
                 if let Builtin::Field(_, FieldFn::Inv) = builtin {
                     self.sink(all, Kind::FieldZero, args[0].span());
                 }
+                let all = match builtin {
+                    Builtin::Primitive(primitive) if primitive.operation.is_public() => 0,
+                    _ => all,
+                };
                 shape(self.prog, ty, Tree::Leaf(all))
             }
             Expr::Match {

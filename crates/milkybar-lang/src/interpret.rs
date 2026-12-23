@@ -1138,7 +1138,7 @@ impl<'p> Machine<'p> {
                 taken.drain(..lo.as_u64() as usize);
                 return self.fixed_bytes(taken, span);
             }
-            Builtin::Hash => return Err(bad()),
+            Builtin::Hash | Builtin::Primitive(_) => return Err(bad()),
         };
         let def = &self.program.fields[id];
         let Modulus::Word(WordModulus { m, z, .. }) = def.modulus else {

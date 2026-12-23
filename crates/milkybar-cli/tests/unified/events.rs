@@ -558,6 +558,16 @@ fn a_build_refuses_what_an_event_manifest_cannot_record() {
         .collect();
     assert_eq!(found, [("lower", "L0460"), ("lower", "L0460")]);
     assert_eq!(statuses(&stream)[EXECUTE - 2], "unsupported");
+    ws.write(
+        "signed.mb",
+        "protocol P { sig S = ed25519; role A { on timeout { } } role B {} }",
+    );
+    ws.passes("check signed.mb --unified --all");
+    let errors = ws.fails("build signed.mb --unified --out out", 1);
+    assert!(
+        errors.contains("cannot record a declared primitive"),
+        "{errors}"
+    );
 }
 
 #[test]
