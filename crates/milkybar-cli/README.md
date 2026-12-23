@@ -1203,3 +1203,6 @@ function, and no failure has a site.
 
 A directory that `compile` wrote has no `build.json`, so it is not a build and `run` refuses it.
 `milkybar lower exec` runs each of its entries.
+
+A build of a protocol with handlers from a compiler without role families or without `fifo-v1` is
+refused. Build it again from its source.
