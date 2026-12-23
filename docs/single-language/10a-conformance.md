@@ -172,7 +172,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C88 | families `c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run` | |
 | C89 | families `c89_an_early_or_wrong_opening_stops_the_replay`, families `c89_fifo_delivers_what_a_replay_is_supplied_with_by_hand` | |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
-| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
+| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink`, variants `c91_the_subject_of_a_match_is_a_sink_in_an_imported_function` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
 | C93 | labels `c93_a_release_covers_its_result_only`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` (reasons and constants) | |
 | C94 | labels `c91_c94_labels_cross_an_import`, labels `e11_the_audit_finds_the_sites_of_every_module` | |
