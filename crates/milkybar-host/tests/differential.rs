@@ -1,7 +1,12 @@
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
+#[path = "../../milkybar-proto/tests/common/passing.rs"]
+mod passing;
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{self, GroupId, twin};
@@ -10,8 +15,10 @@ use milkybar_core::span::Severity;
 use milkybar_host::oracle::{RunOptions, runtime_output};
 use milkybar_host::report::{Output, host_output};
 use milkybar_host::{FaultNetwork, Host, RngDraws, SplitMix64};
-use milkybar_proto::{Channel, artifact};
+use milkybar_proto::Channel;
 use milkybar_vm::Profile;
+use passing::passing;
+use replay::{Frontend, Root};
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -120,21 +127,27 @@ fn compare(
     Ok(())
 }
 
-fn check(
-    name: &str,
-    source: &str,
-    proto: &Protocol,
-    strict: bool,
-    n: &mut Tally,
-) -> Result<(), String> {
+/// `expected` without the bindings of inlined functions, which a unified record may not hold.
+fn without_unrecorded(expected: &mut Output, recorded: &Output) {
+    let is_recorded = |line: &&str| {
+        !line.trim_start().starts_with("$fn_") || recorded.stdout.lines().any(|l| l == *line)
+    };
+    let kept = expected.stdout.lines().filter(is_recorded);
+    expected.stdout = kept.map(|line| format!("{line}\n")).collect();
+}
+
+fn check(name: &str, source: &str, root: &Root, strict: bool, n: &mut Tally) -> Result<(), String> {
     let profile = Profile::default_profile();
-    let g = milkybar_proto::generate(proto).map_err(|d| d.message)?;
-    let artifacts = artifact::lower(&g, &profile)?;
+    let (g, artifacts) = root.numbered(&profile)?;
+    let proto = root.protocol();
     let host = Host::new(&g, &artifacts, profile);
     let seed = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
-    let (rt, vm) = outputs(&host, proto, source, &[], seed)?;
+    let (mut rt, vm) = outputs(&host, proto, source, &[], seed)?;
+    if let (Root::Unified(_), Ok(rt), Ok(vm)) = (root, &mut rt, &vm) {
+        without_unrecorded(rt, vm);
+    }
     if rt != vm {
         return Err(format!("honest: runtime {rt:#?}\nvm-run {vm:#?}"));
     }
@@ -161,64 +174,101 @@ fn sweep(filter: impl Fn(&str) -> bool, strict: bool) {
 }
 
 fn sweep_over(examples: Vec<(String, String, Protocol)>, strict: bool) {
+    judge(&examples, |(name, source, proto), n| {
+        let root = Root::Legacy(Box::new(proto.clone()));
+        Some(check(name, source, &root, strict, n).map_err(|e| format!("{name}: {e}")))
+    });
+}
+
+/// Checks the accepted examples over `group` whose honest session passes, and returns their number.
+fn sweep_unified(examples: &[(String, String)], group: group::Profile, strict: bool) -> usize {
+    judge(examples, |(name, source), n| {
+        let root = passing(Frontend::Unified, source, group)?;
+        Some(check(name, source, &root, strict, n).map_err(|e| format!("{name}: {e}")))
+    })
+}
+
+fn judge<T: Sync>(
+    examples: &[T],
+    check: impl Fn(&T, &mut Tally) -> Option<Result<(), String>> + Sync,
+) -> usize {
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let started = std::time::Instant::now();
-    let results: Vec<(Vec<String>, Tally)> = std::thread::scope(|scope| {
+    let next = AtomicUsize::new(0);
+    let results: Vec<(Vec<String>, Tally, usize)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
-            .map(|t| {
-                let examples = &examples;
-                scope.spawn(move || {
+            .map(|_| {
+                scope.spawn(|| {
                     let mut n = Tally::default();
-                    let failures = examples
-                        .iter()
-                        .skip(t)
-                        .step_by(threads)
-                        .filter_map(|(name, source, proto)| {
-                            check(name, source, proto, strict, &mut n)
-                                .err()
-                                .map(|e| format!("{name}: {e}"))
-                        })
-                        .collect();
-                    (failures, n)
+                    let mut failures = Vec::new();
+                    let mut checked = 0;
+                    while let Some(example) = examples.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if let Some(result) = check(example, &mut n) {
+                            failures.extend(result.err());
+                            checked += 1;
+                        }
+                    }
+                    (failures, n, checked)
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    let failures: Vec<&String> = results.iter().flat_map(|(f, _)| f).collect();
+    let failures: Vec<&String> = results.iter().flat_map(|(f, ..)| f).collect();
+    let checked: usize = results.iter().map(|(.., checked)| checked).sum();
     println!(
-        "{} examples in {:.1?}; faulted runs: {} identical, {} identical except where the host stopped a role, {} refused (a dropped message is never read)",
-        examples.len(),
+        "{checked} examples in {:.1?}; faulted runs: {} identical, {} identical except where the host stopped a role, {} refused (a dropped message is never read)",
         started.elapsed(),
-        results.iter().map(|(_, n)| n.same).sum::<usize>(),
-        results.iter().map(|(_, n)| n.stopped).sum::<usize>(),
-        results.iter().map(|(_, n)| n.refused).sum::<usize>(),
+        results.iter().map(|(_, n, _)| n.same).sum::<usize>(),
+        results.iter().map(|(_, n, _)| n.stopped).sum::<usize>(),
+        results.iter().map(|(_, n, _)| n.refused).sum::<usize>(),
     );
     assert!(
         failures.is_empty(),
-        "{} of {} examples differ:\n{}",
+        "{} of {checked} examples differ:\n{}",
         failures.len(),
-        examples.len(),
         failures
             .iter()
             .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join("\n")
     );
+    checked
+}
+
+fn is_schnorr_or_diffie_hellman(name: &str) -> bool {
+    name == "examples/schnorr.mb" || name == "examples/diffie_hellman.mb"
 }
 
 #[test]
 fn schnorr_and_diffie_hellman_match_the_runtime() {
-    sweep(
-        |name| name == "examples/schnorr.mb" || name == "examples/diffie_hellman.mb",
-        true,
-    );
+    sweep(is_schnorr_or_diffie_hellman, true);
+}
+
+#[test]
+fn unified_schnorr_and_diffie_hellman_match_the_runtime() {
+    let mut examples = replay::examples();
+    examples.retain(|(name, _)| is_schnorr_or_diffie_hellman(name));
+    let checked = sweep_unified(&examples, group::Profile::LEGACY, true);
+    assert_eq!(checked, 2);
 }
 
 #[test]
 #[ignore = "every runnable example on the VM: minutes in release"]
 fn every_example_matches_the_runtime() {
     sweep(|_| true, false);
+}
+
+#[test]
+fn every_unified_example_matches_the_runtime() {
+    let checked = sweep_unified(&replay::examples(), group::Profile::LEGACY, false);
+    assert!(checked >= 90, "only {checked} examples run");
+}
+
+#[test]
+fn unified_secp256k1_twins_match_the_runtime() {
+    let checked = sweep_unified(&replay::twins(), group::Profile::SECP256K1, false);
+    assert!(checked >= 90, "only {checked} twins run");
 }
 
 #[test]

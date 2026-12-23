@@ -1,14 +1,18 @@
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
+
 use std::collections::BTreeMap;
 
 use milkybar_core::attack::{AttackClaim, AttackTrace};
 use milkybar_core::group::{Fq, GroupId};
-use milkybar_core::runtime::{Replay, replay};
+use milkybar_core::runtime::{self, Replay};
 use milkybar_core::term::Value;
 use milkybar_host::{Delivery, Host, Network, SplitMix64, TraceDraws};
 use milkybar_proto::drive::Abort;
-use milkybar_proto::{Channel, Generated, artifact};
+use milkybar_proto::{Channel, Generated};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
+use replay::{Frontend, on_both};
 
 const SRC: &str = "protocol T {
     group G = Ristretto255;
@@ -16,7 +20,7 @@ const SRC: &str = "protocol T {
     role B { knows A.X; }
     step one {
         A { let k = random(Scalar); let R = k * G; let s = k + x; }
-        A -> B: R, s;
+        A -> B: R; A -> B: s;
         B { assert s * G == R + X; let n = random(Scalar); }
         B -> A: n;
     }
@@ -39,7 +43,11 @@ impl Network for Forge<'_> {
 
 #[test]
 fn a_stopped_role_takes_no_later_draws() {
-    let proto = milkybar_core::parser::parse_str(SRC).unwrap();
+    on_both(a_stopped_role_draws_nothing);
+}
+
+fn a_stopped_role_draws_nothing(frontend: Frontend) {
+    let root = frontend.read(SRC).unwrap();
     let mut rng = SplitMix64(3);
     let mut scalar = || {
         let mut wide = [0u8; 64];
@@ -49,8 +57,8 @@ fn a_stopped_role_takes_no_later_draws() {
     let labels = ["A.x", "A.k#0", "A.t#0", "A.k#1", "B.n#1", "A.t#1"];
     let draws: Vec<(String, Value)> = labels.iter().map(|l| (l.to_string(), scalar())).collect();
     let forged = Value::Scalar(Fq::from_u64(GroupId::Ristretto255, 7));
-    let report = replay(
-        &proto,
+    let report = runtime::replay(
+        root.protocol(),
         &Replay {
             sessions: 2,
             draws: draws.clone(),
@@ -59,9 +67,8 @@ fn a_stopped_role_takes_no_later_draws() {
     )
     .unwrap();
 
-    let g = milkybar_proto::generate(&proto).unwrap();
     let profile = Profile::default_profile();
-    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let (g, artifacts) = root.lower(&profile).unwrap();
     let mut host = Host::new(&g, &artifacts, profile);
     host.sessions = 2;
     let trace = AttackTrace {

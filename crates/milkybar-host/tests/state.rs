@@ -1,13 +1,17 @@
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
+
 use std::collections::BTreeMap;
 
 use milkybar_core::attack::{AttackClaim, AttackTrace};
 use milkybar_core::group::{Fq, GroupId};
-use milkybar_core::runtime::{Replay, ReplayReport, replay};
+use milkybar_core::runtime::{self, Replay, ReplayReport};
 use milkybar_core::term::Value;
 use milkybar_host::{Delivery, Host, Network, RngDraws, Run, SplitMix64, TraceDraws};
-use milkybar_proto::{Generated, artifact};
+use milkybar_proto::Generated;
 use milkybar_vm::Profile;
 use rand_core::RngCore;
+use replay::{Frontend, on_both};
 
 fn src(check: &str) -> String {
     server(&format!("{check} set last = seq;"))
@@ -26,7 +30,7 @@ fn server(block: &str) -> String {
             let R = r * G;
             let s = r + hash_scalar(\"seq\", X, R, seq) * x;
         }}
-        Client -> Server: seq, R, s;
+        Client -> Server: seq; Client -> Server: R; Client -> Server: s;
         Server {{ assert s * G == R + hash_scalar(\"seq\", X, R, seq) * X; {block} }}
     }}
     verify Server {{ assert last == seq; }}
@@ -53,8 +57,14 @@ impl Network for Replayer<'_> {
     }
 }
 
-fn both(src: &str, n: usize, replaying: bool) -> (ReplayReport, Run, Generated) {
-    let proto = milkybar_core::parser::parse_str(src).unwrap();
+fn both(
+    frontend: Frontend,
+    src: &str,
+    n: usize,
+    replaying: bool,
+) -> (ReplayReport, Run, Generated) {
+    let root = frontend.read(src).unwrap();
+    let proto = root.protocol();
     let mut rng = SplitMix64(7);
     let mut scalar = || {
         let mut wide = [0u8; 64];
@@ -70,19 +80,18 @@ fn both(src: &str, n: usize, replaying: bool) -> (ReplayReport, Run, Generated) 
         draws: draws.clone(),
         deliveries,
     };
-    let honest = replay(&proto, &plan(BTreeMap::new())).unwrap();
+    let honest = runtime::replay(proto, &plan(BTreeMap::new())).unwrap();
     let report = match replaying {
         true => {
             let first = honest.wire[..3].iter().enumerate();
             let forced = first.map(|(k, w)| (3 + k, Some(w.sent.clone()))).collect();
-            replay(&proto, &plan(forced)).unwrap()
+            runtime::replay(proto, &plan(forced)).unwrap()
         }
         false => honest,
     };
 
-    let g = milkybar_proto::generate(&proto).unwrap();
     let profile = Profile::default_profile();
-    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let (g, artifacts) = root.lower(&profile).unwrap();
     let mut host = Host::new(&g, &artifacts, profile);
     host.sessions = n;
     let trace = AttackTrace {
@@ -105,8 +114,8 @@ fn both(src: &str, n: usize, replaying: bool) -> (ReplayReport, Run, Generated) 
     (report, run, g)
 }
 
-fn accepts(src: &str, replaying: bool) -> [bool; 2] {
-    let (report, run, g) = both(src, 2, replaying);
+fn accepts(frontend: Frontend, src: &str, replaying: bool) -> [bool; 2] {
+    let (report, run, g) = both(frontend, src, 2, replaying);
     let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
     let ours = [0, 1].map(|s| report.accepted[s].contains("Server"));
     let vm = [0, 1].map(|s| run.sessions[s].accepted[server]);
@@ -116,32 +125,41 @@ fn accepts(src: &str, replaying: bool) -> [bool; 2] {
 
 #[test]
 fn the_counter_persists_across_sessions() {
-    let (report, run, g) = both(&src("assert seq > last;"), 2, false);
-    for s in 0..2 {
-        let seq = Value::Counter(s as u64 + 1);
-        assert_eq!(report.sessions[s]["Client"]["seq"], seq);
-        assert_eq!(report.sessions[s]["Server"]["last"], seq);
-        let m = g.messages.iter().position(|m| m.var == "seq").unwrap();
-        let sent = run.sessions[s].sent[m].as_deref().unwrap();
-        assert_eq!(sent, (s as u64 + 1).to_be_bytes());
-    }
+    on_both(|frontend| {
+        let (report, run, g) = both(frontend, &src("assert seq > last;"), 2, false);
+        for s in 0..2 {
+            let seq = Value::Counter(s as u64 + 1);
+            assert_eq!(report.sessions[s]["Client"]["seq"], seq);
+            assert_eq!(report.sessions[s]["Server"]["last"], seq);
+            let m = g.messages.iter().position(|m| m.var == "seq").unwrap();
+            let sent = run.sessions[s].sent[m].as_deref().unwrap();
+            assert_eq!(sent, (s as u64 + 1).to_be_bytes());
+        }
+    });
 }
 
 #[test]
 fn a_replayed_counter_is_rejected_with_the_check() {
-    assert_eq!(accepts(&src("assert seq > last;"), false), [true, true]);
-    assert_eq!(accepts(&src("assert seq > last;"), true), [true, false]);
+    on_both(|frontend| {
+        let checked = src("assert seq > last;");
+        assert_eq!(accepts(frontend, &checked, false), [true, true]);
+        assert_eq!(accepts(frontend, &checked, true), [true, false]);
+    });
 }
 
 #[test]
 fn a_replayed_counter_is_accepted_without_the_check() {
-    assert_eq!(accepts(&src(""), true), [true, true]);
+    on_both(|frontend| assert_eq!(accepts(frontend, &src(""), true), [true, true]));
 }
 
 #[test]
 fn an_aborted_entry_stores_nothing() {
+    on_both(an_aborted_entry_keeps_the_state);
+}
+
+fn an_aborted_entry_keeps_the_state(frontend: Frontend) {
     let src = server("let before = last; set last = seq; assert seq != 2;");
-    let (report, run, g) = both(&src, 3, false);
+    let (report, run, g) = both(frontend, &src, 3, false);
     let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
     let field = |s: usize, var: &str| {
         let v = g.roles[server]
@@ -166,11 +184,15 @@ fn an_aborted_entry_stores_nothing() {
 
 #[test]
 fn a_counter_overflow_is_a_rejection_on_both() {
+    on_both(a_counter_overflow_is_a_rejection);
+}
+
+fn a_counter_overflow_is_a_rejection(frontend: Frontend) {
     let src = src("assert seq > last;").replace(
         "state public seq: Counter = 0;",
         "state public seq: Counter = 18446744073709551614;",
     );
-    let (report, run, g) = both(&src, 2, false);
+    let (report, run, g) = both(frontend, &src, 2, false);
     let client = g.roles.iter().position(|r| r.name == "Client").unwrap();
     assert!(report.accepted[0].contains("Server") && run.sessions[0].accepted[1 - client]);
     assert!(report.accepted[1].is_empty() && !run.sessions[1].accepted[1 - client]);
@@ -182,15 +204,19 @@ fn a_counter_overflow_is_a_rejection_on_both() {
 
 #[test]
 fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
+    on_both(a_secret_ratchet_moves);
+}
+
+fn a_secret_ratchet_moves(frontend: Frontend) {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/state/ratchet.mb"
     );
-    let proto = milkybar_core::parser::parse_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let root = (frontend.read(&std::fs::read_to_string(path).unwrap())).unwrap();
     let draws = vec![("Alice.seed".to_string(), Value::Bytes(vec![7; 32]))];
     let n = 3;
-    let report = replay(
-        &proto,
+    let report = runtime::replay(
+        root.protocol(),
         &Replay {
             sessions: n,
             draws: draws.clone(),
@@ -198,9 +224,8 @@ fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
         },
     )
     .unwrap();
-    let g = milkybar_proto::generate(&proto).unwrap();
     let profile = Profile::default_profile();
-    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let (g, artifacts) = root.lower(&profile).unwrap();
     let mut host = Host::new(&g, &artifacts, profile);
     host.sessions = n;
     let trace = AttackTrace {
@@ -232,11 +257,9 @@ fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
     );
 }
 
-fn honest(src: &str, sessions: usize) -> (Run, Generated) {
-    let proto = milkybar_core::parser::parse_str(src).unwrap();
-    let g = milkybar_proto::generate(&proto).unwrap();
+fn honest(frontend: Frontend, src: &str, sessions: usize) -> (Run, Generated) {
     let profile = Profile::default_profile();
-    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let (g, artifacts) = frontend.read(src).unwrap().lower(&profile).unwrap();
     let mut host = Host::new(&g, &artifacts, profile);
     host.sessions = sessions;
     let run = host
@@ -250,6 +273,10 @@ fn honest(src: &str, sessions: usize) -> (Run, Generated) {
 
 #[test]
 fn an_overwritten_point_replaces_its_identity_flag() {
+    on_both(an_overwritten_point_replaces_its_flag);
+}
+
+fn an_overwritten_point_replaces_its_flag(frontend: Frontend) {
     let src = "protocol Toggle {
     group G = Secp256k1 encoding sec1_compressed hash sha256;
     role A { state public P: Point = G; state public Q: Point = G - G; }
@@ -257,7 +284,7 @@ fn an_overwritten_point_replaces_its_identity_flag() {
     step swap { A { let old = P; set P = Q; set Q = old; } }
     verify A { assert P != Q; }
 }";
-    let (run, g) = honest(src, 3);
+    let (run, g) = honest(frontend, src, 3);
     let fields = &g.roles[0].state;
     let field = |state: &[u8], name: &str| {
         let v = fields.iter().find(|v| v.name == name).unwrap();
@@ -280,6 +307,10 @@ fn an_overwritten_point_replaces_its_identity_flag() {
 
 #[test]
 fn carried_state_costs_an_entry_only_a_copy() {
+    on_both(carried_state_costs_only_a_copy);
+}
+
+fn carried_state_costs_only_a_copy(frontend: Frontend) {
     let step = |extra: usize| {
         let carried: String = (0..extra)
             .map(|i| format!("public E{i} = {} * G;", i + 2))
@@ -289,7 +320,7 @@ fn carried_state_costs_an_entry_only_a_copy() {
              role A {{ public X = G; {carried} }} role B {{ public ready = true; }}
              step s {{ A {{ let y = true; }} A -> B: y; }} verify B {{ assert y; }} }}"
         );
-        let (run, g) = honest(&src, 1);
+        let (run, g) = honest(frontend, &src, 1);
         let gas = run.step(Some(0), "A_step_s_0").unwrap().gas();
         let state = run.sessions[0].states[0].as_deref().unwrap();
         let setup = run.setup.states[0].as_deref().unwrap();
