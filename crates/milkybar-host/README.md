@@ -6,18 +6,17 @@ schedule, the network and the randomness; each role entry is a pure
 `(state, inbox, rand) -> (state, outbox)` call.
 
 ```rust
-let g = milkybar_proto::generate(&proto)?;
-let artifacts = milkybar_proto::artifact::lower(&g, &profile)?;
+let (g, artifacts) = program.for_replay(&profile)?;
 let mut host = Host::new(&g, &artifacts, profile);
 host.sessions = g.sessions();
 let run = host.run(&mut RngDraws(&mut rng), &mut HonestNetwork)?;
 ```
 
 `Generated` is the in-memory protocol manifest (`milkybar-proto-manifest-5`
-is its serialisation); `Artifacts` holds the lowered roles. For a unified
-program both come from `Program::for_replay`, which lowers its roles directly.
-Its record has no generated text, and its names are those of the engine input,
-so that a trace of the attack engine finds its draws, messages and values.
+is its serialisation); `Artifacts` holds the lowered roles. Both come from
+`milkybar_proto::plan::Program::for_replay`. The names of the record are those
+of the engine input, so that a trace of the attack engine finds its draws,
+messages and values.
 `Generated::asserts` lists the assertions of an entry in the order in which it
 evaluates them. A hashed point of Secp256k1 is checked in a function of its own,
 so each site names the function and the tag with which it rejects.
@@ -53,7 +52,7 @@ symbol, the VM `Outcome` (hence gas) and, for a `REVERT`, the protocol
 `vm-isa-2` a tag is an ordinal within the function the origin names). A trap,
 out-of-gas, a `REVERT` without a protocol tag at its origin or a harness
 error ends the whole run as `Unknown`, naming the role, entry, session and, for
-a trap, the line in the root or in the generated program. Never a pass, never a rejection.
+a trap, the line in the root or in an imported module. Never a pass, never a rejection.
 
 ## Networks and draws
 
@@ -174,7 +173,7 @@ A `vm:` line under the verdict's summary says one of
   on stderr and exits 4, ahead of `milkybar scan`'s other codes;
 - `replay UNKNOWN: ...`: a trap, out-of-gas, or a no-extractor claim, whose
   programmed hash oracle the VM does not run;
-- `replay skipped, the protocol does not compile (...)`: generation or lowering
+- `replay skipped, the protocol does not compile (...)`: the lowering
   failed, so the `VIOLATED` stands unconfirmed. Protocols with only discipline
   errors from `milkybar check` still compile here.
 
@@ -183,7 +182,7 @@ the old opt-in, is accepted as a no-op. `--json` reports the replay as
 `vm_replay` (`crates/milkybar-cli/README.md`). Every `VIOLATED` in `examples/`
 is confirmed: `crates/milkybar-cli/tests/confirm_vm.rs` checks goals and
 heldout at `vm-isa-2`, and `scripts/check-examples.sh`, `check-heldout.sh` and
-`check-corpus.sh` fail otherwise. A role whose generated code skips the
+`check-corpus.sh` fail otherwise. A role whose code skips the
 `assert` the trace relies on is not confirmed
 (`crates/milkybar-cli/src/confirm_vm_tests.rs`).
 

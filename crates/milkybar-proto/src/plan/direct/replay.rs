@@ -28,7 +28,6 @@ fn ident((name, span): &(String, Span)) -> Ident {
 }
 
 impl Direct<'_> {
-    /// The same record that the generator writes, without a generated text.
     pub(crate) fn record(&self, artifacts: &Artifacts) -> Result<Generated, String> {
         let groups: Vec<_> = (self.groups.iter())
             .filter_map(|line| {
@@ -52,10 +51,6 @@ impl Direct<'_> {
             schedule: self.schedule.clone(),
             global_verify: self.global_verify.clone(),
             asserts,
-            imports: String::new(),
-            libraries: String::new(),
-            source: String::new(),
-            source_map: Vec::new(),
             bytes_capacity: self.bytes_capacity,
             backend: self.backend,
             curve: declared_curve(self.backend, &groups).map_err(|d| d.message)?,
@@ -137,7 +132,6 @@ impl Direct<'_> {
                 entry: symbol.clone(),
                 function: function.to_string(),
                 tag: tag.tag,
-                line: 0,
                 span: at(site.span),
                 kind: site.kind,
                 secret: self.secret_checks.contains(&tag.span),

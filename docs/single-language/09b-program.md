@@ -28,4 +28,4 @@ Keep `milkybar-cert` independent. The [existing crate edges](../../crates/milkyb
 
 Dump a stable human-readable plan for Approval. It must show one `accepted` definition shared by the test and the server, a distinct sender variable and receiver binding, one message and the server assertion. Compare the same file loaded under two checkout paths. Internal IDs can differ, while the normalized dump and emitted program stay identical.
 
-For legacy cases, translate supported declarations and compare plans with the [current generator](../../crates/milkybar-proto/src/generate.rs). Keep an explicit unsupported result for any missing translation. Never substitute an empty role or silently drop a goal.
+For legacy cases, compare plans with [what the generator gave](../../crates/milkybar-proto/tests/expected/provenance.txt) before it was [deleted](01c-legacy-retirement.md#what-can-be-deleted). Keep an explicit unsupported result for any missing translation. Never substitute an empty role or silently drop a goal.

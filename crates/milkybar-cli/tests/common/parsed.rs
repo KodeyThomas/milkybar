@@ -7,13 +7,10 @@ use milkybar_core::{lexer, parser};
 
 use crate::meaning::{Legacy, findings};
 
-pub fn legacy(source: String) -> Legacy {
-    match parser::parse_str(&source) {
+pub fn legacy(source: &str) -> Legacy {
+    match parser::parse_str(source) {
         Ok(protocol) => Legacy::new(source, protocol),
-        Err(errors) => {
-            let errors = findings(&source, &errors);
-            Legacy::refused(source, errors)
-        }
+        Err(errors) => Legacy::refused(findings(source, &errors)),
     }
 }
 

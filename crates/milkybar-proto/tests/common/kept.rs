@@ -44,10 +44,10 @@ pub fn pair(source: &str) -> Option<Pair> {
         return None;
     }
     let old = match find(&TREES).tree() {
-        Some(tree) => Legacy::new(source.into(), tree),
+        Some(tree) => Legacy::new(source, tree),
         None => {
             let errors = find(&REFUSALS).text.lines().map(Finding::saved);
-            Legacy::refused(source.into(), errors.collect())
+            Legacy::refused(errors.collect())
         }
     };
     let text = match converted.strip_prefix("unconvertible ") {

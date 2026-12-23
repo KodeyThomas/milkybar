@@ -1,51 +1,31 @@
 # milkybar-proto
 
-Turns a protocol (the `milkybar-core` language, after `fn` macro expansion) into
-implementation-language source (`milkybar-lang`): one state struct and a set of
-pure entry functions per role. The host owns scheduling, the network and the
-RNG; an entry only maps `(state, inbox, randomness)` to `(state, outbox)`, so no
-VM change is needed. `milkybar-core` does not depend on this crate.
+Lowers a protocol to one state layout and a set of pure entry functions per role. The host owns
+scheduling, the network and the RNG; an entry only maps `(state, inbox, randomness)` to
+`(state, outbox)`, so no VM change is needed. `milkybar-core` does not depend on this crate.
 
-The commands lower a protocol [directly](#protocol-plans-unified-language-p7) and use none of the
-generated source. The generator remains as a library, for the tests that compare the two, until the
-[last part of the retirement](../../docs/single-language/01c-legacy-retirement.md#what-can-be-deleted).
+`plan::compile` checks a unified module and [plans](#protocol-plans-unified-language-p7) its
+protocol. `Program::direct` [lowers the plan](#direct-lowering-unified-language-p8) without writing
+any source text. `Program::for_replay` gives the same roles as a record, `Generated`: the per-role
+layouts, the messages, the draws, a call schedule and the assertions.
 
-`generate(&Protocol) -> Generated` returns the generated code, the per-role
-layouts, the messages, the draws and a call schedule. `Generated::program()` is
-the program: a root module (WS17, `crates/milkybar-lang/README.md`) whose
-`import` lines (`Generated::imports`) load the `lib/lang` modules of the
-protocol's group profile, followed by the generated code. It checks on its own,
-since `std/` paths resolve to the embedded `lib/lang`.
+The `group` lines select a `Backend` (`Generated::backend`), which has the lengths and names of the
+encodings, and the modules of `lib/lang` that give the constants of the curve and its generators:
 
-The group profile selects a `Backend` (`Generated::backend`), which supplies the
-imports, the point type and the encoding lengths. The generated code imports
-the group adapter as `g` and calls only its `g::mbg_*`, `g::mb_*` and
-`g::MBG_*` names, so it reads the same for every group (see
-`lib/lang/README.md`); the curve library, under its own alias, gives the point
-type and the scalar arithmetic, and `mb_wire.mb`, imported as `wire` only by
-code that frames bytes itself (a received scalar, a hashed `Bytes`), gives
-`wire::mb_bytes32` and `wire::mb_item_bytes`:
+| Profile | Adapter | Curve library | Domain |
+|---|---|---|---|
+| `Ristretto255` | `std/mb_ristretto255.mb` | `std/ed25519.mb` | `milkybar-v1` |
+| `Secp256k1 encoding sec1_compressed hash sha256` | `std/mb_secp256k1.mb` | `std/secp256k1.mb` | `milkybar-v2` |
 
-| Profile | Imports | Domain |
-|---|---|---|
-| `Ristretto255` (legacy) | `std/mb_ristretto255.mb` as `g`, `std/ed25519.mb` as `ed` | `milkybar-v1` |
-| `Secp256k1 encoding sec1_compressed hash sha256` | `std/mb_secp256k1.mb` as `g`, `std/secp256k1.mb` as `secp` | `milkybar-v2` |
-
-Generated names (`<Role>_State`, the entries, the `mbp_*` helpers and
-`MBP_GEN_*`) are checked unique among themselves only: a library's names live in
-its module, so a role may reuse one. A pc or `REVERT` tag in an imported module
-has no line of `<Protocol>.mb` (line 0 in the sidecars; `milkybar_proto::program_line`).
-
-`tests/differential.rs` runs both: the legacy examples, and the secp256k1
-twin of each (`group::twin` names the secp256k1 profile in every Ristretto255 declaration) together
-with `examples/groups/`. `milkybar-host` runs both profiles.
+The arithmetic of the roles is that of `std/groups/`, which calls the same adapters (see
+`lib/lang/README.md`).
 
 ## Values
 
 | Protocol | Implementation | Wire (32 bytes unless noted) | State |
 |---|---|---|---|
-| `Scalar` | `u256`, always `< MBG_Q` | canonical; little-endian (Ristretto255) or big-endian (secp256k1) | as wire |
-| `Point` | `ed::EPoint` / `secp::Point` | Ristretto255 encoding / 33-byte `02\|03 \|\| x` | `x, y, z, t`, each 32 bytes LE (128 bytes) / `x, y` 32 bytes BE each, then `inf` as a byte (65 bytes) |
+| `Scalar` | `Scalar` of `std/groups/`, a field over the group order | canonical; little-endian (Ristretto255) or big-endian (secp256k1) | as wire |
+| `Point` | `Point` of `std/groups/`, in the coordinates of `ed::EPoint` / `secp::Point` | Ristretto255 encoding / 33-byte `02\|03 \|\| x` | `x, y, z, t`, each 32 bytes LE (128 bytes) / `x, y` 32 bytes BE each, then `inf` as a byte (65 bytes) |
 | `Bytes<N>` (`Bytes` is `Bytes<32>`) | `[u8; N]` | `N` raw bytes | as wire |
 | `Bool` | `bool` | 1 byte, `0` or `1` | as wire |
 | `Counter` | `u64` | 8 bytes, big-endian | as wire |
@@ -53,46 +33,21 @@ with `examples/groups/`. `milkybar-host` runs both profiles.
 A primitive's declared types are byte strings too: a key, tag or PRK is `Bytes<32>`, an AEAD
 nonce `Bytes<12>` and a ciphertext `Bytes<1 + wire + 16>` for its plaintext's wire length.
 
-Arithmetic is the curve library's `addmod`/`submod` mod `g::MBG_Q` and `smul(..).v`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
-equality `mbg_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
-with `mb_item_*`/`mbg_item_point` payloads, and `inv` through `mbp_inv_N`, one copy per call site. The first declared
-generator is the group's standard one (`ed::B` or `secp::G`); each further one is a point constant the
-generator computes once with the reference interpreter from `mbg_generator`, the runtime's
-construction. Points stay in coordinates in state so loading a state
-never re-decodes; `mbp_point_wire` turns a state point into its wire
-encoding (all zero for the secp256k1 identity, which has none).
+The first declared generator is the group's standard one (`ed::B` or `secp::G`). Each further one is
+a constant that the reference interpreter computes once from `mbg_generator`, the runtime's
+construction. Points stay in coordinates in state so loading a state never re-decodes;
+`Artifacts::point_wire` turns a state point into its wire encoding.
 
-A `Counter` (WS20 part b, M3) goes to and from its 8 big-endian bytes through
-the generated `mbp_be64` and `mbp_from_be64`, and is a hash item as
-`mb_item(6u8, ..)`. `c + 1` is preceded by `assert(c < 2^64 - 1)`, so an
-overflow is the role's `REVERT`, as the runtime aborts the role. The orderings
-are `u64` comparisons. `set x = e;` assigns the field `x`.
+`c + 1` on a `Counter` rejects the role at 2^64 - 1, as the runtime aborts the role.
 
-Byte strings other than 32 bytes (WS20 part b) go through generated helpers,
-one per shape: `mbp_cat_A_B` for `++`, `mbp_slice_N_I_J` for a constant
-slice, `mbp_firstN` for `random(Bytes<N>)` and `mbp_bytesN`, which turns a
-`[u8; N]` into the `bytes` of its hash item (`mb_bytes32` for 32), and
-`mbp_arrN`, which takes a scheme's `bytes` output as `[u8; N]` (WS20 part a). Each copies
-bytes in a loop with constant bounds, so a slice of a secret has no secret
-index. A byte literal is an array literal. A `Bytes` protocol generates the
-same code as before. A helper takes its arrays as arguments, one stack word per
-byte, so under `--profile default` (1,024 words per frame) a byte-string
-operation on more than 1,024 bytes of operands fails to lower; `researcher`
-allows 65,536.
-
-The secp256k1 identity has no encoding. A role that would send it, or hash it,
-`REVERT`s on a generated `assert(mbg_encodable(..))`
+The secp256k1 identity has no encoding. A role that would send it, or hash it, rejects
 (`AssertKind::Encode`), which is where the runtime's replay aborts that role.
-A `knows` import also travels in the wire encoding, so on secp256k1 importing
-the identity reverts the owner, whereas the runtime carries the identity.
 
 ## Primitives
 
-WS20 part a's declarations (`mac M = hmac_sha256;`, `kdf K = hkdf_sha256;`,
-`aead E = chacha20_poly1305;`) become imports of their `lib/lang` modules, ahead of the
-prelude: `import "std/<scheme>.mb" as <kind>_<Name>;` (`Generated::imports`, which WS17 M7(d)
-will join with the adapters). Calls frame their items as the engine and `term::hash` do
-(`tag || LE32(len) || encoding`):
+The operations of a declaration (`mac M = hmac_sha256;`, `kdf K = hkdf_sha256;`,
+`aead E = chacha20_poly1305;`) call the module `std/<scheme>.mb`. Calls frame their items as the
+engine and `term::hash` do (`tag || LE32(len) || encoding`):
 
 - `M.mac(k, x..)` and `K.extract(s, x..)` are HMAC-SHA256 of the key and the framed items;
 - `K.expand(prk, info)` is HKDF-Expand of the framed `info`, 12 bytes for an `E.Nonce`
@@ -102,9 +57,8 @@ will join with the adapters). Calls frame their items as the engine and `term::h
   checks the tag, the length and the sort, then decodes `m`, each an `AssertKind::Decrypt`
   (or `Decode`) `assert`.
 
-A protocol with no group (WS20 part a, phase W: a WS20 declaration and no `group` line) uses
-the `NOGROUP` backend: the Ristretto255 bundle, whose group code it never calls (the analyzer
-leaves it no `Scalar` or `Point`), with `hash` computed as
+A protocol without a `group` line uses the `NOGROUP` backend. It has the constants of Ristretto255,
+but the roles have no `Scalar` or `Point`, and `hash` is computed as
 `sha256_msg(milkybar-v2 || id("none") || id("none") || id(hash) || item(0, tag) || payload)`.
 Its manifest names group and encoding `none`. `hash H = sha256;` adds nothing to the code:
 `H.hash(..)` is the built-in `hash(..)`.
@@ -119,15 +73,10 @@ engine, so its concrete values are the bytes the VM computes (attack README §2.
 A `sig S = ed25519;` or `sig S = bip340;` (WS20 part a, M5a) calls the adapter
 `lib/lang/mbs_<scheme>.mb`: `S.pk(sk)` is a 32-byte key from a 32-byte `S.Sk` draw,
 `S.sign(sk, x..)` the 64-byte signature (`Bytes<64>`) over the framed items (BIP-340 with
-the all-zero aux, so deterministic), and `S.verify(pk, x.., t)` a `bool`. The signature and
-curve libraries are not importable modules yet (WS17 M7(b)/(c)), so the generator carries
-the files of the scheme's `Sig-<scheme>` bundle line that the backend's bundle lacks,
-tests stripped, after the prelude (`Generated::libraries`). Each brings its curve's
-`field Scalar`, so Ed25519 runs with Ristretto255 or no group and BIP-340 with
-Secp256k1; any other pairing, two `sig` schemes on different curves, and ECDSA (whose DER
-signature has no fixed length) are refused.
+the all-zero aux, so deterministic), and `S.verify(pk, x.., t)` a `bool`. ECDSA, whose DER
+signature has no fixed length, has no implementation for the VM.
 
-A `kem Q = dhkem_x25519_hkdf_sha256;` (M5b) imports `std/dhkem_x25519_hkdf_sha256.mb`:
+A `kem Q = dhkem_x25519_hkdf_sha256;` (M5b) calls `std/dhkem_x25519_hkdf_sha256.mb`:
 `Q.pk(sk)` and `Q.encaps(pk, r)` are 32 bytes (the coins `r` are the ephemeral secret key, so
 `encaps` is X25519(r, 9)); `let k = Q.key(pk, r);` and `Q.decaps(sk, c)` must be a whole
 binding, and an all-zero Diffie-Hellman output is the role's `AssertKind::Decrypt` `assert`, as
@@ -138,7 +87,7 @@ interpreter takes about a second for a signature.
 ## Entries
 
 Each role has a struct `<Role>_State` with one field per variable it ever
-binds or receives (`v_<name>`; macro temporaries `$fn_N` become `h_fn_N`), in
+binds or receives (`v_<name>`; the bindings `$fn_N` of an inlined function become `h_fn_N`), in
 first-binding order, serialised to `[u8; S]` at the offsets in `Role::state`.
 A variable keeps one type for the whole run. Entries read and write the state,
 inbox and draw buffers inline: an internal call passing a `[u8; N]` costs `N`
@@ -176,7 +125,7 @@ entry that takes a state starts its result as a copy of it. The first setup entr
 takes none, so it encodes every field, which gives a point not yet bound its
 identity rather than zeros. An overwritten secp256k1 point stores its `inf` byte
 both ways, since the copied byte may be 1. `verify_global` decodes only the
-fields its assertions name. A carried field therefore costs a copy, and generated
+fields its assertions name. A carried field therefore costs a copy, and the
 code grows with the fields an entry uses. The bytes are the same as decoding and
 encoding every field, because each state comes from an earlier entry of the same
 role and is canonical. The symbolic VM reads a scalar, point or byte string whose
@@ -185,32 +134,17 @@ output is its own input bytes as unchanged.
 **Qualifiers** (WS14 M8, `milkybar-lang` README, "Secrets (WS14 design)" §5).
 The qualifiers come from the labels below, so the two cannot drift
 (`tests/secrecy.rs` checks that each state field is `secret` exactly when its
-label is). `msgs` is public; `state` and `rand` are secret, and every
-`declassify` the generator writes has one of these reasons:
+label is). `msgs` is public; `state` and `rand` are secret. An entry
+declassifies:
 
-- `label:<origin>` as a field is loaded: a field whose label is not `secret`,
-  except a secret the role sends in this entry or a later one, which stays
-  secret until its send (`label:<origin>, sent` once it has been sent). A draw a
-  `let` binds is `label:let`, since the labels count it public.
-- `public binding` on the value of a `public X = ...` (the analyzer checks it).
-- `reveal`, `protocol send` or `knows export` on a value sent while it is
-  secret. A `secret` or `nonce` sent without `reveal` gets none, so the send is
-  an L0409, the language's form of the analyzer's error.
-- `the outcome of a protocol check is public` on an `assert` that reads a
-  secret; and `the identity is k = 0 mod N, which every protocol rejects` on
-  a secp256k1 encodability check or state flag of a secret point, as
-  `mbg_encode` declassifies it.
-
-The generator tracks which fields hold a secret at each statement as the
-checker does, so it writes no needless `declassify` (L0412). The checker
-accepts every runnable example's program except where a secret `Bool` is
-stored in state, which needs a branch until a `bool` can become a byte without
-one (WS14 decision 12). `milkybar_proto::gaps` pins that one site and
-`tests/secrecy.rs` checks it fails closed. No secret reaches a library sink:
-the scalar product is `smul(..).v`, whose `MBG_Q` is the library's own order
-(`mulmod`'s generic-modulus reference arm branches on its operand, and the
-summary cannot see it is dead), and secp256k1's affine `padd`, `pdbl`, `pneg`,
-`point_eq` and `pto_prim` are branch-free.
+- a field whose label is not `secret` as it is loaded or drawn, with the reason
+  `label:<origin>`;
+- a secret value as it is sent, with the reason `reveal`, `protocol send` or
+  ``setup shares a `psk` ``;
+- the condition of an `assert` that reads a secret, with the reason
+  `the outcome of a protocol check is public`;
+- the products, inverses and operations of `Flow::released` and
+  `Flow::verified`, which the [plan](#protocol-plans-unified-language-p7) names.
 
 `Generated::schedule` lists every role entry in an order that delivers each
 message before it is read: setup entries in resolution order, then each step's
@@ -278,7 +212,7 @@ nothing changes. What the arms of a `match` bind depends on whatever its subject
 the subject and on every arm. A binding that receives a secret in any entry is secret from its first one, since a
 label holds for the whole session. An assertion over a secret is declassified at that
 assertion, never at the statement around it. A secret that is sent is declassified as it is
-encoded, with the reason `reveal` or `protocol send`, as in generated source. A call of a function
+encoded, with the reason `reveal` or `protocol send`. A call of a function
 whose body is one `return` depends only on the arguments that the body reads, as in the engine input.
 If it reads every secret argument only in products with a generator, as `pk(k)` does in
 `return k * G;`, the call is one of `Flow::released`. Any other call depends on all its arguments.
@@ -361,11 +295,10 @@ the block does not list has the largest one (J2), and reports the warnings `M080
 `M0803`. `tests/goals.rs` compares the block and the goals with those of the legacy parser, and gives
 the tree to the engine for the verdicts of J7.
 
-The analyzer also checks what the generator of legacy protocols needs: that an acting role holds
-state (`M1001`) and that no two roles can generate one name (`M1002`). Both are ignored, since the
-direct lowering runs a role without state and checks the names it generates itself. Any other
-error means that the translation is wrong. It is reported as `L0460`, so such a mistake refuses a
-program and never accepts one. `tests/secrecy_messages.rs` compares the tree, the codes and the
+The analyzer also refuses an acting role without state (`M1001`) and two roles whose entries would
+have one name (`M1002`). Both are ignored, since the direct lowering runs a role without state and
+checks the names of its entries itself. Any other error means that the translation is wrong. It is
+reported as `L0460`, so such a mistake refuses a program and never accepts one. `tests/secrecy_messages.rs` compares the tree, the codes and the
 sites with those of the legacy frontend.
 
 `Plan::validate` checks a plan against its program without trusting the builder:
@@ -376,14 +309,6 @@ returns a plan that fails it.
 
 `Program`'s `Display` form is the stable dump. Paths in it are relative to the
 root's directory, so two checkouts give the same text.
-
-`plan::legacy::translate` builds the same `Sequence` from a legacy protocol,
-without the generator, so that the conversion checks of `milkybar-cli` can
-compare the two. Its computations are source spans, not typed statements, and it
-keeps the goals and the threat block by reference. No command routes a legacy
-file through it.
-
-`Plan::global` corresponds to `Legacy::global`, which holds the spans of the assertions.
 
 A computation is a whole statement of a role block, with the statements inside it.
 `plan/walk.rs` visits it with the names it declares itself, which are no bindings. An
@@ -399,13 +324,12 @@ function per transition. It writes no source text. Each entry is built as
 the module's own functions, and the whole goes through `check.rs`
 (`preview::Checked::with_items`). Typing, constant bounds, labels, recursion and
 overflow proofs therefore have one owner, and a malformed entry is a diagnostic,
-never a program. The secrecy check then runs as it does for `milkybar compile`.
+never a program. The secrecy check then runs on the whole.
 
 - `Direct::lower(profile)` gives the `Artifacts` that `artifact::Vm` runs, one
-  per acting role. `Artifacts::source` is empty: spans index `Artifacts::sources`,
-  the user's files. The whole check is `verify_global`, in an artifact of its own, with one
-  state parameter `state_ROLE` for each role it reads. It loads only the bindings it reads,
-  runs after every other entry and is left out if one of those roles has stopped.
+  per acting role. Spans index `Artifacts::sources`, the user's files. The whole check is
+  `verify_global`, in an artifact of its own, with one state parameter `state_ROLE` for each role it
+  reads. It loads only the bindings it reads, runs after every other entry and is left out if one of those roles has stopped.
 - `Direct::oversized(error)` turns an error of `lower` about the stack words of an entry into
   the entry, the words it needs and its largest binding or message. A buffer takes one word
   for 32 bytes: the state, the inbox and the draws are arguments, and the new state with the
@@ -544,8 +468,7 @@ its expressions can read `.ok` and `.v` of one, and call every built-in. A `byte
 layout either: an expression or a local of a nested block can hold one, a binding cannot. A value has at most 4,096 parts, counting each array element type once, nests at most 128 levels and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
-`bool`), because the layouts are shared with the generator, which has none of these
-types.
+`bool`).
 
 A value of an `enum` has two forms. In a state and in the buffers of an entry it is laid out as
 the structure that `ir::StructDef` describes: the four-byte big-endian index of its variant,
@@ -571,7 +494,7 @@ A `Counter` is eight big-endian bytes in a state, in a buffer and on the wire, w
 A `state` binding has `Lifetime::Persistent`, and `Var::persistent` in the layout. An entry returns
 its whole new state only when it succeeds, so a rejected one changes no field. `Schedule::run_sessions`
 runs the setup once and copies the persistent fields from the end of each session into the start of
-the next one, as `milkybar-host` does for a generated protocol. `plan/updates.rs` refuses an entry
+the next one, as `milkybar-host` does for a record. `plan/updates.rs` refuses an entry
 that can `set` a field twice on one path.
 
 In the engine input a `set` is a `LocalStmt::Set`. Inside a conditional or a loop its value is an
@@ -581,16 +504,15 @@ does not have is an opaque `Bool`, like any other such value. `Plan::unrepresent
 A hash stays a `Builtin::Hash` in the plan. `Items::check` turns every one in the entries and in the
 functions they call into calls of the library, for the suite of the root's protocol, before the
 secrecy check. A Secp256k1 identity among the operands rejects the entry there, and that site is
-`AssertKind::Encode(None)`. `bytes_capacity_words` of the manifest is the longest digest input, as
-in a generated one.
+`AssertKind::Encode(None)`. `bytes_capacity_words` of the manifest is the longest digest input.
 
 An operation of a declared primitive becomes calls of the library in the same place. Y5 makes the
 results of `pk`, `encaps` and `verify` public, and that of `sign` unless it signs a secret. `Flow`
 drops the operands of such a call and records its span in `released`, where the entry declassifies
 the result. A signature check is variable-time, so the entry declassifies its secret operands
 instead (`Flow::verified`). A failed `key` or `decaps` is a site of kind `AssertKind::Decrypt`. A scheme
-without a library module is `M1001`, before anything is generated. `primitives` and `psks` in the
-manifest are those of a generated one.
+without a library module is `M1001`, before anything is lowered. The manifest lists the declarations
+in `primitives` and `psks`.
 
 A `psk` is a draw of its first holder and an import by each other one, in new entries before those of
 the role bodies, one pass per `psk`. Its origin is `Origin::Psk`, a secret that such an import may
@@ -601,23 +523,21 @@ the count on, or on the wire only as many elements as the count says. The host r
 over N and a payload of another length, and the entry checks the count again. No loop of an
 entry depends on the count.
 
-A boolean entry repeats the generated one statement for statement, including the
-buffers it never reads (`rN`), so that the bytecode, gas and pc
-attribution of a protocol both paths accept are equal. `tests/direct.rs` compares
-them on both executors, over honest, changed, invalid and dropped deliveries.
-Preview spans are narrower: an `assert` without its `;`, and a sent name instead
-of the whole send. Remove the unread buffers only with the generator's.
+An entry has the statements of the implementation text that an earlier generator wrote for the same
+protocol, including the buffers of a `bool` message that it never reads (`rN`). `tests/direct.rs`
+compiles the kept text (`tests/expected/programs.txt`) and requires the same bytecode, gas and pc
+attribution on both executors, over honest, changed, invalid and dropped deliveries. The unread
+buffers can go only with that comparison.
 
-`manifest::direct_to_json` writes the same `milkybar-proto-manifest-5` as
-`milkybar compile` for a direct program. `source_map` is empty, because there is no
-generated source to map, the group is that of the `group` lines or `none`, and `files` lists the root and its
-imports. `tests/direct.rs` compares every other field with the generated manifest.
+`manifest::direct_to_json` writes the `milkybar-proto-manifest-5` of a direct program. `source_map`
+is always empty, because no source text is generated, the group is that of the `group` lines or
+`none`, and `files` lists the root and its imports.
 
-Two cases differ from the generator. A role that acts but binds nothing runs
-with no state. An entry or struct name that a function or another role already
-uses is `L0460`, since the program is valid and only its lowering is unavailable.
+A role that acts but binds nothing runs with no state. An entry or struct name that a function or
+another role already uses is `L0460`, since the program is valid and only its lowering is
+unavailable.
 
-The variables of a generated entry are named `entry::NAME`, and the nested locals of a role
+The variables of an entry are named `entry::NAME`, and the nested locals of a role
 statement and the bindings of a `match` `local::NAME`. No source can spell either, so none of them captures another or a
 constant. The parameters `state`, `msgs`, `rand` and `state_ROLE` appear in the manifest and
 keep their names; a root constant with one of these names is `L0460`.
@@ -625,9 +545,8 @@ keep their names; a root constant with one of these names is `L0460`.
 ## Randomness
 
 Each `random(...)` takes the next 64-byte slot of the entry's `rand`:
-`random(Scalar)` is `mb_scalar_from_wide` of the slot (dalek's
-`Scalar::random` reduces 64 bytes), `random(Bytes<N>)` its first `N` bytes,
-`N <= 64` (the runtime fills `N`).
+`random(Scalar)` reduces the slot (dalek's `Scalar::random` reduces 64 bytes), and
+`random(Bytes<N>)` is its first `N` bytes, `N <= 64` (the runtime fills `N`).
 
 In a unified root a draw takes the next whole slots that hold its bytes, and reads them from the
 start (SPEC M22 and H15):
@@ -663,39 +582,16 @@ entries without changing the runtime.
 Every protocol `assert` is a `milkybar-lang` `assert`, so a failed check is a
 `REVERT`. A malformed incoming encoding (non-canonical scalar, invalid point,
 bool byte above 1) is also an `assert`, never a trap. `Generated::asserts`
-maps each generated `assert` line to its protocol span: the `assert`, or the
-`send`/`knows` statement for a decode (`AssertKind::Decode(message)`), the
+gives the protocol span of each: the `assert`, or the
+sent or known name for a decode (`AssertKind::Decode(message)`), the
 statement or hashed argument for an encode (`AssertKind::Encode`), the `dec` binding for a
 failed AEAD tag, length or sort (`AssertKind::Decrypt`);
 `Generated::site` finds the assertion at which an entry stopped, among those of that
 entry: by the function and the tag that the VM reports, or by the place that the
 interpreter reports. `inv(0)`, a runtime error in the protocol tier, traps instead.
 
-`Generated::source_map` gives the protocol span of each generated line range:
-a binding's statement, an `assert`, a message's decode or encode, and the body
-of each `mbp_inv_N`. Each `inv` call site has its own copy (the same body and
-gas as one shared helper), because a VM trap reports only its `pc`: a shared
-helper could not say which call trapped. `Generated::span_at` resolves a line
-of the full program, so a trap maps back as pc → generated line (the lowered
-`source_map`) → protocol span. `milkybar run` prints that span (WS18 M2).
-
-The generator fails closed. It rejects, with the span of the construct:
-
-- a group profile without a backend (both declarable profiles have one),
-  duplicate roles or generators;
-- a `Bool` hash item (type tag 4: not in `mb_wire.mb`), a string anywhere
-  but as the literal tag of `hash`/`hash_scalar`;
-- `Role.var` outside a global `verify` block, an unbound name, a send of a
-  value the sender does not hold, a send to oneself, an unknown role;
-- `random` outside a binding (in an `assert` the runtime's draw label would be
-  stale), or in a role-level binding that waits for another role's value (the
-  runtime draws before it blocks and draws again on retry);
-- a role variable rebound with another type, a role-level variable bound
-  twice, a circular role-level dependency;
-- a role that acts but holds no state;
-- a generated name defined twice (role `A_step_x` acting in step `y` and role
-  `A` acting in step `x_step_y` both make `A_step_x_step_y_0`), or one that a
-  helper or library also defines.
+A trap maps back through the `source_map` of the lowered code, from its pc to the span of the
+expression in the sources. `Artifacts::place` gives the line of that span.
 
 ## Driving a session
 
@@ -708,8 +604,8 @@ protocol span), as `runtime::replay` aborts a role; a role whose entry needs an
 undelivered message stops with `Abort::Blocked`. A trap, exhaustion or a delivery
 of the wrong length is an error for the whole run, never a rejection. So is a
 rejection that is at no assertion of its entry.
-`drive::Interp` is the reference interpreter as an `Executor`, `artifact::Vm` the
-VM.
+`drive::interpret` runs an entry on the reference interpreter, and `artifact::Vm` is the VM as an
+`Executor`.
 
 ## Coverage
 
@@ -752,15 +648,15 @@ checked to trap on both executors and to fail the runtime.
 
 ## Artifacts and manifest
 
-`artifact::lower(&Generated, &Profile)` lowers each role to one verified
+`Direct::lower(&Profile)` lowers each role to one verified
 artifact for `vm-isa-2` holding all its entries (setup, step, verify) with
 `milkybar-lower`'s `lower_entries`, and `verify_global` to its own; the VM
 selects an entry by its wrapper's function index, so there is no dispatcher.
 The `bytes` capacity floor is `Generated::bytes_capacity`, the longest hash
 input (`"milkybar-v1"`, counter, tag and 37 bytes per item) in words, because
 hashes concatenate computed values. `artifact::Vm` runs them as an `Executor`
-and records the gas of every call; a `REVERT` tag resolves to the generated
-`assert`, hence to the protocol span.
+and records the gas of every call; a `REVERT` tag resolves to its assertion,
+hence to the protocol span.
 
 `milkybar build <file> --out DIR` writes a [build](../milkybar-cli/README.md#programs) with
 one `<Role>.mbvm` per role,
@@ -821,9 +717,9 @@ protocol manifest `<Protocol>.manifest.json`
 - `files`: each source file's `path` (its file name), its range `start`..`end`
   in WS17's global offset space and its `sha256`: the root file at 0, then the
   imports of a mixed module in load order;
-- `source_map`: `Generated::source_map` as lines `first`..=`last` of
-  `<Protocol>.mb` and the protocol span (`start`, `end` byte offsets, and
-  `line`). Ranges are in line order and never overlap; the
+- `source_map`: always `[]`. In a manifest of the former `milkybar compile` it has the lines
+  `first`..=`last` of `<Protocol>.mb` and the protocol span (`start`, `end` byte offsets, and
+  `line`) that each range comes from. Ranges are in line order and never overlap; the
   offsets index `files`.
 
 Not yet in version 5: the design's per-artifact `intrinsics` (their meaning ids
@@ -831,14 +727,13 @@ come with the symbolic VM's lifting, WS18 M8). WS20 part a adds `primitives` (`n
 `kind`, `scheme`, `module`) and `psks` (`name`, `type`, `len`, `roles`) after `draws`, present
 only when the protocol declares any.
 
-**Labels** (`labels.rs`, the one labelling function). A state variable's
+**Labels** (`plan/flow.rs`). A state variable's
 `label` is where its value comes from: `secret`, `nonce`, `public`, `let`,
-`received` or `knows`; a temporary the generator introduced is `public`, which
-over-approximates the attacker. `secret` marks the role's own secrets: a
+`received` or `knows`. `secret` marks the role's own secrets: a
 `secret` or `nonce` binding, or a `let` computed from one, that the role never
 sends on the wire (every send declassifies; a `knows` export does not). The
-fuzzer's timing oracle reads the `secret` flag of `assert`s, and the generated
-qualifiers (see Entries) read the same function. `tests/labels.rs` checks the
+fuzzer's timing oracle reads the `secret` flag of `assert`s, and the
+qualifiers of the [entries](#entries) come from the same labels. `tests/labels.rs` checks the
 labels against the analyzer (a `secret` it lets a role send is revealed) and
 the manifest group against `milkybar-core`'s reference group and generators.
 

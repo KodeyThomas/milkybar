@@ -59,23 +59,10 @@ pub struct Unknown {
     pub role: String,
     pub symbol: String,
     pub session: Option<usize>,
-    pub trapped_at: Option<Box<Place>>,
+    /// The line of the source that trapped, as a user reads it.
+    pub trapped_at: Option<String>,
     pub reason: String,
     pub exhausted: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Place {
-    /// The line of the generated text, if there is one.
-    pub generated_line: Option<usize>,
-    /// The line as a user reads it.
-    pub description: String,
-}
-
-impl Unknown {
-    pub fn generated_line(&self) -> Option<usize> {
-        self.trapped_at.as_ref()?.generated_line
-    }
 }
 
 impl std::fmt::Display for Unknown {
@@ -85,7 +72,7 @@ impl std::fmt::Display for Unknown {
             write!(f, ", session {s}")?;
         }
         if let Some(at) = &self.trapped_at {
-            write!(f, ", {}", at.description)?;
+            write!(f, ", {at}")?;
         }
         write!(f, ": {}", self.reason)
     }
@@ -342,7 +329,6 @@ impl<'a> Host<'a> {
             }
             outcome
         };
-        let source = &self.artifacts.source;
         match &step.outcome {
             Outcome::Success { .. } => Ok(step),
             Outcome::Revert { output, origin, .. } => {
@@ -356,13 +342,7 @@ impl<'a> Host<'a> {
             }
             Outcome::Trap { pc, .. } => {
                 let mut unknown = self.unknown(&step, step.outcome.to_string());
-                unknown.trapped_at = span_at(set, *pc).and_then(|span| {
-                    let line = Some(milkybar_proto::program_line(source, span));
-                    Some(Box::new(Place {
-                        generated_line: line.filter(|&line| line > 0),
-                        description: self.artifacts.place(span.start)?,
-                    }))
-                });
+                unknown.trapped_at = span_at(set, *pc).map(|span| self.artifacts.place(span.start));
                 unknown.exhausted = step.outcome.is_exhaustion();
                 Err(unknown)
             }

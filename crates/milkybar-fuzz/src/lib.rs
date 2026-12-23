@@ -237,11 +237,7 @@ impl<'a> Fuzzer<'a> {
 
     /// The line of the assertion with this number in the record.
     pub fn place(&self, check: usize) -> String {
-        let site = &self.g.asserts[check];
-        if site.line > 0 {
-            return format!("generated line {}", self.g.program_line(site.line));
-        }
-        (self.host.artifacts.place(site.span.start)).expect("every source has a line")
+        (self.host.artifacts).place(self.g.asserts[check].span.start)
     }
 
     pub fn baseline(&self) -> &HashMap<String, u64> {
@@ -283,8 +279,7 @@ impl<'a> Fuzzer<'a> {
         let run = match self.host.run(&mut draws, &mut net) {
             Ok(run) => run,
             Err(u) => {
-                let line =
-                    (u.trapped_at).map_or_else(String::new, |at| format!(" at {}", at.description));
+                let line = (u.trapped_at).map_or_else(String::new, |at| format!(" at {at}"));
                 let role = written(self.config.as_written, &u.role);
                 let at = format!("{role} entry {}{line}", u.symbol);
                 trial.verdict = Some(Verdict {

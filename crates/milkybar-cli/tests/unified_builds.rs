@@ -9,8 +9,6 @@ mod judge;
 #[path = "common/stream.rs"]
 #[allow(dead_code)]
 mod stream;
-#[path = "../../milkybar-core/tests/common/trees.rs"]
-mod trees;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,16 +17,9 @@ use common::{protocol_files, repo_root, run_at_repo_root, temp_path, text};
 use frozen::{Frozen, Record};
 use json::Json;
 use judge::judge_all;
-use milkybar_core::ast::{BindingKind, BindingStmt, LocalStmt, Protocol, StepItem};
-use milkybar_core::{ast, span};
-use milkybar_lang::{Severity, secrecy};
-use milkybar_proto::artifact::prepare;
-use milkybar_proto::manifest::sha256_hex;
-use milkybar_proto::{generate, program_line};
+use milkybar_core::ast::BindingKind;
 use stream::{Site, Stream, assert_build_manifest};
-use trees::entries;
 
-const TREES: &str = include_str!("../../milkybar-core/tests/trees/legacy.txt");
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
 const SEED: &str = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 const PROFILE: [&str; 2] = ["--profile", "default"];
@@ -469,61 +460,6 @@ fn only_a_sent_nonce_or_a_signed_product_stopped_compile() {
         let audit = text(&audit);
         let release = format!("declassify {file}:{line}:");
         assert!(audit.contains(&release), "{release}\n{audit}");
-    }
-}
-
-/// Each secrecy error in the code generated for a legacy protocol, as `leaks.txt` has it.
-fn generated_leaks(protocol: &Protocol, old: &str) -> Vec<String> {
-    let generated = generate(protocol).expect("generated code");
-    let prepared = prepare(&generated).expect("typed code");
-    (secrecy::check(prepared.program()).iter())
-        .filter(|d| d.severity == Severity::Error)
-        .map(|d| {
-            let line = program_line(prepared.source(), d.span);
-            let at = generated
-                .span_at(line)
-                .expect("a statement of the protocol");
-            let line = at.line_col(old).0;
-            let statement = old.lines().nth(line - 1).expect("a line").trim();
-            format!("{line} | {statement} | {}", d.message)
-        })
-        .collect()
-}
-
-fn bindings(protocol: &mut Protocol) -> impl Iterator<Item = &mut BindingStmt> {
-    let items = protocol.steps.iter_mut().flat_map(|step| &mut step.items);
-    let stmts = items.filter_map(|item| match item {
-        StepItem::RoleBlock(block) => Some(&mut block.stmts),
-        StepItem::Send(_) => None,
-    });
-    stmts.flatten().filter_map(|stmt| match stmt {
-        LocalStmt::Binding(binding) => Some(binding),
-        LocalStmt::Assert(_) | LocalStmt::Set(_) => None,
-    })
-}
-
-#[test]
-fn the_legacy_generator_still_leaks_where_it_did() {
-    let (leaks, trees) = (Frozen::read("leaks"), entries(TREES));
-    for (root, _) in RELEASED {
-        let (_, from, to) = stopped_by(root);
-        let old = old_text(root);
-        let entry = trees.iter().find(|entry| entry.name == root).unwrap();
-        assert_eq!(entry.sha256, sha256_hex(old.as_bytes()), "{root}");
-        let mut protocol = entry.tree().expect("a tree");
-        let kept = leaks.get(root).unwrap();
-        assert_eq!(generated_leaks(&protocol, &old), kept.lines, "{root}");
-
-        let mut changed = 0;
-        for binding in bindings(&mut protocol) {
-            if (binding.kind, binding.name.name.as_str()) == from {
-                binding.kind = to.0;
-                changed += 1;
-            }
-        }
-        assert_eq!(changed, 1, "{root}");
-        let kept = leaks.get(&with_public(root, to)).unwrap();
-        assert_eq!(generated_leaks(&protocol, &old), kept.lines, "{root}");
     }
 }
 

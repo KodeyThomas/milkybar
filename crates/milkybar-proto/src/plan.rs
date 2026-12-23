@@ -1,10 +1,9 @@
 mod algebra;
 mod builtin;
-pub(crate) mod direct;
+mod direct;
 mod dump;
 mod engine;
 mod flow;
-pub mod legacy;
 mod sequence;
 mod updates;
 mod walk;

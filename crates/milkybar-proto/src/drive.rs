@@ -12,7 +12,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejection {
     Tag(RejectTag),
-    /// The statement in the text of the roles that ran.
+    /// The statement in the sources of the roles that ran.
     At(Span),
 }
 
@@ -42,26 +42,6 @@ pub type SessionNetwork<'a> = dyn FnMut(usize, usize, &[u8]) -> Option<Vec<u8>> 
 
 pub trait Executor {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop>;
-}
-
-pub struct Interp {
-    program: ir::Program,
-    pub options: InterpOptions,
-}
-
-impl Interp {
-    pub fn new(g: &Generated, options: InterpOptions) -> Result<Self, String> {
-        let program = milkybar_lang::compile(&g.program())
-            .map_err(|d| format!("generated source does not type-check: {}", d[0].message))?;
-        Ok(Self { program, options })
-    }
-}
-
-impl Executor for Interp {
-    fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
-        interpret(&self.program, &self.options, symbol, args)
-            .map_err(|stop| stop.map(Rejection::At))
-    }
 }
 
 pub fn interpret(

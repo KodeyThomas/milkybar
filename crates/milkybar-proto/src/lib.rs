@@ -1,10 +1,7 @@
 pub mod artifact;
 pub mod drive;
-mod emit;
 pub mod encoding;
 pub mod events;
-pub mod gaps;
-mod generate;
 mod labels;
 pub mod manifest;
 pub mod plan;
@@ -20,7 +17,6 @@ use milkybar_lower::RejectTag;
 
 use crate::drive::Rejection;
 
-pub use generate::generate;
 pub use labels::{Label, Origin};
 
 pub const DRAW_LEN: usize = 64;
@@ -38,10 +34,7 @@ pub struct Backend {
     library: (&'static str, &'static str),
     point: &'static str,
     base: &'static str,
-    identity: &'static str,
-    coords: &'static [&'static str],
-    flag: Option<&'static str>,
-    word: (&'static str, &'static str),
+    point_state_len: usize,
     point_len: usize,
     encodes_identity: bool,
     scalar_encoding: &'static str,
@@ -50,7 +43,6 @@ pub struct Backend {
     shape: &'static str,
     curve: &'static str,
     affine: &'static str,
-    domain: Option<&'static str>,
 }
 
 pub static RISTRETTO255: Backend = Backend {
@@ -59,10 +51,7 @@ pub static RISTRETTO255: Backend = Backend {
     library: ("std/ed25519.mb", "ed"),
     point: "ed::EPoint",
     base: "ed::B",
-    identity: "ed::identity()",
-    coords: &["x", "y", "z", "t"],
-    flag: None,
-    word: ("ed::to_le32", "ed::from_le32"),
+    point_state_len: 128,
     point_len: 32,
     encodes_identity: true,
     scalar_encoding: "scalar-le32",
@@ -71,7 +60,6 @@ pub static RISTRETTO255: Backend = Backend {
     shape: "twisted-edwards",
     curve: "[ed::L, ed::ED_DESC.p, ed::ED_DESC.a, ed::ED_DESC.b]",
     affine: "[ed::fe_mul(p.x, ed::fe_inv(p.z)), ed::fe_mul(p.y, ed::fe_inv(p.z))]",
-    domain: None,
 };
 
 pub static NOGROUP: Backend = Backend {
@@ -80,10 +68,7 @@ pub static NOGROUP: Backend = Backend {
     library: ("std/ed25519.mb", "ed"),
     point: "ed::EPoint",
     base: "ed::B",
-    identity: "ed::identity()",
-    coords: &["x", "y", "z", "t"],
-    flag: None,
-    word: ("ed::to_le32", "ed::from_le32"),
+    point_state_len: 128,
     point_len: 32,
     encodes_identity: true,
     scalar_encoding: "scalar-le32",
@@ -92,9 +77,6 @@ pub static NOGROUP: Backend = Backend {
     shape: "twisted-edwards",
     curve: "[ed::L, ed::ED_DESC.p, ed::ED_DESC.a, ed::ED_DESC.b]",
     affine: "[ed::fe_mul(p.x, ed::fe_inv(p.z)), ed::fe_mul(p.y, ed::fe_inv(p.z))]",
-    domain: Some(
-        "b\"milkybar-v2\" + wire::mb_id(b\"none\") + wire::mb_id(b\"none\") + wire::mb_id(b\"sha256\")",
-    ),
 };
 
 pub static SECP256K1: Backend = Backend {
@@ -103,10 +85,7 @@ pub static SECP256K1: Backend = Backend {
     library: ("std/secp256k1.mb", "secp"),
     point: "secp::Point",
     base: "secp::G",
-    identity: "secp::INF",
-    coords: &["x", "y"],
-    flag: Some("inf"),
-    word: ("secp::to_be32", "secp::from_be32"),
+    point_state_len: 65,
     point_len: 33,
     encodes_identity: false,
     scalar_encoding: "scalar-be32",
@@ -115,16 +94,9 @@ pub static SECP256K1: Backend = Backend {
     shape: "short-weierstrass",
     curve: "[secp::N, secp::SECP_DESC.p, secp::SECP_DESC.a, secp::SECP_DESC.b]",
     affine: "[p.x, p.y]",
-    domain: None,
 };
 
 impl Backend {
-    pub fn of(profile: Profile) -> Option<&'static Self> {
-        [&RISTRETTO255, &SECP256K1, &NOGROUP]
-            .into_iter()
-            .find(|b| b.profile == profile)
-    }
-
     pub fn of_curve(curve: Option<preview::Curve>) -> &'static Self {
         match curve {
             Some(preview::Curve::Ristretto255) => &RISTRETTO255,
@@ -133,20 +105,12 @@ impl Backend {
         }
     }
 
-    pub fn imports(&self, wire: bool) -> String {
+    pub(crate) fn imports(&self) -> String {
         let (path, alias) = self.library;
-        let mut out = format!(
-            "import \"{}\" as g;\nimport \"{path}\" as {alias};\n",
+        format!(
+            "import \"{}\" as g;\nimport \"{path}\" as {alias};\n\n",
             self.adapter
-        );
-        if wire {
-            out.push_str("import \"std/mb_wire.mb\" as wire;\n");
-        }
-        out + "\n"
-    }
-
-    fn lib(&self, name: &str) -> String {
-        format!("{}::{name}", self.library.1)
+        )
     }
 
     pub fn encoding(&self, ty: Ty) -> Cow<'static, str> {
@@ -171,7 +135,7 @@ impl Backend {
 
     pub fn state_len(&self, ty: Ty) -> usize {
         match ty {
-            Ty::Point => 32 * self.coords.len() + usize::from(self.flag.is_some()),
+            Ty::Point => self.point_state_len,
             t => self.wire_len(t),
         }
     }
@@ -179,16 +143,6 @@ impl Backend {
     fn domain_len(&self) -> usize {
         let ids = self.profile.domain_ids();
         11 + ids.map_or(0, |ids| ids.iter().map(|id| 4 + id.len()).sum())
-    }
-
-    fn lang(&self, ty: Ty) -> Cow<'static, str> {
-        match ty {
-            Ty::Scalar => "u256".into(),
-            Ty::Point => self.point.into(),
-            Ty::Bytes(n) => format!("[u8; {n}]").into(),
-            Ty::Bool => "bool".into(),
-            Ty::Counter => "u64".into(),
-        }
     }
 }
 
@@ -343,17 +297,9 @@ pub struct AssertSite {
     /// of a hash, to compute with a primitive or to increment a `Counter`.
     pub function: String,
     pub tag: u64,
-    pub line: usize,
     pub span: Span,
     pub kind: AssertKind,
     pub secret: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceRange {
-    pub first: usize,
-    pub last: usize,
-    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,10 +359,6 @@ pub struct Generated {
     pub schedule: Vec<Call>,
     pub global_verify: Option<GlobalVerify>,
     pub asserts: Vec<AssertSite>,
-    pub imports: String,
-    pub libraries: String,
-    pub source: String,
-    pub source_map: Vec<SourceRange>,
     pub bytes_capacity: u64,
     pub backend: &'static Backend,
     pub curve: Curve,
@@ -434,22 +376,6 @@ impl Generated {
             .unwrap_or(1)
     }
 
-    pub fn program(&self) -> String {
-        format!("{}{}{}", self.imports, self.libraries, self.source)
-    }
-
-    pub fn preamble_lines(&self) -> usize {
-        self.imports.lines().count() + self.libraries.lines().count()
-    }
-
-    pub fn program_line(&self, line: usize) -> usize {
-        self.preamble_lines() + line
-    }
-
-    pub fn preamble_len(&self) -> usize {
-        self.imports.len() + self.libraries.len()
-    }
-
     /// The assertions of an entry, or of the global check, in the order in which it makes them.
     pub fn asserts_of(&self, entry: &str) -> impl Iterator<Item = &AssertSite> {
         self.asserts.iter().filter(move |a| a.entry == entry)
@@ -465,29 +391,8 @@ impl Generated {
     pub fn site(&self, entry: &str, rejection: &Rejection) -> Option<&AssertSite> {
         match rejection {
             Rejection::Tag(tag) => self.rejected(entry, tag),
-            Rejection::At(span) if self.source.is_empty() => (self.asserts_of(entry))
+            Rejection::At(span) => (self.asserts_of(entry))
                 .find(|site| (site.span.start, site.span.end) == (span.start, span.end)),
-            Rejection::At(span) => {
-                let start = span.start.checked_sub(self.preamble_len())?;
-                let line = program_line(&self.source, milkybar_lang::Span::new(start, start));
-                self.asserts_of(entry).find(|site| site.line == line)
-            }
         }
-    }
-
-    pub fn span_at(&self, program_line: usize) -> Option<Span> {
-        let line = program_line.checked_sub(self.preamble_lines())?;
-        let at = self.source_map.partition_point(|r| r.last < line);
-        self.source_map
-            .get(at)
-            .filter(|r| r.first <= line)
-            .map(|r| r.span)
-    }
-}
-
-pub fn program_line(program: &str, span: milkybar_lang::Span) -> usize {
-    match span.start <= program.len() {
-        true => span.line_col(program).0,
-        false => 0,
     }
 }

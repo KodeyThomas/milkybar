@@ -132,7 +132,7 @@ fn whole_check<C>(sequence: &Sequence<C>, global: Option<&Global<C>>) -> String 
 }
 
 /// The order in which the entries run, the messages are sent and the values are drawn.
-pub fn order<C>(sequence: &Sequence<C>, global: Option<&Global<C>>, draws: &[Draw]) -> Vec<String> {
+fn order<C>(sequence: &Sequence<C>, global: Option<&Global<C>>, draws: &[Draw]) -> Vec<String> {
     let mut lines = schedule(sequence).lines();
     lines.push(whole_check(sequence, global));
     let drawn = (draws.iter()).map(|d| format!("random bytes of {}.{}: {}", d.role, d.var, d.len));
@@ -181,7 +181,7 @@ impl Display for Finding {
 
 /// The blocks around `at`, and the number of the statement in the innermost one. Each name that a
 /// legacy send lists counts as a statement.
-pub fn statement(source: &str, at: usize) -> String {
+fn statement(source: &str, at: usize) -> String {
     let (before, rest) = source.split_at(at.min(source.len()));
     let declared = (rest.strip_prefix("fn ")).or_else(|| before.ends_with("fn ").then_some(rest));
     if let Some(header) = declared {
@@ -290,11 +290,11 @@ fn same_secrecy(old: &[Finding], new: &[Finding]) -> Result<(), String> {
 }
 
 /// Every delivery, how each role ends, and the check over all roles.
-fn transcript<S>(
-    session: Session<S>,
+fn transcript(
+    session: Session<Site>,
     messages: &[Message],
     roles: &[Role],
-    site: &impl Fn(S) -> String,
+    site: &impl Fn(Site) -> String,
 ) -> Vec<String> {
     let deliveries = messages.iter().zip(session.delivered).map(|(m, value)| {
         let value = value.map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
@@ -316,7 +316,7 @@ fn transcript<S>(
     lines
 }
 
-pub fn slots(draws: &[Draw]) -> Vec<[u8; DRAW_LEN]> {
+fn slots(draws: &[Draw]) -> Vec<[u8; DRAW_LEN]> {
     let mut rng = Sha256CtrDrbg::new(SEED);
     (draws.iter())
         .map(|draw| {
@@ -348,7 +348,7 @@ impl Network {
     }
 }
 
-pub fn options() -> InterpOptions {
+fn options() -> InterpOptions {
     InterpOptions {
         fuel: u64::MAX / 2,
         mem_bytes: 1 << 32,
@@ -357,23 +357,23 @@ pub fn options() -> InterpOptions {
     }
 }
 
-pub type Called<S> = Result<Vec<u8>, Stop<S>>;
+type Called = Result<Vec<u8>, Stop<Span>>;
 
 /// Sessions with one seed repeat every entry before the message that differs.
-pub struct Remembered<F, S> {
+struct Remembered<F> {
     call: F,
-    results: HashMap<(String, Vec<Vec<u8>>), Called<S>>,
+    results: HashMap<(String, Vec<Vec<u8>>), Called>,
 }
 
-impl<S: Clone, F: FnMut(&str, &[&[u8]]) -> Called<S>> Remembered<F, S> {
-    pub fn new(call: F) -> Self {
+impl<F: FnMut(&str, &[&[u8]]) -> Called> Remembered<F> {
+    fn new(call: F) -> Self {
         Self {
             call,
             results: HashMap::new(),
         }
     }
 
-    pub fn get(&mut self, symbol: &str, args: &[&[u8]]) -> Called<S> {
+    fn get(&mut self, symbol: &str, args: &[&[u8]]) -> Called {
         let key = (symbol.into(), args.iter().map(|a| a.to_vec()).collect());
         (self.results.entry(key))
             .or_insert_with(|| (self.call)(symbol, args))
@@ -386,11 +386,11 @@ const SESSION: &str = "session ";
 /// Runs a protocol with an honest network, and for each message of a step with one that changes
 /// its first bit and one that withholds it. `line` gets the transcript of the honest session, and
 /// of any other session each line that differs from it, with its number.
-pub fn sessions<S>(
+fn sessions(
     messages: &[Message],
     roles: &[Role],
-    site: impl Fn(S) -> String,
-    mut run: impl FnMut(&mut drive::Network) -> Result<Session<S>, String>,
+    site: impl Fn(Site) -> String,
+    mut run: impl FnMut(&mut drive::Network) -> Result<Session<Site>, String>,
     line: &mut dyn FnMut(String) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut ran = |network: Network, what: &str| {
@@ -422,20 +422,20 @@ pub fn sessions<S>(
 }
 
 /// The lines of a record that a run has yet to give.
-pub struct Expected<'a> {
+struct Expected<'a> {
     lines: slice::Iter<'a, String>,
     session: &'a str,
 }
 
 impl<'a> Expected<'a> {
-    pub fn new(recorded: &'a [String]) -> Self {
+    fn new(recorded: &'a [String]) -> Self {
         Self {
             lines: recorded.iter(),
             session: "the order",
         }
     }
 
-    pub fn next(&mut self, after: &str) -> Result<(), String> {
+    fn next(&mut self, after: &str) -> Result<(), String> {
         let before = self.lines.next();
         match before {
             Some(before) if before == after => {
@@ -448,7 +448,7 @@ impl<'a> Expected<'a> {
         }
     }
 
-    pub fn finish(mut self) -> Result<(), String> {
+    fn finish(mut self) -> Result<(), String> {
         match self.lines.next() {
             Some(before) => Err(format!("{}: `{before}` is missing", self.session)),
             None => Ok(()),
@@ -456,12 +456,10 @@ impl<'a> Expected<'a> {
     }
 }
 
-pub const REFUSED: &str = "refused";
-
 /// Both languages refuse to run a protocol whose scheme has no implementation for the VM.
 fn same_refusal(recorded: &[String], new: &str, missing: &Diagnostic) -> Result<(), String> {
     let scheme = &new[missing.span.start..missing.span.end];
-    let refusal = format!("{REFUSED} {}: ", missing.code);
+    let refusal = format!("refused {}: ", missing.code);
     match recorded {
         [line] if line.starts_with(&refusal) && line.contains(scheme) => Ok(()),
         _ => Err(format!(
@@ -476,7 +474,7 @@ fn same_sessions(
     new: &str,
     program: &Program,
     direct: &Direct,
-    exec: impl FnMut(&str, &[&[u8]]) -> Called<Span>,
+    exec: impl FnMut(&str, &[&[u8]]) -> Called,
 ) -> Result<(), String> {
     let plan = program.plan().expect("a protocol has a plan");
     let mut expected = Expected::new(recorded);
@@ -535,7 +533,6 @@ pub fn findings(source: &str, found: &[span::Diagnostic]) -> Vec<Finding> {
 
 /// A legacy protocol, analysed once for all texts that are compared with it.
 pub struct Legacy {
-    source: String,
     protocol: Option<Protocol>,
     findings: Vec<Finding>,
     recorded: Option<Vec<String>>,
@@ -543,10 +540,9 @@ pub struct Legacy {
 
 impl Legacy {
     /// The protocol of `source`, whose tree is `protocol`.
-    pub fn new(source: String, protocol: Protocol) -> Self {
-        let findings = findings(&source, &analyzer::analyze(&protocol));
+    pub fn new(source: &str, protocol: Protocol) -> Self {
+        let findings = findings(source, &analyzer::analyze(&protocol));
         Self {
-            source,
             protocol: Some(protocol),
             findings,
             recorded: None,
@@ -554,18 +550,12 @@ impl Legacy {
     }
 
     /// A source without a tree, because of `errors`.
-    pub fn refused(source: String, errors: Vec<Finding>) -> Self {
+    pub fn refused(errors: Vec<Finding>) -> Self {
         Self {
-            source,
             protocol: None,
             findings: errors,
             recorded: None,
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn source(&self) -> &str {
-        &self.source
     }
 
     #[allow(dead_code)]

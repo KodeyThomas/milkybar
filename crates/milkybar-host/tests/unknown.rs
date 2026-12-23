@@ -34,9 +34,7 @@ fn a_trap_of_a_unified_role_is_unknown_at_the_line_of_its_source() {
         }
     }";
     let u = unknown(src, Profile::researcher(1 << 40));
-    assert_eq!(u.generated_line(), None, "{u}");
-    let place = u.trapped_at.as_ref().expect("the place of the trap");
-    assert_eq!(place.description, "line 5", "{u}");
+    assert_eq!(u.trapped_at.as_deref(), Some("line 5"), "{u}");
     assert!(!u.exhausted, "{u}");
     stops_in_the_setup(&u);
 }
@@ -64,9 +62,9 @@ fn trapped_expression(src: &str) -> Span {
         panic!("{u}")
     };
     let span = set.span_at(pc).expect("a trap has a source site");
-    let line = u.trapped_at.map(|at| at.description);
+    let line = u.trapped_at.expect("the place of the trap");
     assert_eq!(line, artifacts.place(span.start));
-    assert_eq!(line.as_deref(), Some("line 1"));
+    assert_eq!(line, "line 1");
     span
 }
 

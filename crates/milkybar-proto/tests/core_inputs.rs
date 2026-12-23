@@ -70,7 +70,7 @@ fn converted(source: &str) -> Option<Pair> {
     let tokens = lexer::lex(source).ok()?;
     parser::parse_raw(&tokens).ok()?;
     Some(Pair {
-        old: parsed::legacy(source.into()),
+        old: parsed::legacy(source),
         text: canonical(source),
     })
 }
@@ -86,7 +86,7 @@ fn canonical(text: &str) -> Result<String, String> {
 /// The pair of a protocol that `false_holds` rendered.
 fn rendered_pair(source: &str) -> Pair {
     Pair {
-        old: Legacy::new(source.into(), rendered::tree(source)),
+        old: Legacy::new(source, rendered::tree(source)),
         text: Ok(rendered::unified(source)),
     }
 }

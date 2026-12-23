@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
 use crate::plan::{Direct, Repr};
-use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty, slots_len};
+use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, slots_len};
 
 pub use event::{EVENT_FORMAT, events_to_json};
 
@@ -121,16 +121,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-pub fn to_json(
-    g: &Generated,
-    a: &Artifacts,
-    profile: &Profile,
-    path: &str,
-    source: &str,
-) -> String {
-    render(g, None, a, profile, &[(0, path, source)])
-}
-
 pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
     if let Some(refused) = direct.unrecorded().first() {
         return Err(refused.message.clone());
@@ -143,12 +133,12 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
     let files: Vec<_> = (files.iter())
         .map(|(start, path, text)| (*start, path.as_str(), *text))
         .collect();
-    Ok(render(&g, Some(direct), a, profile, &files))
+    Ok(render(&g, direct, a, profile, &files))
 }
 
 fn render(
     g: &Generated,
-    direct: Option<&Direct>,
+    direct: &Direct,
     a: &Artifacts,
     profile: &Profile,
     files: &[(usize, &str, &str)],
@@ -156,17 +146,13 @@ fn render(
     let source = files.first().map_or("", |(_, _, text)| *text);
     let line = |span: Span| span.line_col(source).0;
     let group = g.backend.profile;
-    let ty = |t: Ty| J::from(t.name().as_ref());
-    let message_ty = |id: usize| match direct {
-        Some(direct) => J::from(direct.wire[id].name().as_ref()),
-        None => ty(g.messages[id].ty),
-    };
+    let ty = |repr: &Repr| J::from(repr.name().as_ref());
     let slot = |s: &crate::Slot| {
         let m = &g.messages[s.message];
         J::Obj(vec![
             ("message", s.message.into()),
             ("var", m.var.as_str().into()),
-            ("type", message_ty(s.message)),
+            ("type", ty(&direct.wire[s.message])),
             ("offset", s.offset.into()),
             ("len", g.backend.wire_len(m.ty).into()),
         ])
@@ -254,13 +240,9 @@ fn render(
     };
     let roles = (g.roles.iter().zip(&a.roles).enumerate()).map(|(role, (r, set))| {
         let state = (r.state.iter().zip(&r.labels).enumerate()).map(|(id, (v, l))| {
-            let state_ty = match direct {
-                Some(direct) => J::from(direct.state[role][id].name().as_ref()),
-                None => ty(v.ty),
-            };
             let mut fields = vec![
                 ("var", v.name.as_str().into()),
-                ("type", state_ty),
+                ("type", ty(&direct.state[role][id])),
                 ("offset", v.offset.into()),
                 ("len", g.backend.state_len(v.ty).into()),
                 ("label", l.origin.name().into()),
@@ -281,10 +263,6 @@ fn render(
         J::Obj(fields)
     });
     let messages = g.messages.iter().enumerate().map(|(id, m)| {
-        let encoding = match direct {
-            Some(direct) => direct.wire[id].encoding().to_string(),
-            None => g.backend.encoding(m.ty).into_owned(),
-        };
         let (channel, step, reveal, wire) = match &m.channel {
             Channel::Wire { step, reveal, wire } => {
                 ("wire", Some(step.as_str()), *reveal, Some(*wire))
@@ -295,8 +273,8 @@ fn render(
             ("from", m.from.as_str().into()),
             ("to", m.to.as_str().into()),
             ("var", m.var.as_str().into()),
-            ("type", message_ty(id)),
-            ("encoding", J::Str(encoding)),
+            ("type", ty(&direct.wire[id])),
+            ("encoding", J::Str(direct.wire[id].encoding().to_string())),
             ("len", g.backend.wire_len(m.ty).into()),
             ("channel", channel.into()),
             ("step", step.into()),
@@ -307,20 +285,15 @@ fn render(
         ])
     });
     let draws = g.draws.iter().enumerate().map(|(id, d)| {
-        let drawn = match direct {
-            Some(direct) => J::from(direct.drawn[id].name().as_ref()),
-            None => ty(d.ty),
-        };
+        let drawn = &direct.drawn[id];
         let mut fields = vec![
             ("role", d.role.as_str().into()),
             ("var", d.var.as_str().into()),
             ("step", d.step.as_deref().into()),
-            ("type", drawn),
+            ("type", ty(drawn)),
         ];
-        if let Some(field) = direct.map(|direct| &direct.drawn[id])
-            && matches!(field, Repr::Field { .. })
-        {
-            fields.push(("encoding", J::Str(field.encoding().to_string())));
+        if matches!(drawn, Repr::Field { .. }) {
+            fields.push(("encoding", J::Str(drawn.encoding().to_string())));
             fields.push(("len", d.len.into()));
         }
         J::Obj(fields)
@@ -343,15 +316,6 @@ fn render(
             fields.extend(lowered(&v.symbol));
             J::Obj(fields)
         });
-    let source_map = g.source_map.iter().map(|r| {
-        J::Obj(vec![
-            ("first", g.program_line(r.first).into()),
-            ("last", g.program_line(r.last).into()),
-            ("start", r.span.start.into()),
-            ("end", r.span.end.into()),
-            ("line", line(r.span).into()),
-        ])
-    });
     let names = |v: &[String]| J::Arr(v.iter().map(|n| n.as_str().into()).collect());
     let primitives = g.primitives.iter().map(|p| {
         J::Obj(vec![
@@ -364,7 +328,7 @@ fn render(
     let psks = g.psks.iter().map(|p| {
         J::Obj(vec![
             ("name", p.name.as_str().into()),
-            ("type", ty(p.ty)),
+            ("type", J::from(p.ty.name().as_ref())),
             ("len", g.backend.state_len(p.ty).into()),
             ("roles", names(&p.roles)),
         ])
@@ -496,7 +460,7 @@ fn render(
         ("goals", J::Arr(goals.collect())),
         ("threat", threat.into()),
         ("files", J::Arr(files.collect())),
-        ("source_map", J::Arr(source_map.collect())),
+        ("source_map", J::Arr(Vec::new())),
     ]);
     if let J::Obj(fields) = &mut json
         && !(g.primitives.is_empty() && g.psks.is_empty())
