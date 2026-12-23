@@ -22,8 +22,8 @@ SWEEP_BINARIES = [
     "milkybar-lower::prims",
 ]
 SWEEP_UNITS = [*(f"{PROTO} {name}" for name in ISOLATED), *SWEEP_BINARIES]
-SWEEP_SHARDS = ["A", "B"]
-WORKSPACE_SHARDS = [1, 2, 3, 4]
+SWEEP_SHARDS = ["A", "B", "C", "D"]
+WORKSPACE_SHARDS = [1, 2, 3, 4, 5, 6]
 
 COMPILE_SECONDS = 12
 DEFAULT_SECONDS = 10
@@ -110,8 +110,8 @@ def sweep_job(shard, units):
     return {"shard": shard, "targets": " ".join(flags), "filter": " | ".join(filters)}
 
 
-def workspace_targets(metadata):
-    """Maps each cargo target flag to the test binaries it selects outside the sweeps."""
+def test_targets(metadata):
+    """Maps each cargo target flag to the test binaries it selects."""
     flags = {"bin": "--bins", "example": "--examples", "bench": "--benches"}
     targets = defaultdict(list)
     for package in metadata["packages"]:
@@ -125,15 +125,17 @@ def workspace_targets(metadata):
                 flag, binary = f"--test {name}", f"{package['name']}::{name}"
             else:
                 flag, binary = flags[kind], f"{package['name']}::{kind}/{name}"
-            if binary not in SWEEP_BINARIES:
-                targets[flag].append(binary)
+            targets[flag].append(binary)
     return targets
 
 
 def plan(metadata, seconds):
     sweeps = balance({unit: cost([unit], seconds) for unit in SWEEP_UNITS}, SWEEP_SHARDS)
-    targets = workspace_targets(metadata)
-    costs = {flag: cost(binaries, seconds) for flag, binaries in targets.items()}
+    costs = {
+        flag: cost(rest, seconds)
+        for flag, binaries in test_targets(metadata).items()
+        if (rest := [binary for binary in binaries if binary not in SWEEP_BINARIES])
+    }
     workspace = balance(costs, WORKSPACE_SHARDS)
     not_sweeps = "not (" + " | ".join(f"binary_id({binary})" for binary in SWEEP_BINARIES) + ")"
     return {
@@ -147,18 +149,24 @@ def plan(metadata, seconds):
     }
 
 
-def coverage(listing, reports):
-    """Returns the listed tests and the differences from running each of them exactly once."""
-    listed = Counter(
+def coverage(metadata, listings, reports):
+    """Returns the tests of the workspace and the differences from running each exactly once."""
+    built = {}
+    for listing in listings:
+        built.update(listing["rust-suites"])
+    tests = Counter(
         (binary, name)
-        for binary, suite in listing["rust-suites"].items()
+        for binary, suite in built.items()
         for name, case in suite["testcases"].items()
         if case["filter-match"]["status"] == "matches"
     )
     ran = Counter((binary, name) for binary, name, _ in cases(reports))
-    differences = [f"not run: {' '.join(test)}" for test in listed - ran]
-    differences += [f"run again or not listed: {' '.join(test)}" for test in ran - listed]
-    return listed, sorted(differences)
+    binaries = {binary for group in test_targets(metadata).values() for binary in group}
+    differences = [f"not built: {binary}" for binary in binaries - built.keys()]
+    differences += [f"not a target: {binary}" for binary in built.keys() - binaries]
+    differences += [f"not run: {' '.join(test)}" for test in tests - ran]
+    differences += [f"run again or not listed: {' '.join(test)}" for test in ran - tests]
+    return tests, sorted(differences)
 
 
 if __name__ == "__main__":
@@ -166,13 +174,15 @@ if __name__ == "__main__":
     parser.add_argument("--reports", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", type=Path, metavar="CARGO_METADATA")
-    mode.add_argument("--check-coverage", type=Path, metavar="NEXTEST_LIST")
+    mode.add_argument("--check-coverage", type=Path, metavar="CARGO_METADATA")
     args = parser.parse_args()
+    metadata = json.loads((args.plan or args.check_coverage).read_text())
     reports = sorted(args.reports.glob("*.xml"))
     if args.plan:
-        print(json.dumps(plan(json.loads(args.plan.read_text()), durations(reports))))
+        print(json.dumps(plan(metadata, durations(reports))))
     else:
-        listed, differences = coverage(json.loads(args.check_coverage.read_text()), reports)
+        listings = [json.loads(path.read_text()) for path in args.reports.glob("*.json")]
+        tests, differences = coverage(metadata, listings, reports)
         if differences:
             sys.exit("\n".join(differences))
-        print(f"{len(listed)} listed tests ran exactly once across {len(reports)} jobs")
+        print(f"{len(tests)} tests ran exactly once across {len(reports)} jobs")

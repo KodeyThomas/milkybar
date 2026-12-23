@@ -67,7 +67,7 @@ class Plan(unittest.TestCase):
         slow = f"{sweeps.PROTO} {sweeps.ISOLATED[-1]}"
         for seconds in [{}, {slow: 9000}, dict.fromkeys(sweeps.SWEEP_UNITS, 0)]:
             jobs = sweeps.plan(METADATA, seconds)["sweeps"]["include"]
-            self.assertEqual([job["shard"] for job in jobs], ["A", "B"])
+            self.assertEqual([job["shard"] for job in jobs], sweeps.SWEEP_SHARDS)
             filters = [part for job in jobs for part in job["filter"].split(" | ")]
             for binary in sweeps.SWEEP_BINARIES[1:]:
                 self.assertEqual(filters.count(f"binary_id({binary})"), 1)
@@ -94,20 +94,19 @@ class Plan(unittest.TestCase):
 
 
 class Coverage(unittest.TestCase):
-    LISTING = {
-        "rust-suites": {
-            "one": {
-                "testcases": {
-                    "a": {"filter-match": {"status": "matches"}},
-                    "b": {"filter-match": {"status": "mismatch", "reason": "ignored"}},
-                }
-            },
-            "two": {"testcases": {"a": {"filter-match": {"status": "matches"}}}},
+    METADATA = {"packages": [package("one", ("lib", "one")), package("two", ("lib", "two"))]}
+    ONE = {
+        "testcases": {
+            "a": {"filter-match": {"status": "matches"}},
+            "b": {"filter-match": {"status": "mismatch", "reason": "ignored"}},
         }
     }
+    TWO = {"testcases": {"a": {"filter-match": {"status": "matches"}}}}
+    # Two shards can build the same binary.
+    LISTINGS = [{"rust-suites": {"one": ONE, "two": TWO}}, {"rust-suites": {"two": TWO}}]
 
-    def differences(self, *reports):
-        return sweeps.coverage(self.LISTING, reports)[1]
+    def differences(self, *reports, listings=LISTINGS):
+        return sweeps.coverage(self.METADATA, listings, reports)[1]
 
     def test_each_listed_test_runs_once(self):
         one, two = ("one", "a", 1), ("two", "a", 1)
@@ -120,6 +119,18 @@ class Coverage(unittest.TestCase):
         self.assertEqual(
             self.differences(report(one, two, ("three", "a", 1))),
             ["run again or not listed: three a"],
+        )
+
+    def test_each_target_is_built(self):
+        one, two = ("one", "a", 1), ("two", "a", 1)
+        self.assertEqual(
+            self.differences(report(one), listings=[{"rust-suites": {"one": self.ONE}}]),
+            ["not built: two"],
+        )
+        three = {"rust-suites": {"three": {"testcases": {}}}}
+        self.assertEqual(
+            self.differences(report(one, two), listings=[*self.LISTINGS, three]),
+            ["not a target: three"],
         )
 
 
