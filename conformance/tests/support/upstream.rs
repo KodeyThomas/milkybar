@@ -293,7 +293,7 @@ fn parse_hash_json(vectors_dir: &Path, relative: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|err| panic!("invalid JSON in {relative}: {err}"))
 }
 
-fn check_ecdsa_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
+pub fn check_ecdsa_wycheproof(oracle: &impl ConformanceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("wycheproof-secp256k1-ecdsa-sha256");
     report.files = vec!["upstream/wycheproof/ecdsa_secp256k1_sha256_test.json".to_string()];
     report.policy = Some(
@@ -400,7 +400,7 @@ fn parse_secp256k1_spki(der: &[u8]) -> Option<Vec<u8>> {
     Some(bit_string[1..].to_vec())
 }
 
-fn parse_secp256k1_scalar_hex(text: &str) -> Option<[u8; 32]> {
+pub fn parse_secp256k1_scalar_hex(text: &str) -> Option<[u8; 32]> {
     let bytes = hex::decode(text).ok()?;
     let first = bytes.iter().position(|&b| b != 0)?;
     let significant = &bytes[first..];
@@ -412,15 +412,37 @@ fn parse_secp256k1_scalar_hex(text: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn check_ecdh_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
+fn reference_ecdh(oracle: &ReferenceOracle, public: &str, private: &str) -> Option<Vec<u8>> {
+    let der = hex::decode(public).ok()?;
+    let point_bytes = parse_secp256k1_spki(&der)?;
+    let canonical = oracle.point_decode(Curve::Secp256k1, &point_bytes).ok()?;
+    if canonical == [0u8] || canonical.len() != 65 {
+        return None;
+    }
+    let private = parse_secp256k1_scalar_hex(private)?;
+    if private == [0u8; 32] || private >= hex::decode_32(SECP256K1_N_HEX).expect("n") {
+        return None;
+    }
+    let product = oracle
+        .point_mul(Curve::Secp256k1, &private, &canonical)
+        .ok()?;
+    if product.len() != 65 || product[0] != 0x04 {
+        return None;
+    }
+    Some(product[1..33].to_vec())
+}
+
+/// `ecdh` takes the public key and the private key of a vector in hexadecimal.
+pub fn check_ecdh_wycheproof(
+    ecdh: impl Fn(&str, &str) -> Option<Vec<u8>>,
+    vectors_dir: &Path,
+) -> SuiteReport {
     let mut report = SuiteReport::new("wycheproof-secp256k1-ecdh");
     report.files = vec!["upstream/wycheproof/ecdh_secp256k1_test.json".to_string()];
     report.policy = Some(
         "strict SPKI (id-ecPublicKey + secp256k1); canonical SEC1; compressed flag pair acceptable only",
     );
     let root = parse_hash_json(vectors_dir, "upstream/wycheproof/ecdh_secp256k1_test.json");
-    let n_bytes = hex::decode(SECP256K1_N_HEX).expect("n");
-    let n_array: [u8; 32] = n_bytes.as_slice().try_into().expect("32-byte n");
     let mut accepted = 0usize;
     let mut rejected = 0usize;
 
@@ -447,25 +469,8 @@ fn check_ecdh_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteR
                 other => panic!("unknown Wycheproof result {other}"),
             };
 
-            let outcome = (|| -> Option<Vec<u8>> {
-                let der = hex::decode(test["public"].as_str()?).ok()?;
-                let point_bytes = parse_secp256k1_spki(&der)?;
-                let canonical = oracle.point_decode(Curve::Secp256k1, &point_bytes).ok()?;
-                if canonical == [0u8] || canonical.len() != 65 {
-                    return None;
-                }
-                let private = parse_secp256k1_scalar_hex(test["private"].as_str()?)?;
-                if private == [0u8; 32] || private >= n_array {
-                    return None;
-                }
-                let product = oracle
-                    .point_mul(Curve::Secp256k1, &private, &canonical)
-                    .ok()?;
-                if product.len() != 65 || product[0] != 0x04 {
-                    return None;
-                }
-                Some(product[1..33].to_vec())
-            })();
+            let [public, private] = ["public", "private"].map(|key| test[key].as_str().expect(key));
+            let outcome = ecdh(public, private);
             let expected_shared = hex::decode(test["shared"].as_str().expect("shared")).ok();
 
             if expect_accept {
@@ -501,7 +506,10 @@ fn check_ecdh_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteR
     report
 }
 
-fn check_ed25519_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
+pub fn check_ed25519_wycheproof(
+    oracle: &impl ConformanceOracle,
+    vectors_dir: &Path,
+) -> SuiteReport {
     let mut report = SuiteReport::new("wycheproof-ed25519");
     report.files = vec!["upstream/wycheproof/ed25519_test.json".to_string()];
     report.policy = Some("strict canonical encodings, S < L, prime-order non-identity pk and R");
@@ -546,7 +554,7 @@ fn check_ed25519_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> Sui
     report
 }
 
-fn check_bip340(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
+pub fn check_bip340(oracle: &impl ConformanceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("bip340-schnorr");
     report.files = vec!["upstream/bip340/test-vectors.csv".to_string()];
     report.policy =
@@ -609,7 +617,7 @@ fn check_bip340(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
     report
 }
 
-fn check_rfc8032(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
+pub fn check_rfc8032(oracle: &impl ConformanceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("rfc8032-ed25519-sign-verify");
     report.files = vec!["upstream/rfc8032/ed25519.json".to_string()];
     report.policy = Some("RFC 8032 section 7.1 Ed25519 sign/verify, exact signatures");
@@ -710,7 +718,10 @@ pub fn check_upstream_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
         shake,
         parse_keccak_kat(&oracle, &keccak_kat),
         check_ecdsa_wycheproof(&oracle, vectors_dir),
-        check_ecdh_wycheproof(&oracle, vectors_dir),
+        check_ecdh_wycheproof(
+            |public, private| reference_ecdh(&oracle, public, private),
+            vectors_dir,
+        ),
         check_ed25519_wycheproof(&oracle, vectors_dir),
         check_bip340(&oracle, vectors_dir),
         check_rfc8032(&oracle, vectors_dir),
