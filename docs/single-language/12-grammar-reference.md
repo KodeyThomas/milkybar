@@ -1,12 +1,74 @@
 # 12 · Grammar reference
 
-[Plan](README.md) / [Known limitations](12a-known-limitations.md) / [Specification](SPEC.md)
+[Index](README.md) / [Specification](SPEC.md) / [Known limitations](12a-known-limitations.md)
 
-This page lists the syntax that Milkybar accepts today. The [specification](SPEC.md) says what a program means, and the [CLI reference](../../crates/milkybar-cli/README.md#programs) describes the commands.
+Look here to see how to spell something. This page lists the syntax that Milkybar accepts today, and nothing proposed for later. For what a construct means, read the [specification](SPEC.md). For commands, read the [CLI reference](../../crates/milkybar-cli/README.md#programs).
 
 A program that fits this grammar can still be rejected by a later check, or be valid and [unsupported](12a-known-limitations.md). The grammar of [G1](SPEC.md#grammar) is the smaller Preview subset. Where the specification has more syntax than this page, the difference is a [listed limitation](12a-known-limitations.md#language).
 
-To learn the language, start with the [tutorials](../tutorials/README.md). Complete programs are in [examples/unified](../../examples/unified).
+To learn the language, start with the [tutorials](../tutorials/README.md).
+
+| You want to | Go to |
+|---|---|
+| See a whole program | [A complete root](#a-complete-root) |
+| Fix a parse error | [When parsing fails](#when-parsing-fails) |
+| Import or declare something | [Modules](#modules) |
+| Write a type | [Types](#types) |
+| Write `let`, `if`, `for`, `set` or `send` | [Statements](#statements) |
+| Write an operator, a call or a `match` | [Expressions](#expressions) |
+| Declare roles, steps or handlers | [Protocols](#protocols) |
+
+## A complete root
+
+A root is the file you give to a command. This one, [approval_imported.mb](../../examples/unified/approval_imported.mb), imports a function and uses it in a role and in a test.
+
+```milkybar
+import "rules.mb" as rules;
+
+protocol Approval {
+    role Client {}
+    role Server {}
+
+    step submit {
+        Client { let enabled = true; }
+        Client -> Server: enabled;
+        Server { let ok = rules::accepted(enabled); }
+    }
+
+    verify Server { assert ok; }
+}
+
+test "enabled requests pass" {
+    assert(rules::accepted(true));
+}
+```
+
+Beside it, [rules.mb](../../examples/unified/rules.mb) exports the function.
+
+```milkybar
+pub fn accepted(enabled: bool) -> bool {
+    return enabled;
+}
+
+test "library self check" {
+    assert(accepted(true));
+}
+```
+
+`run` sends one byte, `01`, and `Server` passes its verification. `test approval_imported.mb` runs one test, not the one in `rules.mb` ([A2](SPEC.md#approval)).
+
+## When parsing fails
+
+| You wrote | Report | Write instead |
+|---|---|---|
+| `fn f(a: u8,)` or `f(1, 2,)` | L0101, a parameter name or an argument is expected | Remove the trailing comma |
+| `b[..n]` | L0101, expected both bounds of the slice | `b[0..n]` |
+| `0x41` | L0003, could be an integer or bytes | `0x41u8` or `b"\x41"` |
+| `A -> B: x;` in a role block, `if` or `for` | L0464, a send must stand directly in its step | Bind `x` in the block and send it after the block ([R5](SPEC.md#message-and-storage-lifetimes), C169) |
+| `while i < 3 { .. }` | L0460, unsupported | `for i in 0..3 { .. }` |
+| `/* comment */` | L0460, unsupported | `// comment` |
+
+`milkybar explain <CODE>` describes a code.
 
 ## Notation
 
