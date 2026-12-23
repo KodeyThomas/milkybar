@@ -126,13 +126,13 @@ fn every_unified_example_has_a_record_of_its_roles() {
                 AssertKind::Draw(_) => panic!("{name}: a draw on demand"),
             }
         }
-        for entry in artifacts.all().flat_map(|set| &set.entries) {
-            for tag in (entry.rejection_tags.iter()).filter(|tag| is_increment(&tag.function)) {
-                let mut sites = g.asserts.iter().filter(|site| site.entry == entry.symbol);
-                let found =
-                    sites.any(|site| (&site.function, site.tag) == (&tag.function, tag.tag));
-                assert!(found, "{name}: {tag:?}");
-            }
+        for tag in artifacts.all().flat_map(|set| &set.rejection_tags) {
+            let mut sites = g.asserts.iter();
+            assert!(
+                !is_increment(&tag.function)
+                    || sites.any(|s| (&s.function, s.tag) == (&tag.function, tag.tag)),
+                "{name}: {tag:?}"
+            );
         }
         Some(root.has_errors())
     });
