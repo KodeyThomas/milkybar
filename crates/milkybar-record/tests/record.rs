@@ -3,12 +3,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use milkybar_cert::check_certificate;
-use milkybar_cert::json::{parse_strict_canonical, to_canonical_bytes};
+use milkybar_cert::json::{Value, parse_strict_canonical, to_canonical_bytes};
 use milkybar_record::{RecordOptions, Sha256CtrDrbg, default_master_seed, parse_seed_arg, record};
 use rand_core::RngCore;
 use sha2::{Digest, Sha256};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+const PAIRED_ECHO: &str = "examples/checks/paired_echo.mb";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30,7 +32,8 @@ fn temp_file(tag: &str) -> PathBuf {
 fn options(out: PathBuf, master: [u8; 32]) -> RecordOptions {
     RecordOptions {
         root: repo_root(),
-        source_rel: "examples/checks/paired_echo.mb".to_string(),
+        source_rel: PAIRED_ECHO.to_string(),
+        unified: false,
         goal_index: 0,
         budget: 20000,
         master,
@@ -38,6 +41,32 @@ fn options(out: PathBuf, master: [u8; 32]) -> RecordOptions {
         source_commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
         out,
     }
+}
+
+fn paired_echo() -> String {
+    fs::read_to_string(repo_root().join(PAIRED_ECHO)).unwrap()
+}
+
+/// The message with which `opts` is refused, after a check that nothing was written.
+fn refusal(opts: &RecordOptions) -> String {
+    let refused = record(opts).expect_err("a refused record");
+    assert!(!opts.out.exists());
+    assert!(!PathBuf::from(format!("{}.sha256", opts.out.display())).exists());
+    refused.0
+}
+
+fn refusal_of(source: &str, unified: bool) -> String {
+    let root = temp_file("refused-root");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("p.mb"), source).unwrap();
+    let refused = refusal(&RecordOptions {
+        root: root.clone(),
+        source_rel: "p.mb".to_string(),
+        unified,
+        ..options(temp_file("refused.cert.json"), default_master_seed())
+    });
+    fs::remove_dir_all(&root).unwrap();
+    refused
 }
 
 #[test]
@@ -159,42 +188,172 @@ fn alternate_seed_changes_only_the_seed_binding() {
 }
 
 #[test]
+fn both_frontends_reproduce_the_committed_certificate() {
+    let committed = fs::read(repo_root().join("certs/paired_echo.cert.json")).unwrap();
+    let blank_engine_binary = |certificate: &mut Value| {
+        let Value::Object(fields) = certificate else {
+            panic!("certificate is not an object")
+        };
+        let Some(Value::Object(engine)) = fields.get_mut("engine") else {
+            panic!("engine is not an object")
+        };
+        *engine.get_mut("binary_sha256").unwrap() = Value::string("");
+    };
+    let mut expected = parse_strict_canonical(&committed).unwrap();
+    blank_engine_binary(&mut expected);
+
+    let mut recorded = Vec::new();
+    for unified in [false, true] {
+        let out = temp_file("committed.cert.json");
+        let root = repo_root().join("certs/paired_echo.inputs");
+        let output = record(&RecordOptions {
+            root: root.clone(),
+            source_commit: "af04ac8723f4a7e9b9563085072180e72c3b3c74".to_string(),
+            unified,
+            ..options(out.clone(), default_master_seed())
+        })
+        .unwrap_or_else(|e| panic!("unified: {unified}: {e}"));
+        check_certificate(&out, &root, Some(&output.certificate_digest))
+            .expect("recorded certificate accepted by offline checker");
+        let mut found = parse_strict_canonical(&output.certificate_bytes).unwrap();
+        blank_engine_binary(&mut found);
+        assert_eq!(
+            to_canonical_bytes(&found),
+            to_canonical_bytes(&expected),
+            "unified: {unified}"
+        );
+        fs::remove_file(&out).unwrap();
+        fs::remove_file(&output.digest_path).unwrap();
+        recorded.push(output.certificate_bytes);
+    }
+    assert_eq!(recorded[0], recorded[1]);
+}
+
+#[test]
+fn a_module_function_is_recorded_through_the_unified_frontend_only() {
+    let inputs = repo_root().join("certs/paired_echo.inputs");
+    let root = temp_file("helper-root");
+    fs::create_dir_all(root.join("models/legacy-v1")).unwrap();
+    for file in [
+        "Cargo.lock",
+        "models/legacy-v1.json",
+        "models/legacy-v1/evidence.json",
+        "models/legacy-v1/review.json",
+    ] {
+        fs::copy(inputs.join(file), root.join(file)).unwrap();
+    }
+    let source = paired_echo()
+        .replace(
+            "protocol PairedEcho",
+            "fn same(p: Point) -> Point { return p; }\n\nprotocol PairedEcho",
+        )
+        .replace("let echoed = N;", "let echoed = same(N);");
+    fs::write(root.join("p.mb"), source).unwrap();
+    let mut opts = RecordOptions {
+        root: root.clone(),
+        source_rel: "p.mb".to_string(),
+        ..options(temp_file("helper.cert.json"), default_master_seed())
+    };
+    assert!(refusal(&opts).starts_with("source parse failed"));
+    opts.unified = true;
+    let output = record(&opts).expect("the helper is inlined");
+    assert_eq!(output.goal_text, "goal secrecy Initiator.n;");
+    assert_eq!((output.slots, output.configs, output.sessions), (2, 1, 1));
+    check_certificate(&opts.out, &root, Some(&output.certificate_digest))
+        .expect("recorded certificate accepted by offline checker");
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_file(&opts.out).unwrap();
+    fs::remove_file(&output.digest_path).unwrap();
+}
+
+#[test]
 fn recorder_refuses_missing_goal_without_writing() {
-    let master = default_master_seed();
-    let out = temp_file("refused.cert.json");
-    let mut opts = options(out.clone(), master);
-    opts.goal_index = 1;
-    let err = record(&opts).expect_err("goal 1 does not exist");
-    assert!(!err.0.is_empty());
-    assert!(!out.exists());
-    assert!(!PathBuf::from(format!("{}.sha256", out.display())).exists());
+    for unified in [false, true] {
+        let mut opts = options(temp_file("refused.cert.json"), default_master_seed());
+        opts.goal_index = 1;
+        opts.unified = unified;
+        assert_eq!(refusal(&opts), "goal index 1 is out of range");
+    }
 }
 
 #[test]
 fn recorder_refuses_a_non_legacy_group_profile() {
-    let root = temp_file("secp-root");
-    fs::create_dir_all(&root).unwrap();
-    let src = fs::read_to_string(repo_root().join("examples/checks/paired_echo.mb")).unwrap();
     let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
-    fs::write(
-        root.join("p.mb"),
-        src.replace("group G = Ristretto255;", line),
-    )
-    .unwrap();
-    let out = temp_file("secp.cert.json");
-    let mut opts = options(out.clone(), default_master_seed());
-    opts.root = root.clone();
-    opts.source_rel = "p.mb".to_string();
-    let err = record(&opts).expect_err("secp256k1 is refused");
-    fs::remove_dir_all(&root).unwrap();
-    assert!(
-        err.0.contains("is not yet supported in record"),
-        "{}",
-        err.0
+    let source = paired_echo().replace("group G = Ristretto255;", line);
+    for unified in [false, true] {
+        let refused = refusal_of(&source, unified);
+        assert!(
+            refused.contains("is not yet supported in record"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains(line),
+            "the rendered span shows the declaration"
+        );
+    }
+}
+
+#[test]
+fn recorder_refuses_a_protocol_without_a_group() {
+    let source = r#"protocol Q {
+        hash H = sha256;
+        role A { secret x = random(Bytes<32>); let h = hash("t", x); }
+        role B {}
+        goal secrecy A.x;
+    }"#;
+    for unified in [false, true] {
+        assert_eq!(
+            refusal_of(source, unified),
+            "a protocol without a group cannot be recorded"
+        );
+    }
+}
+
+#[test]
+fn recorder_refuses_a_source_with_a_secrecy_error() {
+    let send = "Initiator -> Responder: N;";
+    let source = paired_echo().replace(send, &format!("{send} Initiator -> Responder: n;"));
+    assert!(refusal_of(&source, false).starts_with("static analysis is not clean"));
+    assert!(refusal_of(&source, true).starts_with("source check failed"));
+}
+
+#[test]
+fn recorder_refuses_a_source_with_a_warning() {
+    let source = paired_echo().replace(
+        "Initiator -> Responder: N;",
+        "reveal Initiator -> Responder: N;",
     );
-    assert!(
-        err.0.contains(line),
-        "the rendered span shows the declaration"
+    for unified in [false, true] {
+        let refused = refusal_of(&source, unified);
+        assert!(
+            refused.starts_with("static analysis is not clean"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn a_unified_source_with_an_unbound_or_unanalysed_part_is_refused() {
+    let import = format!("import \"std/mb_wire.mb\" as wire;\n{}", paired_echo());
+    assert_eq!(
+        refusal_of(&import, true),
+        "the source imports a module, which a certificate does not bind"
     );
-    assert!(!out.exists());
+    let negated = paired_echo().replace(
+        "let echoed = N;",
+        "let echoed = N; let other = !(echoed == N);",
+    );
+    assert_eq!(
+        refusal_of(&negated, true),
+        "no analysis exists for `!` in this protocol"
+    );
+    for source in [
+        fs::read_to_string(repo_root().join("examples/unified/jobs.mb")).unwrap(),
+        "fn one() -> u8 { return 1u8; }".to_string(),
+    ] {
+        assert_eq!(
+            refusal_of(&source, true),
+            "the source has no protocol, or one with handlers"
+        );
+    }
 }

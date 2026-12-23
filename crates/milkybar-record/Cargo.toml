@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 milkybar-cert = { path = "../milkybar-cert" }
 milkybar-core = { path = "../milkybar-core" }
+milkybar-lang = { path = "../milkybar-lang" }
+milkybar-proto = { path = "../milkybar-proto" }
 rand_core = "0.6.4"
 sha2 = "0.10.9"
 
