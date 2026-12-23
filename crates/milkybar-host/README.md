@@ -133,13 +133,12 @@ is when the receiver reads the dropped value; when the receiver never reads it
 the runtime runs on and the host still refuses.
 
 `tests/differential.rs` runs both under the same `SplitMix64` seed, honest
-(with `--trace`), then `--tamper` and `--drop` of every wire variable. The
-default test, Schnorr and Diffie-Hellman, demands identical output (about 4 s
-in release). The full sweep, `cargo test -p milkybar-host --release --
---ignored`, covers the 97 runnable examples in 40 to 80 s on 18 cores: every
-honest run is identical; of 458 faulted runs 373 are identical, 39 differ only
-in `NOT RUN`/`NOT SENT` lines, and 46 are drops of a value the receiver never
-reads. None accepts what the runtime rejects.
+(with `--trace`), then `--tamper` and `--drop` of every wire variable. It
+covers every example that runs, over Ristretto255, over secp256k1 and without a
+group, and requires those of `milkybar-proto/tests/expected/runnable.txt` by
+name. Every honest run must be identical. A faulted run may differ only in
+`NOT RUN`/`NOT SENT` lines, or by the drop of a value the receiver never reads.
+For Schnorr and Diffie-Hellman it must be identical too.
 
 `tests/scripted.rs` replays every `VIOLATED` of `examples/goals/` through
 `ScriptedNetwork` and `TraceDraws` with the trace's session count: the wire
