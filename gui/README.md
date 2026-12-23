@@ -47,7 +47,6 @@ A case is named by one letter for each of `R`, `c` and `s`: `d` delivered, `s` o
 
 - The demo uses a different recorder, not included here. `milkybar debug` does not regenerate `data.b64`. If `schnorr.mb` changes, the recording no longer matches it.
 - In the demo, long stretches that pack or unpack saved state keep only their first 14 instructions.
-- The layout is made for a desktop window and is cramped on a phone.
 
 ## Fonts
 
