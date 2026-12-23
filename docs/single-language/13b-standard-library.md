@@ -115,7 +115,7 @@ Gas may change, but every change is reviewed. Which bytecode a module gives is n
 
 **Cryptographic items also state** the standard they follow, which parameters must be fresh or secret, and what stays the caller's duty. An error never says why a decryption or signature check failed.
 
-**Moving a module is a breaking change.** The path is part of a type's identity, and two files with the same text are [two modules](12a-known-limitations.md#missing-warnings). Values from an old and a new path would not mix. Keep the existing paths unless a real problem outweighs this.
+**Moving a module is a breaking change.** Each file is its own module ([N1](SPEC.md#names)), so the path is part of a type's identity. Two files with the same text are still [two modules](12a-known-limitations.md#unused-imports-and-items), and values from an old and a new path would not mix. Keep the existing paths unless a real problem outweighs this.
 
 ## What is known about a module
 
