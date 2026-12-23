@@ -572,7 +572,19 @@ fn summary_special_soundness_interactive_mutants() {
             &[("knows P.x; }", "knows P.y; }")],
             &[("P -> V: s;", "P -> V: s; V { let s = random(Scalar); }")],
             &[("network active;", "network active; corrupt P;")],
+            &[(
+                "network active;",
+                "network active; corrupt P after step commit;",
+            )],
+            &[(
+                "network active;",
+                "network active; corrupt P after step respond;",
+            )],
             &[("network active;", "network active; leak V.c;")],
+            &[(
+                "network active;",
+                "network active; leak P.x after step commit;",
+            )],
         ],
     );
 }

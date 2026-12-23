@@ -179,6 +179,10 @@ fn is_random_scalar(e: &Expr) -> bool {
         && matches!(&args[..], [a] if matches!(&a.kind, ExprKind::Ident(t) if t == "Scalar")))
 }
 
+fn is_compromised(proto: &Protocol) -> bool {
+    (proto.threat.as_ref()).is_some_and(|t| t.corrupts() || !t.leaks.is_empty())
+}
+
 pub(super) fn special_soundness<F: Field>(
     proto: &Protocol,
     run: &RunData<'_, impl RngCore + CryptoRng, F>,
@@ -186,12 +190,8 @@ pub(super) fn special_soundness<F: Field>(
     owner: &str,
     witness: &str,
 ) -> Option<String> {
-    let clean = proto
-        .threat
-        .as_ref()
-        .is_none_or(|t| !t.corrupts() && t.leaks.is_empty());
     if verifier == owner
-        || !clean
+        || is_compromised(proto)
         || shadowed_generator_binding(proto).is_some()
         || run.accepted.iter().any(|a| !a.contains(verifier))
     {
@@ -453,12 +453,8 @@ pub(super) fn summary_special_soundness<F: Field>(
     owner: &str,
     witness: &str,
 ) -> Option<String> {
-    let clean = proto
-        .threat
-        .as_ref()
-        .is_none_or(|t| t.corrupt.is_empty() && t.leaks.is_empty());
     if verifier == owner
-        || !clean
+        || is_compromised(proto)
         || summary.gap.is_some()
         || summary.has_branches()
         || run.accepted.iter().any(|a| !a.contains(verifier))

@@ -184,6 +184,26 @@ fn c119_login_and_its_changes_have_the_verdicts_of_j7() {
     }
 }
 
+#[test]
+fn j7_a_compromise_at_any_time_leaves_soundness_unknown_on_every_engine() {
+    for (setting, soundness) in [
+        ("", "HOLDS"),
+        ("corrupt Prover;", "UNKNOWN"),
+        ("corrupt Prover after step commit;", "UNKNOWN"),
+        ("corrupt Prover after step respond;", "UNKNOWN"),
+        ("leak Prover.x;", "UNKNOWN"),
+        ("leak Prover.x after step commit;", "UNKNOWN"),
+    ] {
+        let source = login("network active;", &format!("network active; {setting}"));
+        for engine in ["ast", "vm", "both"] {
+            let scan = Scan::unified(&source, &["--engine", engine]);
+            let shown = &scan.stdout;
+            assert_eq!(scan.kinds()[1], soundness, "{engine}: {setting}: {shown}");
+            assert!(!shown.contains("engines differ"), "{setting}: {shown}");
+        }
+    }
+}
+
 /// What `scan` of the legacy frontend printed at commit `8ae37164`, with the seed `SEED`.
 fn legacy_scan(name: &str) -> String {
     let path = common::repo_root().join("crates/milkybar-cli/tests/fixtures/legacy_scan");
