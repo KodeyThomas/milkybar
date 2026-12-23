@@ -104,7 +104,11 @@ fn write_the_errors_of_each_refused_text() {
     let mut text = String::new();
     for (name, source) in sources() {
         if let Err(errors) = parse_str(&source) {
-            text += &format!("== {name} {}\n{}\n", digest(&source), errors::write(&errors));
+            text += &format!(
+                "== {name} {}\n{}\n",
+                digest(&source),
+                errors::write(&errors)
+            );
         }
     }
     let records = PathBuf::from(std::env::var_os("RECORDS").expect("RECORDS"));

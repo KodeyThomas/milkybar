@@ -41,7 +41,10 @@ fn core_expr(src: &str) -> Result<milkybar_core::ast::Expr, Vec<milkybar_core::s
         }
         Err(errors) => {
             let starts = errors.iter().map(|e| at(e.span.start).to_string());
-            format!("{src} => error at {}\n", starts.collect::<Vec<_>>().join(" "))
+            format!(
+                "{src} => error at {}\n",
+                starts.collect::<Vec<_>>().join(" ")
+            )
         }
     };
     let thread = std::thread::current();
