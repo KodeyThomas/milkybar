@@ -1,0 +1,13 @@
+== unified eefe18a48ba8c4ea416e2c1486a73087542033e6045d11e2df118229f9688126
+"Schnorr" 146:153
+["G" 166:167 "Ristretto255" 170:182 - 160:183]
+-
+[]
+[]
+[]
+["Prover" 193:199 [Binding Secret false "x" 209:210 - Call "random" 220:226 [Ident "Scalar" 220:226] 220:226 202:228 Binding Let false "$fn_0" 247:248 +"Scalar" 247:248 Ident "x" 247:248 247:248 Binding Let false "$fn_1" 240:249 +"Point" 240:249 Binary Mul Ident "$fn_0" 39:40 Ident "G" 43:44 39:44 240:249 Binding Public false "X" 236:237 - Ident "$fn_1" 240:249 229:250] 188:252 "Verifier" 262:270 [Knows "Prover" 279:285 "X" 286:287 273:288] 257:290]
+["commit" 300:306 [RoleBlock "Prover" 317:323 [Binding Nonce false "k" 332:333 - Call "random" 343:349 [Ident "Scalar" 343:349] 343:349 326:351 Binding Let false "$fn_2" 367:368 +"Scalar" 367:368 Ident "k" 367:368 367:368 Binding Let false "$fn_3" 360:369 +"Point" 360:369 Binary Mul Ident "$fn_2" 39:40 Ident "G" 43:44 39:44 360:369 Binding Let false "R" 356:357 - Ident "$fn_3" 360:369 352:370] 317:372 Send false "Prover" 381:387 "Verifier" 391:399 ["R" 401:402] 381:403] 295:409 "challenge" 419:428 [RoleBlock "Verifier" 431:439 [Binding Let false "c" 446:447 - Call "random" 457:463 [Ident "Scalar" 457:463] 457:463 442:465] 431:467 Send false "Verifier" 468:476 "Prover" 480:486 ["c" 488:489] 468:490] 414:492 "answer" 502:508 [RoleBlock "Prover" 511:517 [Binding Let false "$fn_4" 536:537 +"Scalar" 536:537 Ident "k" 536:537 536:537 Binding Let false "$fn_5" 539:540 +"Scalar" 539:540 Ident "c" 539:540 539:540 Binding Let false "$fn_6" 542:543 +"Scalar" 542:543 Ident "x" 542:543 542:543 Binding Let false "$fn_7" 104:119 - Binary Mul Ident "$fn_5" 113:114 Ident "$fn_6" 117:118 113:118 104:119 Binding Let false "$fn_8" 528:544 +"Scalar" 528:544 Binary Add Ident "$fn_4" 127:128 Ident "$fn_7" 131:133 127:133 528:544 Binding Let false "s" 524:525 - Ident "$fn_8" 528:544 520:545] 511:547 Send false "Prover" 548:554 "Verifier" 558:566 ["s" 568:569] 548:570] 497:572]
+[+"Verifier" 584:592 [Binary Eq Binary Mul Ident "s" 602:603 Ident "G" 606:607 602:607 Binary Add Ident "R" 611:612 Binary Mul Ident "c" 615:616 Ident "X" 619:620 615:620 611:620 602:620 595:620] 577:623]
++["Prover" 646:652 2 "Verifier" 658:666 2] +"active" 680:686 false [] [] [] false false 628:689
+[Secrecy "Prover" 707:713 "x" 714:715 false - 694:716 Soundness "Verifier" 736:744 "Prover" 762:768 "x" 769:770 721:771]
+137:773

@@ -1,19 +1,7 @@
 //! Saved errors of a source that the legacy parser refuses, as text. Each has a line with its code,
 //! its span and its message, and then a line that starts with `help: ` if it has a help.
 
-#![allow(dead_code)]
-
 use super::span::{Diagnostic, Span};
-
-pub fn write(errors: &[Diagnostic]) -> String {
-    let mut lines = Vec::new();
-    for error in errors {
-        let Span { start, end } = error.span;
-        lines.push(format!("{} {start}:{end} {}", error.code, error.message));
-        lines.extend(error.help.iter().map(|help| format!("help: {help}")));
-    }
-    lines.join("\n")
-}
 
 pub fn read(text: &'static str) -> Vec<Diagnostic> {
     let mut errors: Vec<Diagnostic> = Vec::new();

@@ -505,7 +505,6 @@ impl<'a> Translator<'a> {
                     span: at(line.span),
                 })
                 .collect(),
-            fns: Vec::new(),
             roles,
             steps,
             verifies,

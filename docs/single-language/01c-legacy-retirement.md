@@ -74,10 +74,10 @@ The threat block must reach the secrecy stage, because M0502 depends on it. `mil
 
 `scan` takes a `milkybar_core::ast::Protocol` with every helper already inlined. This is frontend work only. The engine and its verdicts do not change.
 
-1. **Build the same input.** `Plan::engine_input` in `milkybar-proto` translates the checked program into that `Protocol`: `group` lines, roles, steps, sends and verification. It inlines module functions with the limits of [expand.rs](../../crates/milkybar-core/src/expand.rs) and keeps source positions. A value without a counterpart, such as an integer or the result of a loop, is an opaque value that lists what it depends on. The secrecy stage reads this input. It holds the `threat` block and every goal. If it does not hold a construct exactly, `scan` runs no engine and reports every goal as `UNSUPPORTED`, naming the construct. A secrecy error does not stop `scan`.
+1. **Build the same input.** `Plan::engine_input` in `milkybar-proto` translates the checked program into that `Protocol`: `group` lines, roles, steps, sends and verification. It inlines module functions within the limits in [ast.rs](../../crates/milkybar-core/src/ast.rs) and keeps source positions. A value without a counterpart, such as an integer or the result of a loop, is an opaque value that lists what it depends on. The secrecy stage reads this input. It holds the `threat` block and every goal. If it does not hold a construct exactly, `scan` runs no engine and reports every goal as `UNSUPPORTED`, naming the construct. A secrecy error does not stop `scan`.
 2. **Replay on the compiled program.** The replay of a `VIOLATED`, and `--engine vm`, read a `Generated` record. `Program::for_replay` gives its entries, messages, assertion sites and positions from [direct lowering](09c-lowering.md). It also lowers a program with a secrecy error, because this code only shows the attack and is never published.
 
-While the old parser exists, the first part has an exact test. A converted root must produce the same `Protocol` as the old one, apart from positions, split sends and `: Scalar` on a binding of literals.
+The first part has an exact test. A converted root must produce the `Protocol` that the old parser gave for its old text, apart from positions, split sends and `: Scalar` on a binding of literals.
 
 ## Convert an example
 
@@ -95,7 +95,7 @@ Splitting the sends leaves the output of `run` and `scan` unchanged on every exa
 
 Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because the old parser still reads it. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
 
-A protocol root is converted in place by the change that lands the last family it needs. All 177 are converted, and 82 of them needed no change. The legacy parser cannot read a function outside a protocol, so the tests of that parser read the old text of the 21 that have one.
+A protocol root is converted in place by the change that lands the last family it needs. All 177 are converted, and 82 of them needed no change. The legacy parser could not read a function outside a protocol, so the tests of `milkybar-core` use the old text of the 21 that have one.
 
 `conversion.rs` in `milkybar-cli` checks every root that is converted in place:
 
@@ -110,26 +110,25 @@ The legacy results of `scan`, `run`, `fuzz` and `compile` are kept in [tests/fro
 
 ## What can be deleted
 
-The commands `compile`, `vm-run`, `lex`, `parse`, `lang`, `lower compile`, `lower run` and `lower run-tests`, the option `--unified` and check JSON v1 are gone since the [default switch](10-release.md#retired-commands). The generator of `milkybar-proto`, the paths that compiled its text and the translation of a legacy protocol to a plan are gone too. What is left are libraries.
+The commands `compile`, `vm-run`, `lex`, `parse`, `lang`, `lower compile`, `lower run` and `lower run-tests`, the option `--unified` and check JSON v1 are gone since the [default switch](10-release.md#retired-commands). The generator of `milkybar-proto`, the paths that compiled its text and the translation of a legacy protocol to a plan are gone too, and so are the lexer, the parser and the helper expansion of `milkybar-core`. What is left are the parser and the loader of the implementation language.
 
 Delete a part once everything in the second column has moved. The last column names the final family it waits for.
 
 | Part | Still used by | After |
 |---|---|---|
-| Protocol lexer and parser, `milkybar-core` `lexer.rs`, `token.rs`, `parser.rs` | The tests below | Those tests |
-| Helper expansion, `expand.rs` | The parser. Its inlining moves into the code that builds the engine input. | Helpers |
 | Implementation lexer and parser, `milkybar-lang` `lexer.rs`, `token.rs`, `parser.rs` | `audit.rs` and tests. One of them, [`direct.rs`](../../crates/milkybar-proto/tests/direct.rs), uses its counter to show that a direct run reads no generated text. The unified parser already calls it for numbers, so keep that part. | All module families and those uses |
 | Loader, `module.rs` `compile_root` and `compile_bundle` | The same. Path handling stays. | With that parser |
 
 `milkybar-lower-manifest-4`, `milkybar-lower-map-2` and `milkybar-proto-manifest-5` stay, because unified builds contain them. The readers of `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` and `milkybar-lower-map-1` stay for older builds ([O7](SPEC.md#persistent-artifact-compatibility)). Their writers went with `compile` and `lower compile`, and unit tests of the readers keep a copy. [Artifacts that earlier compilers wrote](../../crates/milkybar-cli/tests/fixtures/artifacts) are kept as files, so their tests need no writer. Do not regenerate them.
 
-These tests and tools read or write old syntax and must be converted with the family they exercise, not dropped:
+No code reads an old protocol any more. These tests still have old texts, with what the parser gave for them:
 
-- Protocols written inside Rust tests. List them with `grep -rlE 'protocol [A-Za-z]+ *\{' crates conformance --include='*.rs'`. Most are in the attack engine, `expand.rs` and `analyzer.rs`. [`core_inputs.rs`](../../crates/milkybar-proto/tests/core_inputs.rs) compares the engine input and the verdicts of each protocol in the tests of `milkybar-core`, and of each that `false_holds_gen.rs` writes, with those of its converted text.
-- `false_holds_gen.rs`, which writes random protocols, and `measure-scaling.sh`, which writes large ones.
-- `conformance/tests/support/protocol.rs`. The vectors themselves do not change.
-- `shared_expressions.rs` and `frontend_smoke.rs`. Keep their malformed inputs as unified cases.
-- `conversion.rs` and `inline_protocols.rs`, which stay. They need no legacy parser, since they read the [saved trees](../../crates/milkybar-core/tests/trees/provenance.txt), the old texts, and `refusals.txt` for the errors of a text without a tree.
+- `conversion.rs` and `inline_protocols.rs` in `milkybar-cli` compare each old text with its converted one. They read the [saved trees](../../crates/milkybar-core/tests/trees/provenance.txt), and `refusals.txt` for the errors of a text without a tree.
+- The tests of `milkybar-core` use the same trees. [`core_inputs.rs`](../../crates/milkybar-proto/tests/core_inputs.rs) compares the engine input and the verdicts of each protocol there with those of its converted text.
+- `false_holds_gen.rs` writes random protocols in the old syntax. `common/rendered.rs` gives the tree and the unified text of each, `core_inputs.rs` compares the two, and the nightly job does so with a new seed.
+- `goals.rs`, `group.rs`, `rejections.rs`, `secrecy_messages.rs` and `setup.rs` in `milkybar-proto` and `shared_expressions.rs` in `milkybar-lang` compare the unified frontend with [kept results](../../crates/milkybar-core/tests/kept/provenance.txt).
+
+No test writes these files. Never write an entry again to remove a difference. A new protocol in a test of `milkybar-core` gets its tree from the unified frontend, in [files of its own](../../crates/milkybar-core/README.md#protocols-in-tests), since it is no evidence about that frontend.
 
 ### Keep as an independent reference
 

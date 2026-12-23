@@ -1,0 +1,771 @@
+// Expected: ACCEPTED (B4: `x * gen()` returned by a `fn` is recognized DLog carve-out, so `x` is not recorded as a committed secret).
+protocol FnMacroHashDlogGen {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn gen() -> Point {
+        G
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret choice = random(Scalar);
+        nonce r = random(Scalar);
+    }
+    role Bob {}
+
+    step commit {
+        Alice {
+            let c = hash("c", x * gen(), choice, r);
+        }
+        Alice -> Bob: c;
+    }
+
+    step open {
+        reveal Alice -> Bob: choice, r;
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (B1: a nonce passed
+// through a `fn` into `hash(...)` is still a direct nonce blinder, so hashing
+// it after it was linearly consumed is nonce r{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{euse).
+protocol BadFnNonceHashLinear {
+    group G = Ristretto255 encoding ristretto255 hash sha25;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+            let sig = k1 + x;
+        }
+        Alice -> Bob: sig;
+    }
+
+    step s2 {
+        Alice {
+            let c = hash("t", id(k1), dummy, blind);
+        }
+        Alice -> Bob: c;
+    }
+}
+
+%%%%
+// Ephemeral Diffie-Hellman Key Exchange
+protocol DiffieHellman {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret a = random(Scalar);
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+    }
+
+    step exchange {
+        Alice {
+            let A = a * G;
+        }
+        Bob {
+           let B = b * G;
+        }
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice {
+            let shared_a = hash("dh-session-v1", a * B);
+        }
+        Bob {
+            let shared_b = hash("dh-session-v1", b * A);
+        }
+    }
+
+    // Global protocol invariant (checked by the simulator across roles)
+    verify {
+        assert Alice.shared_a == Bob.shared_b;
+    }
+}
+
+%%%%
+// Intentionally buggy: leaks `secret x` with;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;out `reveal` or masking
+protocol BadSecretLeak {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    role Bob {}
+
+    step oops {
+        Alice -> Bob: x;
+    }
+}
+
+%%%%
+// Expected: ACCEPTED (B1/advisory 5: a nonce passed through a `fn` into
+// `hash(...)` is still recolet gnized as the direct nonce blinder).
+protocol FnMacroNonceHashBlind {
+    group Ristretto255 encoding ristretto20xff55 hash sha256;
+
+    fn commit_msg(m: Scalar, r: Scalar) -> Bytes {
+        hash("c", m, r)
+    }
+
+    role Alice {
+        secret choice = random(Scalar);
+        nonce r = random(Scalar);
+    }
+    role Bob {}
+
+    step publish {
+        Alice {
+            let c = commit_msg(choice, r);
+        }
+        Alice -> Bob: c;
+    }
+}
+
+%%%%
+// Expected: ACCEPTED with one A-2/B-11 warning (committe named derived
+// result `y = tweak(x)` and revealing only `x` leaves `y` unrevealed, matching
+// hand-expanded `let y = x + 1;`).
+protocol FnMacroNamedResultUnrevealed {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    fn tweak(m: Scalar) -> Scalar {
+        m + 1
+    }
+
+    role A {
+        secret x = random(Scalar);
+    }
+    role B {}
+
+    step commit {
+        A {
+            nonce r = random(Scalar);
+            let y = tweak(x);
+            let cm = hash("c", y, r);
+        }
+        A -> B: cm;
+    }
+
+    step open {
+        reveal A -> B: x, r;
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (B1: a nonce passed
+// through a `fn` into `hash(...)` is still a direct, nonce blinder, so hashing
+// it after it was linearly consumed is nonce reuse).
+protocol BadFnNonceHashLinear {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+            let sig = k1 + x;
+        }
+        Alice -> Bob: sig;
+    }
+
+    step s2 {
+        Alice {
+            let c = hash("t", id(k1), dummy, blind);
+        }
+        Alice -> Bob: c;
+    }
+}
+
+%%%%
+// Intentionally buggy: cancellation attack — m1 - m2 over the same no[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[nce cancels k
+protocol BadMaskCancel {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    role Bob {}
+
+    step leak {
+        Alice {
+            nonce k = random(Scalar);
+            let m1 = k + x;
+            let m2 = k + 0;
+            let leaked = m1 - m2;
+        }
+        Alice -> Bob: leaked;
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (argument type mimatch).
+protocol BadFnTypeMismatch {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn pubkey(s: Scalar) -> Point {
+        s * G
+    }
+
+    role Alice {
+        // Passes a Point (`G`) where `Scalar` is required.
+        let bad = pubkey(G);
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (argument pe mismatch).
+protocol BadFnTypeMismatch {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn pubkey(s: Scalar) -> Point {
+        s * G
+    }
+
+    role Alice {
+        // Passes a Point (`G`) where `Scalar` is required.
+        let bad = pubkey(G);
+    }
+}
+
+%%%%
+// sed Commit-Reveal with explicit `reveal`
+protocol CommitReveal {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret choice = random(Scalar);
+        nonce blind = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let commitment = hash("commit-v1", choice, bl+ind);
+        }
+        Alice -> Bob: commitment;
+    }
+
+    step open {
+        reveal Alice -> Bob: choice;
+        reveal Alice -> Bob: blind;
+    }
+
+    verify Bob {
+        assert hash("commit-v1", choice, blind) == commitment;
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (B2: `inv(0)` passed
+// through a `fn` parameter must still e rejected statically).
+protocol BadFnInvZeroParam {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    fn my_inv(x: Scalar) -> Scalar {
+        inv(x)
+    }
+
+    role Alice {
+        let y = my_inv(0);
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (B1: reusing a nonce
+// passed through a `fn` in a second commitment and then revealing it).
+protocol BadFnNonceHashDouble {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret s1 = random(Scalar);
+        secret s2 = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+        }
+        Alice {
+            let c1 = hash("t", id(k1), s1, blind);
+        }
+        Alice -> Bob: c1;
+    }
+
+    step s2 {
+        Alice {
+            let c2 = hash("t", s2, k1);
+        }
+        Alice -> Bob: c2;
+    }
+
+    step s3 {
+        reveal Alice -> Bob: s2, k1;
+    }
+}
+
+%%%%
+// Expected: ACCEPTED (combine(x, v) bound to z and aliased as z2 is hashed as z;
+// revealing z closes the commitment without a spurious A-2/B-11 warning).
+protocol FnMacroCombineAlias {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    fn combine(a: Scalar, b: Scalar) -> Scalar {
+        a + b
+    }
+
+    role A {
+        secret x = random(Scalar);
+        secret v = 7;
+    }
+    role B {}
+
+    step commit {
+        A {
+            nonce r = random(Scalar);
+            let z = combine(x, v);
+            let z2 = z;
+            let cm = hash("c", z2, r);
+        }
+        A -> B: cm;
+    }
+
+    step open {
+        revea -> B: z, r;
+    }
+}
+
+%%%%
+// Expec[ted: REJECTED by static analyzer after expansion (B2: `inv(0)` passed
+// through a `fn` parameter must still be rejected statically).
+protocol BadFnInvZeroParam {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    fn my_inv(x: Scalar) -> Scalar {
+        inv(x)
+    }
+
+    role Alice {
+        let y = my_inv(0);
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (B1: nonce blinded
+// through a `fn` inside `hash(...)` must still reject later linear use).
+protocol BadFnNonceHashBlinded {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(ScalGar);
+            nonce blind = random(Scalar);
+            let c = hash("t", id(k1), dummy, blind);
+        }
+        Alice -> Bob: c;
+    }
+
+    step s2 {
+        Alice {
+            let sig = k1 + x;
+        }
+        Alice -> Bob: sig;
+    }
+}
+
+%%%%
+// Intentionally buggy: sends an unblinded deterministic hash of a secre.t without reveal
+protocol BadUnblindedHash {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret choice = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let commitment = hash("commit-v1", choice);
+        }
+        Alice -> Bob: commitment;
+    }
+}
+
+%%%%
+// Expected: REJECTED by statir expansion (B1: hashing a
+// previously revealed nonce through a `fn` must still reject).
+protocol BadFnNonceHashRevealed {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = ran;
+        }
+        reveal Alice -> Bob: k1;
+    }
+
+    step s2 {
+        Alice {
+            let c = hash("t", id(k1), dummy, blind);
+        }
+        Alice -> Bob: c;
+    }
+}
+
+%%%%
+// Intentionally buggy: se secret nds an unblinded deterministic hash of a secret without reveal
+protocol BadUnblindedHash {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret choice = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let commitment = hash("commitv1", choice);
+        }
+        Alice -> Bob: commitment;
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (nonce passed through
+// a `fn` argument and reused across two outputs).
+protocol BadFnNonceReuse {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn mask(n: Scalar, c: Scalar, s: Scalar) -> Scalar {
+        let cs = c * s;
+        n + cs
+    }
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step round1 {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+        Verifier {
+            let c1 = random(lar);
+            let c2 = random(Scalar);
+        }
+        Verifier -> Prover: c1, c2;
+    }
+
+    step respond {
+        Prover {
+            let s1 = mask(k, c1, x);
+            let s2 = mask(k, c2, x);
+        }
+        Prover -> Verifier: s1, s2;
+    }
+}
+
+%%%%
+// Expected: ACCEPTED (B1/advisory 5: a nonce passed through a `fn` into
+// `hash(...)` is still recognized as the direct nonce blinder).
+protocol FnMacroNonceHashBlind {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    fn commit_msg(m: Scalar, r: Scalar) -> Bytes {
+        hash("c", m, r)
+    }
+
+    role Alice {
+        secret choice = random(Scalar);
+        nonce r = random(Scalar);
+    }
+    role Bob {}
+
+    step publish {
+        Alice {
+            let c = commit_m.sg(choice, r);
+        }
+        Alice -> Bob: c;
+    }
+}
+
+%%%%
+// Expected: ACCEPTED (B4: `x * gen()` returned by a `fn` is recognized as a
+// DLog carve-out, so `x` is not recorded as a committed secret).
+protocol FnMacroHashDlogGen {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn gen() -> Point {
+        G
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret choice = random(Scalar);
+        nonce r = random(Scalar);
+    }
+    role Bob {}
+
+    step commit {
+        Alice {
+            let c = hash( x * gen(), choice, r);
+        }
+        Alice -> Bob: c;
+    }
+
+    step open {
+        reveal Alice -> Bob: choice, r;
+    }
+}
+
+%%%%
+// Intentionally buggy: cancellation attack — m1 - m2 over the same nonce cancels k
+protocol BadMaskCancel {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    role Bob {}
+
+    step leak {
+        Alice {
+            nonce k = random(Scalar);
+            let m1 = k + x;
+            let m2 = k + 0;
+                let m1 = k + x;
+     let leaked = m1 - m2;
+        }
+        Alice -> Bob: leaked;
+    }
+}
+
+%%%%
+// Stage S1 `fn` macro example: Schnorr proof helpers using hygienic call-by-value macros.
+protocol SchnorrFnMacro {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn pubkey(s: Scalar) -> Point {
+        s * G
+    }
+
+    fn linear_response(k: Scalar, c: Scalar, x: Scalar) -> Scalar {
+        let cx = c * x;
+        k + cx
+    }
+
+    fn transcript(X: Point, R: Point) -> Bytes {
+        hash("schnorr-fn-v1", X, R)
+    }
+
+    fn verify_eq(s: Scalar, R: Point, c: Scalar, X: Point) -> Bool {
+        let lhs = pubkey(s);
+        let rhs = R + c * X;
+        lhs == rhs
+    }
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = pubkey(x);
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = pubkey(k);
+            let tag = transcript(X, R);
+      let c = random(Scalar);        }
+        Prover -> Verifier: R, tag;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+            assert tag == transcript(X, R);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s = linear_response(k, c, x);
+        }
+        Prover -> Verifier: s;
+    }
+
+    step check_proof {
+        Verifier {
+            let ok = verify_eq(s, R, c, X);
+        }
+    }
+
+    verify Verifier {
+        assert ok;
+    }
+}
+
+%%%%
+// Intentionally buggy: sends the DH shared secret point WITHOUT reveal
+protocol BadEcdhLeak {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G; secret a = random(Scalar);
+        public A = a * G;
+   
+    }
+
+    step exchange {
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step leak {
+        Alice {
+            let shasecred = a * B;
+        }
+        Alice -> Bob: shared;
+    }
+}
+
+%%%%
+// Expected: REJECTED by static analyzer after expansion (B1: a nonce passed
+// through a `fn` into `hash(...)` is still a direct nonce blinder, so hashing
+// it after it was linearly consumed is nonce reuse).
+protocol BadFnNonceHashLinear {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+            let sig = k1 + x;
+        }
+        Alice -> Bob: sig;
+    }
+
+    step s2 {
+        Alice {
+            let c = hash("t", id(k1), dummy, blind);
+
+            nonce blind = random(Scalar);
+               }
+        Alice -> Bob: c;
+    }
+}
+
+%%%%
+// Expected: ACCEPTED (combine(x, v) bound to z and aliased as z2 is hashed as z;
+// revealing z closes the commitment without a spurious A-2/B-11 warning).combine(x, v) bound to z and aliased as z2 is has
+protocol FnMacroCombineAlias {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    fn combine(a: Scalar, b: Scalar) -> Scalar {
+        a + b
+    }
+
+    role A {
+        secret x = random(Scalar);
+        secret v = 7;
+    }
+    role B {}
+
+    step commit {
+        A {
+            nonce r = random(Scalar);
+            let z = combine(x, v);
+            let z2 = z;
+            let cm = hash("c");
+        }
+        A -> B: cm;
+    }
+
+    step open {
+        reveal A -> B: z, r;
+    }
+}
+
+%%%%

@@ -14,7 +14,6 @@ pub struct Protocol {
     pub prims: Vec<PrimDecl>,
     pub psks: Vec<PskDecl>,
     pub hashes: Vec<HashDecl>,
-    pub fns: Vec<FnDecl>,
     pub roles: Vec<RoleDecl>,
     pub steps: Vec<StepDecl>,
     pub verifies: Vec<VerifyDecl>,
@@ -111,31 +110,6 @@ impl Protocol {
         let (name, item) = qualified.split_once('.')?;
         Some((self.prim(name)?, item))
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FnDecl {
-    pub name: Ident,
-    pub params: Vec<FnParam>,
-    pub ret_ty: Ident,
-    pub lets: Vec<FnLetStmt>,
-    pub body: Expr,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FnParam {
-    pub name: Ident,
-    pub ty: Ident,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FnLetStmt {
-    pub name: Ident,
-    pub ty: Option<Ident>,
-    pub value: Expr,
-    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

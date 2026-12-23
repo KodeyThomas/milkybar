@@ -8,7 +8,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use milkybar_core::group::{Profile, twin};
-use milkybar_core::parser::parse_str;
 use milkybar_core::{ast, span};
 use sha2::{Digest, Sha256};
 use trees::{Entry, TAGS, entries, read, write};
@@ -19,6 +18,8 @@ const END: &str = "\n%%%%\n";
 const ERRORS: &str = include_str!("kept/errors.txt");
 const SOURCES: &str = include_str!("kept/sources.txt");
 const TREES: &str = include_str!("kept/trees.txt");
+const MUTATED: &str = include_str!("kept/mutated.txt");
+const MUTATED_SOURCES: &str = include_str!("kept/mutated_sources.txt");
 
 fn digest(source: impl AsRef<[u8]>) -> String {
     let digest = Sha256::digest(source);
@@ -45,13 +46,15 @@ fn files(dir: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Each old text, each example that the legacy parser reads, their secp256k1 twins and each
-/// recorded input, without repeated texts.
+/// Each old text, each example with a saved tree, their secp256k1 twins and each recorded input,
+/// without repeated texts.
 fn sources() -> Vec<(String, String)> {
     let old = files("crates/milkybar-cli/tests/conversion");
+    let entries = entries(SAVED);
+    let saved: HashSet<&str> = entries.iter().map(|entry| entry.name).collect();
     let examples = (files("examples").into_iter())
-        .filter(|(_, text)| parse_str(text).is_ok())
         .map(|(name, text)| (format!("examples/{name}"), text))
+        .filter(|(name, _)| saved.contains(name.as_str()))
         .collect();
     let with_twins = |texts: Vec<(String, String)>| {
         let twins: Vec<_> = (texts.iter())
@@ -70,64 +73,33 @@ fn sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// What `tests/trees` has to hold for a source for as long as the legacy parser exists.
-fn saved(source: &str) -> String {
-    match parse_str(source) {
-        Ok(tree) => write(&tree),
-        Err(errors) => format!("refused {}", errors[0].code),
-    }
-}
-
-#[test]
-fn every_saved_tree_is_the_one_of_the_legacy_parser() {
-    let (sources, entries) = (sources(), entries(SAVED));
-    let mut differences = Vec::new();
-    for ((name, source), entry) in sources.iter().zip(&entries) {
-        let (sha256, text) = (digest(source), saved(source));
-        if (entry.name, entry.sha256, entry.text) != (name.as_str(), &*sha256, &*text) {
-            differences.push(format!("== {name} {sha256}\n{text}"));
-            continue;
+fn expect_sources<'a>(entries: &[Entry<'_>], sources: impl Iterator<Item = (&'a str, &'a str)>) {
+    let mut entries = entries.iter();
+    for (name, source) in sources {
+        let entry = entries.next().expect("an entry for each text");
+        let expected = (name, &*digest(source));
+        assert_eq!((entry.name, entry.sha256), expected, "the text has changed");
+        if let Some(tree) = entry.tree() {
+            assert_eq!(write(&tree), entry.text, "{name}");
         }
-        let same = entry.tree() == parse_str(source).ok();
-        assert!(same, "{name} {sha256} reads as another tree");
     }
-    assert!(
-        differences.is_empty(),
-        "{} of {} entries differ from the legacy parser. Explain them, and never replace an entry \
-         to remove a difference. The first ones must be:\n{}",
-        differences.len(),
-        sources.len(),
-        differences[..differences.len().min(5)].join("\n")
-    );
-    assert_eq!(sources.len(), entries.len());
+    assert!(entries.next().is_none(), "an entry without a text");
 }
 
 #[test]
-fn every_kept_error_is_the_one_of_the_legacy_parser() {
-    let mut kept = entries(ERRORS).into_iter();
-    for (name, source) in sources() {
-        let Err(errors) = parse_str(&source) else {
-            continue;
-        };
-        let (sha256, text) = (digest(&source), errors::write(&errors));
-        let entry = (kept.next())
-            .filter(|entry| (entry.name, entry.sha256, entry.text) == (&*name, &*sha256, &*text))
-            .unwrap_or_else(|| panic!("the next entry must be:\n== {name} {sha256}\n{text}"));
-        assert_eq!(errors::read(entry.text), errors, "{name} {sha256}");
-    }
-    assert!(kept.next().is_none());
+fn every_saved_tree_is_of_its_text() {
+    let sources = sources();
+    let sources = sources.iter().map(|(name, text)| (&**name, &**text));
+    expect_sources(&entries(SAVED), sources);
 }
 
 #[test]
-fn every_kept_tree_is_the_one_of_the_legacy_parser() {
-    let sources: Vec<_> = SOURCES.split_terminator(END).collect();
-    let entries = entries(TREES);
-    assert_eq!(sources.len(), entries.len());
-    for (source, entry) in sources.into_iter().zip(&entries) {
-        assert_eq!(entry.sha256, digest(source), "{}\n{source}", entry.name);
-        let tree = parse_str(source).unwrap_or_else(|errors| panic!("{errors:?}\n{source}"));
-        assert_eq!(entry.text, write(&tree), "{}\n{source}", entry.name);
-        assert_eq!(entry.tree(), Some(tree), "{}\n{source}", entry.name);
+fn every_kept_tree_is_of_its_text() {
+    for (trees, sources) in [(TREES, SOURCES), (MUTATED, MUTATED_SOURCES)] {
+        let entries = entries(trees);
+        let names = entries.iter().map(|entry| entry.name);
+        expect_sources(&entries, names.zip(sources.split_terminator(END)));
+        assert_eq!(entries.len(), sources.split_terminator(END).count());
     }
 }
 
@@ -159,8 +131,16 @@ fn the_kept_files_have_their_recorded_digests() {
         .filter(|(sha256, _)| sha256.len() == 64)
         .map(|(sha256, file)| (sha256.to_string(), file))
         .collect();
-    let found = ["errors.txt", "expressions.txt", "sources.txt", "trees.txt"]
-        .map(|file| (digest(fs::read(directory.join(file)).unwrap()), file));
+    let found = [
+        "errors.txt",
+        "expressions.txt",
+        "generated.txt",
+        "mutated.txt",
+        "mutated_sources.txt",
+        "sources.txt",
+        "trees.txt",
+    ]
+    .map(|file| (digest(fs::read(directory.join(file)).unwrap()), file));
     assert_eq!(listed, found);
 }
 

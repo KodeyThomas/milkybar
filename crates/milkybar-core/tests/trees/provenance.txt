@@ -2,7 +2,9 @@ Syntax trees of the legacy parser, after its expansion of helpers.
 
 Reference parser: lexer.rs, parser.rs and expand.rs of milkybar-core at commit
   27b284b844f61c85138c1dc0e987f02d95a311fb
-`every_saved_tree_is_the_one_of_the_legacy_parser` compares every entry with it.
+That parser is deleted. CI run 51415186854 compared every entry with it for the last time, at main
+  07178fc095ec6b798e8cbf0b2b66300f15cbfad5
+Protocols that are newer have the tree of the unified frontend, in ../unified.
 
 Generated from the output of `milkybar parse` of a release binary from before that commit
   milkybar SHA-256: 8f8535d87329acc4b49c7c0d9e5827f7301fda0bf85b98b73c8c6df986eda6cd

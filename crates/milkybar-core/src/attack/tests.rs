@@ -53,6 +53,33 @@ fn schnorr_secrecy_and_soundness_hold() {
 }
 
 #[test]
+fn a_proof_whose_functions_are_inlined_keeps_its_verdicts() {
+    let r = run_src(
+        "fn pubkey(s: Scalar) -> Point { return s * G; }
+fn respond(k: Scalar, c: Scalar, x: Scalar) -> Scalar { let cx = c * x; return k + cx; }
+protocol Schnorr {
+    group G = Ristretto255;
+    role Prover { secret x = random(Scalar); public X = pubkey(x); }
+    role Verifier { knows Prover.X; }
+    step commit {
+        Prover { nonce k = random(Scalar); let R = pubkey(k); }
+        Prover -> Verifier: R;
+    }
+    step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+    step answer { Prover { let s = respond(k, c, x); } Prover -> Verifier: s; }
+    verify Verifier { assert s * G == R + c * X; }
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}
+",
+    );
+    assert!(is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
+    let soundness = verdict(&r, "soundness");
+    assert!(matches!(soundness, Verdict::Unknown(_)), "{soundness:?}");
+}
+
+#[test]
 fn schnorr_transcript_is_malleable() {
     let r = run_example("schnorr");
     let Verdict::Violated { trace, .. } = verdict(&r, "agreement") else {

@@ -4,12 +4,10 @@ mod inputs;
 use inputs::saved_tree;
 use milkybar_core::analyzer::analyze;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
-use milkybar_core::lexer::lex;
 use milkybar_core::runtime::{OsRng, Replay, replay};
 use milkybar_core::span::Severity;
 use milkybar_core::term::Value;
-use milkybar_core::token::TokenKind;
-use milkybar_core::{ast, group, span};
+use milkybar_core::{ast, span};
 
 fn proto(items: &str, body: &str) -> String {
     format!(
@@ -30,15 +28,6 @@ fn codes(src: &str) -> Vec<&'static str> {
 }
 
 const COUNTER: &str = "state public c: Counter = 0;";
-
-#[test]
-fn lexes_the_orderings() {
-    let kinds: Vec<TokenKind> = (lex("< <= > >=").unwrap().into_iter())
-        .map(|t| t.kind)
-        .collect();
-    use TokenKind::*;
-    assert_eq!(kinds, [Lt, Le, Gt, Ge, Eof]);
-}
 
 #[test]
 fn accepts_state_set_and_counters() {

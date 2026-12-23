@@ -2,13 +2,19 @@
 mod false_holds;
 #[path = "common/rendered.rs"]
 mod rendered;
+#[path = "common/trees.rs"]
+mod trees;
 
 use std::collections::BTreeMap;
 
 use false_holds::{Case, Drbg, case_count, env_seed, generate, hex};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
-use milkybar_core::{ast, parser, span};
+use milkybar_core::{ast, span};
 use rendered::tree;
+use sha2::{Digest, Sha256};
+use trees::{entries, write};
+
+const KEPT: &str = include_str!("kept/generated.txt");
 
 fn verdict(src: &str, seed: [u8; 32]) -> &'static str {
     let report = attack(&tree(src), &AttackOptions::default(), &mut Drbg::new(seed))
@@ -34,17 +40,14 @@ fn minimise(case: &Case, seed: [u8; 32], bad: &str) -> String {
     case.proto.render(&drop)
 }
 
+/// `kept/generated.txt` has the first protocols of the default seed, each with the shape that wrote
+/// it and the digest of the tree that the legacy parser gave for it.
 #[test]
-fn the_generated_trees_are_those_of_the_legacy_parser() {
-    let mut master = Drbg::new(env_seed());
-    for _ in 0..case_count() {
-        let proto = generate(master.sub_seed()).proto;
-        let every: Vec<_> = (0..proto.noise).collect();
-        let dropped = (0..=proto.noise).map(|n| &every[..n]);
-        for drop in dropped.chain(every.chunks(1)) {
-            let source = proto.render(drop);
-            assert_eq!(parser::parse_str(&source), Ok(tree(&source)), "{source}");
-        }
+fn the_tree_of_each_kept_protocol_is_the_one_of_the_legacy_parser() {
+    for entry in entries(KEPT) {
+        let digest = Sha256::digest(write(&tree(entry.text)));
+        let found: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(found, entry.sha256, "{}\n{}", entry.name, entry.text);
     }
 }
 

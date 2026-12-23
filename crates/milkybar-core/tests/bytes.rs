@@ -5,12 +5,10 @@ use inputs::saved_tree;
 use milkybar_core::analyzer::{Ty, analyze, wire_types};
 use milkybar_core::ast::{BinaryOp, ExprKind, LocalStmt, StepItem};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
-use milkybar_core::lexer::lex;
 use milkybar_core::runtime::{OsRng, Replay, RunOptions, replay, run};
 use milkybar_core::span::{Diagnostic, Severity};
 use milkybar_core::term::Value;
-use milkybar_core::token::TokenKind;
-use milkybar_core::{ast, group, span};
+use milkybar_core::{ast, span};
 
 fn proto(body: &str) -> String {
     format!(
@@ -31,41 +29,6 @@ fn errors(src: &str) -> Vec<Diagnostic> {
 
 fn codes(src: &str) -> Vec<&'static str> {
     errors(src).iter().map(|d| d.code).collect()
-}
-
-#[test]
-fn lexes_byte_literals_and_operators() {
-    let kinds: Vec<TokenKind> = lex(r#"b"a\x00\"" 0x00ff [ ] < > ++ +"#)
-        .unwrap()
-        .into_iter()
-        .map(|t| t.kind)
-        .collect();
-    assert_eq!(
-        kinds,
-        [
-            TokenKind::Bytes(vec![b'a', 0, b'"']),
-            TokenKind::Bytes(vec![0, 0xff]),
-            TokenKind::LBracket,
-            TokenKind::RBracket,
-            TokenKind::Lt,
-            TokenKind::Gt,
-            TokenKind::PlusPlus,
-            TokenKind::Plus,
-            TokenKind::Eof,
-        ]
-    );
-    for bad in [
-        r#"b"""#,
-        "0x",
-        "0xabc",
-        "0xzz",
-        r#"b"\q""#,
-        r#"b"\x0g""#,
-        r#"b"\x+1""#,
-    ] {
-        let d = lex(bad).unwrap_err();
-        assert_eq!(d[0].code, "M0220", "{bad}");
-    }
 }
 
 #[test]

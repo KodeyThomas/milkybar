@@ -125,12 +125,11 @@ must stay.
 `know.rs:618 build_knowledge_until` takes `before: Option<usize>`, a global slot,
 and already builds a *timed* view of the attacker's knowledge: wires before that
 slot, plus public and corrupted values. The timed view deliberately drops leaks
-and forward compromise (`know.rs:620`), which under-approximates it. The parser
-already accepts `leak A.x after step_name` (`ast.rs:221 after_step`,
-`parser.rs:262`) and `goal secrecy A.x forward` (`ast.rs`, `GoalKind::Secrecy
-{ forward }`), but the engine ignores the timing: `search.rs:560` takes any
-protocol with a timed leak out of fragment, and `know.rs:641` grants an untimed
-leak from slot zero. So 15.b is mostly about honouring a syntax that exists.
+and forward compromise (`know.rs:620`), which under-approximates it. The syntax
+already has `leak A.x after step_name` (`ast.rs`, `after_step`) and
+`goal secrecy A.x forward` (`ast.rs`, `GoalKind::Secrecy { forward }`), but the
+engine ignores the timing: `search.rs:560` takes any protocol with a timed leak
+out of fragment, and `know.rs:641` grants an untimed leak from slot zero. So 15.b is mostly about honouring a syntax that exists.
 
 ---
 
