@@ -542,7 +542,7 @@ pub(super) fn holds_note(proto: &Protocol) -> String {
         parts.push("`kem` has decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r) with implicit rejection, and fresh coins");
     }
     format!(
-        "signature and KEM theories (attack README, M15.9): {}",
+        "signature and KEM theories (attack README): {}",
         parts.join("; ")
     )
 }

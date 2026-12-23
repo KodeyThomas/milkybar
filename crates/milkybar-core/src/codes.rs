@@ -570,7 +570,7 @@ language, such as `@`, `$` or a lone `!`. Remove it; a lone `!` is often a misty
         title: "no `group` line: Ristretto255 + SHA-256 by default",
         explanation: "A protocol with no `group` line and no WS20 declaration (`hash`, `mac`, \
 `kdf`, `aead`, `sig`, `kem`, `psk`) still means Ristretto255 with SHA-256, as it always has. \
-The default is going away (WS20 part a, phase N): write `group G = Ristretto255;`, an exact \
+The default is going away: write `group G = Ristretto255;`, an exact \
 alias of it. Only `milkybar check` reports this warning; no verdict depends on it.",
     },
     Code {

@@ -193,6 +193,92 @@ fn same_verdicts(old: &Record, new: &Record) -> Result<(), String> {
     Ok(())
 }
 
+/// The ending of a reason that named a milestone when the results were kept, and its ending now.
+struct Untagged {
+    tag: &'static str,
+    kept: &'static str,
+    now: &'static str,
+    lines: usize,
+}
+
+const UNTAGGED: [Untagged; 6] = [
+    Untagged {
+        tag: " (WS20 part b, M4)",
+        kept: "not analysed: the protocol keeps persistent state (`state`, `set`, `Counter`, an ordering or `be_bytes`), which the engine does not yet analyse (WS20 part b, M4)",
+        now: "not analysed: the protocol keeps persistent state (`state`, `set`, `Counter`, an ordering or `be_bytes`), which the engine does not yet analyse",
+        lines: 3,
+    },
+    Untagged {
+        tag: " (WS20 M5)",
+        kept: " yet (WS20 M5): adversary derives Server.k (session 0): recomputable: every input of Q.key(..) is derivable (confirmed against concrete values)",
+        now: " yet: adversary derives Server.k (session 0): recomputable: every input of Q.key(..) is derivable (confirmed against concrete values)",
+        lines: 2,
+    },
+    Untagged {
+        tag: " (WS20 part a §3.3)",
+        kept: "and the AEAD theory knows nothing of nonce reuse (WS20 part a §3.3): 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), 50000000 work units (100000000 split across 2 active goal(s))",
+        now: "and the AEAD theory knows nothing of nonce reuse: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), 50000000 work units (100000000 split across 2 active goal(s))",
+        lines: 2,
+    },
+    Untagged {
+        tag: ", M15.8",
+        kept: "symmetric theories (attack README, M15.8): `mac` and `kdf` are free functions (HMAC under one key, HKDF length-indexed), `aead` has dec(k, n, ad, enc(k, n, ad, m)) = m with unique nonces, and a `psk` is uniformly random; assumes independent random draws of at least 128 bits are uniform and unguessable",
+        now: "symmetric theories (attack README): `mac` and `kdf` are free functions (HMAC under one key, HKDF length-indexed), `aead` has dec(k, n, ad, enc(k, n, ad, m)) = m with unique nonces, and a `psk` is uniformly random; assumes independent random draws of at least 128 bits are uniform and unguessable",
+        lines: 5,
+    },
+    Untagged {
+        tag: ", M15.9",
+        kept: "signature and KEM theories (attack README, M15.9): `kem` has decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r) with implicit rejection, and fresh coins; assumes independent random draws of at least 128 bits are uniform and unguessable",
+        now: "signature and KEM theories (attack README): `kem` has decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r) with implicit rejection, and fresh coins; assumes independent random draws of at least 128 bits are uniform and unguessable",
+        lines: 5,
+    },
+    Untagged {
+        tag: ", M15.9",
+        kept: "signature and KEM theories (attack README, M15.9): `sig` has verify(pk(sk), m, sign(sk, m)) = true for strongly unforgeable schemes, and a signature reveals its message; `kem` has decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r) with implicit rejection, and fresh coins; assumes independent random draws of at least 128 bits are uniform and unguessable",
+        now: "signature and KEM theories (attack README): `sig` has verify(pk(sk), m, sign(sk, m)) = true for strongly unforgeable schemes, and a signature reveals its message; `kem` has decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r) with implicit rejection, and fresh coins; assumes independent random draws of at least 128 bits are uniform and unguessable",
+        lines: 2,
+    },
+];
+
+/// A kept goal whose reason has an ending of `UNTAGGED`, with the ending of now, and which one.
+fn untagged(goal: &str) -> Option<(usize, String)> {
+    let mut parsed = Json::parse(goal).expect("a kept goal");
+    assert_eq!(parsed.to_string(), goal);
+    let Json::Obj(fields) = &mut parsed else {
+        return None;
+    };
+    let Some(Json::Str(reason)) = fields.get_mut("reason") else {
+        return None;
+    };
+    let (entry, start) = (UNTAGGED.iter().enumerate())
+        .find_map(|(entry, known)| Some((entry, reason.strip_suffix(known.kept)?.len())))?;
+    reason.replace_range(start.., UNTAGGED[entry].now);
+    Some((entry, parsed.to_string()))
+}
+
+#[test]
+fn a_kept_reason_loses_nothing_but_the_name_of_a_milestone() {
+    let goal = |goal: &str, reason: &str| {
+        let fields = [("goal", goal), ("reason", reason), ("verdict", "UNKNOWN")];
+        Json::obj(fields.map(|(name, text)| (name, text.into()))).to_string()
+    };
+    for (entry, known) in UNTAGGED.iter().enumerate() {
+        assert_eq!(known.kept.matches(known.tag).count(), 1, "{}", known.kept);
+        assert_eq!(known.kept.replace(known.tag, ""), known.now);
+        let [kept, now] = [known.kept, known.now].map(|end| format!("so far, {end}"));
+        let changed = goal("secrecy A.x", &now);
+        assert_eq!(
+            untagged(&goal("secrecy A.x", &kept)),
+            Some((entry, changed.clone()))
+        );
+        assert_eq!(untagged(&changed), None);
+        assert_eq!(untagged(&goal(&kept, "masked")), None, "only the reason");
+        for unlisted in [format!("{kept} "), kept.replace(known.tag, " (WS21)")] {
+            assert_eq!(untagged(&goal("secrecy A.x", &unlisted)), None);
+        }
+    }
+}
+
 /// The legacy scan went on after the unknown name in this root, which has no goals.
 const REJECTED_BEFORE_THE_SCAN: &str = "bad_unknown_var.mb";
 
@@ -216,7 +302,15 @@ fn check_engine(frozen: &Frozen, name: &str, engine: &str) -> Result<(), String>
 
 #[test]
 fn a_converted_example_keeps_its_verdicts() {
-    let frozen = Frozen::read("scan");
+    let mut frozen = Frozen::read("scan");
+    let mut changed = [0; UNTAGGED.len()];
+    for line in (frozen.records.values_mut()).flat_map(|kept| &mut kept.lines) {
+        if let Some((entry, goal)) = untagged(line) {
+            changed[entry] += 1;
+            *line = goal;
+        }
+    }
+    assert_eq!(changed, UNTAGGED.map(|known| known.lines));
     let roots = protocol_files(&old_texts());
     assert_eq!(frozen.records.len(), roots.len());
     let failures = judge_all(&roots, |name| {
