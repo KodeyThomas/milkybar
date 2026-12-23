@@ -8,9 +8,10 @@ Generated from the output of `milkybar parse` of a release binary from before th
   milkybar SHA-256: 8f8535d87329acc4b49c7c0d9e5827f7301fda0bf85b98b73c8c6df986eda6cd
 
 Sources, by the SHA-256 of their text
-  NAME.mb            crates/milkybar-cli/tests/conversion
-  NAME.mb@secp256k1  the same text over secp256k1 (`group::twin`)
-  input              crates/milkybar-core/tests/inputs.txt
+  NAME.mb           crates/milkybar-cli/tests/conversion
+  examples/NAME.mb  an example that this parser reads and whose text is not the old one
+  ...@secp256k1     the same text over secp256k1 (`group::twin`)
+  input             crates/milkybar-core/tests/inputs.txt
 
 An entry is never written again to remove a difference. A tree that the analyzer refuses is kept as
 it is, with the kind that each binding has in the source.

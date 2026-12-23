@@ -40,19 +40,27 @@ fn files(dir: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Each old text, its secp256k1 twin and each recorded input, without repeated texts.
+/// Each old text, each example that the legacy parser reads, their secp256k1 twins and each
+/// recorded input, without repeated texts.
 fn sources() -> Vec<(String, String)> {
     let old = files("crates/milkybar-cli/tests/conversion");
-    let twins: Vec<_> = (old.iter())
-        .filter_map(|(name, text)| {
-            let twin = twin(text, Profile::SECP256K1)?;
-            Some((format!("{name}@secp256k1"), twin))
-        })
+    let examples = (files("examples").into_iter())
+        .filter(|(_, text)| parse_str(text).is_ok())
+        .map(|(name, text)| (format!("examples/{name}"), text))
         .collect();
+    let with_twins = |texts: Vec<(String, String)>| {
+        let twins: Vec<_> = (texts.iter())
+            .filter_map(|(name, text)| {
+                let twin = twin(text, Profile::SECP256K1)?;
+                Some((format!("{name}@secp256k1"), twin))
+            })
+            .collect();
+        texts.into_iter().chain(twins)
+    };
     let inputs = INPUTS.split_terminator(END);
     let inputs = inputs.map(|text| ("input".to_string(), text.to_string()));
     let mut seen = HashSet::new();
-    (old.into_iter().chain(twins).chain(inputs))
+    (with_twins(old).chain(with_twins(examples)).chain(inputs))
         .filter(|(_, text)| seen.insert(digest(text)))
         .collect()
 }
@@ -87,17 +95,6 @@ fn every_saved_tree_is_the_one_of_the_legacy_parser() {
         differences[..differences.len().min(5)].join("\n")
     );
     assert_eq!(sources.len(), entries.len());
-}
-
-#[test]
-fn every_example_that_the_legacy_parser_reads_has_a_saved_tree() {
-    let entries = entries(SAVED);
-    let saved: HashSet<&str> = entries.iter().map(|entry| entry.sha256).collect();
-    let missing: Vec<_> = (files("examples").into_iter())
-        .filter(|(_, text)| parse_str(text).is_ok() && !saved.contains(&*digest(text)))
-        .map(|(name, _)| name)
-        .collect();
-    assert_eq!(missing, [""; 0]);
 }
 
 #[test]

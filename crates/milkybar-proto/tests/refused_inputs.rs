@@ -29,8 +29,8 @@ mod common {
     }
 }
 
-/// A recorded protocol whose tree the analyzer refuses, and its unified text, which is empty if it
-/// has none.
+/// A recorded protocol whose tree the analyzer refuses, and its unified text, with the first error
+/// of each.
 struct Refused<'a> {
     sha256: &'a str,
     legacy: &'a str,
@@ -40,6 +40,7 @@ struct Refused<'a> {
 
 fn refused() -> Vec<Refused<'static>> {
     let sections = REFUSED.strip_prefix("== ").expect("a first section");
+    let sections = sections.strip_suffix('\n').expect("a last line");
     (sections.split("\n== "))
         .map(|section| {
             let mut parts = section.splitn(4, '\n');
@@ -93,53 +94,61 @@ fn trees() -> HashMap<&'static str, Protocol> {
         .collect()
 }
 
+/// Only the analyzer refuses these: a role without a value can check something, and an integer can
+/// be compared with another one. No engine judges that comparison.
+const NOT_REFUSED: [(&str, &str); 3] = [
+    ("M0227", "unrepresented `<`"),
+    ("M1001", "accepted"),
+    ("M1001", "accepted"),
+];
+
 #[test]
-fn every_refused_tree_has_a_refused_unified_text() {
+fn every_refused_tree_has_a_unified_text_with_its_listed_refusal() {
     let trees = trees();
-    let refused = refused();
     let mut left: HashMap<_, _> = (trees.iter())
         .filter_map(|(sha256, tree)| Some((*sha256, legacy_refusal(tree)?)))
         .collect();
-    let mut wrong = Vec::new();
-    for case in &refused {
+    let (mut wrong, mut not_refused) = (Vec::new(), Vec::new());
+    for case in &refused() {
         let legacy = left.remove(case.sha256);
         assert_eq!(legacy.as_deref(), Some(case.legacy), "{}", case.sha256);
-        if !case.text.is_empty() {
-            let found = unified_refusal(case.text);
-            if found != case.unified {
-                wrong.push(format!("{found}, not {}\n{}", case.unified, case.text));
-            }
+        let found = unified_refusal(case.text);
+        if found != case.unified {
+            wrong.push(format!("{found}, not {}\n{}", case.unified, case.text));
+        }
+        if case.unified == "accepted" || case.unified.starts_with("unrepresented") {
+            let (code, _) = case.legacy.split_once(' ').expect("a code");
+            not_refused.push((code, case.unified));
         }
     }
+    not_refused.sort_unstable();
+    assert_eq!(not_refused, NOT_REFUSED);
     assert!(left.is_empty(), "without a unified text: {left:?}");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The texts are those of the converter for as long as it exists.
+/// How many texts are written by hand, because the converter refuses an empty role block and a
+/// comparison between literals. Such a check is `assert true` or `assert false` in them.
+const WRITTEN: usize = 8;
+
 #[test]
 fn the_unified_text_of_a_refused_tree_is_its_converted_source() {
-    let trees = trees();
-    let mut expected = String::new();
-    for source in INPUTS.split_terminator(END) {
-        let digest = Sha256::digest(source);
-        let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        let Some(legacy) = trees.get(&*sha256).and_then(legacy_refusal) else {
-            continue;
-        };
-        if expected.contains(&sha256) {
-            continue;
+    let sources: HashMap<String, &str> = (INPUTS.split_terminator(END))
+        .map(|source| {
+            let digest = Sha256::digest(source);
+            let sha256 = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            (sha256, source)
+        })
+        .collect();
+    let mut written = 0;
+    for case in &refused() {
+        match milkybar_convert::convert(sources[case.sha256]) {
+            Ok(text) => assert_eq!(text.trim_end(), case.text, "{}", case.sha256),
+            Err(milkybar_convert::Error::Unconvertible(_)) => written += 1,
+            Err(error) => panic!("{error:?}: {}", case.sha256),
         }
-        let (unified, text) = match milkybar_convert::convert(source) {
-            Ok(text) => (unified_refusal(&text), text),
-            Err(milkybar_convert::Error::Unconvertible(what)) => (what.to_string(), String::new()),
-            Err(error) => panic!("{error:?}: {source}"),
-        };
-        expected += &format!("== {sha256}\n{legacy}\n{unified}\n{text}\n");
     }
-    assert!(
-        REFUSED == expected,
-        "refused_inputs.txt must be:\n{expected}"
-    );
+    assert_eq!(written, WRITTEN);
 }
 
 /// The engine reads these trees as they are: what a role knows here stays a secret.
