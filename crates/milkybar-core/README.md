@@ -8,21 +8,25 @@ file covers details the syntax leaves implicit.
 `src/attack/README.md` holds the WS15 design for a general equational engine,
 interleaved sessions and time-based corruption.
 
+The WS20 designs below name a generator that wrote implementation text for each protocol. It is
+deleted. [Direct lowering](../milkybar-proto/README.md#direct-lowering-unified-language-p8) does its
+work.
+
 ## Ill-formed and discipline errors
 
 The analyzer's errors come in two kinds (`Diagnostic::discipline`):
 
-- **ill-formed**: parse, types, scoping, unbound names, and what the generator
-  needs of each role (an acting role holds state; no two roles generate the
-  same entry name). Nothing compiles.
+- **ill-formed**: parse, types, scoping, unbound names, an acting role without
+  state (`M1001`), and two roles whose entries would have one name (`M1002`).
+  Nothing compiles. `milkybar-proto` ignores the last two for a unified protocol.
 - **discipline**: an unsafe flow in a well-formed protocol: a secret or nonce
   sent without `reveal`, nonce reuse, a bare `random(...)` inside an
   expression, a constant `inv(0)`. `check`, `run` and `build` refuse it like
   any error, but `scan` still compiles the protocol to replay its VIOLATED verdicts on
   the VM.
 
-`proto/tests/examples.rs` requires every example without an ill-formed error
-to generate source that type-checks.
+`proto/tests/examples.rs` requires every protocol that `proto/tests/expected/runnable.txt` names to
+run from its unified text.
 
 The analyzer also judges the messages of a unified protocol, whose tree `milkybar-proto` builds
 ([Secrecy of messages](../milkybar-proto/README.md#secrecy-of-messages)). `ast::OPAQUE` is the
@@ -46,12 +50,13 @@ writes; extend it with a new shape. After a change to a protocol in a test, run 
 [`tests/trees/legacy.txt`](tests/trees/legacy.txt) holds the tree of each of these texts, by the
 SHA-256 of the text. [`common/trees.rs`](tests/common/trees.rs) writes and reads the format.
 `tests/saved_trees.rs` requires each entry to be the tree of the parser, spans included, and prints
-the entry of a new text, which you add by hand. No test writes the file, and an entry is never
-replaced to remove a difference. [`tests/kept`](tests/kept/provenance.txt) has the errors of each
-text that the parser refuses, and what the parser gave for the tests of other crates. The same rules
-hold for it. The engine also attacks trees that the analyzer refuses, for example of a role that
-`knows` a secret. They are kept as they are, and `proto/tests/refused_inputs.rs` has the unified text
-of each with its first error.
+the entry of a new text, which you add by hand. Write its unified text into `texts.txt` of
+`proto/tests/core_inputs` too, and the new digests into the `provenance.txt` beside each file. No
+test writes these files, and an entry is never replaced to remove a difference.
+[`tests/kept`](tests/kept/provenance.txt) has the errors of each text that the parser refuses, and
+what the parser gave for the tests of other crates. The same rules hold for it. The engine also
+attacks trees that the analyzer refuses, for example of a role that `knows` a secret. They are kept
+as they are, and `proto/tests/refused_inputs.rs` has the unified text of each with its first error.
 
 ## Byte strings: `Bytes<N>`
 
@@ -110,7 +115,7 @@ step send {
   as a `hash` item (type tag 6); `be_bytes(c)` gives those bytes as a
   `Bytes<8>`.
 - **Atomic per entry.** `runtime::replay` loads each role's state at the
-  start of a session. It stores the role's state where a generated entry
+  start of a session. It stores the role's state where an entry
   ends: at the end of each step, and before the role receives again. An
   entry that aborts stores nothing.
 - Codes: M0225 (`state` on anything but a role-level `secret` or `public`

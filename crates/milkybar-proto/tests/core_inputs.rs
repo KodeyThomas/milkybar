@@ -16,8 +16,6 @@ mod kept;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/meaning.rs"]
 mod meaning;
-#[path = "../../milkybar-cli/tests/common/parsed.rs"]
-mod parsed;
 #[path = "../../milkybar-core/tests/common/rendered.rs"]
 mod rendered;
 #[path = "../../milkybar-core/tests/common/trees.rs"]
@@ -34,7 +32,7 @@ use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Profile, twin};
 use milkybar_core::span::Span;
-use milkybar_core::{analyzer, ast, lexer, parser, span};
+use milkybar_core::{ast, span};
 use milkybar_lang::{Diagnostic, Severity, codes, module, preview};
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::plan::{Program, as_written};
@@ -62,25 +60,6 @@ fn analysed(text: &str) -> Option<Program> {
     let checked = misplaced.or(loaded.checked.ok())?;
     let program = Program::with_leaks(ROOT, loaded.sources, checked).ok()?;
     program.plan().is_some().then_some(program)
-}
-
-/// What the legacy parser and the converter make of `source`, or nothing if that parser cannot
-/// read it.
-fn converted(source: &str) -> Option<Pair> {
-    let tokens = lexer::lex(source).ok()?;
-    parser::parse_raw(&tokens).ok()?;
-    Some(Pair {
-        old: parsed::legacy(source),
-        text: canonical(source),
-    })
-}
-
-/// What the converter prints for a legacy or a converted text, or what has no unified form.
-fn canonical(text: &str) -> Result<String, String> {
-    milkybar_convert::convert(text).map_err(|error| match error {
-        milkybar_convert::Error::Unconvertible(missing) => missing.construct,
-        milkybar_convert::Error::Source(errors) => panic!("{errors:?}\n{text}"),
-    })
 }
 
 /// The pair of a protocol that `false_holds` rendered.
@@ -360,36 +339,6 @@ fn no_inverses(_: &Protocol) -> Vec<Span> {
     Vec::new()
 }
 
-/// Requires the comparisons that need neither the legacy parser nor the converter to give the
-/// answers of those that use them.
-fn expect_same_answers(source: &str, text: &str) {
-    let Ok(settled) = settle(ROOT, text) else {
-        return;
-    };
-    let program = analysed(text);
-    let expect_shown = |text: Option<&str>| {
-        let text = text.unwrap_or_default();
-        assert_eq!(expression::plain(text), parsed::printed(text), "{source}");
-    };
-    let tree = parser::parse_str(source);
-    let errors = match &tree {
-        Ok(protocol) => analyzer::analyze(protocol),
-        Err(errors) => errors.clone(),
-    };
-    for error in &errors {
-        expect_shown(source.get(error.span.start..error.span.end));
-    }
-    for error in settled.as_ref().err().into_iter().flatten() {
-        expect_shown(text.get(error.span.start..error.span.end));
-    }
-    if let (Ok(tree), Some(plan)) = (&tree, program.as_ref().and_then(Program::plan))
-        && let Some(is_same) = parsed::same_print(tree, &plan.engine_input)
-    {
-        let compared = input::same_engine_input(tree, &plan.engine_input);
-        assert_eq!(compared.is_ok(), is_same, "{compared:?}\n{source}");
-    }
-}
-
 /// Compares what the engine reads of a legacy protocol with what it reads of its unified text.
 /// Where the legacy frontend has no error, the unified one must refuse exactly the operands that
 /// `inverses` names (E10), and everything else is compared as if it had not.
@@ -585,7 +534,7 @@ fn every_kept_entry_is_of_a_compared_protocol() {
 
 /// The files that no test writes, in the order in which the `provenance.txt` of each directory lists
 /// their digests.
-const SAVED: [(&str, &[&str]); 3] = [
+const SAVED: [(&str, &[&str]); 4] = [
     (
         "crates/milkybar-core/tests/trees",
         &["legacy.txt", "../inputs.txt"],
@@ -598,6 +547,19 @@ const SAVED: [(&str, &[&str]); 3] = [
             "trees.txt",
             "errors.txt",
             "../refused_inputs.txt",
+        ],
+    ),
+    (
+        "crates/milkybar-proto/tests/expected",
+        &[
+            "direct.txt",
+            "group.txt",
+            "manifests.txt",
+            "plan.txt",
+            "programs.txt",
+            "refusals.txt",
+            "runnable.txt",
+            "setup.txt",
         ],
     ),
 ];
@@ -667,38 +629,6 @@ fn a_named_expression_loses_only_the_parentheses_that_it_does_not_need() {
     }
 }
 
-#[test]
-fn the_converter_spells_a_named_expression_the_same() {
-    for (text, expected) in SPELLED {
-        assert_eq!(parsed::printed(text), expected, "{text}");
-    }
-}
-
-fn parts(pair: &Pair) -> (&[Finding], &Result<String, String>, Option<&Protocol>) {
-    (pair.old.findings(), &pair.text, pair.old.tree())
-}
-
-#[test]
-fn the_kept_results_are_those_of_the_legacy_parser_and_the_converter() {
-    let sources: Vec<_> = recorded().into_iter().chain(twins()).collect();
-    kept::expect_only(sources.iter().map(|(_, source)| source.as_str()));
-    let differences = judge_all(&sources, |(name, source)| {
-        let (kept, now) = (kept::pair(source), converted(source));
-        if let Some(Ok(text)) = now.as_ref().map(|pair| &pair.text) {
-            expect_same_answers(source, text);
-        }
-        let (kept, now) = (kept.as_ref().map(parts), now.as_ref().map(parts));
-        (kept != now).then(|| format!("{name}: kept {kept:?}, now {now:?}\n{source}"))
-    });
-    let differences: Vec<_> = differences.into_iter().flatten().collect();
-    assert!(
-        differences.is_empty(),
-        "{} differ. Explain them, and never replace an entry to remove a difference.\n{}",
-        differences.len(),
-        differences.join("\n")
-    );
-}
-
 fn generated() -> Vec<(String, String)> {
     let seed = false_holds::env_seed();
     let mut master = false_holds::Drbg::new(seed);
@@ -718,21 +648,6 @@ fn the_generated_protocols_have_the_same_engine_input() {
     let (same, differences) = judge_every(&sources, Origin::Rendered, inverses::refused);
     expect_none(&differences.iter().collect::<Vec<_>>());
     assert_eq!(same, sources.len());
-}
-
-fn expect_live_pair(source: &str) {
-    let now = converted(source).expect("the generator writes legacy protocols");
-    let pair = rendered_pair(source);
-    assert_eq!(pair.old.tree(), now.old.tree(), "{source}");
-    assert_eq!(pair.old.findings(), now.old.findings(), "{source}");
-    let text = pair.text.expect("a unified text");
-    assert_eq!(canonical(&text), now.text, "{source}\n{text}");
-    expect_same_answers(source, &text);
-}
-
-#[test]
-fn the_generated_pairs_are_those_of_the_legacy_parser_and_the_converter() {
-    judge_all(&generated(), |(_, source)| expect_live_pair(source));
 }
 
 /// A case of the nightly job: `t` inverts `w0` twice and then the sum that `w0` is bound to.
@@ -767,7 +682,6 @@ fn elsewhere(protocol: &Protocol) -> Vec<Span> {
 }
 
 fn expect_same(source: &str) {
-    expect_live_pair(source);
     match judge(source, Origin::Rendered, inverses::refused) {
         Judged::SameInput => {}
         Judged::BothRefuse => panic!("both refuse {source}"),

@@ -15,6 +15,10 @@ milkybar audit FILE.mb                # list every declassify and secret flow
 
 Each takes a root file and loads its imports (see "Modules (WS17 design)").
 
+The WS14, WS16, WS17 and WS20 designs below name a generator that wrote implementation text for each
+protocol. It is deleted. [Direct lowering](../milkybar-proto/README.md#direct-lowering-unified-language-p8)
+does its work.
+
 ## Standard library table
 
 `stdlib::FILES` holds the text of every `std/` module. The build script
@@ -506,8 +510,8 @@ is done: no secret reaches a sink in any bundle (`lib/lang/README.md`,
 and every command that runs or builds a root fail on it, while L0412 stays a
 warning. `scripts/check-lang-libs.sh` runs `check` on every library module and
 fails on a warning too. The lowerings for analysis (`scan`, `fuzz
---unchecked`) do not stop at the check (decision 10); until the generator emits qualifiers (M8), a generated program
-has no secret beyond the library entry annotations, which are clean. Since M6,
+--unchecked`) do not stop at the check (decision 10). The entries of a protocol have the labels of its
+values ([Entries](../milkybar-proto/README.md#entries)), and the check runs on them too. Since M6,
 `milkybar lower ct` takes its secret arguments from the entry's `secret`
 parameters when no `--secret-arg` is given, and `scripts/check-lower-libs.sh`
 runs it on every `secret`-annotated `lib/lang` function at the ISA it checks

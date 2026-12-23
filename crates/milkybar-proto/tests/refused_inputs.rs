@@ -12,12 +12,9 @@ use milkybar_core::span::{self, Severity};
 use milkybar_core::{analyzer, ast};
 use milkybar_lang::{Diagnostic, codes};
 use milkybar_source::{Column, line_col};
-use sha2::{Digest, Sha256};
 use trees::entries;
 
 const TREES: &str = include_str!("../../milkybar-core/tests/trees/legacy.txt");
-const INPUTS: &str = include_str!("../../milkybar-core/tests/inputs.txt");
-const END: &str = "\n%%%%\n";
 const REFUSED: &str = include_str!("refused_inputs.txt");
 const TEXTS: &str = include_str!("core_inputs/texts.txt");
 const ROOT: &str = "main.mb";
@@ -128,32 +125,9 @@ fn every_refused_tree_has_a_unified_text_with_its_listed_refusal() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// How many texts are written by hand, because the converter refuses an empty role block and a
-/// comparison between literals. Such a check is `assert true` or `assert false` in them.
-const WRITTEN: usize = 8;
-
-#[test]
-fn the_unified_text_of_a_refused_tree_is_its_converted_source() {
-    let sources: HashMap<String, &str> = (INPUTS.split_terminator(END))
-        .map(|source| {
-            let digest = Sha256::digest(source);
-            let sha256 = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-            (sha256, source)
-        })
-        .collect();
-    let mut written = 0;
-    for case in &refused() {
-        match milkybar_convert::convert(sources[case.sha256]) {
-            Ok(text) => assert_eq!(text.trim_end(), case.text, "{}", case.sha256),
-            Err(milkybar_convert::Error::Unconvertible(_)) => written += 1,
-            Err(error) => panic!("{error:?}: {}", case.sha256),
-        }
-    }
-    assert_eq!(written, WRITTEN);
-}
-
-/// `core_inputs.rs` respells five of these protocols before it compares them, so their sources have
-/// no kept text.
+/// The converter gave 126 of the texts, and 8 are written by hand. It refused the empty role block
+/// or the comparison between literals of three protocols. `core_inputs.rs` respells five before it
+/// compares them, so their sources have no kept text.
 #[test]
 fn the_unified_text_of_a_refused_tree_is_its_kept_text() {
     let kept: HashMap<_, _> = (entries(TEXTS).into_iter())

@@ -79,7 +79,7 @@ A prototype of these rules, with a heuristic in place of the parser's roles, ran
 | 9 roots in `examples/unified` | 9 | |
 | 22 modules in `lib/lang` | 20 | 2 lose one of two consecutive blank lines |
 | 4 files in `examples/lang` | 4 | |
-| 177 legacy roots, printed by [milkybar-convert](../../crates/milkybar-convert/README.md) | 177 | |
+| 177 legacy roots, in their converted form | 177 | |
 | 55 programs in the [specification](SPEC.md) | 50 | 5 contain `match` arms, which the prototype does not know |
 
 On 1,280 variants with random line breaks, spaces and comments, no token or comment changed, and a second run changed nothing. After random indentation, all 35 unified and implementation files got their layout back. For `raffle.mb`, `checkout.mb` and `quorum.mb`, a change of layout and comments left every bytecode file identical.
