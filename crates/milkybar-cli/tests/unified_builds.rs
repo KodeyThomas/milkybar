@@ -431,3 +431,105 @@ fn a_changed_outcome_is_not_expected() {
         assert_eq!(found, expected, "{name}: {compiled:?} and {built:?}");
     }
 }
+
+/// H8: three examples with handlers, the members that a timeout starts, and the dispatches of a
+/// run that only replays those timeouts and of one that also delivers what is sent.
+const HANDLERS: [(&str, &[&str], [usize; 2]); 3] = [
+    (
+        "unified/commit_reveal.mb",
+        &["Party[0]", "Party[1]", "Party[2]"],
+        [3, 15],
+    ),
+    ("unified/jobs.mb", &["Coordinator"], [1, 3]),
+    (
+        "unified/reconstruct.mb",
+        &["Holder[0]", "Holder[2]", "Holder[4]"],
+        [3, 6],
+    ),
+];
+const POLICIES: [&str; 2] = ["replay-v1", "fifo-v1"];
+
+type Failure<'a> = (&'a str, &'a str, Option<Place>);
+
+fn failures(stream: &Stream) -> Vec<Failure<'_>> {
+    let place = |site: &Site| (site.line, site.column);
+    (stream.diagnostics.iter().filter(|d| d.stage == "execute"))
+        .map(|d| (&*d.code, &*d.message, d.site.as_ref().map(place)))
+        .collect()
+}
+
+fn check_handlers(name: &str) -> Result<(), String> {
+    let (_, starts, dispatches) = (HANDLERS.iter())
+        .find(|(root, ..)| *root == name)
+        .ok_or("an example with handlers that no run covers")?;
+    let scratch = Scratch::new();
+    let (out, list) = (scratch.path("out"), scratch.path("list.json"));
+    let file = format!("examples/{name}");
+    passes(&[&["check", &file, "--all"], &PROFILE[..]].concat())?;
+    let (built, stopped) = build(&file, &out)?;
+    ensure(built == Built::Published, || format!("{stopped:?}"))?;
+    let (dir, protocol) = published(&out)?;
+    let outer = read_json(&dir.join("build.json"))?;
+    let nested = read_json(&dir.join(outer.get("manifest")?.str()?))?;
+    ensure(
+        nested.get("format")?.str()? == "milkybar-event-manifest-1"
+            && *nested.get("policies")? == POLICIES.into_iter().collect::<Json>(),
+        || format!("the event manifest is {nested}"),
+    )?;
+
+    let events: Vec<_> = (starts.iter())
+        .map(|to| format!(r#"{{ "tick": 1, "to": "{to}", "on": "timeout" }}"#))
+        .collect();
+    let events = events.join(", ");
+    let events = format!(r#"{{ "format": "milkybar-events-1", "events": [{events}] }}"#);
+    fs::write(&list, events).map_err(|e| e.to_string())?;
+    let home = format!("{out}/{protocol}");
+    let targets = [file.as_str(), &home, dir.to_str().expect("UTF-8")];
+    let run = |target: &str, policy: &[&str]| {
+        stream(&[&["run", target, "--events", &list, "--seed", SEED], policy].concat())
+    };
+    for (policy, dispatches) in POLICIES.into_iter().zip(dispatches) {
+        let selected = ["--policy", policy];
+        let (source, printed) = run(&file, &selected)?;
+        let is_delivered = policy == "fifo-v1";
+        let ran = printed.lines().filter(|l| l.contains(". tick ")).count();
+        let is_unmet = |(code, ..): &Failure| *code == "V0002";
+        ensure(
+            ran == *dispatches
+                && printed.contains(&format!("  policy {policy}, "))
+                && source.ok == is_delivered
+                && failures(&source).iter().all(is_unmet),
+            || format!("{policy} ran {ran} dispatches: {source:?}\n{printed}"),
+        )?;
+        for target in targets {
+            let (loaded, reloaded) = run(target, &selected)?;
+            ensure(
+                reloaded == printed
+                    && loaded.status("execute") == source.status("execute")
+                    && failures(&loaded) == failures(&source),
+                || format!("{policy}: {target} printed {reloaded}, not {printed}"),
+            )?;
+            if !is_delivered {
+                let (_, unselected) = run(target, &[])?;
+                ensure(unselected == printed, || {
+                    format!("the default is not {policy}: {unselected}")
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_example_with_handlers_runs_like_its_build_under_both_policies() {
+    let examples = repo_root().join("examples");
+    let roots: Vec<_> = (protocol_files(&examples).into_iter())
+        .filter(|name| {
+            let source = fs::read_to_string(examples.join(name)).expect("an example");
+            let mut lines = source.lines().map(str::trim_start);
+            lines.any(|line| line.starts_with("on timeout") || line.starts_with("on receive"))
+        })
+        .collect();
+    assert_eq!(roots, HANDLERS.map(|(root, ..)| root));
+    report(&roots, check_handlers);
+}
