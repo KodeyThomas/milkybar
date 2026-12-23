@@ -107,8 +107,7 @@ These came up while writing the [library reference](14b-library-reference.md). I
 
 The maintainer decided the revision's [name and limits](SPEC.md#language-revision). The table below of which changes need a new revision is still a proposal.
 
-<!-- lands-with-code: milkybar-0.1 -->
-Today a `build.json` and a [project file](11a-project.md) name a language, `unified-0.3`, and the compiler refuses any other value ([C62, C154](SPEC.md#conformance); [`c62_an_unknown_or_inconsistent_build_never_runs`](../../crates/milkybar-cli/tests/unified_cli.rs), [`d6_4_another_format_or_language_is_unsupported`](../../crates/milkybar-cli/tests/unified/project.rs)). A coming change will write `milkybar-0.1`, keep accepting `unified-0.3` as another name for it and list the accepted revisions in `--version`. The compiler has its own version, which [O7](SPEC.md#persistent-artifact-compatibility) keeps out of compatibility decisions. `--version` prints only that one today, and source files name neither.
+A `build.json` and a [project file](11a-project.md) name a language. New builds say `milkybar-0.1`. The compiler accepts `unified-0.3` as an older name for it and refuses any other value ([C62, C154](SPEC.md#conformance); [`c62_an_unknown_or_inconsistent_build_never_runs`](../../crates/milkybar-cli/tests/unified_cli.rs), [`d6_4_another_format_or_language_is_unsupported`](../../crates/milkybar-cli/tests/unified/project.rs)). The compiler has its own version, which [O7](SPEC.md#persistent-artifact-compatibility) keeps out of compatibility decisions. `--version` prints that version and both names of the revision. Source files name neither.
 
 Keep the two apart:
 

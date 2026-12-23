@@ -1,6 +1,5 @@
 # Milkybar unified language specification
 
-<!-- lands-with-code: milkybar-0.1 -->
 **Draft of revision 0.1, `milkybar-0.1` · Pending maintainer signoff · Source files `.mb`**
 
 This page says what a Milkybar program means. Come here when you need the exact rule: why a program is rejected, what survives a failed entry or what a verdict covers. To write your first program, start with the [tutorials](../tutorials/README.md). To look up a spelling, use the [grammar reference](12-grammar-reference.md).
@@ -9,11 +8,9 @@ Some valid constructs aren't available yet. [Known limitations](12a-known-limita
 
 ## Language revision
 
-<!-- lands-with-code: milkybar-0.1 -->
 Once signed off, this is revision 0.1, identifier `milkybar-0.1`. It's a named point you can refer to, not a stability promise. Later 0.x revisions may change what a program means, or refuse one that worked. Each such change gets a new identifier. A tool must either read an older file with the meaning it had or refuse it. It must never silently read it differently.
 
-<!-- lands-with-code: milkybar-0.1 -->
-`unified-0.3` is another name for this same revision, and it's what build manifests and project files say today. A coming compiler change will write `milkybar-0.1` in new ones and keep accepting `unified-0.3`. Compare identifiers for equality only: the lower number doesn't mean older. The same change will make `milkybar --version` list the accepted revisions.
+`unified-0.3` is an older name for this same revision. New build manifests say `milkybar-0.1`, and so should new project files. The compiler accepts both names and never rewrites a file to change one. Compare identifiers for equality only: the lower number doesn't mean older. `milkybar --version` lists the names that the compiler accepts.
 
 You can't choose a language revision for a command on a single source file. The compiler reads it with the rules it implements.
 
@@ -3282,7 +3279,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 ### Persistent artifact compatibility
 
-**O7.** New unified builds publish an immutable directory with `build.json` conforming to [milkybar-build-1](schemas/build-v1.schema.json). This outer manifest records language revision, compiler identity, root, selected entry, kind, contract mode, effective numeric profile, ISA, gas schedule and inventories of source and output bytes. It does not change existing VM bytecode. The format version, language revision, ISA, gas schedule and JSONL version advance independently.
+**O7.** New unified builds publish an immutable directory with `build.json` conforming to [milkybar-build-1](schemas/build-v1.schema.json). This outer manifest records language revision, compiler identity, root, selected entry, kind, contract mode, effective numeric profile, ISA, gas schedule and inventories of source and output bytes. A new build names the [language revision](#language-revision) `milkybar-0.1`. A reader accepts `unified-0.3` as the same revision. It does not change existing VM bytecode. The format version, language revision, ISA, gas schedule and JSONL version advance independently.
 
 | Consumer input | Decision |
 |---|---|
@@ -3303,7 +3300,7 @@ Builds of protocols with handlers are the one exception to keeping old readers. 
 
 ### Project files
 
-**O10.** A project file is JSON that conforms to [milkybar-project-1](schemas/project-v1.schema.json). It lists targets, each with a root and the entry and profile it is built with. Only `--project` selects one for a command, and a command that names a source file never looks for a project file. The language server reads `milkybar.json` in each workspace folder that the editor names, and no other. Its targets are roots, and an open document that no target loads is a root of its own. A file that the server would refuse under this rule gives no targets. Validate the whole file before reading any root. Reject a missing or unknown field, a duplicate key, a wrong type, a gas limit without the researcher profile and an empty list of targets as an invalid request under O4. Report another format or language revision as unsupported. A new field requires a new format version.
+**O10.** A project file is JSON that conforms to [milkybar-project-1](schemas/project-v1.schema.json). It names the [language revision](#language-revision) by either of its names, and lists targets, each with a root and the entry and profile it is built with. Only `--project` selects one for a command, and a command that names a source file never looks for a project file. The language server reads `milkybar.json` in each workspace folder that the editor names, and no other. Its targets are roots, and an open document that no target loads is a root of its own. A file that the server would refuse under this rule gives no targets. Validate the whole file before reading any root. Reject a missing or unknown field, a duplicate key, a wrong type, a gas limit without the researcher profile and an empty list of targets as an invalid request under O4. Report another format or language revision as unsupported. A new field requires a new format version.
 
 **O11.** `root` and `out` are relative to the directory of the project file, with forward slashes and without `.`, `..`, an empty part, a backslash or a colon. Imports of a root follow N1. A target name consists of ASCII letters, digits, `-` and `_`, and two names differ in more than case. A target is the same request as the explicit command with its root, entry and profile and the output directory `<out>/<name>`. It publishes the same build, which does not record the project.
 
@@ -3439,7 +3436,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C151 | Preview · O10 | Put an invalid `milkybar.json` next to a root and run every command on the root | Output and exit status as without the file |
 | C152 | Preview · O11 | Build targets with and without a profile, two of them with the same entry name, then run the explicit commands | The same build names and bytes. Every build exists. |
 | C153 | Preview · O10 | Add an unknown field at each level, repeat a key, omit each required field, list no targets and give the default profile a gas limit | Each is refused with the field or position, without a stream |
-| C154 | Preview · O10 | Name another format, then another language revision | Unsupported, distinct from an invalid file |
+| C154 | Preview · O10 | Name another format, then another language revision. Then name the revision `milkybar-0.1` and `unified-0.3` in turn. | The first two are unsupported, distinct from an invalid file. The last two give the same output and build. |
 | C155 | Preview · O11 | Use absolute, climbing, backslash and colon paths. Run a valid project from another directory. | Refused. The result does not depend on the current directory. |
 | C156 | Preview · O11 | Name two targets `cap` and `Cap`, one `a/b` and one with an empty name | Refused in each case |
 | C157 | Preview · O12 | Give a project command `--profile`, then a sampling request | Usage error. Then every target samples with that seed. |
