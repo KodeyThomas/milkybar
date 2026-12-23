@@ -1,3 +1,6 @@
+#[path = "../../../scripts/measured_program.rs"]
+mod measured_program;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -5,13 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use milkybar_lang::Type;
-use milkybar_lang::U256;
 use milkybar_lang::ir::Program;
 use milkybar_lang::stdlib::strip_tests;
 use milkybar_lang::value::Value;
+use milkybar_lang::{SourceMap, Span, Type, U256};
 use milkybar_lower::{LoweredFunction, LoweredSet, Manifest, TEST_DRIVER_PREFIX};
-use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_vm::opcode::{
     CALL, JUMP, JUMPI, MSTORE, PUSH0, PUSH1, PUSH32, REVERT, info as raw_info,
@@ -195,6 +196,44 @@ impl Lib {
     }
 }
 
+/// Where the functions of an artifact are declared.
+struct Origins<'a> {
+    /// The hash of the names of the library files that the program includes.
+    context: u64,
+    /// The library file of a function, if it is in one, and the text of the function.
+    find: Box<dyn Fn(Span) -> (Option<String>, &'a str) + 'a>,
+}
+
+impl<'a> Origins<'a> {
+    fn in_text(source: &'a str, lib: &'a Lib) -> Self {
+        let included = lib.included(source);
+        let names: BTreeSet<_> = included.iter().map(|(name, ..)| name).collect();
+        Self {
+            context: hash(names),
+            find: Box::new(move |span| {
+                let text = source.get(span.start..span.end).unwrap_or_default();
+                let file = (!text.is_empty())
+                    .then(|| included.iter().find(|(_, full, _)| full.contains(text)))
+                    .flatten();
+                (file.map(|(name, ..)| name.clone()), text)
+            }),
+        }
+    }
+
+    fn in_modules(sources: &'a SourceMap) -> Self {
+        let library = |path: &str| path.strip_prefix("std/").map(str::to_string);
+        let names: BTreeSet<_> = sources.paths().filter_map(library).collect();
+        Self {
+            context: hash(names),
+            find: Box::new(move |span| {
+                let (start, path, text) = sources.file(span.start);
+                let text = text.get(span.start - start..span.end - start);
+                (library(path), text.unwrap_or_default())
+            }),
+        }
+    }
+}
+
 const TAG_TAIL: [&[u8]; 5] = [&[PUSH0], &[MSTORE], &[PUSH1, 32], &[PUSH0], &[REVERT]];
 
 fn normalise(
@@ -234,16 +273,8 @@ fn normalise(
 fn bodies(
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
-    source: &str,
-    lib: &Lib,
+    origins: &Origins,
 ) -> Vec<Body> {
-    let included = lib.included(source);
-    let context = hash(
-        included
-            .iter()
-            .map(|(name, ..)| name)
-            .collect::<BTreeSet<_>>(),
-    );
     let mut names = vec![String::new(); artifact.funcs().len()];
     for f in functions {
         names[f.vm_index] = f.name.clone();
@@ -277,15 +308,12 @@ fn bodies(
                 [] => names.clone(),
                 imports => imports.iter().map(|&g| names[g as usize].clone()).collect(),
             };
-            let text = source.get(f.span.start..f.span.end).unwrap_or_default();
+            let (file, text) = (origins.find)(f.span);
             Body {
                 name: f.name.clone(),
-                file: (!text.is_empty())
-                    .then(|| included.iter().find(|(_, full, _)| full.contains(text)))
-                    .flatten()
-                    .map(|(name, ..)| name.clone()),
+                file,
                 source: hash(text),
-                context,
+                context: origins.context,
                 levels: FLAGS.map(|flags| normalise(meta, &ins, &index, &callees, flags)),
             }
         })
@@ -313,6 +341,7 @@ fn measure_tests(label: &str, source: &str, lib: &Lib) -> (Vec<Row>, Vec<Art>) {
         Err(d) => return fail(format!("compile error: {}", d[0].message)),
     };
     let profile = research_profile();
+    let origins = Origins::in_text(source, lib);
     let (mut rows, mut arts) = (Vec::new(), Vec::new());
     for driver in milkybar_lower::lower_test_drivers(&program, &profile) {
         let mut row = Row {
@@ -344,7 +373,7 @@ fn measure_tests(label: &str, source: &str, lib: &Lib) -> (Vec<Row>, Vec<Art>) {
             label: row.label.clone(),
             protocol: false,
             k: 0,
-            bodies: bodies(&lowered.artifact, &lowered.functions, source, lib),
+            bodies: bodies(&lowered.artifact, &lowered.functions, &origins),
         });
         rows.push(row);
     }
@@ -401,9 +430,9 @@ impl Executor for Exec<'_> {
     }
 }
 
-fn measure_protocol(name: &str, text: &str, lib: &Lib) -> Option<(Vec<Row>, Vec<Art>)> {
-    let proto = milkybar_core::parser::parse_str(text).ok()?;
-    let g = milkybar_proto::generate(&proto).ok()?;
+fn measure_protocol(root: &Path, name: &str) -> Option<(Vec<Row>, Vec<Art>)> {
+    let source = measured_program::load(root, name).ok()?;
+    let program = source.replay_code().ok()?;
     let profile = Profile {
         gas_schedule_id: 2,
         ..Profile::default_profile()
@@ -417,11 +446,11 @@ fn measure_protocol(name: &str, text: &str, lib: &Lib) -> Option<(Vec<Row>, Vec<
         };
         Some((vec![row], Vec::new()))
     };
-    let artifacts: Artifacts = match milkybar_proto::artifact::lower(&g, &profile) {
-        Ok(a) => a,
+    let (g, artifacts) = match source.for_replay(&profile) {
+        Ok(lowered) => lowered,
         Err(e) => return fail(format!("lowering error: {e}")),
     };
-    let program = milkybar_lang::compile(&artifacts.source).ok()?;
+    let origins = Origins::in_modules(&artifacts.sources);
     let verify = artifacts.global_verify.as_ref();
     let labelled: Vec<(String, &LoweredSet)> = g
         .roles
@@ -466,7 +495,7 @@ fn measure_protocol(name: &str, text: &str, lib: &Lib) -> Option<(Vec<Row>, Vec<
             label: label.clone(),
             protocol: true,
             k: 0,
-            bodies: bodies(&set.artifact, &set.functions, &artifacts.source, lib),
+            bodies: bodies(&set.artifact, &set.functions, &origins),
         })
         .collect();
     Some((rows, arts))
@@ -485,7 +514,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 
 enum Job {
     Tests(String, String),
-    Protocol(String, String),
+    Protocol(String),
 }
 
 fn test_jobs(root: &Path) -> Vec<Job> {
@@ -571,7 +600,7 @@ fn summary(root: &Path, rows: &[Row], arts: &[Art], protocols: (usize, usize)) -
     );
     let _ = writeln!(
         s,
-        "# {} test blocks, {} protocol artifacts from {} protocols ({} skipped: no parse or generate)",
+        "# {} test blocks, {} protocol artifacts from {} protocols ({} skipped: no plan or role code)",
         tests.clone().count(),
         roles.clone().count(),
         protocols.0,
@@ -735,7 +764,7 @@ fn main() {
     files.sort();
     for f in files {
         let name = f.strip_prefix(&root).unwrap().display().to_string();
-        jobs.push(Job::Protocol(name, std::fs::read_to_string(&f).unwrap()));
+        jobs.push(Job::Protocol(name));
     }
     let protocol_jobs = jobs
         .iter()
@@ -753,7 +782,7 @@ fn main() {
                         Job::Tests(label, source) => {
                             (label, Some(measure_tests(label, source, &lib)))
                         }
-                        Job::Protocol(name, text) => (name, measure_protocol(name, text, &lib)),
+                        Job::Protocol(name) => (name, measure_protocol(&root, name)),
                     };
                     eprintln!("measured {label}");
                     let mut r = results.lock().unwrap();

@@ -2,7 +2,8 @@
 # vm-isa-2 rework baseline (crates/milkybar-vm/README.md, "vm-isa-2 rework and isa-1 removal
 # (design)", R9 and R13 M1). Measures only; changes nothing. At isa 2 it lowers every lib/lang
 # test block (labelled as check-lower-libs.sh labels them) and every protocol under examples/
-# that generates (one honest session each), and writes to OUT-DIR:
+# with a plan (one honest session each, of the roles that `milkybar scan` replays), and writes to
+# OUT-DIR:
 #   gas.tsv      per test block and protocol artifact: gas, K, CALLs, bytes arguments and
 #                results passed, peak frame and total memory, and the gas R9 projects;
 #   census.tsv   per function body: distinct compiled variants across all artifacts, raw and

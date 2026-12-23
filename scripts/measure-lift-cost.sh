@@ -2,7 +2,8 @@
 # WS18 M2b lift-cost spike (crates/milkybar-symvm/README.md, §8 M2b). Throwaway; not run in CI.
 # Applies the embedded patch (a measurement hook in milkybar-host, called after every executed
 # entry) to a detached worktree of HEAD; milkybar-vm is unchanged. For every protocol under
-# examples/ (examples/lang excluded) it lowers at vm-isa-2, runs one honest session set at the
+# examples/ (examples/lang excluded) that the attack engine reads, it lowers the roles that
+# `milkybar scan` replays at vm-isa-2, runs one honest session set at the
 # threat's session count, and for each entry the host executes:
 #   - exec: the plain VM run of that entry (min of 3);
 #   - tag:  the same run through `execute_observed` with a tag-propagating observer (min of 3): a
@@ -43,20 +44,21 @@ diff --git a/crates/milkybar-host/src/lib.rs b/crates/milkybar-host/src/lib.rs
 
  pub use network::{
      Delivery, Divergence, Draws, FaultNetwork, HonestNetwork, Network, Record, RecordingNetwork,
-@@ -357,6 +361,9 @@ impl<'a> Host<'a> {
-                     .artifact
-                     .execute(manifest.function_index, &words, &self.profile)
-                     .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
-+                if let Some(hook) = LIFT_HOOK.get() {
-+                    hook(symbol, &set.artifact, manifest.function_index, &words, &self.profile);
-+                }
-                 if let Some((m, key)) = memo {
-                     m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
-                 }
+@@ -337,6 +341,9 @@ impl<'a> Host<'a> {
+                 .artifact
+                 .execute(manifest.function_index, &words, &self.profile)
+                 .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
++            if let Some(hook) = LIFT_HOOK.get() {
++                hook(symbol, &set.artifact, manifest.function_index, &words, &self.profile);
++            }
+             if let Some((m, key)) = memo {
+                 m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
+             }
 PATCH
 crate=$work/crate
 mkdir -p "$crate/src"
 cp "$root/Cargo.lock" "$crate/"
+cp "$tree/scripts/measured_program.rs" "$crate/src/"
 cat >"$crate/Cargo.toml" <<EOF
 [package]
 name = "measure-lift-cost"
@@ -69,10 +71,13 @@ publish = false
 [dependencies]
 milkybar-core = { path = "$tree/crates/milkybar-core" }
 milkybar-host = { path = "$tree/crates/milkybar-host" }
+milkybar-lang = { path = "$tree/crates/milkybar-lang" }
 milkybar-proto = { path = "$tree/crates/milkybar-proto" }
 milkybar-vm = { path = "$tree/crates/milkybar-vm" }
 EOF
 cat >"$crate/src/main.rs" <<'RUST'
+mod measured_program;
+
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -456,21 +461,22 @@ fn measure(root: &Path, path: &Path) -> Option<(String, Vec<f64>)> {
         .unwrap()
         .display()
         .to_string();
-    let proto = milkybar_core::parser::parse_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let g = milkybar_proto::generate(&proto).ok()?;
+    let program = measured_program::load(root, &format!("examples/{name}")).ok()?;
+    let plan = program.plan().filter(|plan| plan.unrepresented.is_empty())?;
+    let proto = &plan.engine_input;
     let profile = Profile {
         gas_schedule_id: 2,
         ..Profile::default_profile()
     };
-    let artifacts = milkybar_proto::artifact::lower(&g, &profile).ok()?;
+    let (g, artifacts) = program.for_replay(&profile).ok()?;
     let mut host = Host::new(&g, &artifacts, profile);
-    host.sessions = milkybar_host::threat_sessions(&proto);
+    host.sessions = g.sessions();
     RECS.with_borrow_mut(Vec::clear);
     host.run(&mut RngDraws(&mut SplitMix64(1)), &mut HonestNetwork)
         .ok()?;
     let recs = RECS.with_borrow_mut(std::mem::take);
     let t = Instant::now();
-    let _ = attack(&proto, &AttackOptions::default(), &mut SplitMix64(7));
+    let _ = attack(proto, &AttackOptions::default(), &mut SplitMix64(7));
     let ast = t.elapsed();
 
     let mut seen = std::collections::HashSet::new();

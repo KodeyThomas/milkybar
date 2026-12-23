@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Measurement for the WS18 design (crates/milkybar-proto/README.md, "Design: everything through
 # the VM"). For every protocol under examples/ (examples/lang excluded) it records how far the
-# pipeline gets (parse, check, generate, type-check, lower for vm-isa-2), the wall time of each
-# stage, one honest run on the VM against `milkybar run`, the AST attack engine's verdicts and
-# time, and the VM replay of every VIOLATED trace. Builds a throwaway crate against the workspace
-# crates; not run in CI.
+# pipeline gets (check, plan, lower for vm-isa-2), the wall time of each stage, one honest run on
+# the VM against the reference runtime, the AST attack engine's verdicts and time, and the VM
+# replay of every VIOLATED trace. The roles are those that `milkybar scan` replays. A protocol with
+# handlers has no plan. Builds a throwaway crate against the workspace crates; not run in CI.
 # Usage: scripts/measure-vm-coverage.sh [threads]   (a TSV row per protocol on stdout)
 set -euo pipefail
 
@@ -13,6 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/src"
 cp "$root/Cargo.lock" "$work/"
+cp "$root/scripts/measured_program.rs" "$work/src/"
 cat >"$work/Cargo.toml" <<EOF
 [package]
 name = "measure-vm-coverage"
@@ -30,6 +31,8 @@ milkybar-proto = { path = "$root/crates/milkybar-proto" }
 milkybar-vm = { path = "$root/crates/milkybar-vm" }
 EOF
 cat >"$work/src/main.rs" <<'EOF'
+mod measured_program;
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -37,7 +40,6 @@ use std::time::Instant;
 
 use milkybar_core::attack::{AttackClaim, AttackOptions, Verdict, attack};
 use milkybar_host::oracle::RunOptions;
-use milkybar_core::span::Severity;
 use milkybar_host::{HonestNetwork, Host, RngDraws, ScriptedNetwork, SplitMix64, TraceDraws};
 use milkybar_vm::Profile;
 
@@ -60,20 +62,20 @@ fn ms(t: Instant) -> f64 {
 /// runtime result, VM result, verdict counts, replays.
 fn measure(root: &Path, path: &Path) -> String {
     let name = path.strip_prefix(root).unwrap().display().to_string();
-    let source = std::fs::read_to_string(path).unwrap();
     let row = |stage: &str, cause: &str, rest: &str| format!("{name}\t{stage}\t{cause}\t{rest}");
     let t = Instant::now();
-    let Ok(proto) = milkybar_core::parser::parse_str(&source) else {
-        return row("parse", "parse error", "");
+    let program = match measured_program::load(root, &name) {
+        Ok(program) => program,
+        Err(e) => return row("check", &e, ""),
     };
-    let errors: Vec<_> = milkybar_core::analyzer::analyze(&proto)
-        .into_iter()
-        .filter(|d| d.severity == Severity::Error)
-        .collect();
     let check_ms = ms(t);
-    // `milkybar scan` (and `--confirm-vm`) analyse a protocol that `check` rejects, so the
+    let Some(plan) = program.plan() else {
+        return row("plan", "no protocol with steps", &format!("{check_ms:.1}"));
+    };
+    let proto = &plan.engine_input;
+    // `milkybar scan` analyses a protocol that leaks a secret, which `check` rejects, so the
     // pipeline goes on; the stage says whether `check` accepted it.
-    let (ok, checked) = match errors.first() {
+    let (ok, checked) = match plan.leaks.first() {
         Some(e) => ("unchecked", format!("check: {}", e.message)),
         None => ("ok", String::new()),
     };
@@ -83,16 +85,9 @@ fn measure(root: &Path, path: &Path) -> String {
         _ => row(stage, cause, rest),
     };
     let t = Instant::now();
-    let g = match milkybar_proto::generate(&proto) {
-        Ok(g) => g,
-        Err(d) => return row("generate", &d.message, &format!("{check_ms:.1}")),
-    };
-    if let Err(d) = milkybar_lang::compile(&g.program()) {
-        return row("typecheck", &d[0].message, &format!("{check_ms:.1}"));
-    }
     let profile = Profile::default_profile();
-    let artifacts = match milkybar_proto::artifact::lower(&g, &profile) {
-        Ok(a) => a,
+    let (g, artifacts) = match program.for_replay(&profile) {
+        Ok(lowered) => lowered,
         Err(e) => return row("lower", &e, &format!("{check_ms:.1}")),
     };
     let compile_ms = ms(t);
@@ -110,17 +105,24 @@ fn measure(root: &Path, path: &Path) -> String {
         ),
         Err(u) => (0, format!("UNKNOWN {}", u.reason)),
     };
+    let unread = (plan.unrepresented.first())
+        .map(|missing| format!("error the engine cannot read {}", missing.construct));
     let t = Instant::now();
-    let rt = milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1));
+    let rt_result = unread.clone().unwrap_or_else(|| {
+        match milkybar_host::oracle::run(proto, &RunOptions::default(), &mut SplitMix64(1)) {
+            Ok(r) if r.all_passed() => "pass".to_string(),
+            Ok(_) => "fail".to_string(),
+            Err(d) => format!("error {}", d.message),
+        }
+    });
     let rt_ms = ms(t);
-    let rt_result = match rt {
-        Ok(r) if r.all_passed() => "pass".to_string(),
-        Ok(_) => "fail".to_string(),
-        Err(d) => format!("error {}", d.message),
-    };
 
     let t = Instant::now();
-    let report = attack(&proto, &AttackOptions::default(), &mut SplitMix64(7));
+    let report = match unread {
+        Some(why) => Err(why),
+        None => attack(proto, &AttackOptions::default(), &mut SplitMix64(7))
+            .map_err(|d| format!("error {}", d.message)),
+    };
     let attack_ms = ms(t);
     let (mut verdicts, mut replays) = ([0usize; 5], [0usize; 4]);
     let mut replay_ms = 0.0;
@@ -157,7 +159,7 @@ fn measure(root: &Path, path: &Path) -> String {
         }
     }
     let attack_cell = report.as_ref().map_or_else(
-        |d| format!("error {}", d.message),
+        Clone::clone,
         |_| format!("HOLDS {} VIOLATED {} UNKNOWN {} UNSUPPORTED {} VACUOUS {}", verdicts[0], verdicts[1], verdicts[2], verdicts[3], verdicts[4]),
     );
     row(
