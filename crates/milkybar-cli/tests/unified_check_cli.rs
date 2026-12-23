@@ -395,13 +395,19 @@ fn check(dir: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output
     child.wait_with_output().expect("wait for milkybar")
 }
 
-/// The records of a check, which are the same on a terminal and are all that it prints.
+/// The records of a check, which are the same on a terminal. Beside them it only names the
+/// properties and contracts that it does not evaluate.
 fn records(dir: &Path, args: &[&str], stdin: &str) -> (String, Stream) {
     let args = [args, &["--json"]].concat();
     let piped = check(dir, &args, stdin, &[]);
     let shown = check(dir, &args, stdin, &[TTY]);
     assert_eq!(piped, shown, "{args:?}");
-    assert!(piped.stderr.is_empty(), "{args:?}: {}", text(&piped));
+    let beside = String::from_utf8(piped.stderr).unwrap();
+    let is_claim = |line: &str| {
+        let claim = line.strip_prefix("unchecked: ").unwrap_or_default();
+        claim.starts_with("property ") || claim.starts_with("contract of ")
+    };
+    assert!(beside.lines().all(is_claim), "{args:?}: {beside}");
     let records = String::from_utf8(piped.stdout).unwrap();
     assert!(!records.contains('\x1b'), "{records}");
     let stream = stream::read(&records).unwrap_or_else(|e| panic!("{args:?}: {e}\n{records}"));
@@ -475,10 +481,13 @@ fn stdin_replaces_the_named_file_and_imports_from_its_folder() {
     );
     let helper = "import \"helper.mb\" as h;\nfn f(x: u64) -> u64 { return h::add_one(x); }\n";
     let local = "import \"local.mb\" as l;\nfn f() -> u64 { return l::local_fn(); }\n";
-    for (name, source) in [("sub/main.mb", helper), ("std/main.mb", local)] {
+    for (name, source, shown) in [
+        ("sub/main.mb", helper, "sub/main.mb"),
+        ("std/main.mb", local, "./std/main.mb"),
+    ] {
         let stream = ws.stream(&["-", "--stdin-filename", name], source);
         assert!(stream.ok && stream.diagnostics.is_empty(), "{stream:?}");
-        assert_eq!(stream.root, name);
+        assert_eq!(stream.root, shown);
     }
     assert!(!ws.stream(&["sub/main.mb"], helper).ok);
     let unnamed = ws.stream(&["-"], helper);
