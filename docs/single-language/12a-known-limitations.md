@@ -70,9 +70,13 @@ For a function, `build --entry` also refuses a result that may be secret, a gene
 
 A function build has no session, so `run` refuses it. `lower exec` runs its entry.
 
-### Missing warnings
+### Unused imports and items
 
-The former `lang check` warned about an import that nothing uses (L0450), an item that nothing uses (L0451) and two imports of files with the same text (L0452). `check` has no such warnings, and no program is accepted or rejected differently for it. Two files with the same text stay two modules, and a value of a type from one is a type mismatch in the other.
+`check` warns about an import that nothing uses (L0450), a private structure, enum, `distinct` type, constant or function of an imported module that nothing uses (L0451), and two imports of files with the same text (L0452). Two files with the same text stay two modules, and a value of a type from one is a type mismatch in the other.
+
+- The warnings need a program without errors.
+- An import of a module that has a trait or an implementation, or that imports one, is never reported. It can matter without being named.
+- Unused items of the root, and unused traits, fields and transparent types, are not reported.
 
 ### Interpreter budget
 

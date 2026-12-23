@@ -7,6 +7,7 @@ mod hash;
 pub mod helper;
 mod layout;
 mod library;
+mod lint;
 mod outline;
 mod parse;
 mod primitive;
@@ -268,6 +269,9 @@ pub fn stage_after_parsing(code: &str) -> Stage {
         | codes::IMPORT_PATH
         | codes::PRIVATE_ITEM
         | codes::PRIVATE_IN_PUBLIC
+        | codes::UNUSED_IMPORT
+        | codes::UNUSED_ITEM
+        | codes::DUPLICATE_MODULE
         | codes::GROUP_CONFLICT
         | codes::GROUP_DECL
         | codes::UNKNOWN_SCHEME
@@ -300,6 +304,8 @@ struct Names {
     consts: HashMap<String, usize>,
     traits: HashMap<String, usize>,
     templates: HashMap<String, usize>,
+    /// The private items that a warning can report.
+    private: HashMap<String, usize>,
     /// Whether this module or one that it imports has a trait or an implementation.
     has_members: bool,
 }
@@ -464,6 +470,7 @@ struct Loader<R> {
     hoisted: Vec<(usize, Declaration<Stmt, Type>)>,
     misplaced: Vec<Diagnostic>,
     hashes: bool,
+    lints: lint::Lints,
 }
 
 /// The role of every token of one module, whose imports are not read. The scanner numbers the
@@ -538,6 +545,7 @@ pub fn check_within(
         hoisted: Vec::new(),
         misplaced: Vec::new(),
         hashes: false,
+        lints: lint::Lints::default(),
     };
     loader.load(root.to_string(), Span::new(0, 0));
     loader.finish()
@@ -564,6 +572,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             ));
             return None;
         };
+        self.lints.load(&self.sources, &path, &text, at);
         let base = self.sources.add(&path, &text);
         let mut parsed = match parse::parse(&text, base) {
             Ok(parsed) => parsed,
@@ -593,7 +602,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.hashes |= parsed.hashes;
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
-        for import in parsed.imports {
+        let mut imports = Vec::new();
+        for import in std::mem::take(&mut parsed.imports) {
             let module = match canonical(&path, &import.path) {
                 Ok(target)
                     if [counter::MODULE, hash::WITHOUT_GROUP].contains(&target.as_str())
@@ -618,6 +628,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     None
                 }
             };
+            // A module with members changes what its importer means without being named.
+            let has_members = module.is_some_and(|module| self.modules[module].has_members);
+            imports.push((import.alias.clone(), import.span, !has_members));
             aliases.insert(import.alias, module);
         }
         let mut parsed_protocol = parsed.protocol;
@@ -715,6 +728,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 rejects: None,
             });
         }
+        if !is_root && (self.root.starts_with("std/") || !path.starts_with("std/")) {
+            let private = (self.lints).declare(&parsed.structs, &parsed.consts, &parsed.funcs);
+            names.private.extend(private);
+        }
         let structs = parsed.structs.iter().map(|s| (&s.name, &s.generics));
         let funcs = parsed.funcs.iter().map(|f| (&f.name, &f.generics));
         for (name, generics) in structs.chain(funcs).filter(|(_, g)| !g.is_empty()) {
@@ -773,6 +790,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             field.name = self.ir_name(&path, &field.name);
             self.program.fields.push(field);
         }
+        self.lints.linked(None);
         let counter = counter_module.filter(|_| !scope.declares(counter::NAME));
         for mut s in parsed.structs {
             scope.counter = counter.filter(|_| helper::is_linked(&s.name));
@@ -781,6 +799,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_type(ty, *at, scope, s.public && !is_root);
             }
             scope.leave();
+            self.lints.linked(names.private.get(&s.name));
             s.name = self.ir_name(&path, &s.name);
             self.program.structs.push(s);
         }
@@ -791,6 +810,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_type(&mut c.ty, c.span, scope, c.public && !is_root);
                 self.link_expr(&mut c.value, scope, None, &mut Vec::new());
             }
+            self.lints.linked(names.private.get(&c.name));
             c.name = self.ir_name(&path, &c.name);
             self.program.consts.push(c);
         }
@@ -799,6 +819,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             scope.counter = counter.filter(|_| helper::is_linked(&f.name));
             self.link_generics(&mut f.generics, scope, exported);
             self.link_function(&mut f, scope, exported);
+            self.lints.linked(names.private.get(&f.name));
             f.name = self.ir_name(&path, &f.name);
             self.program.funcs.push(f);
         }
@@ -929,6 +950,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.protocols.push(protocol);
         }
 
+        self.lints.end_module(&imports);
         let id = self.modules.len();
         names.types.retain(|_, id| *id >= library::ITEMS.len());
         self.modules.push(names);
@@ -1845,22 +1867,29 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         scope: &Scope,
         items: impl Fn(&Names) -> &HashMap<String, T>,
     ) -> Lookup<T> {
-        let found = match name.split_once("::") {
+        let (names, member) = match name.split_once("::") {
             Some((alias, member)) => match scope.aliases.get(alias) {
-                Some(Some(module)) => items(&self.modules[*module]).get(member),
+                Some(Some(module)) => {
+                    self.lints.name_alias(alias);
+                    (&self.modules[*module], member)
+                }
                 Some(None) => return Lookup::FailedImport,
-                None => None,
+                None => return Lookup::Unknown,
             },
-            None if name == counter::NAME && scope.counter.is_some() => {
-                (scope.counter).and_then(|module| items(&self.modules[module]).get(name))
-            }
-            None => match scope.group_types(name) {
-                Some(Group::Declared { module, .. }) => items(&self.modules[*module]).get(name),
-                Some(Group::Failed) => return Lookup::FailedImport,
-                None => items(scope.names).get(name),
+            None => match (scope.counter, scope.group_types(name)) {
+                (Some(module), _) if name == counter::NAME => (&self.modules[module], name),
+                (_, Some(Group::Declared { module, .. })) => (&self.modules[*module], name),
+                (_, Some(Group::Failed)) => return Lookup::FailedImport,
+                (_, None) => (scope.names, name),
             },
         };
-        found.map_or(Lookup::Unknown, |&item| Lookup::Found(item))
+        let Some(&found) = items(names).get(member) else {
+            return Lookup::Unknown;
+        };
+        if let Some(&item) = names.private.get(member) {
+            self.lints.name_item(item);
+        }
+        Lookup::Found(found)
     }
 
     fn find<T: Copy>(
@@ -2105,6 +2134,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 operations,
             }) if errors.is_empty() => {
                 let members = self.resolved_members(&members);
+                let lints = std::mem::take(&mut self.lints).warnings(&self.sources);
+                program.warnings.splice(0..0, lints);
                 if !self.root.starts_with("std/") {
                     let sources = &self.sources;
                     (program.warnings)
