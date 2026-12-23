@@ -7,8 +7,9 @@ import ci_sweeps as sweeps
 
 def report(*tests):
     cases = (
-        f'<testcase classname="{binary}" name="{name}" time="{time}"/>'
-        for binary, name, time in tests
+        f'<testcase classname="{binary}" name="{name}" time="{time}"'
+        f' timestamp="2000-01-01T00:00:{(*start, 0)[0]:02}.000+00:00"/>'
+        for binary, name, time, *start in tests
     )
     return StringIO("<testsuites><testsuite>" + "".join(cases) + "</testsuite></testsuites>")
 
@@ -81,6 +82,19 @@ class Plan(unittest.TestCase):
         history = sweeps.durations([report(("milkybar-cli::brand_new", "a", 9000))])
         jobs = sweeps.plan(METADATA, history)["workspace"]["include"]
         self.assertIn(["--test brand_new"], [flags(job) for job in jobs])
+
+    def test_tests_that_run_at_once_share_the_time(self):
+        slow, isolated = sweeps.PROTO, sweeps.ISOLATED[0]
+        history = sweeps.durations(
+            [
+                report(("one", "a", 10), ("one", "b", 4), ("two", "a", 4), ("two", "b", 0, 7)),
+                report((slow, isolated, 5), (slow, "other", 5, 5), ("one", "c", 1, 10)),
+            ]
+        )
+        want = {"one": 4 * 2 / 3 + 6 + 1, "two": 4 / 3, f"{slow} {isolated}": 5, slow: 5}
+        self.assertEqual(history.keys(), want.keys())
+        for unit, seconds in want.items():
+            self.assertAlmostEqual(history[unit], seconds)
 
     def test_unusable_history_is_ignored(self):
         valid = ("milkybar-core", "a", 1)

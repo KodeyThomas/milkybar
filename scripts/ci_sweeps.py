@@ -4,6 +4,7 @@ import math
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 
 PROTO = "milkybar-proto::differential"
@@ -23,57 +24,74 @@ SWEEP_BINARIES = [
     "milkybar-lower::prims",
 ]
 SWEEP_UNITS = [*(f"{PROTO} {name}" for name in ISOLATED), *SWEEP_BINARIES]
-SWEEP_SHARDS = ["A", "B", "C", "D"]
+SWEEP_SHARDS = ["A", "B", "C"]
 WORKSPACE_SHARDS = [1, 2, 3, 4, 5, 6]
 
-COMPILE_SECONDS = 12
-DEFAULT_SECONDS = 10
+COMPILE_SECONDS = 3
+DEFAULT_SECONDS = 3
 FALLBACK_SECONDS = {
-    f"{PROTO} {SECP256K1_PART}_1": 210,
+    f"{PROTO} {SECP256K1_PART}_1": 190,
     f"{PROTO} {SECP256K1_PART}_2": 180,
     f"{PROTO} {SECP256K1_PART}_3": 110,
     f"{PROTO} {SECP256K1_PART}_4": 160,
     f"{PROTO} unified_roles_match_the_runtime": 210,
     f"{PROTO} generated_secp256k1_roles_match_the_runtime": 80,
     f"{PROTO} generated_roles_match_the_runtime": 40,
+    PROTO: 45,
     "milkybar-core::attack_replay": 70,
     "milkybar-lower::prims": 60,
     "milkybar-symvm::lockstep": 50,
     "milkybar-host::differential": 20,
-    "milkybar-cli::conversion": 1390,
-    "milkybar-cli::unified_tools": 560,
-    "milkybar-proto::core_inputs": 470,
-    "milkybar-symvm::runs": 300,
-    "milkybar-cli::lsp_cli": 270,
-    "milkybar-cli::unified_check_cli": 250,
-    "milkybar-proto::families": 240,
-    "milkybar-proto::group": 230,
-    "milkybar-proto::asymmetric": 200,
-    "milkybar-cli::unified_roots": 190,
-    "milkybar-proto::labels": 170,
-    "milkybar-cli::unified_counterparts_cli": 170,
-    "milkybar-symvm::pins": 140,
-    "milkybar-symvm::direct": 140,
-    "milkybar-core": 140,
-    "milkybar-proto::goals": 130,
+    "milkybar-cli::conversion": 280,
+    "milkybar-proto::core_inputs": 210,
+    "milkybar-symvm::direct": 170,
+    "milkybar-symvm::runs": 160,
+    "milkybar-cli::unified_tools": 110,
+    "milkybar-cli::unified_roots": 70,
+    "milkybar-cli::unified_check_cli": 60,
+    "milkybar-proto::group": 60,
+    "milkybar-proto::families": 50,
+    "milkybar-proto::labels": 50,
+    "milkybar-proto::secrecy": 50,
+    "milkybar-cli::lsp_cli": 40,
+    "milkybar-cli::confirm_vm": 40,
+    "milkybar-cli::unified_counterparts_cli": 40,
+    "milkybar-core": 40,
 }
 
 
-def cases(reports):
-    for report in reports:
-        for case in ET.parse(report).iter("testcase"):
-            yield case.attrib["classname"], case.attrib["name"], case.attrib["time"]
+def cases(report):
+    for case in ET.parse(report).iter("testcase"):
+        yield case.attrib["classname"], case.attrib["name"], case
+
+
+def shares(report):
+    """Splits the time of a run evenly between the tests that ran at each moment, because the time
+    of a test alone does not tell how many cores it used."""
+    changes = []
+    for binary, name, case in cases(report):
+        isolated = binary == PROTO and name in ISOLATED
+        unit = f"{binary} {name}" if isolated else binary
+        start = datetime.fromisoformat(case.attrib["timestamp"]).timestamp()
+        duration = float(case.attrib["time"])
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError("invalid test duration")
+        changes += [(start, 1, unit), (start + duration, -1, unit)]
+    seconds, running, last = Counter(), Counter(), 0
+    for moment, change, unit in sorted(changes):
+        if tests := sum(running.values()):
+            for other, count in running.items():
+                seconds[other] += (moment - last) * count / tests
+        running[unit] += change
+        last = moment
+    return seconds
 
 
 def durations(reports):
     seconds = Counter()
     try:
-        for binary, name, time in cases(reports):
-            isolated = binary == PROTO and name in ISOLATED
-            duration = float(time)
-            if not math.isfinite(duration) or duration < 0:
-                raise ValueError("invalid test duration")
-            seconds[f"{binary} {name}" if isolated else binary] += duration
+        for report in reports:
+            seconds.update(shares(report))
     except (OSError, ET.ParseError, LookupError, ValueError):
         return {}
     return seconds
@@ -164,7 +182,7 @@ def coverage(metadata, listings, reports):
         for name, case in suite["testcases"].items()
         if case["filter-match"]["status"] == "matches"
     )
-    ran = Counter((binary, name) for binary, name, _ in cases(reports))
+    ran = Counter((binary, name) for report in reports for binary, name, _ in cases(report))
     binaries = {binary for group in test_targets(metadata).values() for binary in group}
     differences = [f"not built: {binary}" for binary in binaries - built.keys()]
     differences += [f"not a target: {binary}" for binary in built.keys() - binaries]

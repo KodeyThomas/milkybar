@@ -172,7 +172,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           path: ${{ runner.temp }}/test-times
-          key: test-times-v1-${{ github.run_id }}
+          key: test-times-v2-${{ github.run_id }}
 
   test-plan:
     runs-on: ubuntu-latest
@@ -184,8 +184,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/test-times
-          key: test-times-v1-${{ github.run_id }}
-          restore-keys: test-times-v1-
+          key: test-times-v2-${{ github.run_id }}
+          restore-keys: test-times-v2-
       - run: python3 -B scripts/test_ci_sweeps.py
       - id: plan
         run: |
