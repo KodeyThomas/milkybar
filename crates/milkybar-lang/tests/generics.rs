@@ -3,8 +3,6 @@ mod frontends;
 #[path = "common/marks.rs"]
 mod marks;
 
-use std::slice;
-
 use frontends::compile;
 use marks::{assert_places, unmarked};
 use milkybar_lang::preview::{self, Checked, check};
@@ -35,19 +33,9 @@ fn runs(program: &ir::Program, source: &str) {
     }
 }
 
-fn legacy(files: Files) -> Result<ir::Program, Vec<Diagnostic>> {
-    milkybar_lang::compile_root(files[0].0, |path| find(files, path)).program
-}
-
-fn compared(files: Files) -> Result<Checked, Vec<Diagnostic>> {
-    frontends::check(files[0].0, |path| find(files, path)).checked
-}
-
 fn passes_files(files: Files) -> Checked {
-    let checked = compared(files).unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
+    let checked = unified(files).unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
     runs(&checked.program, files[0].1);
-    let legacy = legacy(files).unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
-    runs(&legacy, files[0].1);
     checked
 }
 
@@ -59,22 +47,14 @@ fn passes(source: &str) -> Checked {
 /// the text or if the text is on several lines.
 fn only_error(marked: &str) -> Diagnostic {
     let source = unmarked(marked);
-    let source = source.as_str();
-    let only = |errors: Vec<Diagnostic>| match <[Diagnostic; 1]>::try_from(errors) {
+    let errors = compile(&source).expect_err(&source);
+    if source != marked {
+        assert_places(marked, &errors);
+    }
+    match <[Diagnostic; 1]>::try_from(errors) {
         Ok([error]) => error,
         Err(errors) => panic!("expected one error for {source}: {errors:?}"),
-    };
-    let unified = only(compile(source).expect_err(source));
-    let legacy = only(milkybar_lang::compile(source).expect_err(source));
-    assert_eq!(
-        (unified.code, &unified.message),
-        (legacy.code, &legacy.message),
-        "{source}"
-    );
-    if source != marked {
-        assert_places(marked, slice::from_ref(&unified));
     }
-    unified
 }
 
 fn text(source: &str, span: Span) -> &str {
@@ -1056,7 +1036,7 @@ fn malformed_type_arguments_are_one_error() {
         ("f::<>(x)", ">"),
     ] {
         let source = format!("fn g(x: u8) -> u8 {{ return {call}; }}");
-        let errors = compile(&source).unwrap_err();
+        let errors = unified(&[("main.mb", &source)]).unwrap_err();
         assert_eq!((errors.len(), errors[0].code), (1, codes::SYNTAX), "{call}");
         assert_eq!(text(&source, errors[0].span), site, "{call}");
     }
@@ -1301,14 +1281,12 @@ pub fn f(b: [Box<«Hidden»>; 1]) -> u64 { return 1; }";
     let main = "import \"p.mb\" as p;\ntest \"t\" { assert(true); }";
     let plain = unmarked(exposed);
     let files = [("main.mb", main), ("p.mb", plain.as_str())];
-    let found = compared(&files).unwrap_err();
-    assert_places(&format!("{main}\n{exposed}"), &found);
-    for errors in [found, legacy(&files).unwrap_err()] {
-        assert_eq!(
-            (errors.len(), errors[0].code),
-            (1, codes::PRIVATE_IN_PUBLIC)
-        );
-    }
+    let errors = unified(&files).unwrap_err();
+    assert_places(&format!("{main}\n{exposed}"), &errors);
+    assert_eq!(
+        (errors.len(), errors[0].code),
+        (1, codes::PRIVATE_IN_PUBLIC)
+    );
 }
 
 #[test]
@@ -1627,14 +1605,12 @@ fn a_private_type_beside_a_parameter_of_its_name_is_still_private() {
         );
         let plain = unmarked(&module);
         let files = [("main.mb", main), ("m.mb", plain.as_str())];
-        let found = compared(&files).unwrap_err();
-        assert_places(&format!("{main}\n{module}"), &found);
-        for errors in [found, legacy(&files).unwrap_err()] {
-            assert_eq!(
-                (errors.len(), errors[0].code),
-                (1, codes::PRIVATE_IN_PUBLIC)
-            );
-        }
+        let errors = unified(&files).unwrap_err();
+        assert_places(&format!("{main}\n{module}"), &errors);
+        assert_eq!(
+            (errors.len(), errors[0].code),
+            (1, codes::PRIVATE_IN_PUBLIC)
+        );
     }
     let module = "struct N { q: u8 }\npub struct Q<T, const M: usize> { v: [T; M] }
 pub fn f<const N: usize>(x: Q<u8, N>) -> u64 { return N; }

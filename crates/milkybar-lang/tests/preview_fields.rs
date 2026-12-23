@@ -197,8 +197,6 @@ fn a_modulus_is_a_proven_prime() {
         assert_eq!(field.name, name, "{source}");
         assert_eq!(field.modulus().to_string(), modulus, "{source}");
         assert_eq!(field.encoding, ByteOrder::Big, "{source}");
-        let legacy = milkybar_lang::compile(source).expect(source).fields;
-        assert_eq!(program.fields, legacy, "{source}");
     }
     let uncertified = format!("field F = {BLS_ORDER};");
     let no_integer = "the modulus of `F` must be a constant integer expression";
@@ -248,9 +246,6 @@ fn a_modulus_is_a_proven_prime() {
         let notes: Vec<_> = note.map(|n| (n.to_string(), None)).into_iter().collect();
         assert_eq!(error.notes, notes, "{source}");
         assert_eq!(&source[error.span.start..error.span.end], site, "{source}");
-        let legacy = &milkybar_lang::compile(source).expect_err(source)[0];
-        assert_eq!(error.message, legacy.message, "{source}");
-        assert_eq!(error.notes, legacy.notes, "{source}");
     }
 }
 
@@ -522,9 +517,6 @@ fn m22_new_takes_one_unsigned_integer_and_its_result_is_matched() {
         assert_eq!(error.code, code, "{body}: {error:?}");
         assert_eq!(&source[error.span.start..error.span.end], site, "{body}");
     }
-    let legacy = "field F = 17; fn f(x: u256) -> bool { let y = F::new(x); return true; }";
-    let errors = milkybar_lang::compile(legacy).unwrap_err();
-    assert_eq!(errors[0].code, codes::UNKNOWN_NAME, "{errors:?}");
 }
 
 #[test]

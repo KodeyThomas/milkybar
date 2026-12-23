@@ -13,21 +13,13 @@ use milkybar_lang::value::Value;
 use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
 use milkybar_lang::{
     CallFailure, Diagnostic, InterpOptions, Outcome, TrapKind, call_function, codes,
-    compile_within, pretty_program, preview, run_tests, secrecy,
+    pretty_program, preview, run_tests, secrecy,
 };
 
 fn errors_within(max_integer_bits: u64, src: &str) -> Vec<Diagnostic> {
     let source = |path: &str| (path == "m.mb").then(|| src.to_string());
-    let legacy = compile_within("m.mb", max_integer_bits, source).program;
-    let unified = preview::check_within("m.mb", max_integer_bits, |path| source(path).into());
-    let unified = unified.checked;
-    let (legacy, unified) = (
-        legacy.err().unwrap_or_default(),
-        unified.err().unwrap_or_default(),
-    );
-    let codes = |errors: &[Diagnostic]| errors.iter().map(|d| d.code).collect::<Vec<_>>();
-    assert_eq!(codes(&legacy), codes(&unified), "{src}: {unified:?}");
-    unified
+    let loaded = preview::check_within("m.mb", max_integer_bits, |path| source(path).into());
+    loaded.checked.err().unwrap_or_default()
 }
 
 fn only_error(src: &str) -> Diagnostic {
@@ -36,39 +28,31 @@ fn only_error(src: &str) -> Diagnostic {
     errors.remove(0)
 }
 
-fn programs(src: &str) -> [Program; 2] {
-    [milkybar_lang::compile(src), compile(src)]
-        .map(|p| p.unwrap_or_else(|errors| panic!("{src}: {errors:?}")))
+fn program(src: &str) -> Program {
+    compile(src).unwrap_or_else(|errors| panic!("{src}: {errors:?}"))
 }
 
 fn result(items: &str, ty: &str, body: &str) -> Result<String, TrapKind> {
     let src = format!("{items} fn f() -> {ty} {{ {body} }}");
-    let [legacy, unified] = programs(&src).map(|program| {
-        match call_function(&program, "f", Vec::new(), &InterpOptions::default()) {
-            Ok(Value::Wide(wide)) => Ok(wide.value.to_string()),
-            Ok(Value::Int(word)) => Ok(program.funcs.last().unwrap().ret.int().map_or_else(
-                || Integer::from(word).to_string(),
-                |int| int.value(word).to_string(),
-            )),
-            Ok(Value::Bool(b)) => Ok(b.to_string()),
-            Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => Err(kind),
-            other => panic!("{src}: {other:?}"),
-        }
-    });
-    assert_eq!(legacy, unified, "{src}");
-    unified
+    let program = program(&src);
+    match call_function(&program, "f", Vec::new(), &InterpOptions::default()) {
+        Ok(Value::Wide(wide)) => Ok(wide.value.to_string()),
+        Ok(Value::Int(word)) => Ok(program.funcs.last().unwrap().ret.int().map_or_else(
+            || Integer::from(word).to_string(),
+            |int| int.value(word).to_string(),
+        )),
+        Ok(Value::Bool(b)) => Ok(b.to_string()),
+        Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => Err(kind),
+        other => panic!("{src}: {other:?}"),
+    }
 }
 
 fn passes(src: &str) {
-    let [legacy, unified] = programs(src).map(|program| {
-        let tests = run_tests(&program, &InterpOptions::default());
-        for test in &tests {
-            assert!(test.outcome.is_ok(), "{}: {:?}", test.name, test.outcome);
-        }
-        tests.into_iter().map(|test| test.name).collect::<Vec<_>>()
-    });
-    assert!(!legacy.is_empty());
-    assert_eq!(legacy, unified);
+    let tests = run_tests(&program(src), &InterpOptions::default());
+    assert!(!tests.is_empty());
+    for test in &tests {
+        assert!(test.outcome.is_ok(), "{}: {:?}", test.name, test.outcome);
+    }
 }
 
 fn power(exponent: u64) -> Integer {
@@ -501,16 +485,15 @@ fn a_wide_type_is_a_type_argument() {
          }}"
     );
     passes(&source);
-    for program in programs(&source) {
-        let names: Vec<_> = program.funcs.iter().map(|f| f.name.as_str()).collect();
-        for name in ["id<UInt<512>>", "id<P257>", "widened<bool, 512>"] {
-            assert_eq!(names.iter().filter(|n| **n == name).count(), 1, "{names:?}");
-        }
-        assert!(names.contains(&"id<u256>") && !names.contains(&"id<UInt<256>>"));
-        let printed = pretty_program(&program);
-        let instance = "struct Pair<bool, UInt<1024>> { a: bool, b: UInt<1024> }";
-        assert!(printed.contains(instance), "{printed}");
+    let program = program(&source);
+    let names: Vec<_> = program.funcs.iter().map(|f| f.name.as_str()).collect();
+    for name in ["id<UInt<512>>", "id<P257>", "widened<bool, 512>"] {
+        assert_eq!(names.iter().filter(|n| **n == name).count(), 1, "{names:?}");
     }
+    assert!(names.contains(&"id<u256>") && !names.contains(&"id<UInt<256>>"));
+    let printed = pretty_program(&program);
+    let instance = "struct Pair<bool, UInt<1024>> { a: bool, b: UInt<1024> }";
+    assert!(printed.contains(instance), "{printed}");
 }
 
 #[test]
@@ -536,14 +519,9 @@ fn a_wide_type_argument_has_the_limits_and_errors_of_the_type() {
     assert!(!errors.is_empty());
     assert!(errors.iter().all(|e| e.code == codes::LIMIT), "{errors:?}");
     let source = |path: &str| (path == "m.mb").then(|| src.clone());
-    assert!(
-        compile_within("m.mb", MAX_INTEGER_BITS, source)
-            .program
-            .is_ok()
-    );
-    let unified = preview::check_within("m.mb", MAX_INTEGER_BITS, |path| source(path).into());
-    let unified = unified.checked;
-    assert!(unified.is_ok_and(|checked| checked.with_items(Vec::new(), Vec::new()).is_ok()));
+    let loaded = preview::check_within("m.mb", MAX_INTEGER_BITS, |path| source(path).into());
+    let checked = loaded.checked;
+    assert!(checked.is_ok_and(|checked| checked.with_items(Vec::new(), Vec::new()).is_ok()));
 
     for (item, code) in [
         (
@@ -576,10 +554,9 @@ fn a_label_follows_a_wide_type_argument() {
         ),
     ] {
         let src = format!("{GENERIC} fn f(k: secret UInt<512>) -> secret UInt<512> {{ {body} }}");
-        for program in programs(&src) {
-            let found: Vec<_> = secrecy::check(&program).iter().map(|d| d.code).collect();
-            assert_eq!(found, Vec::from_iter(expected), "{body}");
-        }
+        let found = secrecy::check(&program(&src));
+        let found: Vec<_> = found.iter().map(|d| d.code).collect();
+        assert_eq!(found, Vec::from_iter(expected), "{body}");
     }
 }
 
@@ -873,13 +850,11 @@ fn a_field_is_proven_once_for_every_pass() {
         "{FIELDS} {GENERIC} fn f(x: P257) -> P257 {{ return swap(Pair {{ a: id(x), b: X }}).a; }}"
     );
     let before = certificates_checked();
-    milkybar_lang::compile(&source).unwrap();
-    assert_eq!(certificates_checked(), before + 3);
     let load = |path: &str| (path == "m.mb").then(|| source.clone());
     let checked = preview::check("m.mb", load).checked.unwrap();
-    assert_eq!(certificates_checked(), before + 6);
+    assert_eq!(certificates_checked(), before + 3);
     let again = checked.with_items(Vec::new(), Vec::new()).unwrap();
-    assert_eq!(certificates_checked(), before + 6);
+    assert_eq!(certificates_checked(), before + 3);
     assert_eq!(again.fields, checked.program.fields);
 }
 

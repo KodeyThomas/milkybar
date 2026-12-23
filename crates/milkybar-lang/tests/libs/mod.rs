@@ -1,8 +1,6 @@
 use milkybar_lang::ir::Program;
 use milkybar_lang::{Label, SourceMap, module, preview};
 
-pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-
 pub type Seeds = &'static [(&'static str, &'static [&'static str])];
 
 /// What the unified frontend reads for a bundle: the module of its last file with everything that

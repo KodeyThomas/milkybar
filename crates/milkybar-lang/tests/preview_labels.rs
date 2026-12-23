@@ -1,5 +1,5 @@
 use milkybar_lang::preview::{self, Loaded};
-use milkybar_lang::{Diagnostic, Label, Span, codes, compile_root, module, secrecy};
+use milkybar_lang::{Diagnostic, Label, Span, codes, module, secrecy};
 use milkybar_source::Stage;
 
 type Files<'a> = &'a [(&'a str, &'a str)];
@@ -22,41 +22,20 @@ fn unified(files: Files) -> Vec<Diagnostic> {
     }
 }
 
-fn legacy(files: Files) -> Vec<Diagnostic> {
-    match compile_root("main.mb", read(files)).program {
-        Ok(program) => secrecy::check(&program),
-        Err(errors) => errors,
-    }
-}
-
-fn corresponds(old: &Diagnostic, new: &Diagnostic) -> bool {
-    let within = |a: Span, b: Span| a.start <= b.start && b.end <= a.end;
-    old.code == new.code && (within(old.span, new.span) || within(new.span, old.span))
-}
-
 fn codes_of(source: &str) -> Vec<&'static str> {
     (unified(&[("main.mb", source)]).iter())
         .map(|d| d.code)
         .collect()
 }
 
-/// The code and the text of every error, which are all in the first file.
-fn placed<'a>(files: Files<'a>, errors: &[Diagnostic]) -> Vec<(&'static str, &'a str)> {
-    let text = files[0].1;
-    (errors.iter())
-        .map(|d| (d.code, &text[d.span.start..d.span.end]))
-        .collect()
-}
-
-/// Checks the errors of the unified frontend, and that the legacy one reports the same codes at
-/// places that contain them or lie in them.
+/// Checks the code and the text of every error, which are all in the first file.
 fn reports(files: Files, expected: &[(&str, &str)]) {
-    let (old, new) = (legacy(files), unified(files));
-    assert_eq!(placed(files, &new), expected, "{files:?}");
-    assert!(
-        old.len() == new.len() && old.iter().zip(&new).all(|(old, new)| corresponds(old, new)),
-        "{files:?}\n{old:?}\n{new:?}"
-    );
+    let found = unified(files);
+    let text = files[0].1;
+    let found: Vec<_> = (found.iter())
+        .map(|d| (d.code, &text[d.span.start..d.span.end]))
+        .collect();
+    assert_eq!(found, expected, "{files:?}");
 }
 
 const PRIMS: &str = "
@@ -265,6 +244,7 @@ fn a_misplaced_label_or_reason_is_reported_at_its_place() {
         ),
         ("const C: secret u8 = 1u8;", "C"),
         ("const C: [public u8; 2] = [1u8; 2];", "C"),
+        ("table T: secret [u8; 2] = [1u8; 2];", "T"),
         (
             "fn f(x: u16) -> u8 { return x as secret u8; }",
             "x as secret u8",
@@ -282,8 +262,6 @@ fn a_misplaced_label_or_reason_is_reported_at_its_place() {
     let twice = "fn f(x: u16) -> u8 { return x as public secret u8; }";
     let label = (codes::QUALIFIER, "x as public secret u8");
     reports(&[("main.mb", twice)], &[label; 2]);
-    let table: Files = &[("main.mb", "table T: secret [u8; 2] = [1u8; 2];")];
-    assert_eq!(placed(table, &unified(table)), [(codes::QUALIFIER, "T")]);
     for (reason, site) in [
         ("x", ")"),
         ("x, \"\"", "\"\""),
@@ -291,10 +269,7 @@ fn a_misplaced_label_or_reason_is_reported_at_its_place() {
         ("x, x", "x"),
     ] {
         let source = format!("fn f(x: u8) -> u8 {{ return declassify({reason}); }}");
-        let files: Files = &[("main.mb", &source)];
-        let (old, new) = (legacy(files), unified(files));
-        assert!(corresponds(&old[0], &new[0]), "{old:?}\n{new:?}");
-        assert_eq!(placed(files, &new), [(codes::DECLASSIFY_REASON, site)]);
+        reports(&[("main.mb", &source)], &[(codes::DECLASSIFY_REASON, site)]);
     }
     let constant = "const C: u8 = declassify(1u8, \"r\");";
     let release = "declassify(1u8, \"r\")";

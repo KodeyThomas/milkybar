@@ -10,7 +10,7 @@ use milkybar_lang::preview::{self, Loaded};
 use milkybar_lang::{codes, compile_bundle, module, pretty_program, stdlib};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
-    frontends::check(files[0].0, |p| {
+    preview::check(files[0].0, |p| {
         files
             .iter()
             .find(|(n, _)| *n == p)
@@ -763,10 +763,7 @@ fn a_modulus_sees_imported_constants_in_module_order() {
                 test \"t\" { assert(m::seven() == 7u64); assert(to_u256(X) == 9u256); }";
     passes(&[("main.mb", main), ("m.mb", &m), c]);
     let later = "field F = Q;\nconst Q: u256 = 13u256;";
-    let err = milkybar_lang::compile(later).unwrap_err();
-    assert_eq!(err[0].code, "L0426", "{err:?}");
-    let unified = preview::check("m.mb", |_| Some(later.to_string())).checked;
-    assert_eq!(unified.expect(later).program.fields.len(), 1);
+    assert_eq!(compile(later).expect(later).fields.len(), 1);
     assert!(compile("const Q: u256 = 13u256;\nfield F = Q;\nconst X: F = 9;").is_ok());
 }
 
