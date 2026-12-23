@@ -607,6 +607,19 @@ rejection that is at no assertion of its entry.
 `drive::interpret` runs an entry on the reference interpreter, and `artifact::Vm` is the VM as an
 `Executor`.
 
+`debug::record` runs one session of a `Direct` on the VM and tells what each entry did: its
+messages on the wire with their lengths, how many instructions it executed and the first of them,
+and where it failed. It keeps no value that an entry read or computed. The path of an entry and the
+length of a message can still depend on such a value.
+
+- An entry that did not run, because its role stopped before or misses a message, is absent. So is
+  one that did not start because it cannot read what was delivered. An entry that draws on demand
+  is recorded once, as its last run.
+- A trap or an exhausted resource ends the session with that entry. A rejection ends its role only.
+- A recording holds at most `MAX_STEPS` instructions and `MAX_ENTRIES` entries. Beyond the first
+  limit the longest entries are cut to one length, so that a short entry stays whole wherever it
+  runs. Beyond the second there is no recording.
+
 ## Coverage
 
 `tests/examples.rs` runs every example and secp256k1 twin in

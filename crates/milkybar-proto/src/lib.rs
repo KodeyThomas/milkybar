@@ -1,4 +1,5 @@
 pub mod artifact;
+pub mod debug;
 pub mod drive;
 pub mod encoding;
 pub mod events;
