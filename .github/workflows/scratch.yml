@@ -1,0 +1,33 @@
+name: Scratch (mutations only)
+on:
+  push:
+    branches: [scratch/r8-mutations-only]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  mutations:
+    name: mutations without ${{ matrix.without }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        without: [nothing, guard1, guard2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          save-if: false
+      - uses: taiki-e/install-action@nextest
+      - if: matrix.without != 'nothing'
+        run: git apply "scratch/${{ matrix.without }}.patch" && git diff --stat
+      - run: cargo nextest run --release --locked --no-fail-fast -p milkybar-symvm --test mutations --success-output immediate
+      - if: matrix.without == 'nothing'
+        run: cargo clippy --locked -p milkybar-symvm --all-targets -- -D warnings
+      - if: matrix.without == 'nothing'
+        run: cargo nextest run --release --locked -p milkybar-symvm --test runs -E 'test(=the_vm_source_agrees_with_the_ast_on_every_example)'
