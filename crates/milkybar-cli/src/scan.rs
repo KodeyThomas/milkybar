@@ -6,10 +6,10 @@ use std::time::Instant;
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{self, AttackOptions, AttackReport, GoalResult, Verdict};
 use milkybar_core::drbg::{Sha256CtrDrbg, parse_seed_arg};
-use milkybar_core::span::{Diagnostic, Severity, Span};
+use milkybar_core::span::{Diagnostic, Span};
 use milkybar_proto::schemes::LangSchemes;
 
-use crate::confirm_vm::{self, Compiled, ConfirmVm, NotCompiled, Replay};
+use crate::confirm_vm::{self, Compiled, ConfirmVm, Replay};
 use crate::engine::{self, Disagreement, Engine};
 use crate::flags::{Args, usage};
 use crate::{attack_header, attack_json, attack_view, tty};
@@ -58,34 +58,13 @@ pub struct Subject<'a> {
     pub path: &'a str,
     pub source: &'a str,
     pub protocol: &'a Protocol,
-    /// The errors of the static checks, none of which stops a scan.
+    /// The secrecy errors, which do not stop a scan.
     pub errors: Vec<Diagnostic>,
-    pub check: &'a str,
     /// Why the engine cannot read this protocol.
     pub unsupported: Option<String>,
     /// Gives the names of `protocol` in a text the spelling of `source`.
     pub as_written: fn(&mut String),
-    pub compile: &'a dyn Fn(&milkybar_vm::Profile) -> Result<Compiled, NotCompiled>,
-}
-
-pub fn main(path: &str, args: &Args) -> ! {
-    let request = Request::from_flags(args);
-    let source = crate::read_source(path);
-    let protocol = crate::parse_or_exit(path, &source);
-    let errors = (milkybar_core::analyzer::analyze(&protocol).into_iter())
-        .filter(|d| d.severity == Severity::Error)
-        .collect();
-    let subject = Subject {
-        path,
-        source: &source,
-        protocol: &protocol,
-        errors,
-        check: "milkybar check",
-        unsupported: None,
-        as_written: |_| {},
-        compile: &|profile| confirm_vm::generated(&protocol, profile),
-    };
-    request.fulfil(&subject)
+    pub compile: &'a dyn Fn(&milkybar_vm::Profile) -> Result<Compiled, String>,
 }
 
 struct Row<'a> {
@@ -106,10 +85,6 @@ impl Request<'_> {
                 Ok(s) => options.schemes = Some(Arc::new(s)),
                 Err(e) => eprintln!("warning: the lib/lang schemes do not compile ({e})"),
             }
-        }
-        if let Some(vm) = &mut self.vm {
-            let ill_formed: Vec<_> = subject.errors.iter().filter(|d| !d.discipline).collect();
-            vm.ill_formed(&ill_formed);
         }
         let seed = crate::resolve_seed(self.seed);
         let (mut report, mut disagreements) = if let Some(why) = &subject.unsupported {
@@ -319,10 +294,7 @@ impl Request<'_> {
 fn static_errors(subject: &Subject) -> Option<String> {
     let count = subject.errors.len();
     (count > 0).then(|| {
-        format!(
-            "the static analyzer reports {count} error(s); run `{}` for details",
-            subject.check
-        )
+        format!("the static analyzer reports {count} error(s); run `milkybar check` for details")
     })
 }
 

@@ -477,7 +477,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: NO_SELECTION,
         title: "nothing to run, build or test",
-        explanation: "A `--unified` command needs an item the root module does not have: `run` a protocol, `build` a protocol or the `pub fn` named by `--entry`, `test` a `test` block or a `property`. Imported items are never selected implicitly.",
+        explanation: "A command needs an item the root module does not have: `run` a protocol, `build` a protocol or the `pub fn` named by `--entry`, `test` a `test` block or a `property`. Imported items are never selected implicitly.",
     },
     Code {
         code: NOT_LOWERED,

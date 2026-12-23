@@ -40,7 +40,7 @@ fn list(events: &[String]) -> String {
 fn a_supplied_event_list_runs_the_same_from_a_source_and_from_its_build() {
     let ws = workspace("events-run");
     assert!(is_event_file(&example("jobs.events.json")));
-    ws.passes("build jobs.mb --unified --out out");
+    ws.passes("build jobs.mb --out out");
     let expected = "protocol Jobs
   policy replay-v1, event limit 10000
   1. tick 7, `bool` from `Coordinator` to `Worker`: ok
@@ -54,7 +54,7 @@ fn a_supplied_event_list_runs_the_same_from_a_source_and_from_its_build() {
   verify Worker: ACCEPTS
   run: complete, accepting
 ";
-    let runs = ["jobs.mb", "out/Jobs"].map(|root| format!("run {root} --unified --events "));
+    let runs = ["jobs.mb", "out/Jobs"].map(|root| format!("run {root} --events "));
     for run in &runs {
         for _ in 0..2 {
             assert_eq!(ws.passes(&format!("{run}jobs.events.json")), expected);
@@ -101,7 +101,7 @@ fn a_role_family_runs_the_same_from_a_source_and_from_its_build() {
     for file in ["reconstruct.mb", "reconstruct.events.json"] {
         ws.write(file, &example(file));
     }
-    ws.passes("build reconstruct.mb --unified --out out");
+    ws.passes("build reconstruct.mb --out out");
     let mut expected =
         String::from("protocol Reconstruct\n  policy replay-v1, event limit 10000\n");
     for (at, (member, share)) in [(0, 14), (2, 11), (4, 16)].into_iter().enumerate() {
@@ -122,7 +122,7 @@ fn a_role_family_runs_the_same_from_a_source_and_from_its_build() {
   run: complete, accepting
 ";
     for root in ["reconstruct.mb", "out/Reconstruct"] {
-        let run = format!("run {root} --unified --events reconstruct.events.json");
+        let run = format!("run {root} --events reconstruct.events.json");
         assert_eq!(ws.passes(&run), expected);
     }
 
@@ -141,14 +141,14 @@ fn a_role_family_runs_the_same_from_a_source_and_from_its_build() {
             verify S { assert seen != 1; }
         }",
     );
-    ws.passes("build ring.mb --unified --out out");
+    ws.passes("build ring.mb --out out");
     let deliver = |to: &str, from: &str, ty: &str, payload: &str| {
         format!(
             r#"{{ "tick": 1, "to": "{to}", "on": "receive", "from": "{from}", "type": "{ty}", "payload": "{payload}" }}"#
         )
     };
     let order = |member| deliver("S[1]", "Hub", "u64", &format!("{member:016x}"));
-    let runs = ["ring.mb", "out/Ring"].map(|root| format!("run {root} --unified --events "));
+    let runs = ["ring.mb", "out/Ring"].map(|root| format!("run {root} --events "));
     let pass = [
         timeout(1, "Hub"),
         order(2),
@@ -183,7 +183,7 @@ fn a_role_family_runs_the_same_from_a_source_and_from_its_build() {
 
     let dir = ws.copy_selected("out/Ring", "copy");
     ws.write("ring.json", &list(&pass));
-    let run = "run copy --unified --events ring.json";
+    let run = "run copy --events ring.json";
     ws.passes(run);
     let changes = [
         ("\"size\": 3", "\"size\": 0", "role instances"),
@@ -259,9 +259,9 @@ fn a_seeded_run_prints_the_slots_of_a_draw_but_no_secret() {
   state Sampler.last: (secret)
   run: complete, without an acceptance condition
 ";
-    ws.passes("build sampler.mb --unified --out out");
+    ws.passes("build sampler.mb --out out");
     for root in ["sampler.mb", "out/Sampling"] {
-        let command = format!("run {root} --unified --events list.json --seed {ZERO_SEED}");
+        let command = format!("run {root} --events list.json --seed {ZERO_SEED}");
         assert_eq!(ws.passes(&command), expected);
     }
 }
@@ -279,7 +279,7 @@ protocol P {
 }
 ";
     ws.write("wire.mb", source);
-    ws.passes("build wire.mb --unified --out out");
+    ws.passes("build wire.mb --out out");
     for (ty, payload, line, component) in [
         (
             "Receipt",
@@ -312,10 +312,10 @@ protocol P {
         ws.write("list.json", &list(&[event]));
         let expected =
             format!("dispatch 1: the payload of a `{ty}` from `B` to `A` is rejected: {component}");
-        let stream = ws.stream("run wire.mb --unified --events list.json");
+        let stream = ws.stream("run wire.mb --events list.json");
         assert_eq!(stream.sites(), [("execute", "V0002", line, 9)]);
         assert_eq!(stream.diagnostics[0].message, expected);
-        let stream = ws.stream("run out/P --unified --events list.json");
+        let stream = ws.stream("run out/P --events list.json");
         assert_eq!(stream.sites(), [("execute", "V0002", line, 9)]);
         assert_eq!(stream.diagnostics[0].message, expected);
     }
@@ -332,7 +332,7 @@ fn a_handler_reports_a_full_counter_and_an_identity_that_it_hashes() {
                 on receive(x: bool) from B { let h = hash(\"t\", G - G); assert h == h; } }
             role B { on timeout { send true to A; } } }",
     );
-    ws.passes("build causes.mb --unified --out out");
+    ws.passes("build causes.mb --out out");
     let delivered = r#"{ "tick": 1, "to": "A", "on": "receive", "from": "B", "type": "bool", "payload": "01" }"#;
     for (event, code, reason) in [
         (timeout(1, "A"), "V0002", "a `Counter` is at its maximum"),
@@ -344,7 +344,7 @@ fn a_handler_reports_a_full_counter_and_an_identity_that_it_hashes() {
     ] {
         ws.write("causes.json", &list(&[event]));
         let reports = ["causes.mb", "out/P"].map(|root| {
-            let command = format!("run {root} --unified --events causes.json");
+            let command = format!("run {root} --events causes.json");
             let errors = ws.fails(&command, 1);
             assert!(errors.contains(code) && errors.contains(reason), "{errors}");
             let stream = ws.stream(&command);
@@ -384,7 +384,7 @@ fn j7_every_goal_of_a_protocol_with_handlers_is_unsupported() {
     let written: String = goals.map(|goal| format!("\ngoal {goal};")).concat();
     let (source, threat_line) = jobs_with(&format!("{threat}{written}"));
     ws.write("goals.mb", &source);
-    ws.passes("check goals.mb --unified --all");
+    ws.passes("check goals.mb --all");
 
     let named = goals.map(|goal| {
         if goal.starts_with("never") {
@@ -397,12 +397,12 @@ fn j7_every_goal_of_a_protocol_with_handlers_is_unsupported() {
     let shown: String = lines()
         .map(|(line, goal)| format!("  line {line}: {goal}  UNSUPPORTED\n      {NO_ANALYSIS}\n"))
         .collect();
-    let out = ws.run("scan goals.mb --unified");
+    let out = ws.run("scan goals.mb");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout, format!("protocol Jobs\n{shown}"));
 
-    let out = ws.run("scan goals.mb --unified --json --engine both");
+    let out = ws.run("scan goals.mb --json --engine both");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     let stdout = String::from_utf8(out.stdout).unwrap();
     let expected: String = lines()
@@ -423,11 +423,11 @@ fn j7_every_goal_of_a_protocol_with_handlers_is_unsupported() {
 #[test]
 fn j7_a_protocol_with_handlers_and_no_goals_gets_no_verdict_and_no_success() {
     let ws = workspace("events-no-goals");
-    let out = ws.run("scan jobs.mb --unified");
+    let out = ws.run("scan jobs.mb");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout, format!("protocol Jobs\n  note: {NO_ANALYSIS}\n"));
-    let out = ws.run("scan jobs.mb --unified --json");
+    let out = ws.run("scan jobs.mb --json");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     assert!(out.stdout.is_empty(), "{}", text(&out));
     assert!(text(&out).contains(NO_ANALYSIS), "{}", text(&out));
@@ -455,9 +455,9 @@ fn an_error_in_a_protocol_with_handlers_leaves_its_goals_without_a_verdict() {
     ] {
         assert_ne!(changed, source);
         ws.write("error.mb", &changed);
-        let checked = ws.fails("check error.mb --unified", 1);
+        let checked = ws.fails("check error.mb", 1);
         assert!(checked.contains(&format!("error[{code}")), "{checked}");
-        let out = ws.run("scan error.mb --unified");
+        let out = ws.run("scan error.mb");
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
         assert!(out.stdout.is_empty(), "{code}: {}", text(&out));
         let printed = String::from_utf8(out.stderr).unwrap();
@@ -499,7 +499,7 @@ fn an_event_list_is_validated_before_the_root_is_read() {
     ] {
         ws.write("bad.json", &file);
         assert!(!is_event_file(&file), "{file}");
-        let errors = ws.fails("run missing.mb --unified --events bad.json", 1);
+        let errors = ws.fails("run missing.mb --events bad.json", 1);
         let is_parse_error = reason == "malformed" && errors.contains("expected a value");
         assert!(
             errors.contains(reason) || is_parse_error,
@@ -531,11 +531,9 @@ fn an_event_list_is_validated_before_the_root_is_read() {
         ),
         ("--events none.json", "failed to read none.json"),
     ] {
-        let errors = ws.fails(&format!("run jobs.mb --unified {flags}"), 1);
+        let errors = ws.fails(&format!("run jobs.mb {flags}"), 1);
         assert!(errors.contains(reason), "{errors}");
     }
-    let legacy = ws.fails("run jobs.mb --events jobs.events.json", 1);
-    assert!(legacy.contains("needs --unified"), "{legacy}");
 }
 
 #[test]
@@ -550,7 +548,7 @@ fn h8_a_fifo_run_is_the_same_from_a_source_and_from_its_build() {
         }
         protocol Notice { role Node[3] = Announcer<3>(group = Node); }",
     );
-    ws.passes("build notice.mb --unified --out out");
+    ws.passes("build notice.mb --out out");
     ws.write("list.json", &list(&[timeout(5, "Node[1]")]));
     let started = "  1. tick 5, timeout to `Node[1]`: ok
        Node[1] -> Node[0] u64: 0000000000000005
@@ -570,7 +568,7 @@ fn h8_a_fifo_run_is_the_same_from_a_source_and_from_its_build() {
         heard([1, 0, 1])
     );
     for root in ["notice.mb", "out/Notice"] {
-        let run = format!("run {root} --unified --events list.json");
+        let run = format!("run {root} --events list.json");
         let delivered = format!("{run} --policy fifo-v1");
         assert_eq!(ws.passes(&format!("{delivered} --event-limit 3")), complete);
         let stream = ws.stream(&format!("{delivered} --event-limit 2"));
@@ -589,8 +587,8 @@ fn h8_a_fifo_run_is_the_same_from_a_source_and_from_its_build() {
 #[test]
 fn events_belong_to_a_protocol_with_handlers() {
     let ws = workspace("events-selection");
-    ws.passes("build jobs.mb --unified --out out");
-    ws.passes("build approval.mb --unified --out out");
+    ws.passes("build jobs.mb --out out");
+    ws.passes("build approval.mb --out out");
     for (root, flags, reason) in [
         ("jobs.mb", "", "supply its events"),
         ("out/Jobs", "", "supply its events"),
@@ -605,7 +603,7 @@ fn events_belong_to_a_protocol_with_handlers() {
             "takes no `--events`",
         ),
     ] {
-        let errors = ws.fails(&format!("run {root} --unified{flags}"), 1);
+        let errors = ws.fails(&format!("run {root}{flags}"), 1);
         assert!(
             errors.contains("L0461") && errors.contains(reason),
             "{errors}"
@@ -616,7 +614,7 @@ fn events_belong_to_a_protocol_with_handlers() {
 #[test]
 fn o9_an_event_manifest_records_the_entry_limits_and_is_closed() {
     let ws = workspace("events-manifest");
-    ws.passes("build jobs.mb --unified --out out");
+    ws.passes("build jobs.mb --out out");
     let dir = ws.copy_selected("out/Jobs", "copy");
     let path = dir.join("Jobs.manifest.json");
     let manifest = fs::read_to_string(&path).unwrap();
@@ -626,7 +624,7 @@ fn o9_an_event_manifest_records_the_entry_limits_and_is_closed() {
     assert_eq!(limits.get("max_entry_sends").unwrap().num(), Ok(4_096));
     assert_eq!(limits.get("max_entry_draws").unwrap().num(), Ok(256));
 
-    let run = "run copy --unified --events jobs.events.json";
+    let run = "run copy --events jobs.events.json";
     ws.passes(run);
     let changes = [
         (
@@ -730,7 +728,7 @@ fn r5_a_build_with_an_earlier_event_layout_is_unsupported() {
         ("reconstruct.mb", "Reconstruct"),
         ("draws.mb", "Draws"),
     ] {
-        ws.passes(&format!("build {root} --unified --out out"));
+        ws.passes(&format!("build {root} --out out"));
         let copy = format!("{protocol}-copy");
         let dir = ws.copy_selected(&format!("out/{protocol}"), &copy);
         let current = fs::read_to_string(dir.join(format!("{protocol}.manifest.json"))).unwrap();
@@ -745,7 +743,7 @@ fn r5_a_build_with_an_earlier_event_layout_is_unsupported() {
             ws.assert_unsupported_build(&copy, &format!("{reason}; rebuild from source"));
             replace_manifest(&dir, protocol, &earlier, &current);
         }
-        let run = format!("run {copy} --unified --events jobs.events.json");
+        let run = format!("run {copy} --events jobs.events.json");
         let output = text(&ws.run(&run));
         assert!(!output.contains("V0004"), "{output}");
     }
@@ -754,12 +752,12 @@ fn r5_a_build_with_an_earlier_event_layout_is_unsupported() {
 #[test]
 fn r5_a_damaged_event_manifest_is_not_taken_for_an_earlier_layout() {
     let ws = workspace("events-damaged");
-    ws.passes("build jobs.mb --unified --out out");
+    ws.passes("build jobs.mb --out out");
     let dir = ws.copy_selected("out/Jobs", "copy");
     let path = dir.join("Jobs.manifest.json");
     let current = fs::read_to_string(&path).unwrap();
     let json = Json::parse(&current).unwrap();
-    let run = "run copy --unified --events jobs.events.json";
+    let run = "run copy --events jobs.events.json";
     let fails = |reason: &str| {
         let stream = ws.stream(run);
         assert_eq!(statuses(&stream), ["failed", "skipped"], "{reason}");
@@ -824,8 +822,8 @@ fn a_build_refuses_what_an_event_manifest_cannot_record() {
             .replace("last: u64", "completed: u64")
             .replace("last", "completed"),
     );
-    ws.passes("check goal.mb --unified --all");
-    let stream = ws.stream("build goal.mb --unified --out out");
+    ws.passes("check goal.mb --all");
+    let stream = ws.stream("build goal.mb --out out");
     let found: Vec<_> = stream
         .diagnostics
         .iter()
@@ -837,8 +835,8 @@ fn a_build_refuses_what_an_event_manifest_cannot_record() {
         "signed.mb",
         "protocol P { sig S = ed25519; role A { on timeout { } } role B {} }",
     );
-    ws.passes("check signed.mb --unified --all");
-    let errors = ws.fails("build signed.mb --unified --out out", 1);
+    ws.passes("check signed.mb --all");
+    let errors = ws.fails("build signed.mb --out out", 1);
     assert!(
         errors.contains("cannot record a declared primitive"),
         "{errors}"
@@ -853,10 +851,10 @@ fn h18_the_profile_limits_what_an_entry_can_send() {
         "protocol Many { role A { on timeout { for i in 0..5000 { send true to B; } } }
             role B { on receive(x: bool) from A {} } }",
     );
-    ws.passes("check many.mb --unified");
-    let stream = ws.stream("check many.mb --unified --all");
+    ws.passes("check many.mb");
+    let stream = ws.stream("check many.mb --all");
     assert_eq!(statuses(&stream)[EXECUTE - 2], "limited");
     assert_eq!(stream.sites(), [("lower", "L0214", 1, 26)]);
     assert!(stream.diagnostics[0].message.contains("5000 messages"));
-    ws.passes("check many.mb --unified --all --profile researcher --gas 1000000");
+    ws.passes("check many.mb --all --profile researcher --gas 1000000");
 }

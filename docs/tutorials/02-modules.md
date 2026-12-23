@@ -24,7 +24,7 @@ test "three of four votes approve" {
 A path that starts with `std/` names a module of the [standard library](../../lib/lang/README.md), which is part of `milkybar`. `pub` lets other files use `approved`.
 
 ```console
-$ milkybar test rules.mb --unified
+$ milkybar test rules.mb
 ok: three of four votes approve (gas …)
 summary: 1 test(s) passed, 0 failed
 ```
@@ -55,10 +55,10 @@ test "two votes are not enough" {
 ```
 
 ```console
-$ milkybar test board.mb --unified
+$ milkybar test board.mb
 ok: two votes are not enough (gas …)
 summary: 1 test(s) passed, 0 failed
-$ milkybar run board.mb --unified
+$ milkybar run board.mb
 protocol Board
   [vote] Chair -> Clerk send votes: 01000101
   verify Clerk: PASS
@@ -76,7 +76,7 @@ Without `pub`, a function belongs to its own file:
 ```
 
 ```console fails
-$ milkybar check board.mb --unified
+$ milkybar check board.mb
 parse: passed
 error[L0445]: `approved` is private
   --> board.mb:17:13
@@ -99,7 +99,7 @@ secrecy: skipped (`resolve` did not pass)
 Both calls are reported, each with the place of the definition. `rules.mb` itself still works:
 
 ```console
-$ milkybar test rules.mb --unified
+$ milkybar test rules.mb
 ok: three of four votes approve (gas …)
 summary: 1 test(s) passed, 0 failed
 ```

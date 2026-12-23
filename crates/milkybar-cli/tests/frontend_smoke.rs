@@ -1,13 +1,14 @@
 #[path = "common/old_text.rs"]
 mod old_text;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use milkybar_core::runtime::OsRng;
 use milkybar_host::SplitMix64;
 use milkybar_host::oracle::RunOptions;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, U256, call_function};
+use milkybar_lang::{InterpOptions, U256, call_function, module, preview, secrecy};
+use milkybar_proto::plan::Program;
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 use rand_core::RngCore;
@@ -18,14 +19,14 @@ const FRAGMENTS: &[&str] = &[
     "1", "1u8", "0xff", "\"s\"", "b\"\"", "role ", "step ", "goal ", "secret ", "assert ",
 ];
 
-fn sources(dirs: &[&str]) -> Vec<String> {
+fn sources(dirs: &[&str], form: fn(&Path) -> PathBuf) -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut out: Vec<String> = dirs
         .iter()
         .flat_map(|dir| std::fs::read_dir(root.join(dir)).expect("source dir"))
         .map(|entry| entry.expect("dir entry").path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "mb"))
-        .map(|path| std::fs::read_to_string(old_text::legacy_form(&path)).unwrap())
+        .map(|path| std::fs::read_to_string(form(&path)).unwrap())
         .collect();
     out.sort();
     out
@@ -68,6 +69,17 @@ fn check_lang(src: &str) {
     let _ = milkybar_lang::compile(src);
 }
 
+fn check_unified(src: &str) {
+    let loaded = preview::check("root.mb", |path| match path {
+        "root.mb" => Some(src.to_string()),
+        _ => module::std_file(path),
+    });
+    if let Ok(checked) = loaded.checked {
+        secrecy::check(&checked.audited());
+        let _ = Program::new("root.mb", loaded.sources, checked);
+    }
+}
+
 fn on_main_stack(f: fn()) {
     std::thread::Builder::new()
         .stack_size(8 << 20)
@@ -84,11 +96,24 @@ fn mutated_sources_never_panic() {
 
 fn mutated_sources() {
     let mut rng = SplitMix64(0x6d69_6c6b_7962_6172);
-    for (front_end, dirs) in [
-        (check_protocol as fn(&str), &["examples"][..]),
-        (check_lang, &["examples/lang", "lib/lang"][..]),
+    let unified = [
+        "examples",
+        "examples/lang",
+        "examples/unified",
+        "lib/lang",
+        "lib/lang/unified/groups",
+    ];
+    let as_written: fn(&Path) -> PathBuf = Path::to_path_buf;
+    for (front_end, dirs, form) in [
+        (
+            check_protocol as fn(&str),
+            &["examples"][..],
+            old_text::legacy_form as fn(&Path) -> PathBuf,
+        ),
+        (check_lang, &["examples/lang", "lib/lang"], as_written),
+        (check_unified, &unified, as_written),
     ] {
-        let seeds = sources(dirs);
+        let seeds = sources(dirs, form);
         for _ in 0..2000 {
             let seed = &seeds[below(&mut rng, seeds.len())];
             let src = mutate(&mut rng, seed);
@@ -98,6 +123,16 @@ fn mutated_sources() {
             );
         }
     }
+}
+
+fn too_deep(src: &str) {
+    let loaded = preview::check("root.mb", |path| {
+        (path == "root.mb").then(|| src.to_string())
+    });
+    let diags = loaded.checked.expect_err("a source that nests too deeply");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    let message = &diags[0].message;
+    assert!(message.contains("nesting exceeds"), "{message}");
 }
 
 #[test]
@@ -115,6 +150,7 @@ fn nesting_bombs() {
         protocol(&format!("{}G", "-".repeat(n))),
     ] {
         let diags = milkybar_core::parser::parse_str(&src).unwrap_err();
+        too_deep(&src);
         assert!(
             diags[0].message.contains("nesting exceeds"),
             "{}",
@@ -149,6 +185,7 @@ fn nesting_bombs() {
             "; 1]".repeat(n)
         )),
     ] {
+        too_deep(&src);
         let diags = milkybar_lang::compile(&src).unwrap_err();
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert!(

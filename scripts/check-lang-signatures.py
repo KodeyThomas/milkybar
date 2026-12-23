@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run the Milkybar signature libraries against pinned conformance vectors.
 
-Every program runs through `milkybar test --unified --interpreter` and the legacy command, which must
-agree on each test. The default run is bounded (self-tests, RFC 8032, BIP-340, Wycheproof and
+Every program runs through `milkybar test --interpreter`. The default run is bounded (self-tests, RFC 8032, BIP-340, Wycheproof and
 generated subsets); --tier-b runs the full public signature suites and --negative a tamper control.
 
 Usage:
@@ -626,7 +625,7 @@ VM_GAS = 1000000000000
 
 
 def execute_program(binary, path, fuel, mem):
-    run = lang_tests.run_tests(binary, path, fuel, mem, VM_GAS if VM else None, legacy=True)
+    run = lang_tests.run_tests(binary, path, fuel, mem, VM_GAS if VM else None)
 
     def lines(outcomes):
         return [test.line() for test in run.tests if test.outcome in outcomes]

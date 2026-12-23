@@ -153,34 +153,33 @@ fn json_reports_the_replay() {
 
 #[test]
 fn an_uncompilable_protocol_keeps_its_verdict_unconfirmed() {
-    let source = std::fs::read_to_string(example("goals/bad_nonce_reuse.mb"))
-        .unwrap()
-        .replace(
-            "    role Verifier {",
-            "    role Idle { }\n\n    role Verifier {",
-        )
-        .replace(
-            "    goal secrecy",
-            "    step idle { Idle { assert G == G; } }\n\n    goal secrecy",
-        );
+    // No entry can draw in a `verify` block, so the protocol has an analysis but no program.
+    let source = "protocol P {
+    group G = Ristretto255;
+    role A { secret x = random(Scalar); let n = 2 * random(Scalar); }
+    role B {}
+    step ask { B { let c = random(Scalar); } B -> A: c; }
+    step answer { A { let r = n + c * x; } A -> B: r; }
+    verify A { assert random(Scalar) == r; }
+    threat { sessions A = 2, B = 2; }
+    goal secrecy A.x;
+}
+";
     let path =
         std::env::temp_dir().join(format!("milkybar-uncompilable-{}.mb", std::process::id()));
     std::fs::write(&path, source).unwrap();
-    let (out, code) = attack(&path, &[]);
+    let (out, errors, code) = attack_env(&path, &[], false);
     let (json, json_code) = attack(&path, &["--json"]);
     std::fs::remove_file(&path).unwrap();
-    assert_eq!((code, json_code), (Some(2), Some(2)));
-    assert!(
-        out.contains("  line 44: secrecy Prover.x  VIOLATED\n"),
-        "{out}"
-    );
-    assert!(
-        out.contains(
-            "\n      vm: replay skipped, the protocol does not compile (1 ill-formed error(s), first: role `Idle` acts but holds no state); the AST verdict stands unconfirmed\n"
-        ),
-        "{out}"
-    );
-    assert!(json.contains("\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"1 ill-formed error(s), first: role `Idle` acts but holds no state\",\"status\":\"skipped\"}"), "{json}");
+    assert_eq!((code, json_code), (Some(2), Some(2)), "{out}{errors}");
+    assert!(out.contains("  line 9: secrecy A.x  VIOLATED\n"), "{out}");
+    let skipped = "\n      vm: replay skipped, the protocol does not compile (lowering failed: ";
+    assert!(out.contains(skipped), "{out}");
+    let kept = "); the AST verdict stands unconfirmed\n";
+    assert!(out.contains(kept), "{out}");
+    let reason = "\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"lowering failed: ";
+    assert!(json.contains(reason), "{json}");
+    assert!(json.contains("\"status\":\"skipped\"}"), "{json}");
 }
 
 #[test]

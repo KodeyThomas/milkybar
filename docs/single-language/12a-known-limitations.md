@@ -70,11 +70,19 @@ For a function, `build --entry` also refuses a result that may be secret, a gene
 
 A function build has no session, so `run` refuses it. `lower exec` runs its entry.
 
-### Differences from the legacy `compile`
+### Missing warnings
 
-A [test](../../crates/milkybar-cli/tests/unified_builds.rs) builds all 177 converted protocols both ways ([#462](https://github.com/KodeyThomas/milkybar/pull/462)). Of these, 117 are published by both and 42 rejected by both. The others are the exceptions below. The [release criteria](10-release.md#compatibility-exceptions) give the reason for each difference.
+The former `lang check` warned about an import that nothing uses (L0450), an item that nothing uses (L0451) and two imports of files with the same text (L0452). `check` has no such warnings, and no program is accepted or rejected differently for it. Two files with the same text stay two modules, and a value of a type from one is a type mismatch in the other.
 
-| Roots | Unified build | Legacy `compile` |
+### Interpreter budget
+
+`test --interpreter` runs with 10,000,000 units of fuel and 64 MiB of memory unless `--fuel` and `--mem` are given. `lib/lang/secp256k1.mb` and `lib/lang/ed25519.mb` need more, so their tests are reported as `limited`. The [library page](../../lib/lang/README.md) has the commands with enough of both, which CI runs. The VM needs no option.
+
+### Differences from the former `compile`
+
+A [test](../../crates/milkybar-cli/tests/unified_builds.rs) compares the build of all 177 converted protocols with the recorded result of the former `compile` ([#462](https://github.com/KodeyThomas/milkybar/pull/462)). Of these, 117 are published by both and 42 rejected by both. The others are the exceptions below. The [release criteria](10-release.md#compatibility-exceptions) give the reason for each difference.
+
+| Roots | `build` | Former `compile` |
 |---|---|---|
 | Ten: the five in `examples/concurrent`, the three in `examples/timed`, `corpus/or_proof_hvzk_inexpressible.mb` and `docs/unsupported_goals.mb` | Unsupported (`L0460`) at each declaration of the first row above | Published without those declarations, and without saying so |
 | Six: `kdf_confusion`, `kdf_labels`, `nonce_reuse`, `psk_channel`, `psk_corrupt` and `signed_dh_bip340` in `examples/primitives` | Published | Refused, because it labels a public value as secret. The value is public under [E3](SPEC.md#labels-in-sequential-protocols). |
@@ -148,8 +156,7 @@ The specification excludes these. They are not planned features.
 
 | Change | Until then |
 |---|---|
-| The [default switch](10-release.md#default-switch) (R6) makes the unified frontend the only one | Every command needs `--unified`. Without it, the legacy frontend reads the file, and neither frontend retries what the other rejects. |
-| The [old frontends are deleted](01c-legacy-retirement.md#what-can-be-deleted) (R7) after the switch | The legacy commands stay |
+| The [old parsers and the generator are deleted](01c-legacy-retirement.md#what-can-be-deleted) (R7) | They stay as libraries that only tests use |
 
 ## Change a limitation
 

@@ -111,7 +111,7 @@ fn d4_1_a_failure_in_an_import_names_every_open_call() {
         ws.write("rates.mb", rates);
         for engine in ENGINES {
             assert_eq!(
-                reports(&ws, &format!("test split.mb --unified{engine}")),
+                reports(&ws, &format!("test split.mb{engine}")),
                 expected(&[(code, &[site, "split.mb:4:12", "split.mb:9:12"])]),
                 "{engine}"
             );
@@ -144,7 +144,7 @@ protocol P {{
         );
         ws.write("p.mb", &source);
         assert_eq!(
-            reports(&ws, "run p.mb --unified"),
+            reports(&ws, "run p.mb"),
             expected(&[("V0001", &["rates.mb:2:12", "p.mb:3:12", call])]),
             "{block}"
         );
@@ -169,7 +169,7 @@ protocol P {
     let events = format!(r#"{{ "format": "milkybar-events-1", "events": [{event}] }}"#);
     ws.write("events.json", &events);
     assert_eq!(
-        reports(&ws, "run p.mb --unified --events events.json"),
+        reports(&ws, "run p.mb --events events.json"),
         expected(&[("V0001", &["rates.mb:2:12", "p.mb:3:12", "p.mb:6:35"])])
     );
 }
@@ -189,7 +189,7 @@ test "two lengths" {
     ws.write("p.mb", source);
     for engine in ENGINES {
         assert_eq!(
-            reports(&ws, &format!("test p.mb --unified{engine}")),
+            reports(&ws, &format!("test p.mb{engine}")),
             expected(&[("V0001", &["p.mb:2:12", "p.mb:6:13"])]),
             "{engine}"
         );
@@ -226,7 +226,7 @@ test "sum" { assert sum(1, 0) == 1; }
         ws.write("p.mb", &source.replace("QUOTIENT", quotient));
         for engine in ENGINES {
             assert_eq!(
-                reports(&ws, &format!("test p.mb --unified{engine}")),
+                reports(&ws, &format!("test p.mb{engine}")),
                 expected(&[("V0001", sites)]),
                 "{quotient}{engine}"
             );
@@ -257,7 +257,7 @@ test "ensures" { assert mid(190) == 95; }
     ws.write("p.mb", source);
     for engine in ENGINES {
         assert_eq!(
-            reports(&ws, &format!("test p.mb --unified --contracts{engine}")),
+            reports(&ws, &format!("test p.mb --contracts{engine}")),
             expected(&[
                 ("V0002", &["lib.mb:2:5", "p.mb:3:12", "p.mb:5:26"]),
                 (
@@ -288,7 +288,7 @@ property never(x: secret u8, b: bool) {
 "#;
     ws.write("p.mb", source);
     for engine in ENGINES {
-        let command = format!("test p.mb --unified{engine}");
+        let command = format!("test p.mb{engine}");
         assert_eq!(
             reports(&ws, &command),
             expected(&[("V0002", &["lib.mb:2:5", "p.mb:2:10", "p.mb:3:12"])]),
@@ -329,14 +329,14 @@ SELECTED
         let message = stream.diagnostics[0].message.clone();
         (message, reports(&ws, command))
     };
-    let tight = "--unified --profile researcher --gas 10000";
+    let tight = "--profile researcher --gas 10000";
     let limit = "the `researcher` profile allows at most 10000 gas";
 
     let gas = r#"test "gas" { assert spin(1000000000) == 0; }"#;
     let (message, found) = limited(gas, &format!("test p.mb {tight}"), "test");
     assert!(message.contains(limit), "{message}");
     assert_eq!(found, expected(&[("V0001", &["p.mb:4:1"])]));
-    let (_, found) = limited(gas, "test p.mb --unified --interpreter", "test");
+    let (_, found) = limited(gas, "test p.mb --interpreter", "test");
     assert_eq!(found, expected(&[("V0001", &["p.mb:4:1"])]));
 
     let step = "protocol P { role A { let x = spin(1000000000); } role B {} }";
@@ -350,12 +350,12 @@ SELECTED
 
     let memory = r#"test "memory" { assert size(40) == 0; }"#;
     let calls = ["p.mb:2:37", "p.mb:4:24"];
-    let (message, found) = limited(memory, "test p.mb --unified", "test");
+    let (message, found) = limited(memory, "test p.mb", "test");
     let limit = "the `default` profile allows at most 67108864 bytes";
     assert!(message.contains(limit), "{message}");
     let sites = ["lib.mb:8:21", calls[0], calls[1]];
     assert_eq!(found, expected(&[("V0001", &sites)]));
-    let (_, found) = limited(memory, "test p.mb --unified --interpreter", "test");
+    let (_, found) = limited(memory, "test p.mb --interpreter", "test");
     assert_eq!(found[0].1[1..], calls, "{found:?}");
 }
 
@@ -426,7 +426,7 @@ fn bad({params}) -> bool {{
 "#
         );
         ws.write("p.mb", &source);
-        let found = reports(&ws, "check p.mb --unified");
+        let found = reports(&ws, "check p.mb");
         let (first, sites) = &found[0];
         assert_eq!(first, code, "{value}: {found:?}");
         assert!(sites[0].starts_with("p.mb:8:"), "{value}: {found:?}");
@@ -440,7 +440,7 @@ fn d4_9_the_stream_is_the_same_in_a_pipe_and_on_a_terminal() {
     ws.write("rates.mb", RATES);
     ws.write("split.mb", SPLIT);
     for engine in ENGINES {
-        let command = format!("test split.mb --unified{engine}");
+        let command = format!("test split.mb{engine}");
         let piped = ws.run(&format!("{command} --json")).stdout;
         let piped = String::from_utf8(piped).unwrap();
         let (terminal, _) = on_a_terminal(&ws, &format!("{command} --json"));
@@ -469,7 +469,7 @@ test "wide division" { assert ratio(1, 0) == 0; }
     ws.write("p.mb", source);
     for engine in ENGINES {
         assert_eq!(
-            reports(&ws, &format!("test p.mb --unified{engine}")),
+            reports(&ws, &format!("test p.mb{engine}")),
             expected(&[
                 ("V0001", &["p.mb:8:33", "p.mb:4:49", "p.mb:10:35"]),
                 ("V0001", &["p.mb:9:60", "p.mb:11:31"]),

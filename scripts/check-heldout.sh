@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Compare `milkybar scan` on examples/heldout with expected-ground-truth.txt, once through the
-# legacy frontend and once with --unified.
-# False HOLDS/VIOLATED, missing or unlisted goals, crashes, a VIOLATED its VM replay does not
-# confirm and a verdict that the two frontends do not share fail; UNKNOWN is reported as open.
+# Compare `milkybar scan` on examples/heldout with expected-ground-truth.txt.
+# False HOLDS/VIOLATED, missing or unlisted goals, crashes and a VIOLATED its VM replay does not
+# confirm fail; UNKNOWN is reported as open.
 set -euo pipefail
 export LC_ALL=C
 
@@ -56,74 +55,62 @@ done < <(comm -13 "$tmp/files" "$tmp/listed")
 
 total=$(wc -l <"$tmp/expected" | tr -d ' ')
 
-# compare_frontend NAME [--unified]
-compare_frontend() {
-    local frontend=$1 option=${2:-} before=$failures
-    local actual=$tmp/actual.$frontend
-    : >"$actual"
-    while IFS= read -r file; do
-        set +e
-        "$bin" scan "$dir/$file" ${option:+"$option"} >"$tmp/attack.out" 2>&1
-        rc=$?
-        set -e
-        if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
-            echo "FAIL $file ($frontend): scan exited $rc" >>"$tmp/report"
-            failures=$((failures + 1))
-            continue
-        fi
-        attacks=$(grep -cE '^ +line [0-9]+: .*  VIOLATED$' "$tmp/attack.out" || true)
-        confirmed=$(grep -c '^      vm: confirmed on ' "$tmp/attack.out" || true)
-        if [ "$attacks" -ne "$confirmed" ]; then
-            echo "FAIL $file ($frontend): $confirmed of $attacks VIOLATED goal(s) confirmed on the VM" >>"$tmp/report"
-            failures=$((failures + 1))
-        fi
-        sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|VIOLATED|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
-            "$tmp/attack.out" | while IFS='|' read -r goal verdict; do
-            goal=${goal%"${goal##*[![:space:]]}"}
-            printf '%s|%s|%s\n' "$file" "$goal" "$verdict"
-        done >>"$actual"
-    done <"$tmp/files"
-    sort -o "$actual" "$actual"
-
-    local open=0 agree=0
-    while IFS='|' read -r file goal want; do
-        got=$(awk -F'|' -v f="$file" -v g="$goal" '$1 == f && $2 == g { print $3; exit }' "$actual")
-        if [ -z "$got" ]; then
-            echo "FAIL $file ($frontend) \"$goal\": ground truth $want, engine reported no such goal" >>"$tmp/report"
-            failures=$((failures + 1))
-        elif [ "$got" = "$want" ]; then
-            agree=$((agree + 1))
-        elif [ "$want" = "VIOLATED" ] && [ "$got" = "HOLDS" ]; then
-            echo "FALSE-HOLDS $file ($frontend) \"$goal\": ground truth VIOLATED, engine HOLDS" >>"$tmp/report"
-            failures=$((failures + 1))
-        elif [ "$want" = "HOLDS" ] && [ "$got" = "VIOLATED" ]; then
-            echo "FALSE-VIOLATED $file ($frontend) \"$goal\": ground truth HOLDS, engine VIOLATED" >>"$tmp/report"
-            failures=$((failures + 1))
-        elif [ "$got" = "UNKNOWN" ]; then
-            echo "OPEN $file ($frontend) \"$goal\": ground truth $want, engine UNKNOWN" >>"$tmp/report"
-            open=$((open + 1))
-        else
-            echo "FAIL $file ($frontend) \"$goal\": ground truth $want, engine $got" >>"$tmp/report"
-            failures=$((failures + 1))
-        fi
-    done <"$tmp/expected"
-
-    while IFS='|' read -r file goal verdict; do
-        echo "FAIL $file ($frontend) \"$goal\": engine reported $verdict, but the goal is not in expected-ground-truth.txt" >>"$tmp/report"
+actual=$tmp/actual
+: >"$actual"
+while IFS= read -r file; do
+    set +e
+    "$bin" scan "$dir/$file" >"$tmp/attack.out" 2>&1
+    rc=$?
+    set -e
+    if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
+        echo "FAIL $file: scan exited $rc" >>"$tmp/report"
         failures=$((failures + 1))
-    done < <(awk -F'|' 'NR == FNR { seen[$1 "|" $2] = 1; next } !seen[$1 "|" $2]' "$tmp/expected" "$actual")
-    echo "heldout ($frontend): $total goal(s), $agree agree, $open open (UNKNOWN), $((failures - before)) failure(s)" >>"$tmp/summary"
-}
+        continue
+    fi
+    attacks=$(grep -cE '^ +line [0-9]+: .*  VIOLATED$' "$tmp/attack.out" || true)
+    confirmed=$(grep -c '^      vm: confirmed on ' "$tmp/attack.out" || true)
+    if [ "$attacks" -ne "$confirmed" ]; then
+        echo "FAIL $file: $confirmed of $attacks VIOLATED goal(s) confirmed on the VM" >>"$tmp/report"
+        failures=$((failures + 1))
+    fi
+    sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|VIOLATED|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
+        "$tmp/attack.out" | while IFS='|' read -r goal verdict; do
+        goal=${goal%"${goal##*[![:space:]]}"}
+        printf '%s|%s|%s\n' "$file" "$goal" "$verdict"
+    done >>"$actual"
+done <"$tmp/files"
+sort -o "$actual" "$actual"
 
-compare_frontend legacy
-compare_frontend unified --unified
-if ! diff "$tmp/actual.legacy" "$tmp/actual.unified" >"$tmp/frontends"; then
-    sed -n -e 's/^< /FAIL only legacy: /p' -e 's/^> /FAIL only unified: /p' "$tmp/frontends" >>"$tmp/report"
+open=0 agree=0
+while IFS='|' read -r file goal want; do
+    got=$(awk -F'|' -v f="$file" -v g="$goal" '$1 == f && $2 == g { print $3; exit }' "$actual")
+    if [ -z "$got" ]; then
+        echo "FAIL $file \"$goal\": ground truth $want, engine reported no such goal" >>"$tmp/report"
+        failures=$((failures + 1))
+    elif [ "$got" = "$want" ]; then
+        agree=$((agree + 1))
+    elif [ "$want" = "VIOLATED" ] && [ "$got" = "HOLDS" ]; then
+        echo "FALSE-HOLDS $file \"$goal\": ground truth VIOLATED, engine HOLDS" >>"$tmp/report"
+        failures=$((failures + 1))
+    elif [ "$want" = "HOLDS" ] && [ "$got" = "VIOLATED" ]; then
+        echo "FALSE-VIOLATED $file \"$goal\": ground truth HOLDS, engine VIOLATED" >>"$tmp/report"
+        failures=$((failures + 1))
+    elif [ "$got" = "UNKNOWN" ]; then
+        echo "OPEN $file \"$goal\": ground truth $want, engine UNKNOWN" >>"$tmp/report"
+        open=$((open + 1))
+    else
+        echo "FAIL $file \"$goal\": ground truth $want, engine $got" >>"$tmp/report"
+        failures=$((failures + 1))
+    fi
+done <"$tmp/expected"
+
+while IFS='|' read -r file goal verdict; do
+    echo "FAIL $file \"$goal\": engine reported $verdict, but the goal is not in expected-ground-truth.txt" >>"$tmp/report"
     failures=$((failures + 1))
-fi
+done < <(awk -F'|' 'NR == FNR { seen[$1 "|" $2] = 1; next } !seen[$1 "|" $2]' "$tmp/expected" "$actual")
 
-cat "$tmp/report" "$tmp/summary"
-echo "heldout: $failures failure(s)"
+cat "$tmp/report"
+echo "heldout: $total goal(s), $agree agree, $open open (UNKNOWN), $failures failure(s)"
 if [ "$failures" -ne 0 ]; then
     exit 1
 fi

@@ -65,7 +65,7 @@ fn d7_3_each_file_is_formatted_or_reported_on_its_own() {
     dir.write("orphan.mb", "import  \"missing.mb\" as m;");
     dir.write("cut.mb", cut);
     dir.write("new.mb", new);
-    let out = dir.run("fmt cut.mb ill_typed.mb new.mb orphan.mb --unified");
+    let out = dir.run("fmt cut.mb ill_typed.mb new.mb orphan.mb");
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     assert_eq!(dir.read("ill_typed.mb"), "fn f() -> u64 { return true; }\n");
@@ -75,7 +75,7 @@ fn d7_3_each_file_is_formatted_or_reported_on_its_own() {
         (cut.into(), new.into())
     );
 
-    let reported = |name: &str| stderr(&dir.run(&format!("check {name} --unified"))).to_string();
+    let reported = |name: &str| stderr(&dir.run(&format!("check {name}"))).to_string();
     assert!(reported("cut.mb").contains("error[L0101]"));
     assert!(reported("new.mb").contains("error[L0460]"));
     let expected = format!(
@@ -122,24 +122,21 @@ fn d7_4_c01_c02_a_change_of_layout_keeps_bytecode_gas_and_outcomes() {
             dir.write(name, &untidy);
         }
         let observe = |out: &str| {
-            let build = format!("build {root} --unified --out {out}");
+            let build = format!("build {root} --out {out}");
             dir.passes(&build);
             let home = dir.0.join(out).join(protocol);
             let name = fs::read_to_string(home.join("current")).unwrap();
             let bytecode = bytecode(&home.join("builds").join(name.trim_end()));
             assert!(!bytecode.is_empty());
             let runs = [
-                dir.passes(&format!("test {root} --unified")),
-                dir.passes(&format!("run {root} --unified {seed}")),
-                dir.passes(&format!("run {out}/{protocol} --unified {seed}")),
+                dir.passes(&format!("test {root}")),
+                dir.passes(&format!("run {root} {seed}")),
+                dir.passes(&format!("run {out}/{protocol} {seed}")),
             ];
             (name, (bytecode, runs))
         };
         let (before, untidy) = observe("before");
-        dir.passes(&format!(
-            "fmt {} --unified",
-            files().collect::<Vec<_>>().join(" ")
-        ));
+        dir.passes(&format!("fmt {}", files().collect::<Vec<_>>().join(" ")));
         let (after, tidy) = observe("after");
         assert!(untidy == tidy, "{root}");
         assert!(tidy.1[0].contains("(gas "), "{}", tidy.1[0]);
@@ -157,11 +154,11 @@ fn d7_5_check_lists_the_files_that_would_change() {
     let dir = Directory::new("check");
     dir.write("tidy.mb", TIDY);
     dir.write("untidy.mb", UNTIDY);
-    let out = dir.run("fmt tidy.mb untidy.mb --check --unified");
+    let out = dir.run("fmt tidy.mb untidy.mb --check");
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(text(&out), "untidy.mb\n");
     assert_eq!(dir.read("untidy.mb"), UNTIDY);
-    assert_eq!(dir.passes("fmt tidy.mb --check --unified"), "");
+    assert_eq!(dir.passes("fmt tidy.mb --check"), "");
 }
 
 #[test]
@@ -172,7 +169,7 @@ fn d7_5_an_unchanged_file_is_not_written() {
     let earlier = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     let file = fs::File::options().write(true).open(&path).unwrap();
     file.set_modified(earlier).unwrap();
-    assert_eq!(dir.passes("fmt tidy.mb --unified"), "");
+    assert_eq!(dir.passes("fmt tidy.mb"), "");
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), earlier);
 }
 
@@ -193,7 +190,7 @@ fn d7_5_links_and_permissions_stay_and_a_read_only_file_is_reported() {
     dir.write("sealed.mb", UNTIDY);
     set("sealed.mb", 0o444);
 
-    let out = dir.run("fmt sealed.mb link.mb --unified");
+    let out = dir.run("fmt sealed.mb link.mb");
     assert_eq!(out.status.code(), Some(1));
     let report = "error: failed to write sealed.mb, which stays unchanged: the file is read-only\n";
     assert_eq!(text(&out), report);
@@ -214,19 +211,9 @@ fn d7_5_links_and_permissions_stay_and_a_read_only_file_is_reported() {
 #[test]
 fn d7_5_usage_errors_come_before_any_file_is_read() {
     for (args, message) in [
-        (
-            &["missing.mb", "--unified", "--json"][..],
-            "unknown flag '--json'",
-        ),
-        (
-            &["missing.mb"],
-            "`fmt` is a preview command and needs --unified",
-        ),
-        (
-            &["-", "missing.mb", "--unified"],
-            "`-` cannot be used with other files",
-        ),
-        (&["--unified"], "missing operand"),
+        (&["missing.mb", "--json"][..], "unknown flag '--json'"),
+        (&["-", "missing.mb"], "`-` cannot be used with other files"),
+        (&[], "missing operand"),
     ] {
         let out = milkybar(&[&["fmt"], args].concat());
         assert_eq!(out.status.code(), Some(1), "{args:?}");
@@ -243,7 +230,7 @@ fn d7_5_usage_errors_come_before_any_file_is_read() {
 fn standard_input_is_formatted_to_standard_output() {
     let run = |args: &[&str], source: &str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_milkybar"))
-            .args([&["fmt", "-", "--unified"], args].concat())
+            .args([&["fmt", "-"], args].concat())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -296,13 +283,13 @@ import  \"../../shared.mb\" as shared;",
 #[test]
 fn d7_6_a_project_formats_its_roots_and_their_modules_in_its_directory() {
     let dir = project("project");
-    let command = "fmt --project app/milkybar.json --unified";
+    let command = "fmt --project app/milkybar.json";
     let out = dir.run(&format!("{command} --check"));
     assert_eq!(out.status.code(), Some(1));
     let listed = "app/src/one.mb\napp/src/two.mb\napp/lib/local.mb\napp/lib/deep.mb\n";
     assert_eq!(text(&out), listed);
     let one = "app/src/one.mb\napp/lib/local.mb\napp/lib/deep.mb\n";
-    let selected = "fmt one --project app/milkybar.json --check --unified";
+    let selected = "fmt one --project app/milkybar.json --check";
     assert_eq!(text(&dir.run(selected)), one);
 
     assert_eq!(dir.passes(command), "");
@@ -318,13 +305,13 @@ fn d7_6_a_project_formats_its_roots_and_their_modules_in_its_directory() {
         let args: Vec<_> = args.split(' ').collect();
         run_in(&dir.0.join("app"), &args)
     };
-    let again = inside("fmt --project milkybar.json --check --unified");
+    let again = inside("fmt --project milkybar.json --check");
     assert_eq!(
         (again.status.code(), text(&again)),
         (Some(0), String::new())
     );
 
-    let unknown = inside("fmt three --project milkybar.json --unified");
+    let unknown = inside("fmt three --project milkybar.json");
     assert_eq!(unknown.status.code(), Some(1));
     assert!(stderr(&unknown).starts_with("error: the project has no target `three`"));
 }
@@ -335,7 +322,7 @@ fn d7_6_a_link_out_of_the_project_is_reported_and_not_written() {
     let dir = project("project-link");
     fs::remove_file(dir.0.join("app/lib/deep.mb")).unwrap();
     std::os::unix::fs::symlink("../../shared.mb", dir.0.join("app/lib/deep.mb")).unwrap();
-    let out = dir.run("fmt --project app/milkybar.json --unified");
+    let out = dir.run("fmt --project app/milkybar.json");
     assert_eq!(out.status.code(), Some(1));
     let report = "app/lib/deep.mb leads out of the project directory, so it stays unchanged";
     assert_eq!(text(&out), format!("error: {report}\n"));

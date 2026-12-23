@@ -5,27 +5,17 @@ use crate::diag::Color;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
-    Protocols,
-    Implementations,
-    Unified,
+    Programs,
     VmTools,
     Diagnostics,
 }
 
 impl Group {
-    const ALL: [Self; 5] = [
-        Self::Protocols,
-        Self::Implementations,
-        Self::Unified,
-        Self::VmTools,
-        Self::Diagnostics,
-    ];
+    const ALL: [Self; 3] = [Self::Programs, Self::VmTools, Self::Diagnostics];
 
     fn heading(self) -> &'static str {
         match self {
-            Self::Protocols => "Protocols",
-            Self::Implementations => "Implementations",
-            Self::Unified => "Unified language (preview)",
+            Self::Programs => "Programs",
             Self::VmTools => "VM tools",
             Self::Diagnostics => "Diagnostics",
         }
@@ -116,47 +106,30 @@ const fn rep_opt(name: &'static str, value: &'static str, desc: &'static str) ->
     }
 }
 
-const fn hidden_opt(name: &'static str, value: &'static str, desc: &'static str) -> Flag {
-    Flag {
-        name,
-        value: Some(value),
-        desc,
-        hidden: true,
-        repeatable: false,
-    }
-}
-
-const JSON_FLAG: Flag = switch("--json", "emit structured JSON Lines diagnostics on stdout");
-
 const STDIN_FILENAME_FLAG: Flag = opt(
     "--stdin-filename",
     "PATH",
     "logical file path when reading from `-` (stdin)",
 );
 
-const UNIFIED_FLAG: Flag = switch(
-    "--unified",
-    "read the file as the unified language preview (required)",
-);
-
-const UNIFIED_JSON_FLAG: Flag = switch(
+const JSON_FLAG: Flag = switch(
     "--json",
-    "emit unified JSON Lines v2 on stdout and progress on stderr",
+    "emit JSON Lines v2 on stdout and progress on stderr",
 );
 
-const UNIFIED_PROFILE_FLAG: Flag = opt(
+const PROFILE_FLAG: Flag = opt(
     "--profile",
     "P",
     "VM profile: default (default) or researcher",
 );
 
-const UNIFIED_GAS_FLAG: Flag = opt(
+const GAS_FLAG: Flag = opt(
     "--gas",
     "N",
     "gas limit (required with --profile researcher)",
 );
 
-const UNIFIED_CONTRACTS_FLAG: Flag = switch(
+const CONTRACTS_FLAG: Flag = switch(
     "--contracts",
     "evaluate the `requires` and `ensures` clauses of every function that is called",
 );
@@ -187,22 +160,15 @@ const LOWER_PROFILE_FLAGS: &[Flag] = &[
 
 const COMMANDS: &[Command] = &[
     Command {
-        group: Group::Protocols,
+        group: Group::Programs,
         path: &["check"],
-        summary: "Run the static analyzer",
+        summary: "Check a program: types, effects and secrecy",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
             JSON_FLAG,
             STDIN_FILENAME_FLAG,
-            switch(
-                "--unified",
-                "check a unified language root (preview); --json then emits JSON Lines v2",
-            ),
-            switch(
-                "--all",
-                "also lower and verify every VM entry (with --unified)",
-            ),
+            switch("--all", "also lower and verify every VM entry"),
             switch(
                 "--contracts",
                 "lower the entries with their contracts evaluated (with --all)",
@@ -220,333 +186,25 @@ const COMMANDS: &[Command] = &[
             opt(
                 "--project",
                 "FILE",
-                "take roots and options from project FILE; operands are targets (with --unified)",
+                "take roots and options from project FILE; operands are targets",
             ),
         ],
         shared: &[],
-        notes: "Exits 1 on any error.\n\nWith --unified: parse, resolve, type-check, check effects and check secrecy, including the\nsecrecy of the code generated for each role. --all then lowers every role entry, `pub fn`,\n`test` and `property` under the profile and verifies the artifacts, so a file that passes\na plain check can still fail there. Nothing is executed or written, and no protocol verdict\nis given.",
+        notes: "Parse, resolve, type-check, check effects and check secrecy, including the secrecy of the\ncode generated for each role. Exits 1 on any error. --all then lowers every role entry, `pub fn`,\n`test` and `property` under the profile and verifies the artifacts, so a file that passes\na plain check can still fail there. Nothing is executed or written, and no protocol verdict\nis given.",
     },
     Command {
-        group: Group::Protocols,
-        path: &["run"],
-        summary: "Run a protocol on the VM (one session)",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--profile", "P", "VM profile: default or researcher"),
-            opt(
-                "--gas",
-                "N",
-                "gas limit (required with --profile researcher)",
-            ),
-            rep_opt("--tamper", "VAR", "corrupt every message carrying VAR"),
-            rep_opt("--drop", "VAR", "drop every message carrying VAR"),
-            switch("--unchecked", "run despite static errors"),
-            switch("--trace", "print each role's bindings"),
-            switch(
-                "--full-values",
-                "print points, scalars and digests in full on a terminal",
-            ),
-            opt(
-                "--seed",
-                "HEX",
-                "0x plus 64 lowercase hex digits; printed to stderr",
-            ),
-            hidden_opt("--engine", "E", "execution engine (only `vm` is accepted)"),
-            switch(
-                "--unified",
-                "run a unified language root or build directory (preview)",
-            ),
-            switch(
-                "--json",
-                "emit unified JSON Lines v2 on stdout (with --unified)",
-            ),
-            opt(
-                "--stdin-filename",
-                "PATH",
-                "logical file path when reading from `-` (with --unified)",
-            ),
-            switch(
-                "--contracts",
-                "evaluate the contracts of the functions called (with --unified)",
-            ),
-            opt(
-                "--events",
-                "FILE",
-                "replay the events in FILE on a protocol with handlers (with --unified)",
-            ),
-            opt(
-                "--event-limit",
-                "N",
-                "events to dispatch before the run is incomplete (with --events, default 10000)",
-            ),
-            opt(
-                "--policy",
-                "P",
-                "replay-v1 only prints sent messages, fifo-v1 also delivers them (with --events, default replay-v1)",
-            ),
-            opt(
-                "--project",
-                "FILE",
-                "take root and options from project FILE; the operand is a target (with --unified)",
-            ),
-        ],
-        shared: &[],
-        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session. `test` blocks do not run. Given a directory written by\n`build --unified`, validate the selected build and run it without its sources; --trace then\nis not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. Each message that a handler sends is only printed, unless --policy fifo-v1 delivers it\nat the same tick, after the events of the file at that tick.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --tamper,\n--drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.",
-    },
-    Command {
-        group: Group::Protocols,
-        path: &["scan"],
-        summary: "Search for attacks on every goal",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt(
-                "--engine",
-                "E",
-                "ast (default), vm (symbolic VM at vm-isa-2), or both",
-            ),
-            opt(
-                "--budget",
-                "N",
-                "attacker configurations to search (default 20000)",
-            ),
-            opt(
-                "--seed",
-                "HEX",
-                "0x plus 64 lowercase hex digits; printed to stderr",
-            ),
-            switch(
-                "--json",
-                "one JSON object per goal (see crates/milkybar-cli/README.md)",
-            ),
-            switch(
-                "--no-confirm-vm",
-                "skip the VM replay (--confirm-vm, the default, is a no-op)",
-            ),
-            switch(
-                "--full-values",
-                "print points, scalars and digests in full on a terminal",
-            ),
-            switch(
-                "--gas-detail",
-                "show replay gas per entry, not per session, on a terminal",
-            ),
-            hidden_switch("--confirm-vm", "replay attacks on the VM (default, no-op)"),
-            switch(
-                "--unified",
-                "scan the protocol of a unified language root (preview)",
-            ),
-            opt("--profile", "P", "replay VM profile: default or researcher"),
-            opt(
-                "--gas",
-                "N",
-                "replay gas limit (required with --profile researcher)",
-            ),
-        ],
-        shared: &[],
-        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.\n\nWith --unified: resolve and type-check the root first, and exit 1 without a verdict if that\nfails. A secrecy error of `check --unified` does not stop the scan. If the protocol uses a\nconstruct that the engine cannot read, such as an integer or `if`, every goal is UNSUPPORTED\nand names it. So is every goal of a protocol with handlers, where any error stops the scan.",
-    },
-    Command {
-        group: Group::Protocols,
-        path: &["compile"],
-        summary: "Lower every role to verified VM artifacts",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--profile", "P", "VM profile: default or researcher"),
-            opt(
-                "--gas",
-                "N",
-                "gas limit (required with --profile researcher)",
-            ),
-            switch(
-                "--emit-source-only",
-                "stop after generating type-checked source",
-            ),
-            switch(
-                "--legacy-sidecars",
-                "write self-contained milkybar-lower-manifest-2 sidecars, without shared source maps",
-            ),
-            opt("--out", "DIR", "output directory"),
-        ],
-        shared: &[],
-        notes: "Generate the implementation of every role and lower each entry to a verified artifact.",
-    },
-    Command {
-        group: Group::Protocols,
-        path: &["fuzz"],
-        summary: "Fuzz one role's lowered implementation on the VM",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--role", "R", "role to fuzz"),
-            opt("--profile", "P", "VM profile: default or researcher"),
-            opt(
-                "--gas",
-                "N",
-                "gas limit (required with --profile researcher)",
-            ),
-            opt("--iterations", "N", "fuzzing iterations"),
-            opt("--seed", "HEX", "seed"),
-            opt("--replay", "SCRIPT", "replay a saved script"),
-            switch("--unchecked", "fuzz despite static errors"),
-            switch(
-                "--unified",
-                "read the file as the unified language (preview)",
-            ),
-        ],
-        shared: &[],
-        notes: "Fuzz one role's lowered implementation on the VM. Exits 1 on an error, 2 on a finding,\n3 when the protocol cannot be fuzzed.",
-    },
-    Command {
-        group: Group::Protocols,
-        path: &["vm-run"],
-        summary: "Run lowered roles on the VM with an explicit profile",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--profile", "P", "VM profile: default or researcher"),
-            opt(
-                "--gas",
-                "N",
-                "gas limit (required with --profile researcher)",
-            ),
-            rep_opt("--tamper", "VAR", "corrupt every message carrying VAR"),
-            rep_opt("--drop", "VAR", "drop every message carrying VAR"),
-            opt(
-                "--seed",
-                "HEX",
-                "0x plus 64 lowercase hex digits; printed to stderr",
-            ),
-            switch("--unchecked", "run despite static errors"),
-            switch("--trace", "print each role's bindings"),
-            switch(
-                "--full-values",
-                "print points, scalars and digests in full on a terminal",
-            ),
-        ],
-        shared: &[],
-        notes: "`milkybar run` on the lowered roles, one session on the VM, printing the same lines.\nExits as `run` does.",
-    },
-    Command {
-        group: Group::Protocols,
-        path: &["lex"],
-        summary: "Print the tokens of a protocol",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[],
-        shared: &[],
-        notes: "",
-    },
-    Command {
-        group: Group::Protocols,
-        path: &["parse"],
-        summary: "Print the syntax tree of a protocol",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[],
-        shared: &[],
-        notes: "",
-    },
-    Command {
-        group: Group::Implementations,
-        path: &["lang", "check"],
-        summary: "Type-check an implementation-language file",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            switch("--secrecy", "fail on secrecy warnings and print counts"),
-            JSON_FLAG,
-            STDIN_FILENAME_FLAG,
-        ],
-        shared: &[],
-        notes: "Fails on a secret reaching a sink.",
-    },
-    Command {
-        group: Group::Implementations,
-        path: &["lang", "run"],
-        summary: "Run `test` blocks in the interpreter",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--fuel", "N", "interpreter fuel limit"),
-            opt("--mem", "N", "interpreter memory limit (bytes)"),
-            opt("--depth", "N", "interpreter call-depth limit"),
-        ],
-        shared: &[],
-        notes: "",
-    },
-    Command {
-        group: Group::Implementations,
-        path: &["lang", "test"],
-        summary: "Compile, check secrecy, and run `test` blocks on the VM",
-        operands_syntax: "<file.mb>...",
-        operands: (1, usize::MAX),
-        flags: &[
-            opt("--profile", "P", "VM profile: default or researcher"),
-            opt(
-                "--gas",
-                "N",
-                "gas limit (required with --profile researcher)",
-            ),
-            switch(
-                "--interpreter",
-                "run tests on the reference interpreter instead of the VM",
-            ),
-            opt(
-                "--fuel",
-                "N",
-                "interpreter fuel limit (requires --interpreter)",
-            ),
-            opt(
-                "--mem",
-                "N",
-                "interpreter memory limit in bytes (requires --interpreter)",
-            ),
-            opt(
-                "--depth",
-                "N",
-                "interpreter call-depth limit (requires --interpreter)",
-            ),
-        ],
-        shared: &[],
-        notes: "Compile each root file once, check secrecy, and run its root `test` blocks on vm-isa-2\nin source order (or on the reference interpreter with --interpreter). Continues across\nfiles; exits 1 if any root fails to compile, fails secrecy, has no `test` blocks, or has\na failing test.",
-    },
-    Command {
-        group: Group::Implementations,
-        path: &["lang", "ir"],
-        summary: "Print typed IR",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[],
-        shared: &[],
-        notes: "",
-    },
-    Command {
-        group: Group::Implementations,
-        path: &["lang", "audit"],
-        summary: "List `declassify` sites and secret sinks",
-        operands_syntax: "<file.mb>...",
-        operands: (1, usize::MAX),
-        flags: &[rep_opt("--secret", "FN.PARAM", "mark a parameter `secret`")],
-        shared: &[],
-        notes: "Compile the files as one program and list every `declassify` and every sink a secret\nreaches, one per line. Exits 1 on an error.",
-    },
-    Command {
-        group: Group::Unified,
+        group: Group::Programs,
         path: &["test"],
         summary: "Run the root's `test` blocks and properties",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
-            UNIFIED_FLAG,
             PROJECT_FLAG,
-            UNIFIED_JSON_FLAG,
+            JSON_FLAG,
             STDIN_FILENAME_FLAG,
-            UNIFIED_PROFILE_FLAG,
-            UNIFIED_GAS_FLAG,
-            UNIFIED_CONTRACTS_FLAG,
+            PROFILE_FLAG,
+            GAS_FLAG,
+            CONTRACTS_FLAG,
             switch(
                 "--interpreter",
                 "run on the reference interpreter instead of the VM",
@@ -584,16 +242,74 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, lower and verify the root's tests and properties,\nthen run them in source order, tests first. A property runs on every input in order until\none fails or --max-cases have run, and passes only if every input completes. With --samples\nit runs on N drawn inputs instead, and passes as sampled if one is admissible and none fails.\nWith --contracts a false `requires` or `ensures` clause is a failure; without it, contracts\nare only type-checked and show nothing.\nTests and properties of imported modules and the protocol do not run. Exits 1 if a\ncheck or a test fails, if a property fails or is incomplete, or if the root has neither.",
+        notes: "Make every check of `check`, lower and verify the root's tests and properties,\nthen run them in source order, tests first. A property runs on every input in order until\none fails or --max-cases have run, and passes only if every input completes. With --samples\nit runs on N drawn inputs instead, and passes as sampled if one is admissible and none fails.\nWith --contracts a false `requires` or `ensures` clause is a failure; without it, contracts\nare only type-checked and show nothing.\nTests and properties of imported modules and the protocol do not run. Exits 1 if a\ncheck or a test fails, if a property fails or is incomplete, or if the root has neither.",
     },
     Command {
-        group: Group::Unified,
+        group: Group::Programs,
+        path: &["run"],
+        summary: "Run a protocol on the VM (one session)",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            rep_opt("--tamper", "VAR", "corrupt every message carrying VAR"),
+            rep_opt("--drop", "VAR", "drop every message carrying VAR"),
+            switch("--trace", "print each role's bindings"),
+            switch(
+                "--full-values",
+                "print points, scalars and digests in full on a terminal",
+            ),
+            opt(
+                "--seed",
+                "HEX",
+                "0x plus 64 lowercase hex digits; printed to stderr",
+            ),
+            switch("--json", "emit JSON Lines v2 on stdout"),
+            opt(
+                "--stdin-filename",
+                "PATH",
+                "logical file path when reading from `-`",
+            ),
+            switch(
+                "--contracts",
+                "evaluate the contracts of the functions called",
+            ),
+            opt(
+                "--events",
+                "FILE",
+                "replay the events in FILE on a protocol with handlers",
+            ),
+            opt(
+                "--event-limit",
+                "N",
+                "events to dispatch before the run is incomplete (with --events, default 10000)",
+            ),
+            opt(
+                "--policy",
+                "P",
+                "replay-v1 only prints sent messages, fifo-v1 also delivers them (with --events, default replay-v1)",
+            ),
+            opt(
+                "--project",
+                "FILE",
+                "take root and options from project FILE; the operand is a target",
+            ),
+        ],
+        shared: &[],
+        notes: "Make every check of `check`, lower and verify the root's protocol, then run one session on\nthe VM and check every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of\ngas. `test` blocks do not run. Given a directory written by `build`, validate the selected\nbuild and run it without its sources; --trace then is not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. Each message that a handler sends is only printed, unless --policy fifo-v1 delivers it\nat the same tick, after the events of the file at that tick.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --tamper,\n--drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.",
+    },
+    Command {
+        group: Group::Programs,
         path: &["build"],
         summary: "Build the protocol or a `pub fn` into an output directory",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
-            UNIFIED_FLAG,
             PROJECT_FLAG,
             opt(
                 "--out",
@@ -605,48 +321,117 @@ const COMMANDS: &[Command] = &[
                 "NAME",
                 "root protocol or `pub fn` to build (default: the protocol)",
             ),
-            UNIFIED_JSON_FLAG,
+            JSON_FLAG,
             STDIN_FILENAME_FLAG,
-            UNIFIED_PROFILE_FLAG,
-            UNIFIED_GAS_FLAG,
-            UNIFIED_CONTRACTS_FLAG,
+            PROFILE_FLAG,
+            GAS_FLAG,
+            CONTRACTS_FLAG,
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, lower and verify the selected entry, then write an\nimmutable build to DIR/NAME/builds/ and select it in DIR/NAME/current. A failure leaves the\nselected build unchanged. Neither tests nor the protocol run. With --contracts the build\nevaluates contracts whenever it runs, and records that it does.",
+        notes: "Make every check of `check`, lower and verify the selected entry, then write an\nimmutable build to DIR/NAME/builds/ and select it in DIR/NAME/current. A failure leaves the\nselected build unchanged. Neither tests nor the protocol run. With --contracts the build\nevaluates contracts whenever it runs, and records that it does.",
     },
     Command {
-        group: Group::Unified,
+        group: Group::Programs,
+        path: &["scan"],
+        summary: "Search for attacks on every goal",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt(
+                "--engine",
+                "E",
+                "ast (default), vm (symbolic VM at vm-isa-2), or both",
+            ),
+            opt(
+                "--budget",
+                "N",
+                "attacker configurations to search (default 20000)",
+            ),
+            opt(
+                "--seed",
+                "HEX",
+                "0x plus 64 lowercase hex digits; printed to stderr",
+            ),
+            switch(
+                "--json",
+                "one JSON object per goal (see crates/milkybar-cli/README.md)",
+            ),
+            switch(
+                "--no-confirm-vm",
+                "skip the VM replay (--confirm-vm, the default, is a no-op)",
+            ),
+            switch(
+                "--full-values",
+                "print points, scalars and digests in full on a terminal",
+            ),
+            switch(
+                "--gas-detail",
+                "show replay gas per entry, not per session, on a terminal",
+            ),
+            hidden_switch("--confirm-vm", "replay attacks on the VM (default, no-op)"),
+            opt("--profile", "P", "replay VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "replay gas limit (required with --profile researcher)",
+            ),
+        ],
+        shared: &[],
+        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.\n\nThe root is resolved and type-checked first, and a failure exits 1 without a verdict.\nA secrecy error of `check` does not stop the scan. If the protocol uses a construct that the\nengine cannot read, such as an integer or `if`, every goal is UNSUPPORTED and names it. So is every goal of a protocol with handlers, where any error stops the scan.",
+    },
+    Command {
+        group: Group::Programs,
+        path: &["fuzz"],
+        summary: "Fuzz one role's lowered implementation on the VM",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--role", "R", "role to fuzz"),
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            opt("--iterations", "N", "fuzzing iterations"),
+            opt("--seed", "HEX", "seed"),
+            opt("--replay", "SCRIPT", "replay a saved script"),
+            switch("--unchecked", "fuzz despite static errors"),
+        ],
+        shared: &[],
+        notes: "Fuzz one role's lowered implementation on the VM. Exits 1 on an error, 2 on a finding,\n3 when the protocol cannot be fuzzed.",
+    },
+    Command {
+        group: Group::Programs,
         path: &["audit"],
         summary: "List secret flows and explicit releases",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
-        flags: &[UNIFIED_FLAG, PROJECT_TARGET_FLAG, STDIN_FILENAME_FLAG],
+        flags: &[PROJECT_TARGET_FLAG, STDIN_FILENAME_FLAG],
         shared: &[],
-        notes: "Make every check of `check --unified`, then list each release of role state and each sink a\nsecret reaches in the functions and role entries.",
+        notes: "Make every check of `check`, then list each release of role state and each sink a\nsecret reaches in the functions and role entries.",
     },
     Command {
-        group: Group::Unified,
+        group: Group::Programs,
         path: &["inspect"],
         summary: "Print the typed definitions and the protocol plan",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
-            UNIFIED_FLAG,
             PROJECT_TARGET_FLAG,
             switch("--ir", "print the typed program and plan (required)"),
             STDIN_FILENAME_FLAG,
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, then print the result.",
+        notes: "Make every check of `check`, then print the result.",
     },
     Command {
-        group: Group::Unified,
+        group: Group::Programs,
         path: &["fmt"],
         summary: "Lay out source without changing its tokens",
         operands_syntax: "<file.mb>...",
         operands: (1, usize::MAX),
         flags: &[
-            UNIFIED_FLAG,
             opt(
                 "--project",
                 "FILE",
@@ -661,55 +446,14 @@ const COMMANDS: &[Command] = &[
         notes: "Rewrite each file in the one layout of the unified language, which has no options and wraps\nno long line. Tokens and comments stay as they are. `-` reads standard input and writes\nthe result to standard output. A file only has to parse: its imports are not read, and no\nother check is made. A file that does not parse is reported and stays unchanged, and the\nothers are still formatted. With --project the files are the roots of the selected targets\nand the modules they import from the directory of the project file. Exits 1 if a file could not be formatted, or if --check finds\none that would change.",
     },
     Command {
-        group: Group::Unified,
+        group: Group::Programs,
         path: &["lsp"],
         summary: "Show diagnostics in an editor (LSP on stdin and stdout)",
         operands_syntax: "",
         operands: (0, 0),
-        flags: &[switch(
-            "--unified",
-            "read the open files as the unified language preview (required)",
-        )],
+        flags: &[],
         shared: &[],
-        notes: "Speak the Language Server Protocol 3.17 on standard input and output. The editor starts\nthis command. For the text on screen it shows what `check --unified` reports, and it finds\ndocument symbols, definitions of functions and their calls, and formats a document as `fmt`\ndoes. It checks the open files and the\ntargets of `milkybar.json` in the folder that the editor opens. No test, property or session\nruns, no file is written, and no protocol verdict is given. Exits 0 after `shutdown` and\n`exit`, 1 without `shutdown`, and 2 if a message header is malformed.",
-    },
-    Command {
-        group: Group::VmTools,
-        path: &["lower", "compile"],
-        summary: "Lower an entry to a verified artifact and manifest",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--entry", "NAME", "entry function name (required)"),
-            opt("--out", "ARTIFACT", "output artifact path (required)"),
-            rep_opt(
-                "--bytes-arg",
-                "NAME=K",
-                "bytes parameter width in 32-byte words",
-            ),
-            opt("--bytes-result", "K", "bytes result width in 32-byte words"),
-        ],
-        shared: LOWER_PROFILE_FLAGS,
-        notes: "Lower an entry to a verified vm-isa-2 artifact and sidecar manifest.",
-    },
-    Command {
-        group: Group::VmTools,
-        path: &["lower", "run"],
-        summary: "Lower and execute an entry on the VM",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--entry", "NAME", "entry function name (required)"),
-            rep_opt("--arg", "VALUE", "positional argument value"),
-            rep_opt(
-                "--bytes-arg",
-                "NAME=K",
-                "bytes parameter width in 32-byte words",
-            ),
-            opt("--bytes-result", "K", "bytes result width in 32-byte words"),
-        ],
-        shared: LOWER_PROFILE_FLAGS,
-        notes: "Lower and execute an entry on the reference VM.",
+        notes: "Speak the Language Server Protocol 3.17 on standard input and output. The editor starts\nthis command. For the text on screen it shows what `check` reports, and it finds\ndocument symbols, definitions of functions and their calls, and formats a document as `fmt`\ndoes. It checks the open files and the\ntargets of `milkybar.json` in the folder that the editor opens. No test, property or session\nruns, no file is written, and no protocol verdict is given. Exits 0 after `shutdown` and\n`exit`, 1 without `shutdown`, and 2 if a message header is malformed.",
     },
     Command {
         group: Group::VmTools,
@@ -744,10 +488,6 @@ const COMMANDS: &[Command] = &[
             rep_opt("--arg", "NAME=VALUE", "pin a public parameter value"),
             opt("--samples", "N", "number of samples"),
             opt("--seed", "N", "PRNG seed"),
-            switch(
-                "--unified",
-                "read the file as the unified language (preview)",
-            ),
             rep_opt(
                 "--bytes-arg",
                 "NAME=K",
@@ -757,20 +497,6 @@ const COMMANDS: &[Command] = &[
         ],
         shared: LOWER_PROFILE_FLAGS,
         notes: "Check an entry for secret-dependent branches and memory addresses across samples.\nExits 0 if no leak observed, 1 on an error, 2 on a leak, 3 if a sample traps or exhausts gas.",
-    },
-    Command {
-        group: Group::VmTools,
-        path: &["lower", "run-tests"],
-        summary: "Run `test` blocks differentially (interpreter vs VM)",
-        operands_syntax: "<file.mb>",
-        operands: (1, 1),
-        flags: &[
-            opt("--fuel", "N", "interpreter fuel limit"),
-            opt("--interp-mem", "N", "interpreter memory limit (bytes)"),
-            opt("--interp-depth", "N", "interpreter call-depth limit"),
-        ],
-        shared: LOWER_PROFILE_FLAGS,
-        notes: "Run `test` blocks differentially between the interpreter and the VM.",
     },
     Command {
         group: Group::Diagnostics,
@@ -784,7 +510,7 @@ const COMMANDS: &[Command] = &[
     },
 ];
 
-const GROUPS: &[&str] = &["lang", "lower"];
+const GROUPS: &[&str] = &["lower"];
 
 fn find_command(path: &[&str]) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.path == path)
@@ -802,8 +528,7 @@ fn group_commands(group: &str) -> impl Iterator<Item = &'static Command> {
 
 fn group_summary(group: &str) -> &'static str {
     match group {
-        "lang" => "Type-check, run, inspect, or audit implementation-language files",
-        "lower" => "Lower, execute, test, or constant-time-check VM artifacts",
+        "lower" => "Execute or constant-time-check VM artifacts",
         _ => "",
     }
 }
@@ -829,7 +554,7 @@ pub fn root_help() -> String {
     let _ = writeln!(
         out,
         "\nGlobal options:\n  {:<width$}Colorize terminal diagnostics (default: auto)\n  {:<width$}Print the version and exit\n  {:<width$}Show help\n\n\
-         Examples:\n  milkybar check examples/goals/schnorr.mb\n  milkybar lang check examples/lang/modmul256.mb\n\n\
+         Examples:\n  milkybar check examples/goals/schnorr.mb\n  milkybar test examples/lang/modmul256.mb\n\n\
          Run `milkybar help <command>` or `milkybar <command> --help` for details.",
         "--color <auto|always|never>", "--version", "-h, --help",
     );
@@ -1350,14 +1075,14 @@ mod tests {
                 ("--drop", Some("-y"))
             ]
         );
-        assert!(args.has("--trace") && !args.has("--unchecked"));
+        assert!(args.has("--trace") && !args.has("--json"));
         assert_eq!(args.value("--tamper"), Some("x"));
     }
 
     #[test]
     fn the_last_value_wins() {
         let Invocation::Run { args, .. } =
-            invoke(&["vm-run", "f.mb", "--gas", "1", "--gas", "2"]).unwrap()
+            invoke(&["run", "f.mb", "--gas", "1", "--gas", "2"]).unwrap()
         else {
             panic!("expected Run");
         };
@@ -1369,8 +1094,8 @@ mod tests {
     fn option_values_are_not_misread_as_global_flags() {
         let Invocation::Run { args, color, .. } = invoke(&[
             "lower",
-            "run",
-            "missing.mb",
+            "exec",
+            "missing.mbvm",
             "--entry",
             "f",
             "--profile",
@@ -1421,16 +1146,18 @@ mod tests {
             (&["run", "f.mb", "--seed"], "--seed needs a value"),
             (&["check"], "missing operand"),
             (&["check", "a.mb", "b.mb"], "unexpected argument 'b.mb'"),
-            (&["lang", "check"], "missing operand"),
-            (&["lang", "audit"], "missing operand"),
+            (&["fmt"], "missing operand"),
+            (&["lower", "exec"], "missing operand"),
             (
-                &["lang", "check", "f.mb", "--secret", "a.b"],
-                "`--secret` can only apply to `lang audit`",
+                &["lower", "exec", "f.mbvm", "--samples", "2"],
+                "`--samples` can only apply to `lower ct`",
             ),
             (
-                &["lower", "run", "f.mb", "--bogus"],
+                &["lower", "exec", "f.mbvm", "--bogus"],
                 "unknown flag '--bogus'",
             ),
+            (&["check", "f.mb", "--unified"], "unknown flag '--unified'"),
+            (&["lang", "check", "f.mb"], "unknown command 'lang'"),
         ] {
             assert_eq!(invoke(args).unwrap_err().message, err, "{args:?}");
         }
@@ -1446,21 +1173,16 @@ mod tests {
             suggest_action("lower", "exc").as_deref(),
             Some("lower exec")
         );
-        assert_eq!(
-            suggest_action("lang", "chck").as_deref(),
-            Some("lang check")
-        );
     }
 
     #[test]
-    fn lang_audit_takes_many_files() {
-        let Invocation::Run { args, .. } =
-            invoke(&["lang", "audit", "a.mb", "--secret", "f.k", "b.mb"]).unwrap()
+    fn fmt_takes_many_files() {
+        let Invocation::Run { args, .. } = invoke(&["fmt", "a.mb", "--check", "b.mb"]).unwrap()
         else {
             panic!("expected Run");
         };
-        assert_eq!(args.operands, ["audit", "a.mb", "b.mb"]);
-        assert_eq!(args.value("--secret"), Some("f.k"));
+        assert_eq!(args.operands, ["a.mb", "b.mb"]);
+        assert!(args.has("--check"));
     }
 
     #[test]

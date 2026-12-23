@@ -18,6 +18,7 @@ impl Json {
         Self::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
+    #[cfg(test)]
     pub(crate) fn rendered(&self) -> Self {
         Self::Rendered(self.to_string().into())
     }

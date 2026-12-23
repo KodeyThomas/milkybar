@@ -48,10 +48,10 @@ Tokens alone do not separate `Vector<u8, 2>` from `a < b`, a block from a struct
 ## Commands
 
 ```sh
-milkybar fmt src/approval.mb --unified            # rewrite the file
-milkybar fmt src/*.mb --check --unified           # list the files that would change
-milkybar fmt - --unified < approval.mb            # standard input to standard output
-milkybar fmt --project milkybar.json --unified    # every root and its imports
+milkybar fmt src/approval.mb                      # rewrite the file
+milkybar fmt src/*.mb --check                     # list the files that would change
+milkybar fmt - < approval.mb                      # standard input to standard output
+milkybar fmt --project milkybar.json              # every root and its imports
 ```
 
 ## Decisions

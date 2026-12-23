@@ -6,18 +6,16 @@ pure entry functions per role. The host owns scheduling, the network and the
 RNG; an entry only maps `(state, inbox, randomness)` to `(state, outbox)`, so no
 VM change is needed. `milkybar-core` does not depend on this crate.
 
-```sh
-milkybar compile examples/schnorr.mb --profile default --out DIR
-milkybar compile examples/schnorr.mb --emit-source-only --out DIR   # source only
-```
+The commands lower a protocol [directly](#protocol-plans-unified-language-p7) and use none of the
+generated source. The generator remains as a library, for the tests that compare the two, until the
+[last part of the retirement](../../docs/single-language/01c-legacy-retirement.md#what-can-be-deleted).
 
 `generate(&Protocol) -> Generated` returns the generated code, the per-role
 layouts, the messages, the draws and a call schedule. `Generated::program()` is
 the program: a root module (WS17, `crates/milkybar-lang/README.md`) whose
 `import` lines (`Generated::imports`) load the `lib/lang` modules of the
 protocol's group profile, followed by the generated code. It checks on its own,
-`milkybar lang check DIR/<Protocol>.mb`, since `std/` paths resolve to the
-embedded `lib/lang`.
+since `std/` paths resolve to the embedded `lib/lang`.
 
 The group profile selects a `Backend` (`Generated::backend`), which supplies the
 imports, the point type and the encoding lengths. The generated code imports
@@ -40,11 +38,7 @@ has no line of `<Protocol>.mb` (line 0 in the sidecars; `milkybar_proto::program
 
 `tests/differential.rs` runs both: the legacy examples, and the secp256k1
 twin of each (`group::twin` names the secp256k1 profile in every Ristretto255 declaration) together
-with `examples/groups/`. `milkybar-host` (`milkybar vm-run`, `milkybar fuzz`,
-`milkybar scan`'s VM replay) runs both profiles. `milkybar compile` refuses a protocol with static errors
-(it runs the analyzer and prints its diagnostics, as `milkybar run` does, but
-has no `--unchecked`), refuses to write a program that does not type-check,
-then lowers every role (see "Artifacts and manifest").
+with `examples/groups/`. `milkybar-host` runs both profiles.
 
 ## Values
 
@@ -228,7 +222,7 @@ before receivers, then verify entries.
 `plan::compile(root, source)` checks a mixed module with `milkybar_lang::preview`
 and returns a `plan::Program`: the typed functions and tests, and a `Plan` when
 the root has a protocol. A program with an error has no plan. The
-`--unified` commands of `milkybar-cli` use it, through `Program::new`, which plans a
+commands of `milkybar-cli` use it, through `Program::new`, which plans a
 module that is already checked.
 
 A plan's `Sequence` holds bindings, messages, computations and transitions,
@@ -769,16 +763,15 @@ hashes concatenate computed values. `artifact::Vm` runs them as an `Executor`
 and records the gas of every call; a `REVERT` tag resolves to the generated
 `assert`, hence to the protocol span.
 
-`milkybar compile <file> --profile <default|researcher> [--gas N] --out DIR`
-writes `DIR/<Protocol>.mb`, one `DIR/<Role>.mbvm` per role,
-`DIR/<Protocol>.verify_global.mbvm` when there is a global block (role names
+`milkybar build <file> --out DIR` writes a [build](../milkybar-cli/README.md#programs) with
+one `<Role>.mbvm` per role,
+`<Protocol>.verify_global.mbvm` when there is a global block (role names
 hold no `.`, so the paths never collide), one `milkybar lower exec` sidecar
 per entry, `<artifact>.<entry>.manifest.json` (so each entry also runs on its
-own: `milkybar lower exec DIR/Prover.mbvm --entry Prover_setup ...`), one source
+own: `milkybar lower exec BUILD/Prover.mbvm --entry Prover_setup ...`), one source
 map per artifact, `<artifact>.map.json`, that its sidecars share (see
-[sidecar formats](../milkybar-lower/README.md#sidecar-formats);
-`--legacy-sidecars` writes self-contained sidecars instead), and the
-protocol manifest `DIR/<Protocol>.manifest.json`
+[sidecar formats](../milkybar-lower/README.md#sidecar-formats)), and the
+protocol manifest `<Protocol>.manifest.json`
 (`milkybar-proto-manifest-5`):
 
 - `source_sha256` of the protocol text; `isa` and `gas_schedule`, named from

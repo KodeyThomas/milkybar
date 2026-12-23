@@ -53,8 +53,7 @@ symbol, the VM `Outcome` (hence gas) and, for a `REVERT`, the protocol
 `vm-isa-2` a tag is an ordinal within the function the origin names). A trap,
 out-of-gas, a `REVERT` without a protocol tag at its origin or a harness
 error ends the whole run as `Unknown`, naming the role, entry, session and, for
-a trap, the line of the generated program (`<Protocol>.mb` from
-`milkybar compile`). Never a pass, never a rejection.
+a trap, the line in the root or in the generated program. Never a pass, never a rejection.
 
 ## Networks and draws
 
@@ -109,25 +108,22 @@ source follows its own:
 `tests/aborted_session.rs` covers this: in session 0 a role stops at an
 `assert` before drawing, and session 1 still matches `runtime::replay`.
 
-## Mirroring `milkybar run`
+## `milkybar run` and the reference runtime
 
 ```sh
-milkybar vm-run examples/schnorr.mb --profile default --seed 5 --tamper s
-milkybar vm-run FILE --profile researcher --gas N [--drop VAR]... [--trace] [--unchecked]
+milkybar run examples/schnorr.mb --tamper s
+milkybar run FILE --profile researcher --gas N [--drop VAR]... [--trace]
 ```
 
-`milkybar vm-run` runs one session through `FaultNetwork` and prints
-`host_output` on stdout; `--trace` also lists each entry's gas on stderr.
-Roles lower for `vm-isa-2` on gas schedule 2, as in `milkybar compile`,
-`lower`, `fuzz` and `scan` (its VM replay).
-`--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
-so the two print byte-for-byte the same output for one seed; it takes no
-other seed. Without `--seed` it draws from the OS RNG.
-Exit codes, as `milkybar run`'s: 0 every check passed, 1 a usage error, a
+`milkybar run` runs one session; `--trace` also lists each entry's gas on stderr.
+Roles lower for `vm-isa-2` on gas schedule 2, as in `build`, `fuzz` and
+`scan` (its VM replay).
+`--seed 0x<64 hex digits>` fixes the draws. Without `--seed` they come from the OS.
+Exit codes: 0 every check passed, 1 a usage error, a
 check failed, a role trapped or stopped, or a message was dropped, 3 the VM
 ran out of gas or hit a profile limit (the reason on stderr).
 
-`report::host_output` prints a host run as `milkybar run` does
+`report::host_output` prints a host run as the reference runtime does
 (`milkybar_oracle::runtime_output` is the runtime's side): the wire values, with
 `--trace` every role's final values, and one PASS/FAIL line per check. Where
 the runtime evaluates every check, the host stops a role at its first failed

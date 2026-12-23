@@ -17,7 +17,7 @@ The analyzer's errors come in two kinds (`Diagnostic::discipline`):
   same entry name). Nothing compiles.
 - **discipline**: an unsafe flow in a well-formed protocol: a secret or nonce
   sent without `reveal`, nonce reuse, a bare `random(...)` inside an
-  expression, a constant `inv(0)`. `check`, `run` and `compile` refuse it like
+  expression, a constant `inv(0)`. `check`, `run` and `build` refuse it like
   any error, but `scan` still compiles the protocol to replay its VIOLATED verdicts on
   the VM.
 

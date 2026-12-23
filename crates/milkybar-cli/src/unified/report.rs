@@ -6,6 +6,7 @@ use milkybar_lang::{Diagnostic, Severity, SourceMap, Span};
 use milkybar_source::{FileSpan, SourceId, Stage, diagnostic_json_v2};
 
 use super::property::Sampling;
+use crate::diag::ascii;
 use crate::json::Json;
 use crate::lower::hex_of;
 
@@ -222,6 +223,9 @@ impl Report {
             );
         } else if self.lists_passes {
             match reason {
+                Some(reason) if crate::tty::stdout_is_tty() && !crate::tty::unicode() => {
+                    println!("{}: {status} ({})", stage.as_str(), ascii(&reason));
+                }
                 Some(reason) => println!("{}: {status} ({reason})", stage.as_str()),
                 None => println!("{}: {status}", stage.as_str()),
             }

@@ -25,7 +25,7 @@ test "three percent" {
 `test` runs the property on every `u16`, from 0 upwards:
 
 ```console fails
-$ milkybar test fee.mb --unified
+$ milkybar test fee.mb
 ok: three percent (gas …)
 FAIL fee_is_smaller (for amount = 21846, it trapped: ArithmeticOverflow; 21846 of 65536 case(s) completed)
 error[V0001]: property `fee_is_smaller` failed: for amount = 21846, it trapped: ArithmeticOverflow; 21846 of 65536 case(s) completed
@@ -51,7 +51,7 @@ Multiply in a wider type:
 ```
 
 ```console
-$ milkybar test fee.mb --unified
+$ milkybar test fee.mb
 ok: three percent (gas …)
 ok: fee_is_smaller (all 65536 case(s) of `amount: u16`)
 summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive
@@ -72,7 +72,7 @@ A `where` filter limits a property to the inputs it is about. For example, a fee
 ```
 
 ```console
-$ milkybar test fee.mb --unified
+$ milkybar test fee.mb
 ok: three percent (gas …)
 ok: fee_is_smaller (all 65536 case(s) of `amount: u16`)
 ok: fee_is_charged (all 65502 admissible case(s) of `amount: u16`, 34 excluded)
@@ -98,7 +98,7 @@ property fee_is_smaller(amount: u32) {
 By default a property stops after 65536 inputs. It then counts as `incomplete`, which is not a pass:
 
 ```console fails
-$ milkybar test large.mb --unified
+$ milkybar test large.mb
 incomplete: property fee_is_smaller (the case limit was reached; 65536 of 4294967296 case(s) completed)
 error[V0006]: property `fee_is_smaller` is incomplete: the case limit was reached; 65536 of 4294967296 case(s) completed
   --> large.mb:5:10
@@ -113,7 +113,7 @@ summary: 0 test(s) passed, 0 failed; 0 of 1 property(s) exhaustive
 You can raise the limit with `--max-cases`, or draw inputs at random with `--samples`:
 
 ```console
-$ milkybar test large.mb --unified --samples 1000
+$ milkybar test large.mb --samples 1000
 seed: 0x…
 ok: fee_is_smaller (1000 sample(s) passed)
 summary: 0 test(s) passed, 0 failed; 1 of 1 property(s) sampled by uniform-v1 with seed 0x…

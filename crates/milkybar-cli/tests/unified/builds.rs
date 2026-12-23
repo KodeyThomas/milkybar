@@ -42,13 +42,13 @@ fn session(ws: &Workspace, dir: &str, command: &str) -> (String, Vec<String>) {
 /// What the protocol in `dir/p.mb` reports, which is the same from source and from its build.
 fn failures(ws: &Workspace, dir: &str, mode: &str) -> Vec<Report> {
     let _ = fs::remove_dir_all(ws.0.join("o"));
-    ws.passes(&format!("build {dir}/p.mb --unified{mode} --out o"));
+    ws.passes(&format!("build {dir}/p.mb{mode} --out o"));
     let home = fs::read_dir(ws.0.join("o")).unwrap().next().unwrap();
     fs::rename(home.unwrap().path(), ws.0.join("o/built")).unwrap();
-    let source = session(ws, dir, &format!("run p.mb --unified{mode} --seed {SEED}"));
-    let build = session(ws, "", &format!("run o/built --unified --seed {SEED}"));
+    let source = session(ws, dir, &format!("run p.mb{mode} --seed {SEED}"));
+    let build = session(ws, "", &format!("run o/built --seed {SEED}"));
     assert_eq!(build, source, "{dir} {mode}");
-    recorded(&ws.stream(&format!("run o/built --unified --seed {SEED}")))
+    recorded(&ws.stream(&format!("run o/built --seed {SEED}")))
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn d5_2_a_build_names_the_places_and_calls_in_other_files() {
     ws.write("rates.mb", RATES);
     let sites = ["../rates.mb:2:12", calls[0], calls[1]];
     assert_eq!(failures(&ws, "sub", ""), expected(&[("V0001", &sites)]));
-    let from_above = recorded(&ws.stream("run sub/p.mb --unified"));
+    let from_above = recorded(&ws.stream("run sub/p.mb"));
     let sites = ["rates.mb:2:12", "sub/p.mb:3:12", "sub/p.mb:9:26"];
     assert_eq!(from_above, expected(&[("V0001", &sites)]));
 
@@ -209,8 +209,8 @@ fn d5_3_a_build_reports_without_its_sources() {
     fs::create_dir(ws.0.join("sub")).unwrap();
     ws.write("rates.mb", RATES);
     ws.write("sub/p.mb", SPLIT);
-    ws.passes("build sub/p.mb --unified --out o");
-    let run = "run o/Split --unified";
+    ws.passes("build sub/p.mb --out o");
+    let run = "run o/Split";
     let reported = || {
         let json = text(&ws.run(&format!("{run} --json")));
         (ws.fails(run, 1), on_a_terminal(&ws, run), json)
@@ -259,7 +259,7 @@ protocol P {
 }
 "#,
     );
-    ws.passes("build p.mb --unified --out o");
+    ws.passes("build p.mb --out o");
     let delivered = r#"{ "tick": 1, "to": "A", "on": "receive", "from": "B", "type": "u64", "payload": "0000000000000000" }"#;
     let expired = r#"{ "tick": 1, "to": "A", "on": "timeout" }"#;
     for (events, reports) in [
@@ -272,10 +272,10 @@ protocol P {
     ] {
         let list = format!(r#"{{ "format": "milkybar-events-1", "events": [{events}] }}"#);
         ws.write("list.json", &list);
-        let source = session(&ws, "", "run p.mb --unified --events list.json");
-        let build = session(&ws, "", "run o/P --unified --events list.json");
+        let source = session(&ws, "", "run p.mb --events list.json");
+        let build = session(&ws, "", "run o/P --events list.json");
         assert_eq!(build, source, "{events}");
-        let found = recorded(&ws.stream("run o/P --unified --events list.json"));
+        let found = recorded(&ws.stream("run o/P --events list.json"));
         assert_eq!(found, expected(reports), "{events}");
     }
 }
@@ -422,13 +422,13 @@ protocol P {
         ),
     ] {
         ws.write("p.mb", &source.replace("STEP", step));
-        ws.passes("build p.mb --unified --out o");
+        ws.passes("build p.mb --out o");
         for is_shared in [true, false] {
             let _ = fs::remove_dir_all(ws.0.join("copy"));
             ws.copy_selected("o/P", "copy");
             to_older_formats(&ws, "copy", is_shared);
             let before = ws.files("copy");
-            let out = ws.run("run copy --unified");
+            let out = ws.run("run copy");
             let shown = |bytes| String::from_utf8(bytes).unwrap();
             assert_eq!(shown(out.stdout), outcome, "{step}");
             assert_eq!(shown(out.stderr), error, "{step}");
@@ -461,7 +461,7 @@ fn d5_4_a_function_build_runs_an_entry_and_names_other_files() {
 pub fn share(n: u64) -> u64 { return rates::per_head(100, n); }
 "#,
     );
-    ws.passes("build p.mb --unified --entry share --out o");
+    ws.passes("build p.mb --entry share --out o");
     ws.copy_selected("o/share", "copy");
     let exec = |n: u64| {
         let args = format!("--profile default --arg {n}");
@@ -485,7 +485,7 @@ fn d5_6_a_map_that_contradicts_its_build_never_runs() {
     }
 
     let ws = Workspace::new("d5_6");
-    ws.passes("build approval.mb --unified --out o");
+    ws.passes("build approval.mb --out o");
     let (map, manifest) = (
         "Server.mbvm.map.json",
         "Server.mbvm.Server_verify.manifest.json",
@@ -581,13 +581,13 @@ fn d5_6_a_map_that_contradicts_its_build_never_runs() {
         let _ = fs::remove_dir_all(ws.0.join("copy"));
         ws.copy_selected("o/Approval", "copy");
         alter(&ws, "copy", file, change);
-        let out = ws.run("run copy --unified");
+        let out = ws.run("run copy");
         let shown = text(&out);
         assert!(out.stdout.is_empty(), "nothing ran: {shown}");
         assert!(shown.starts_with("error[V0004]: "), "{shown}");
         assert!(shown.contains(reason), "{reason}: {shown}");
         assert!(shown.ends_with("\nverify failed\n"), "{shown}");
-        let stream = ws.stream("run copy --unified");
+        let stream = ws.stream("run copy");
         assert_eq!(stream.status("verify"), "failed");
         assert_eq!(stream.status("execute"), "skipped");
     }
@@ -599,9 +599,9 @@ fn d5_7_a_map_lists_each_site_once_in_order() {
     fs::create_dir(ws.0.join("sub")).unwrap();
     ws.write("rates.mb", RATES);
     ws.write("sub/p.mb", SPLIT);
-    ws.passes("build sub/p.mb --unified --out o");
+    ws.passes("build sub/p.mb --out o");
     let build = ws.selected("o/Split");
-    ws.passes("build sub/p.mb --unified --out again");
+    ws.passes("build sub/p.mb --out again");
     assert_eq!(ws.selected("again/Split").file_name(), build.file_name());
 
     let map = fs::read_to_string(build.join("B.mbvm.map.json")).unwrap();
@@ -621,13 +621,13 @@ fn d5_7_a_map_lists_each_site_once_in_order() {
 #[test]
 fn d5_8_a_file_that_the_build_does_not_list_is_not_read() {
     let ws = Workspace::new("d5_8");
-    ws.passes("build approval.mb --unified --out o");
-    let expected = ws.passes("run o/Approval --unified");
+    ws.passes("build approval.mb --out o");
+    let expected = ws.passes("run o/Approval");
     fs::write(ws.selected("o/Approval").join(".DS_Store"), "x").unwrap();
     ws.copy_selected("o/Approval", "copy");
     ws.write("copy/Extra.mbvm.map.json", "{");
     for build in ["o/Approval", "copy"] {
-        assert_eq!(ws.passes(&format!("run {build} --unified")), expected);
+        assert_eq!(ws.passes(&format!("run {build}")), expected);
     }
 }
 
@@ -733,7 +733,7 @@ fn c60_entries_from_earlier_compilers_run_outside_a_build() {
             "outcome: REVERT\nclass: REJECTION\n\
              rejection: assert in B_step_s_0 at line 34 (tag 2)\ngas_used: 669\n",
         );
-        let out = ws.run(&format!("run {dir} --unified"));
+        let out = ws.run(&format!("run {dir}"));
         assert_eq!(out.status.code(), Some(1));
         assert!(out.stdout.is_empty(), "nothing ran");
         let reason = format!("{dir} holds no build: it has neither `build.json` nor `current`");
@@ -774,9 +774,9 @@ fn c174_builds_from_earlier_compilers_run_as_they_did() {
             "protocol P\n  [s] A -> B send n: 0000000000000004\n  verify B: PASS\n  verify: PASS\n",
         ),
     ] {
-        assert_eq!(ws.passes(&format!("run {home} --unified")), transcript);
+        assert_eq!(ws.passes(&format!("run {home}")), transcript);
         let build = ws.selected(home);
-        let command = format!("run {} --unified", build.display());
+        let command = format!("run {}", build.display());
         assert_eq!(ws.passes(&command), transcript);
         for policy in ["replay-v1", "fifo-v1"] {
             let out = ws.run(&format!("{command} --events events.json --policy {policy}"));
@@ -934,10 +934,10 @@ fn damaged_artifacts_from_earlier_compilers_never_run() {
         ws.copy_selected(home, "copy");
         ws.change(&format!("copy/{file}"), from, to);
         let stale = format!("`{file}` does not match its recorded digest");
-        refuses("run copy --unified", &stale);
+        refuses("run copy", &stale);
         ws.copy_selected(home, "copy");
         ws.change_payload("copy", file, from, to);
-        refuses("run copy --unified", reason);
+        refuses("run copy", reason);
         fs::remove_dir_all(ws.0.join("copy")).unwrap();
     }
 }

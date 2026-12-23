@@ -56,7 +56,7 @@ fn refuses_file(ws: &Workspace, file: &str, message: &str) {
     for command in ["check", "build"] {
         refuses(
             ws,
-            &format!("{command} --project milkybar.json --unified --json"),
+            &format!("{command} --project milkybar.json --json"),
             &format!("invalid project file milkybar.json: {message}"),
         );
     }
@@ -74,14 +74,14 @@ fn d6_1_a_command_on_a_file_never_reads_a_project_file() {
     let ws = Workspace::new("d6-1");
     let commands = [
         "check approval.mb",
-        "check approval.mb --unified",
-        "check approval.mb --unified --all --json",
-        "test approval.mb --unified",
-        "build approval.mb --unified --out out",
-        "run approval.mb --unified",
+        "check approval.mb",
+        "check approval.mb --all --json",
+        "test approval.mb",
+        "build approval.mb --out out",
         "run approval.mb",
-        "audit approval.mb --unified",
-        "inspect approval.mb --unified --ir",
+        "run approval.mb",
+        "audit approval.mb",
+        "inspect approval.mb --ir",
     ];
     let observe = || commands.map(|command| ws.run(command));
     let before = observe();
@@ -89,7 +89,7 @@ fn d6_1_a_command_on_a_file_never_reads_a_project_file() {
     assert_eq!(before, observe());
     refuses(
         &ws,
-        "check --project milkybar.json --unified",
+        "check --project milkybar.json",
         "invalid project file milkybar.json: expected a string at byte 1",
     );
 }
@@ -103,17 +103,17 @@ fn d6_2_a_target_publishes_the_build_of_its_explicit_command() {
     let ws = workspace("d6-2", &[APPROVAL, CAP, &other]);
     ws.write("src/other.mb", &example("small_cap.mb"));
     ws.change("src/other.mb", "10", "20");
-    let built = ws.passes("build --project milkybar.json --unified");
+    let built = ws.passes("build --project milkybar.json");
     let mut expected = String::new();
     for (name, command) in [
-        ("approval", "build src/approval.mb --unified".to_string()),
+        ("approval", "build src/approval.mb".to_string()),
         (
             "cap",
-            format!("build src/small_cap.mb --unified --entry cap {CAP_FLAGS}"),
+            format!("build src/small_cap.mb --entry cap {CAP_FLAGS}"),
         ),
         (
             "other",
-            format!("build src/other.mb --unified --entry cap {CAP_FLAGS}"),
+            format!("build src/other.mb --entry cap {CAP_FLAGS}"),
         ),
     ] {
         let stdout = ws.passes(&format!("{command} --out explicit/{name}"));
@@ -134,10 +134,7 @@ fn d6_2_a_target_publishes_the_build_of_its_explicit_command() {
         roots.push(manifest.get("root").unwrap().str().unwrap().to_string());
     }
     assert_eq!(roots, ["small_cap.mb", "other.mb"]);
-    assert_eq!(
-        ws.passes("run build/approval/Approval --unified"),
-        TRANSCRIPT
-    );
+    assert_eq!(ws.passes("run build/approval/Approval"), TRANSCRIPT);
 }
 
 #[test]
@@ -151,16 +148,16 @@ fn each_command_on_a_target_is_the_explicit_command() {
         ("audit", ""),
         ("inspect --ir", ""),
     ] {
-        let given = ws.passes(&format!("{options} --project milkybar.json cap --unified"));
-        let explicit = format!("{options} src/small_cap.mb --unified {flags}");
+        let given = ws.passes(&format!("{options} --project milkybar.json cap"));
+        let explicit = format!("{options} src/small_cap.mb {flags}");
         assert_eq!(given, ws.passes(explicit.trim_end()), "{options}");
     }
     assert_eq!(
-        ws.passes("run --project milkybar.json approval --unified"),
+        ws.passes("run --project milkybar.json approval"),
         TRANSCRIPT
     );
-    let run = ws.fails("run --project milkybar.json cap --unified", 1);
-    let explicit = format!("run src/small_cap.mb --unified {CAP_FLAGS}");
+    let run = ws.fails("run --project milkybar.json cap", 1);
+    let explicit = format!("run src/small_cap.mb {CAP_FLAGS}");
     assert_eq!(run, ws.fails(&explicit, 1));
 }
 
@@ -178,7 +175,7 @@ fn the_profile_of_a_target_sets_its_integer_limit() {
          test \"cap\" { assert cap(200u8); }\n",
     );
     for command in ["check --all", "test", "build"] {
-        let command = format!("{command} --project milkybar.json --unified");
+        let command = format!("{command} --project milkybar.json");
         ws.passes(&command.replacen("milkybar.json", "milkybar.json cap", 1));
         let refused = ws.fails(
             &command.replacen("milkybar.json", "milkybar.json narrow", 1),
@@ -192,30 +189,27 @@ fn the_profile_of_a_target_sets_its_integer_limit() {
 #[test]
 fn the_operands_select_targets_in_the_order_of_the_file() {
     let ws = workspace("select", &[APPROVAL, CAP]);
-    let all = ws.passes("test --project milkybar.json --unified");
+    let all = ws.passes("test --project milkybar.json");
     assert!(all.starts_with("target approval: src/approval.mb\n"));
     for names in ["approval cap", "cap approval cap"] {
-        let command = format!("test --project milkybar.json {names} --unified");
+        let command = format!("test --project milkybar.json {names}");
         assert_eq!(ws.passes(&command), all);
     }
     refuses(
         &ws,
-        "check --project milkybar.json cap Cap --unified",
+        "check --project milkybar.json cap Cap",
         "the project has no target `Cap`; its targets are `approval`, `cap`",
     );
     for command in ["run", "audit", "inspect --ir"] {
         let name = command.split(' ').next().unwrap();
         let message = format!("`{name}` needs exactly one target of `approval`, `cap`");
         for names in ["", " cap approval"] {
-            let command = format!("{command} --unified --project milkybar.json{names}");
+            let command = format!("{command} --project milkybar.json{names}");
             refuses(&ws, &command, &message);
         }
     }
     ws.write("milkybar.json", &project(&[APPROVAL]));
-    assert_eq!(
-        ws.passes("run --project milkybar.json --unified"),
-        TRANSCRIPT
-    );
+    assert_eq!(ws.passes("run --project milkybar.json"), TRANSCRIPT);
 }
 
 #[test]
@@ -223,7 +217,7 @@ fn d6_3_an_invalid_file_is_refused_at_its_field_or_position() {
     let absent = CAP.replace("small_cap", "absent");
     let ws = workspace("d6-3", &[&absent]);
     let valid = project(&[&absent]);
-    let stream = ws.stream("check --project milkybar.json --unified");
+    let stream = ws.stream("check --project milkybar.json");
     assert_eq!(stream.diagnostics[0].code, "L0463", "the root is absent");
 
     let name = r#""name": "cap","#;
@@ -332,10 +326,10 @@ fn d6_3_an_invalid_file_is_refused_at_its_field_or_position() {
     let limit = valid.replace("50000000", "18446744073709551615");
     refuses_file(&ws, &limit, "`targets[0].profile.gas_limit`: ");
     fs::write(ws.0.join("milkybar.json"), b"{ \"\xff\" }").unwrap();
-    let command = "check --project milkybar.json --unified";
+    let command = "check --project milkybar.json";
     let message = "invalid project file milkybar.json: invalid UTF-8 at byte 3";
     refuses(&ws, command, message);
-    let command = "check --project absent.json --unified";
+    let command = "check --project absent.json";
     refuses(&ws, command, "failed to read absent.json: ");
 }
 
@@ -358,7 +352,7 @@ fn d6_4_another_format_or_language_is_unsupported() {
         let found = to.split('"').next().unwrap();
         refuses(
             &ws,
-            "check --project milkybar.json --unified --json",
+            "check --project milkybar.json --json",
             &format!(
                 "unsupported project file milkybar.json: `{field}` is \"{found}\", and this compiler reads `{supported}`"
             ),
@@ -389,30 +383,24 @@ fn d6_5_paths_are_relative_to_the_project_file() {
     }
 
     ws.write("milkybar.json", &project_file);
-    ws.passes("build --project milkybar.json --unified");
+    ws.passes("build --project milkybar.json");
     let here = below(&ws, "build");
-    let checked = ws.passes("check --project milkybar.json cap --all --unified");
+    let checked = ws.passes("check --project milkybar.json cap --all");
     fs::rename(ws.0.join("build"), ws.0.join("first")).unwrap();
     let file = ws.0.join("milkybar.json");
     let file = file.to_str().unwrap();
     for (dir, file) in [(ws.0.join("src"), "../milkybar.json"), (repo_root(), file)] {
-        let out = run_in(&dir, &["build", "--project", file, "--unified"]);
+        let out = run_in(&dir, &["build", "--project", file]);
         assert_eq!(out.status.code(), Some(0), "{}", text(&out));
         assert_eq!(below(&ws, "build"), here);
         fs::remove_dir_all(ws.0.join("build")).unwrap();
-        let out = run_in(
-            &dir,
-            &["check", "--project", file, "cap", "--all", "--unified"],
-        );
+        let out = run_in(&dir, &["check", "--project", file, "cap", "--all"]);
         assert_eq!(String::from_utf8(out.stdout).unwrap(), checked);
     }
 
     ws.write("-", &example("approval.mb"));
     ws.write("milkybar.json", &project(&[&target("dash", "-")]));
-    assert_eq!(
-        ws.passes("run --project milkybar.json --unified"),
-        TRANSCRIPT
-    );
+    assert_eq!(ws.passes("run --project milkybar.json"), TRANSCRIPT);
 }
 
 #[test]
@@ -445,7 +433,7 @@ fn d6_7_the_file_sets_its_options_and_the_command_the_others() {
         "--stdin-filename x.mb",
     ] {
         let name = flag.split(' ').next().unwrap();
-        let command = format!("build --project absent.json --unified --json {flag}");
+        let command = format!("build --project absent.json --json {flag}");
         refuses(
             &ws,
             &command,
@@ -454,34 +442,26 @@ fn d6_7_the_file_sets_its_options_and_the_command_the_others() {
     }
     refuses(
         &ws,
-        "check --project milkybar.json --unified --all --profile default",
+        "check --project milkybar.json --all --profile default",
         "`--profile` cannot be used with --project",
     );
     let sampling = format!("--samples 4 --seed {ZERO_SEED}");
-    let explicit = ws.passes(&format!(
-        "test src/small_cap.mb --unified {CAP_FLAGS} {sampling}"
-    ));
+    let explicit = ws.passes(&format!("test src/small_cap.mb {CAP_FLAGS} {sampling}"));
     assert!(explicit.contains(&format!("sampled by uniform-v1 with seed {ZERO_SEED}")));
     assert_eq!(
-        ws.passes(&format!(
-            "test --project milkybar.json --unified {sampling}"
-        )),
+        ws.passes(&format!("test --project milkybar.json {sampling}")),
         format!(
             "target cap: src/small_cap.mb\n{explicit}target again: src/small_cap.mb\n{explicit}"
         )
     );
-    let evaluated = ws.passes("test --project milkybar.json --unified --contracts --interpreter");
+    let evaluated = ws.passes("test --project milkybar.json --contracts --interpreter");
     assert_eq!(evaluated.matches("; contracts evaluated").count(), 2);
     refuses(
         &ws,
-        "test --project milkybar.json --unified --seed 5",
+        "test --project milkybar.json --seed 5",
         "--seed needs 0x",
     );
-    refuses(
-        &ws,
-        "inspect --project milkybar.json cap --unified",
-        "missing --ir",
-    );
+    refuses(&ws, "inspect --project milkybar.json cap", "missing --ir");
 }
 
 #[test]
@@ -489,7 +469,7 @@ fn d6_8_every_selected_target_runs_after_a_failure() {
     let broken = target("broken", "src/broken.mb");
     let ws = workspace("d6-8", &[&broken, APPROVAL, CAP]);
     ws.write("src/broken.mb", "fn f() -> bool { return 1u8; }\n");
-    let out = ws.run("check --project milkybar.json --all --unified");
+    let out = ws.run("check --project milkybar.json --all");
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let stdout = String::from_utf8(out.stdout).unwrap();
     let (first, rest) = stdout.split_once("target approval: ").unwrap();
@@ -501,10 +481,10 @@ fn d6_8_every_selected_target_runs_after_a_failure() {
     assert!(stderr.contains("--> src/broken.mb:1:"), "{stderr}");
 
     ws.write("src/broken.mb", "fn f() -> bool { return true; }\n");
-    let stream = ws.stream("test --project milkybar.json broken --unified");
+    let stream = ws.stream("test --project milkybar.json broken");
     assert_eq!(stream.status("test"), "failed");
     assert!(stream.diagnostics[0].message.contains("no `test` blocks"));
-    let out = ws.run("test --project milkybar.json --unified");
+    let out = ws.run("test --project milkybar.json");
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.matches("1 test(s) passed, 0 failed").count(), 2);
@@ -517,11 +497,11 @@ fn d6_9_json_needs_one_target_and_gives_its_stream() {
         for names in ["", " cap approval"] {
             refuses(
                 &ws,
-                &format!("{command} --project milkybar.json{names} --unified --json"),
+                &format!("{command} --project milkybar.json{names} --json"),
                 "`--json` needs exactly one target of `approval`, `cap`",
             );
         }
-        let command = format!("{command} --unified --json");
+        let command = format!("{command} --json");
         let given = ws.passes(&format!("{command} --project milkybar.json cap"));
         let explicit = if command.starts_with("build") {
             " --entry cap --out explicit"
@@ -537,17 +517,9 @@ fn d6_9_json_needs_one_target_and_gives_its_stream() {
 }
 
 #[test]
-fn a_project_file_needs_the_unified_language() {
-    let ws = workspace("legacy", &[APPROVAL]);
-    for command in ["check", "run"] {
-        let command = format!("{command} --project milkybar.json");
-        refuses(&ws, &command, "`--project` needs --unified");
-    }
-    for command in ["test", "build", "audit", "inspect"] {
-        let message = format!("`{command}` is a preview command and needs --unified");
-        refuses(&ws, &format!("{command} --project milkybar.json"), &message);
-    }
-    for command in ["scan", "compile", "fuzz", "parse", "vm-run", "lang check"] {
+fn a_command_without_targets_takes_no_project_file() {
+    let ws = workspace("no-targets", &[APPROVAL]);
+    for command in ["scan", "fuzz", "lower ct", "lsp"] {
         let command = format!("{command} --project milkybar.json");
         refuses(&ws, &command, "unknown flag '--project'");
     }

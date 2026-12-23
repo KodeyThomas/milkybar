@@ -7,15 +7,13 @@ written in the language are in `lib/lang/` (see its README). The crate has no
 dependencies.
 
 ```sh
-milkybar lang check FILE.mb       # lex, parse, type-check, check secrecy
-milkybar lang check FILE.mb --secrecy  # also fail on a secrecy warning, and print the counts
-milkybar lang run FILE.mb         # run the `test` blocks in the interpreter
-milkybar lang ir FILE.mb          # print the typed IR
-milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and secret flow
+milkybar check FILE.mb                # parse, type-check, check effects and secrecy
+milkybar test FILE.mb --interpreter   # run the `test` blocks in the interpreter
+milkybar inspect FILE.mb --ir         # print the typed IR
+milkybar audit FILE.mb                # list every declassify and secret flow
 ```
 
-`check`, `run`, `ir` and the `milkybar lower` commands take a root file and
-load its imports (see "Modules (WS17 design)").
+Each takes a root file and loads its imports (see "Modules (WS17 design)").
 
 ## Standard library table
 
@@ -215,7 +213,7 @@ type of a size is a parameter of `Type`, of the typed IR and of the checker:
    parameter is a `Type::Param`. This checks each definition once, without a use,
    and compares sizes by normal form. The secrecy check then runs on the result,
    so a leak in a function that nothing calls is still an error. A parameter N
-   counts as any number there, so no bound proves that `x * N` fits. `lang audit`
+   counts as any number there, so no bound proves that `x * N` fits. `audit`
    takes the releases of a generic function from its definition.
 2. With `u64`, it checks the rest of the program again and collects the
    instances it needs. Each body is then checked with its arguments, which
@@ -502,15 +500,13 @@ clause as well, so the binding still hides the parameter in its arm.
 ## Secrets (WS14 design)
 
 Status: M1 (syntax), M2 (the checker, in `secrecy.rs`) and M3 (`milkybar
-lang audit`, in `audit.rs`) are implemented, and M4 (the `lib/lang` cleanup)
+audit`, in `audit.rs`) are implemented, and M4 (the `lib/lang` cleanup)
 is done: no secret reaches a sink in any bundle (`lib/lang/README.md`,
-"Secrets"). Since M5 a secret reaching a sink is an error: `milkybar lang
-check`, every `milkybar lower` action that reads source and `milkybar
-compile` fail on it, while L0412 stays a warning that only `lang check
---secrecy` turns into a failure. `scripts/check-lang-libs.sh` runs `lang check
---secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
-analysis (`scan --confirm-vm`, `fuzz`, `vm-run`) do not run the check
-(decision 10); until the generator emits qualifiers (M8), a generated program
+"Secrets"). Since M5 a secret reaching a sink is an error: `milkybar check`
+and every command that runs or builds a root fail on it, while L0412 stays a
+warning. `scripts/check-lang-libs.sh` runs `check` on every library module and
+fails on a warning too. The lowerings for analysis (`scan`, `fuzz
+--unchecked`) do not stop at the check (decision 10); until the generator emits qualifiers (M8), a generated program
 has no secret beyond the library entry annotations, which are clean. Since M6,
 `milkybar lower ct` takes its secret arguments from the entry's `secret`
 parameters when no `--secret-arg` is given, and `scripts/check-lower-libs.sh`
@@ -518,15 +514,14 @@ runs it on every `secret`-annotated `lib/lang` function at the ISA it checks
 (CI runs both). M7 onwards are design. The owner approved all 13 numbered
 decisions in §9 on 2026-12-19.
 
-**`milkybar lang audit`** compiles its files as one program, in order, as a
-`lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
-an annotation would. The output has no colour or timing, so it is byte-stable
-when piped. The first line repeats the files and flags, and then come:
+**`milkybar audit`** reads one root and its imports. The output has no colour or
+timing, so it is byte-stable when piped. The first line lists the files, and
+then come:
 
 - one `declassify FILE:LINE:COL in FUNCTION: "reason"` line per `declassify`;
 - one `error[CODE] FILE:LINE:COL in FUNCTION: message` line per sink a
   secret reaches (or `warning[L0412]` for a `declassify` of a public value),
-  as `lang check` reports it, followed by a `flow:` line giving the call path
+  as `check` reports it, followed by a `flow:` line giving the call path
   when the sink is in a callee;
 - a count of each.
 
@@ -660,7 +655,7 @@ already records. It is left out unless a user-facing need appears (decision 1).
 
 **Declassification.** `declassify(e, "reason")` is a built-in expression. Its
 result is public, and it is the identity at run time (no bytecode). The reason
-must be a non-empty string literal. `milkybar lang audit FILE...` lists every
+must be a non-empty string literal. `milkybar audit FILE` lists every
 `declassify` with its span, reason and enclosing function. The lists for
 `lib/lang` are pinned by a test, so adding a declassification shows up in
 review as a diff. The protocol tier keeps its own word, `reveal`. The language

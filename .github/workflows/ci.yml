@@ -101,11 +101,16 @@ jobs:
       - run: scripts/check-examples.sh
       - run: scripts/check-preview.sh
       # Every library module and unified example has the layout of `milkybar fmt`.
-      - run: find lib/lang examples/unified -name '*.mb' -exec target/release/milkybar fmt --check --unified {} +
+      - run: find lib/lang examples/unified -name '*.mb' -exec target/release/milkybar fmt --check {} +
       - run: scripts/check-heldout.sh
       # Blocking only on a false HOLDS or false VIOLATED; other mismatches print as ADVISORY.
       - run: scripts/check-corpus.sh --soundness-only
-      - run: target/release/milkybar lang test examples/lang/*.mb
+      - run: for file in examples/lang/*.mb; do target/release/milkybar test "$file" || exit 1; done
+      # These need more than the default budget, as lib/lang/README.md says.
+      - run: |
+          for lib in secp256k1 ed25519; do
+              target/release/milkybar test "lib/lang/$lib.mb" --interpreter --fuel 2000000000 --mem 268435456 || exit 1
+          done
       # Every library, example and signature bundle lowered and run against the interpreter.
       - run: scripts/check-lower-libs.sh --gas-report target/release/milkybar
 

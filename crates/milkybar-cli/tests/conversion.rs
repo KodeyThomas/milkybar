@@ -142,9 +142,8 @@ fn same_verdicts(old: &Record, new: &Record) -> Result<(), String> {
 const REJECTED_BEFORE_THE_SCAN: &str = "bad_unknown_var.mb";
 
 fn check_scan(frozen: &Frozen, name: &str) -> Result<(), String> {
-    let (old, _) = scan(&format!("{OLD_TEXTS}/{name}"), &[], verdict)?;
-    let kept = frozen.check(name, &old)?;
-    let (new, errors) = scan(&format!("examples/{name}"), &["--unified"], verdict)?;
+    let kept = frozen.get(name)?;
+    let (new, errors) = scan(&format!("examples/{name}"), &[], verdict)?;
     if name == REJECTED_BEFORE_THE_SCAN {
         let is_rejected = kept.lines.is_empty() && new.lines.is_empty() && new.exit == 1;
         let changed = || format!("the scan gave {kept} and gives {new}: {errors}");
@@ -154,10 +153,8 @@ fn check_scan(frozen: &Frozen, name: &str) -> Result<(), String> {
 }
 
 fn check_engine(frozen: &Frozen, name: &str, engine: &str) -> Result<(), String> {
-    let old = format!("{OLD_TEXTS}/{name}");
-    let (old, _) = scan(&old, &["--engine", engine], decided)?;
-    let kept = frozen.check(&format!("{name} --engine {engine}"), &old)?;
-    let options = ["--unified", "--engine", engine];
+    let kept = frozen.get(&format!("{name} --engine {engine}"))?;
+    let options = ["--engine", engine];
     let (new, errors) = scan(&format!("examples/{name}"), &options, decided)?;
     same_verdicts(kept, &new).map_err(|what| format!("{what}: {errors}"))
 }

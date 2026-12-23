@@ -54,15 +54,14 @@ counter-mode DRBG (`Sha256CtrDrbg` in `milkybar-record`). `--seed HEX` (`0x`
 plus 64 lowercase hex digits, the same format as `milkybar-record --seed`)
 fixes it, so two runs with one seed print the same output. Without `--seed`
 the seed comes from the OS. Either way it is printed to stderr as
-`seed: 0x...`, so any run can be repeated. `vm-run --seed` takes the same hex
-seed and draws the same values as `run`, so their outputs diff cleanly; it
-takes no other form of seed.
+`seed: 0x...`, so any run can be repeated. `run` prints a seed only if the
+protocol draws or `--seed` is given.
 
 ## `milkybar run`
 
 `run` lowers the protocol under the default profile (`vm-isa-2`, or an explicit
-`--profile` / `--gas`) and runs one session on the VM: `vm-run --profile default`. Its stdout is byte-identical to
-the AST runtime's on every honest run of `examples/`. With `--tamper` or
+`--profile` / `--gas`) and runs one session on the VM. Its stdout has the values of
+the AST runtime on every honest run of `examples/`. With `--tamper` or
 `--drop` a role stops at its first failed check, so its later checks print
 `NOT RUN` where the runtime prints `FAIL`. A trap prints the protocol code it
 maps to through the manifest `source_map` and exits 1; running out of gas
@@ -219,74 +218,40 @@ exits 3, because nothing was verified.
 A leak has its own code, as `VIOLATED` does, so a script can tell a leak from a
 file that does not compile.
 
-With `--unified`, `lower ct` samples a function of a unified root, `pub` or not, after
-every check of `check --unified`. Its options, output and exit codes are the same.
+`lower ct` samples any function of the root, `pub` or not, after every check of `check`.
 
-## `milkybar check` and `milkybar lang check`
-
-Both accept `-` to read from standard input (use `./-` for a literal file named
-`-`), `--stdin-filename PATH` (only valid with `-`, checked before I/O; defaults
-to `<stdin>`), and `--json` for schema-v1 JSON Lines on stdout with zero ANSI
-codes. Each JSONL line is `diagnostic` (`v`, `kind`, `path`, `code`, `severity`,
-`start`, `end`, `line`, `column`, `message`, optional `help`), non-counted
-`note` (`v`, `kind`, `message`), or the final `summary` (`v`, `kind`, `ok`,
-`errors`, `warnings`). Offsets are 0-based half-open UTF-8 byte ranges within
-each named file (mapped to the imported module for `lang check`); `line` and
-`column` match plain rendering (1-based byte columns for protocols, 1-based char
-columns for implementations).
-
-On a root lex or parse failure only, if the other dialect's parser accepts the
-non-empty input, stderr replaces the cascade with a two-line recovery message on
-a terminal, appends a trailing `hint:` when piped, or emits a `note` record in
-`--json` mode (always exiting `1`). Semantic errors never trigger this hint.
-
-Shared diagnostics (`milkybar-source`, used for mixed files) are `diagnostic`
-records of the [unified JSONL v2 schema](../../docs/single-language/schemas/unified-jsonl-v2.schema.json):
-`v`, `kind`, `code`, `severity`, `stage`, `message`, `site` and `related`, plus
-`discipline` and an optional `help`. `site` is null or has `path`, `start`,
-`end`, `line` and `column`. Here
-`start`/`end` are 0-based half-open UTF-8 byte offsets within the named file
-and `column` is a 1-based character column; each `related` entry is a site
-with a `message`, and the list is empty if there are none, so a site in an
-imported file is reported under that file, never mapped to the root. A trap or a
-false assertion relates every call that was open, innermost first, and a type
-mismatch relates the declaration of each type that it names. The v1
-`--json` output above is unchanged, including its per-dialect column
-conventions.
-
-`milkybar check` prints the analyzer's errors and warnings to stderr and exits 1
-on any error.
-It also prints informational `note:`s, such as the one saying a legacy
-`group G = Ristretto255;` is an exact alias of
-`Ristretto255 encoding ristretto255 hash sha256`. Notes never count toward the
-warning total or the exit status.
-
-It then prints each declared generator to stdout, with its point and how the
-point is derived. The first `group` line is the group's standard generator.
-Each later one hashes its line's index, under `milkybar/generator/v1` for the
-legacy profile (frozen) and `milkybar/generator/v2` for the others, so moving a
-`group` line changes the points, and these lines make such a change visible.
-No diagnostic flags it, so `run`, `scan`, `compile` and `record` are
-unaffected. Future work: a `milkybar/generator/v3` domain could derive each
-point from an explicit label instead of the index, leaving v1 and v2 frozen.
-
-## `milkybar lang test`
-
-`milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter [--fuel N] [--mem N] [--depth N]]`
-compiles each explicit root once in argument order, prints warnings, applies the
-default secrecy check of `lang check`, and runs only that root's `test` blocks
-on `vm-isa-2` (or on the reference interpreter with `--interpreter`).
-It continues across independent roots after a failure, prints per-file results
-and an aggregate summary, and exits `1` if any root fails to load/check, has no
-tests, or fails a test. `lang run` remains permissive on empty files.
-
-## Unified language preview (`--unified`)
+## Programs
 
 `check`, `run`, `test`, `build`, `audit` and `inspect` read a root of the
-[unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
-flag selects the frontend once; a rejected root is never retried as a legacy file.
-`check` and `run` without it are unchanged, and the other four need it, as do
-[`fmt`](#milkybar-fmt) and the [language server](#language-server).
+[Milkybar language](../../docs/single-language/SPEC.md), as do `scan`, `fuzz`, `lower ct`,
+[`fmt`](#milkybar-fmt) and the [language server](#language-server). There is one frontend, so a
+rejected root is never retried in another way. The
+[release notes](../../docs/single-language/10-release.md#retired-commands) say what took the place
+of each command and flag of the former protocol and implementation languages.
+
+All of them but `scan`, `fuzz`, `fmt`, `lsp` and `lower ct` accept `-` to read the root from
+standard input (use `./-` for a file named `-`) and `--stdin-filename PATH`, valid only with `-`,
+to name it. Imports are then read from the folder of PATH.
+
+`check --json`, `test --json`, `build --json` and `run --json` print the records of the
+[JSONL v2 schema](../../docs/single-language/schemas/unified-jsonl-v2.schema.json) without colour
+on any output. A `diagnostic` has `v`, `kind`, `code`, `severity`, `stage`, `message`, `site` and
+`related`, plus `discipline` and an optional `help`. `site` is null or has `path`, `start`, `end`,
+`line` and `column`. Here `start`/`end` are 0-based half-open UTF-8 byte offsets within the named
+file and `column` is a 1-based character column; each `related` entry is a site with a `message`,
+and the list is empty if there are none, so a site in an imported file is reported under that file,
+never mapped to the root. A trap or a false assertion relates every call that was open, innermost
+first, and a type mismatch relates the declaration of each type that it names.
+
+The first `group` line of a protocol is the group's standard generator. Each later one hashes its
+line's index, under `milkybar/generator/v1` for `Ristretto255` (frozen) and `milkybar/generator/v2`
+for the others, so moving a `group` line changes the points. No diagnostic flags it. To see the
+points, bind each generator in a role and run `run --trace`:
+
+```text
+role A { let g = G; let h = H; }
+```
+
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
@@ -300,11 +265,11 @@ Three roots import the mathematics library, with parameters far too small to be 
 over a declared curve.
 
 ```sh
-milkybar check examples/unified/approval.mb --unified --all --profile default
-milkybar test  examples/unified/approval.mb --unified
-milkybar build examples/unified/approval.mb --unified --out DIR
-milkybar run   examples/unified/approval.mb --unified
-milkybar run   DIR/Approval --unified                 # the build, without its sources
+milkybar check examples/unified/approval.mb --all --profile default
+milkybar test  examples/unified/approval.mb
+milkybar build examples/unified/approval.mb --out DIR
+milkybar run   examples/unified/approval.mb
+milkybar run   DIR/Approval                           # the build, without its sources
 ```
 
 A root can declare properties of its functions next to its tests:
@@ -375,7 +340,7 @@ the case.
 `--samples N` runs each property on `N` inputs drawn at random instead of on every input:
 
 ```text
-$ milkybar test small_cap.mb --unified --samples 4 --seed 0x0000…0000
+$ milkybar test small_cap.mb --samples 4 --seed 0x0000…0000
 ok: larger values become ten (gas 474)
 seed: 0x0000…0000
 ok: small_cap (4 sample(s) passed)
@@ -576,7 +541,7 @@ step hello {
 `x ++ y` joins two of any widths. The bounds of `x[lo..hi]` are constants, and an empty slice or
 one that ends after N is an error before execution (`L0205`). `==` needs equal widths. There is no
 index, no `len` and no conversion to or from `bytes` or `[u8; N]`. A message is its N bytes, and a
-delivery of any other length is rejected. The old `Bytes` is written `Bytes<32>`.
+delivery of any other length is rejected.
 
 Any other type is `unsupported` and named at its site. The parameters and result of a
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
@@ -590,7 +555,7 @@ these. A `let` inside an `if`, a `for` or a nested block of a step may draw as w
 is not executed takes nothing from the stream, and a loop that draws needs constant bounds
 (`L0206`). `check --all` and `run` accept such a protocol, but `build` reports it as
 `unsupported`, because the manifest cannot record these draws yet. A send stands directly in its
-step, never inside a statement (`L0464`). `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
+step, never inside a statement (`L0464`). `run` seeds the draws with `--seed HEX`, or a seed from the OS,
 printed to stderr as `seed: 0x...`. A protocol without draws prints a seed only if `--seed` gives
 one. The transcript lists the sends of the steps, not the imports.
 
@@ -603,7 +568,7 @@ role Alice { secret a = random(Scalar); }
 step s { Alice { let A = a * G; } Alice -> Bob: A; }
 ```
 
-The other forms are those of the legacy language: `group G = Ristretto255 encoding ristretto255
+The other forms are `group G = Ristretto255 encoding ristretto255
 hash sha256;`, the same without `G =` for the types alone, and further lines for further
 generators. A mistake in a line is `M0702` or `M0704`. Points have `+`, `-`, `==`, `!=` and the
 product with a scalar, scalars are a field, and an integer literal beside either is a scalar.
@@ -648,7 +613,7 @@ let e = hash_scalar("challenge", R, X, m);
 
 The first argument is the tag, a string that is not empty. The others are values of type `Scalar`,
 `Point` or `Bytes<N>`, or of a declared primitive. Anything else is `M0404`: convert a value of another type first. The digest
-is SHA-256 over the tag and the framed operands, as in the legacy language, and depends on the
+is SHA-256 over the tag and the framed operands, and depends on the
 `group` line. A protocol without a group writes `hash H = sha256;` in its place and has no
 `hash_scalar` (`M0201`). With that line `H.hash(..)` is the same as `hash(..)`. A function can call
 `hash` and uses the suite of the protocol that calls it. A test, a property or a contract that
@@ -756,7 +721,7 @@ goal agreement Verifier accepts with Prover on { X, R, c, s };
 ```
 
 `check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
-(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan --unified`](#scan-a-unified-root)
+(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan`](#what-scan-reads)
 does. Goals change no run. The session counts do count for a `nonce` that a role
 declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
 `rom programmable` and `never`, which its manifest cannot hold.
@@ -780,7 +745,7 @@ records `forward` and a timed `leak`. It refuses a timed `corrupt` and a goal th
 it. Both can be repeated, and work on a build as well:
 
 ```text
-$ milkybar run examples/schnorr.mb --unified --tamper s
+$ milkybar run examples/schnorr.mb --tamper s
   [respond] Prover -> Verifier send s: 224c…1205  (TAMPERED, sent 214c…1205)
   verify Verifier: FAIL
 ```
@@ -799,10 +764,10 @@ it, not the decoder. The first component that has another value changes:
 | `Vec<T, N>` | a changed element, or another length if no element has another value |
 | another opaque type | nothing, since only its module knows its values |
 
-The legacy `run` changes its types in the same way. A fault that would change nothing is an error
+A fault that would change nothing is an error
 at `execute`, not a passing run: a name that no step sends, a type with a single value, or one whose only parts are opaque.
 
-[`fuzz --unified`](../milkybar-fuzz/README.md) delivers many such values, malformed ones included,
+[`fuzz`](../milkybar-fuzz/README.md) delivers many such values, malformed ones included,
 to one role and compares its decisions with those of the reference runtime.
 
 `--trace` also prints the value of each binding at the end of its role, secrets included, in the
@@ -810,9 +775,7 @@ bytes of a message, and lists the gas of each entry on stderr. A binding that th
 reached is zero. A build does not record the types of the bindings, so `--trace` needs the source.
 On a terminal, values are shortened unless `--full-values` is given.
 
-If a role has stopped, the draws of its later entries are skipped and consume nothing. The
-legacy `run` takes every draw before the session starts, so the two can
-differ after a rejection.
+If a role has stopped, the draws of its later entries are skipped and consume nothing.
 
 | Command | Stages | Selects |
 |---|---|---|
@@ -879,7 +842,7 @@ role Worker {
 [a closed schema](../../docs/single-language/schemas/events-v1.schema.json):
 
 ```sh
-milkybar run examples/unified/jobs.mb --unified --events examples/unified/jobs.events.json
+milkybar run examples/unified/jobs.mb --events examples/unified/jobs.events.json
 ```
 
 ```json
@@ -966,16 +929,14 @@ protocol Pool {
 An event names a member as `Worker[0]`. `reconstruct.mb` opens a secret from three of five shares:
 
 ```sh
-milkybar run examples/unified/reconstruct.mb --unified --events examples/unified/reconstruct.events.json
+milkybar run examples/unified/reconstruct.mb --events examples/unified/reconstruct.events.json
 ```
 
 Replace the last share by a forged zero and the run still accepts, with a wrong secret.
 
-### Scan a unified root
+### What `scan` reads
 
-`scan FILE --unified` decides the goals of the root protocol. The options, the text, the `--json`
-lines and the [exit codes](#milkybar-scan-exit-codes) are those of a legacy root. It takes no
-`--project`.
+`scan FILE` decides the goals of the root protocol. It takes no `--project`.
 
 The errors `M0501` to `M0505`, and other secret flows in the generated code, do not stop a scan: the
 header counts them, and the attack that they permit is found and replayed. After any other error
@@ -1009,8 +970,8 @@ bits it needs and the limit, and the stage is `limited`. A width that no profile
 257, is an error (`L0205`). `build.json` records the limit of the profile of the build.
 
 Results, the failing input of a property and the arguments that `lower ct` shows are decimal
-above 256 bits. `lower run` and `lower exec` read an integer argument as decimal or `0x`
-hexadecimal and refuse a value that does not fit its type. In a unified file a constant above 256
+above 256 bits. `lower exec` reads an integer argument as decimal or `0x`
+hexadecimal and refuses a value that does not fit its type. A constant above 256
 bits is written in decimal, because a hexadecimal literal needs a suffix and none exists there.
 
 ### Project files
@@ -1036,10 +997,10 @@ need not repeat them. `examples/unified/milkybar.json` is one:
 ```
 
 ```sh
-milkybar check --project milkybar.json --all --unified    # every target
-milkybar test  --project milkybar.json cap --unified      # one target
-milkybar build --project milkybar.json --unified          # into build/approval and build/cap
-milkybar run   --project milkybar.json approval --unified
+milkybar check --project milkybar.json --all              # every target
+milkybar test  --project milkybar.json cap                # one target
+milkybar build --project milkybar.json                    # into build/approval and build/cap
+milkybar run   --project milkybar.json approval
 ```
 
 `--project` replaces the file operand of these commands and of [`fmt`](#milkybar-fmt), and the operands name targets.
@@ -1065,10 +1026,10 @@ that the editor names. The rules are
 ### `milkybar fmt`
 
 ```sh
-milkybar fmt src/*.mb --unified                   # rewrite the files
-milkybar fmt src/*.mb --check --unified           # list the files that would change
-milkybar fmt - --unified < approval.mb            # standard input to standard output
-milkybar fmt --project milkybar.json --unified    # every root and its imports
+milkybar fmt src/*.mb                             # rewrite the files
+milkybar fmt src/*.mb --check                     # list the files that would change
+milkybar fmt - < approval.mb                      # standard input to standard output
+milkybar fmt --project milkybar.json              # every root and its imports
 ```
 
 `fmt` gives source the [one layout](../../docs/single-language/11b-formatter.md#layout) of the
@@ -1093,7 +1054,7 @@ place outside is reported and stays unchanged.
 
 ### Language server
 
-`milkybar lsp --unified` shows in an editor what `check --unified` reports, for the text on
+`milkybar lsp` shows in an editor what `check` reports, for the text on
 screen and before the file is saved. It speaks the
 [Language Server Protocol 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
 on stdin and stdout. The editor starts it and needs to know the command and the extension
@@ -1101,7 +1062,7 @@ on stdin and stdout. The editor starts it and needs to know the command and the 
 
 ```lua
 vim.filetype.add({ extension = { mb = "milkybar" } })
-vim.lsp.config("milkybar", { cmd = { "milkybar", "lsp", "--unified" }, filetypes = { "milkybar" } })
+vim.lsp.config("milkybar", { cmd = { "milkybar", "lsp" }, filetypes = { "milkybar" } })
 vim.lsp.enable("milkybar")
 ```
 
@@ -1110,7 +1071,7 @@ In Helix, in `languages.toml`:
 ```toml
 [language-server.milkybar]
 command = "milkybar"
-args = ["lsp", "--unified"]
+args = ["lsp"]
 
 [[language]]
 name = "milkybar"
@@ -1203,7 +1164,7 @@ of a build.
 a rejection there names its line in the message, one in an imported function names the
 function, and no failure has a site.
 
-A directory that `compile` wrote has no `build.json`, so it is not a build and `run` refuses it.
+A directory that the former `compile` command wrote has no `build.json`, so it is not a build and `run` refuses it.
 `milkybar lower exec` runs each of its entries.
 
 A build of a protocol with handlers from a compiler without role families or without `fifo-v1` is

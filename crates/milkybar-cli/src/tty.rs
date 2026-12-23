@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::style::{ALERT, BOLD, CYAN, DIM, GREEN, RED, Style};
+use crate::style::{ALERT, CYAN, DIM, GREEN, RED, Style};
 
 const FORCE_TTY: &str = "MILKYBAR_TEST_FORCE_TTY";
 
@@ -66,27 +66,6 @@ pub fn fail(name: &str, note: &str) {
     let st = Style::detect();
     let mark = st.paint(ALERT, glyph(st, "✗", "FAIL"));
     println!("  {mark} {name}  {}", st.paint(RED, note));
-}
-
-pub fn file_failed(path: &str, why: &str) {
-    if !stdout_is_tty() {
-        return println!("FAIL {path}: {why}");
-    }
-    let st = Style::detect();
-    let mark = st.paint(ALERT, glyph(st, "✗", "FAIL"));
-    println!(
-        "\n{}\n  {mark} {}",
-        st.paint(BOLD, path),
-        st.paint(RED, why)
-    );
-}
-
-pub fn file_header(path: &str) {
-    if stdout_is_tty() {
-        println!("\n{}", Style::detect().paint(BOLD, path));
-    } else {
-        println!("== {path} ==");
-    }
 }
 
 pub fn tally(parts: &[(usize, &str, &str)], elapsed: Duration) -> String {
@@ -177,6 +156,21 @@ pub fn gas_bars(rows: &[(&str, u64)], limit: Option<u64>) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Prints the gas of each entry of a session, and their sum, to stderr.
+pub fn print_gas(steps: &[(&str, u64)]) {
+    if stderr_is_tty() {
+        for bar in gas_bars(steps, None) {
+            eprintln!("  {bar}");
+        }
+    } else {
+        for (symbol, gas) in steps {
+            eprintln!("  gas {gas:>12} {symbol}");
+        }
+    }
+    let total: u64 = steps.iter().map(|(_, gas)| gas).sum();
+    eprintln!("  gas {total:>12} total");
 }
 
 fn render_bar(gas: u64, scale: u64, unicode: bool, color: bool) -> String {

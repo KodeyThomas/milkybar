@@ -23,7 +23,7 @@ test "only the same tag is accepted" {
 ```
 
 ```console fails
-$ milkybar check tag.mb --unified
+$ milkybar check tag.mb
 parse: passed
 resolve: passed
 type: passed
@@ -55,7 +55,7 @@ Look at every byte, and collect the differences:
 ```
 
 ```console fails
-$ milkybar check tag.mb --unified
+$ milkybar check tag.mb
 parse: passed
 resolve: passed
 type: passed
@@ -82,13 +82,13 @@ Here the receiver does want to reveal whether the tags match. Say so, and say wh
 ```
 
 ```console
-$ milkybar check tag.mb --unified
+$ milkybar check tag.mb
 parse: passed
 resolve: passed
 type: passed
 effects: passed
 secrecy: passed
-$ milkybar test tag.mb --unified
+$ milkybar test tag.mb
 ok: only the same tag is accepted (gas …)
 summary: 1 test(s) passed, 0 failed
 ```
@@ -100,7 +100,7 @@ summary: 1 test(s) passed, 0 failed
 `audit` lists every release in the program, with its reason:
 
 ```console
-$ milkybar audit tag.mb --unified
+$ milkybar audit tag.mb
 audit: tag.mb
 declassify tag.mb:6:12 in `same`: "the receiver reports the comparison"
 1 declassification(s), 0 secrecy error(s), 0 warning(s)
@@ -127,7 +127,7 @@ protocol Login {
 ```
 
 ```console fails
-$ milkybar check login.mb --unified
+$ milkybar check login.mb
 parse: passed
 resolve: passed
 type: passed
@@ -148,13 +148,13 @@ Whoever can read the network would learn `pin`. If you accept that, say so in th
 ```
 
 ```console
-$ milkybar check login.mb --unified
+$ milkybar check login.mb
 parse: passed
 resolve: passed
 type: passed
 effects: passed
 secrecy: passed
-$ milkybar run login.mb --unified
+$ milkybar run login.mb
 seed: 0x…
 protocol Login
   [enter] User -> Server send pin: …

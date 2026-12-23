@@ -28,9 +28,9 @@ protocol Approval {
 ```
 
 ```console
-$ milkybar build approval.mb --unified --out out
+$ milkybar build approval.mb --out out
 built Approval: out/Approval/builds/…
-$ milkybar run out/Approval --unified
+$ milkybar run out/Approval
 protocol Approval
   [submit] Client -> Server send enabled: 01
   verify Server: PASS
@@ -55,7 +55,7 @@ Make a mistake in the source:
 ```
 
 ```console fails
-$ milkybar build approval.mb --unified --out out
+$ milkybar build approval.mb --out out
 error[L0204]: type mismatch: expected `bool`, found `u8`
   --> approval.mb:2:12
    |
@@ -73,7 +73,7 @@ type failed
 The earlier build is untouched and still runs:
 
 ```console
-$ milkybar run out/Approval --unified
+$ milkybar run out/Approval
 protocol Approval
   [submit] Client -> Server send enabled: 01
   verify Server: PASS
@@ -97,7 +97,7 @@ property cap_is_small(x: u8) {
 ```
 
 ```console
-$ milkybar build cap.mb --unified --out out --entry cap
+$ milkybar build cap.mb --out out --entry cap
 unchecked: property cap_is_small
 built cap: out/cap/builds/…
 ```

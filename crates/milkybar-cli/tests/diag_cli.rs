@@ -7,10 +7,14 @@ fn piped_diagnostics_are_plain_under_every_color_flag() {
     let dir = std::env::temp_dir().join(format!("milkybar-diag-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("bad.mb");
-    std::fs::write(&file, "protocol P {\n  x = 1 ! 2\n}\n").unwrap();
+    std::fs::write(
+        &file,
+        "fn f(k: secret u8) -> u8 {\n  if k == 1 { return 1; }\n  return 2;\n}\n",
+    )
+    .unwrap();
     let path = file.to_str().unwrap();
     let plain = format!(
-        "error[M0004]: unexpected character `!`\n  --> {path}:2:9\n   |\n 2 |   x = 1 ! 2\n   |         ^\n   = help: did you mean `!=`?\n"
+        "error[L0401]: the `if` condition depends on a secret\n  --> {path}:2:6\n   |\n 2 |   if k == 1 {{ return 1; }}\n   |      ^^^^^^\n   = note: the branch makes control flow and gas depend on the secret\n   = help: select with masks, or `declassify(cond, \"reason\")` if this bit may be public\n"
     );
     for flags in [&[][..], &["--color", "always"], &["--color=never"]] {
         let out = milkybar(&[&["check", path], flags].concat());

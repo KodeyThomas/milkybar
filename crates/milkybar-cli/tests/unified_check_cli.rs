@@ -23,9 +23,7 @@ const LEAK: &str =
 /// Stage, severity, code, line and column.
 type Finding = (&'static str, &'static str, &'static str, u64, u64);
 
-/// What `check` reports for each example that is not free of findings. Apart from the stages, a
-/// row differs from the legacy one in `compatibility_baseline.rs` only where the text of a helper
-/// moved or the code is a paired one, and in the warnings about schemes without a VM version.
+/// What `check` reports for each example that is not free of findings.
 const FINDINGS: &[(&str, &[Finding])] = &[
     ("bad_ecdh_leak.mb", &[("secrecy", "error", "M0501", 24, 23)]),
     ("bad_fn_arity.mb", &[("type", "error", "L0207", 8, 29)]),
@@ -375,11 +373,10 @@ impl Workspace {
     }
 }
 
-/// Runs `check --unified` in `dir`.
 fn check(dir: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(dir)
-        .args(["check", "--unified"])
+        .arg("check")
         .args(args)
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
@@ -728,8 +725,7 @@ fn every_test_of_the_language_examples_passes() {
         ("modmul256", 5),
         ("modmul256_ct", 5),
     ] {
-        let out =
-            common::run_at_repo_root(&["test", &format!("examples/lang/{file}.mb"), "--unified"]);
+        let out = common::run_at_repo_root(&["test", &format!("examples/lang/{file}.mb")]);
         assert_eq!(out.status.code(), Some(0), "{file}: {}", text(&out));
         let shown = String::from_utf8(out.stdout).unwrap();
         let summary = format!("summary: {tests} test(s) passed, 0 failed");

@@ -67,7 +67,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | slots | [milkybar-proto/tests/option_arrays.rs](../../crates/milkybar-proto/tests/option_arrays.rs), every session on the interpreter and on the VM |
 | vectors | [milkybar-proto/tests/vectors.rs](../../crates/milkybar-proto/tests/vectors.rs), every test and session on the interpreter and on the VM |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
-| scan | [milkybar-cli/tests/scan_cli.rs](../../crates/milkybar-cli/tests/scan_cli.rs), the built command, some programs also in the legacy frontend, with the same output |
+| scan | [milkybar-cli/tests/scan_cli.rs](../../crates/milkybar-cli/tests/scan_cli.rs), the built command |
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | builds | [milkybar-cli/tests/unified/builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs), a source and its build through the built command |
@@ -141,7 +141,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C56 | cli `c56_a_sampling_request_is_checked_before_the_source_is_read` | |
 | C57, C58 | cli `c57_c58_a_reader_rejects_truncated_and_unknown_records` | |
 | C59 | cli `c59_a_sample_record_needs_its_seed` | |
-| C60 | cli `c60_legacy_artifacts_keep_their_reader`, builds `c60_entries_from_earlier_compilers_run_outside_a_build`, builds `damaged_artifacts_from_earlier_compilers_never_run` | |
+| C60 | builds `c60_entries_from_earlier_compilers_run_outside_a_build`, builds `damaged_artifacts_from_earlier_compilers_never_run` | |
 | C61 | cli `c61_a_changed_payload_is_rejected_before_execution` | |
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs`, cli `d5_5_an_unknown_entry_manifest_format_is_unsupported`, cli `d5_5_an_unknown_source_map_format_is_unsupported` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context`, residue `c63_a_wide_integer_is_reduced_modulo_two_to_the_sixty_four` | |
@@ -243,7 +243,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C158 | project `d6_8_every_selected_target_runs_after_a_failure` | |
 | C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
 | C167 | lsp `a_target_is_checked_with_the_open_text_of_what_it_loads`, lsp `a_refused_project_file_is_shown_once_and_read_again`, lsp_cli `d8_1_every_target_of_a_project_shows_what_check_reports` | |
-| C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
+| C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_every_command_rejects_a_lone_carriage_return` | |
 | C168 | placement `c168_a_statement_draws_under_constant_bounds`, setup `c168_a_skipped_draw_takes_nothing_from_the_stream`, setup `c168_a_rejected_entry_keeps_only_the_draws_it_made`, cli `c168_a_loop_draws_what_the_same_bindings_draw` | |
 | C169 | placement `c169_a_send_stands_directly_in_its_step` | |
 | C170 | reports `d4_1_a_failure_in_an_import_names_every_open_call` (both engines), reports `d4_2_a_role_block_and_both_checks_name_their_call`, reports `d4_2_an_event_handler_names_its_call`, reports `d4_3_a_generic_function_names_the_call_of_its_instance` (both engines), reports `d4_4_an_operator_relates_its_implementation_before_the_calls` (both engines), reports `d4_5_a_contract_relates_the_call_or_return_it_judges_first` (both engines), reports `d4_6_a_property_relates_its_declaration_before_the_call_and_hides_a_secret` (both engines), reports `d4_7_gas_relates_no_call_and_memory_relates_its_calls` (both engines), reports `d4_9_the_stream_is_the_same_in_a_pipe_and_on_a_terminal` (both engines) | |

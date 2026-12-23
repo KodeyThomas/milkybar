@@ -4,7 +4,7 @@
 
 **Write a cryptographic protocol. Find out how it breaks.**
 
-A protocol checker, attack finder, and 256-bit implementation language<br>
+A protocol checker, attack finder, and 256-bit language<br>
 that compile to one deterministic, gas-metered stack VM.
 
 [![CI](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml/badge.svg)](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml)
@@ -25,11 +25,11 @@ that compile to one deterministic, gas-metered stack VM.
 <table>
 <tr>
 <td width="50%"><img src="docs/run.png" alt="milkybar run showing a tampered message and a failed verification"></td>
-<td width="50%"><img src="docs/lang-test.png" alt="milkybar lang test showing passing tests with gas costs"></td>
+<td width="50%"><img src="docs/lang-test.png" alt="milkybar test showing passing tests with gas costs"></td>
 </tr>
 <tr>
 <td align="center"><sub><code>milkybar run --tamper s</code></sub></td>
-<td align="center"><sub><code>milkybar lang test</code></sub></td>
+<td align="center"><sub><code>milkybar test</code></sub></td>
 </tr>
 </table>
 
@@ -37,7 +37,7 @@ that compile to one deterministic, gas-metered stack VM.
 
 - **Attacks you can replay.** Every `VIOLATED` goal comes with concrete values and is re-executed on the VM before it is reported.
 - **Honest verdicts.** `HOLDS` always prints the bounds or proof rule behind it. Anything else is `UNKNOWN`, never a silent pass.
-- **One language, two layers.** Protocol files state roles, messages, and goals. Implementation files write the crypto itself in a 256-bit language with secret-flow auditing.
+- **One language.** A file can state roles, messages, and goals, and write the crypto itself as functions with tests, properties, and secret-flow auditing.
 - **A real standard library.** SHA-256, SHA-512, Keccak, HKDF, HMAC, X25519, Ed25519, secp256k1 ECDSA and ECDH, BIP-340, ChaCha20-Poly1305, all written in Milkybar and checked against NIST, Wycheproof, and XKCP vectors.
 - **Deterministic by construction.** Seeded runs, gas metering, constant-time `ADDMOD`/`MULMOD`, and `unsafe` forbidden across the workspace.
 - **Cross-checked.** Verdicts are compared against ProVerif and Tamarin.
@@ -53,11 +53,12 @@ target/release/milkybar run    examples/goals/schnorr.mb   # one honest session 
 target/release/milkybar scan   examples/goals/schnorr.mb   # exit 2: one goal is attacked
 ```
 
-Run implementation code and its tests:
+Test functions, and build a program that runs without its source:
 
 ```sh
-target/release/milkybar lang run  examples/lang/modmul256.mb
-target/release/milkybar lang test lib/lang/sha256.mb
+target/release/milkybar test  lib/lang/sha256.mb
+target/release/milkybar build examples/goals/schnorr.mb --out out
+target/release/milkybar run   out/Schnorr
 ```
 
 ## Example
@@ -83,12 +84,7 @@ protocol Schnorr {
 }
 ```
 
-`.mb` files come in two kinds:
-
-| Kind | Contains | Commands |
-|---|---|---|
-| **Protocol** | Participants, messages, security goals. One protocol per file; no loops, conditionals, or imports. | `check` `run` `scan` `compile` `fuzz` |
-| **Implementation** | Functions, `import "path" as alias;`, and `test` blocks (only those in the root file run). | `lang` `lower` |
+A `.mb` file holds at most one protocol, next to any number of functions, `test` blocks, properties, and `import "path" as alias;` lines. Only the tests and properties of the file you name run. The [tutorials](docs/tutorials/README.md) introduce the language one step at a time.
 
 ## Verdicts
 
@@ -106,17 +102,17 @@ Read every verdict together with its printed model, bounds, and reason.
 
 | Task | Command |
 |---|---|
-| Static protocol checks (or editor JSONL) | `milkybar check <file.mb\|-> [--stdin-filename PATH] [--json]` |
-| Execute one protocol session on the VM | `milkybar run <file.mb> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values]` |
+| Check types, effects, and secrecy (`--all` also lowers every entry) | `milkybar check <file.mb\|-> [--all] [--stdin-filename PATH] [--json]` |
+| Execute one protocol session on the VM | `milkybar run <file.mb\|build> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values]` |
 | Search for protocol attacks | `milkybar scan <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values] [--gas-detail]` |
-| Lower protocol roles to VM artifacts | `milkybar compile <file.mb> (--profile <default\|researcher> [--gas N] [--legacy-sidecars] \| --emit-source-only) --out DIR` |
+| Run tests and properties | `milkybar test <file.mb> [--profile P [--gas N]] [--interpreter [--fuel N]] [--samples N]` |
+| Build a protocol or a `pub fn` | `milkybar build <file.mb> --out DIR [--entry NAME] [--profile P [--gas N]]` |
 | Fuzz a lowered protocol role | `milkybar fuzz <file.mb> --role R [--profile <default\|researcher>] [--iterations N] [--seed HEX]` |
 | Explain a diagnostic code | `milkybar explain <CODE>` |
-| Check, run, or inspect implementation code | `milkybar lang <check\|run\|ir> <file.mb> [--bundle NAME] [--secrecy]` |
-| Test implementation roots on the VM | `milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter]` |
-| Audit secret flow and `declassify` sites | `milkybar lang audit <file.mb>... [--secret FN.PARAM]...` |
-| Try the [unified language preview](crates/milkybar-cli/README.md#unified-language-preview---unified) | `milkybar <check\|test\|build\|run\|scan\|audit\|inspect> <file.mb> --unified ...` |
-| Compile, run, or time-check lowered functions | `milkybar lower <compile\|run\|exec\|ct\|run-tests> ...` |
+| Audit secret flow and `declassify` sites | `milkybar audit <file.mb>` |
+| Print the typed program and protocol plan | `milkybar inspect <file.mb> --ir` |
+| Format source, or serve an editor | `milkybar fmt <file.mb>... [--check]`, `milkybar lsp` |
+| Execute a built entry, or time-check a function | `milkybar lower <exec\|ct> ...` |
 
 On a terminal, output is coloured and laid out for reading; piped output and `--json` stay plain and stable for scripts. `--color <auto|always|never>` and `NO_COLOR` control colour, and `--full-values` prints points and scalars in full.
 
@@ -161,7 +157,7 @@ The full model is in the [attack engine reference](crates/milkybar-core/src/atta
 
 | Area | Reference |
 |---|---|
-| Tutorials for the unified language preview | [docs/tutorials](docs/tutorials/README.md) |
+| Tutorials | [docs/tutorials](docs/tutorials/README.md) |
 | CLI, diagnostics, JSON schema, exit codes | [milkybar-cli](crates/milkybar-cli/README.md) |
 | Protocol language and semantics | [milkybar-core](crates/milkybar-core/README.md) |
 | Attack engine and threat model | [attack](crates/milkybar-core/src/attack/README.md) |

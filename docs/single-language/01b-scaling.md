@@ -23,13 +23,13 @@ Build with `cargo build --release --locked -p milkybar-cli`, then run
 [measure-scaling.sh](../../scripts/measure-scaling.sh). It runs three fixtures with the default
 profile:
 
-| Fixture | Sizes | Legacy command | Unified command |
-|---|---|---|---|
-| The protocol above | 5, 10, 20, 40 and 80 steps | `compile` | `build --unified` |
-| One constant assertion per test | 100, 400 and 1,600 tests | `lang test` | `test --unified` |
-| Exported functions with a test each | 100, 400 and 1,600 functions | — | `check --unified --all` |
+| Fixture | Sizes | Command |
+|---|---|---|
+| The protocol above | 5, 10, 20, 40 and 80 steps | `build` |
+| One constant assertion per test | 100, 400 and 1,600 tests | `test` |
+| Exported functions with a test each | 100, 400 and 1,600 functions | `check --all` |
 
-Both frontends read the same text of a fixture. The report gives the median of five
+The report gives the median of five
 runs after one warm-up run, peak memory, output sizes, and the phase times and work counts that
 `MILKYBAR_TIMING=1` prints. The counts are line tables, reachability traversals, scans of a program
 for primitives, and passes over a whole artifact to check it. Use `--steps`, `--assertions`,
@@ -44,8 +44,8 @@ CI runs `scripts/measure-scaling.sh --check`. It runs every fixture twice and fa
   2N entry sidecars and one source map per role
 - N tests do not perform N reachability traversals, or N functions with a test each 2N
 - a program is scanned for primitives more than once
-- the passes over an artifact are not two to lower it, one more to verify it in a unified command and
-  one more to publish it with `build --unified`
+- the passes over an artifact are not two to lower it, one more to verify it and
+  one more to publish it with `build`
 - a work count or an output size differs from [scaling-baseline.txt](../../scripts/scaling-baseline.txt)
 
 An improvement fails too, so that a later regression cannot hide behind an old figure. Record an
@@ -56,9 +56,7 @@ a failure of any kind but the last. Wall time and memory are for investigation a
 
 These are the figures of the legacy `compile` before literals inside literals were
 [built in place](../../crates/milkybar-lower/README.md#aggregates), for the review of the
-[default switch](10-release.md#default-switch). They do not change. The lowering serves both frontends,
-so the legacy rows of the baseline have moved below them. When the legacy commands go, move the last
-rows of the baseline into that review too.
+[default switch](10-release.md#default-switch). They do not change.
 
 | Steps | Files | Generated source | Entry sidecars | Source maps | Artifacts | Total |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -68,9 +66,22 @@ rows of the baseline into that review too.
 | 40 | 86 | 94,297 | 31,669 | 25,143 | 102,116 | 359,824 |
 | 80 | 166 | 296,857 | 63,549 | 53,706 | 302,308 | 928,656 |
 
+These are the last figures of the legacy `compile`, with literals built in place:
+
+| Steps | Files | Generated source | Entry sidecars | Source maps | Artifacts | Total |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 16 | 6,562 | 3,871 | 2,906 | 6,475 | 34,488 |
+| 10 | 26 | 13,849 | 7,849 | 5,802 | 13,963 | 69,159 |
+| 20 | 46 | 33,824 | 15,789 | 12,023 | 30,253 | 145,849 |
+| 40 | 86 | 94,297 | 31,669 | 25,015 | 69,705 | 327,285 |
+| 80 | 166 | 296,857 | 63,549 | 52,185 | 173,497 | 798,324 |
+
+It made 4 passes over the artifacts of a protocol, and `lang test` made 2N over those of N constant
+assertions. The other work counts were those of today.
+
 ### For the default switch review
 
-Both frontends read the same protocol, so their rows compare directly. Unified artifacts, source maps
+Both frontends read the same protocol, so the figures compare directly. Unified artifacts, source maps
 and total output are below the pre-switch record at every size. For 80 steps the artifacts take 167,437
 bytes. In these figures the unified frontend is above the record, and the release maintainer has to
 accept or reject each:
@@ -94,4 +105,4 @@ Artifact bytes still grow faster than the steps, since every entry sets each fie
 
 ## Acceptance
 
-The 40-step fixture builds two shared line tables and performs one initial reachability traversal per valid entry. Confirm those counts with instrumentation. New-format sidecars reference a shared table per artifact. Old readers remain supported through explicit legacy output. The same inputs produce deterministic builds. Explain any bytecode, gas or manifest change in its own review.
+The 40-step fixture builds two shared line tables and performs one initial reachability traversal per valid entry. Confirm those counts with instrumentation. New-format sidecars reference a shared table per artifact. Old formats keep their readers. The same inputs produce deterministic builds. Explain any bytecode, gas or manifest change in its own review.

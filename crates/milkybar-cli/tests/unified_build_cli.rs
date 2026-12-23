@@ -61,7 +61,7 @@ impl Workspace {
     }
 
     fn stream(&self, command: &str) -> Stream {
-        let out = self.run(&format!("{command} --unified --json"));
+        let out = self.run(&format!("{command} --json"));
         let stdout = String::from_utf8(out.stdout.clone()).unwrap();
         let stream = stream::read(&stdout).unwrap_or_else(|e| panic!("{command}: {e}\n{stdout}"));
         assert_eq!(out.status.success(), stream.ok, "{command}: {}", text(&out));
@@ -69,7 +69,7 @@ impl Workspace {
     }
 
     fn build(&self, root: &str, entry: &str) -> Built<'_> {
-        self.passes(&format!("build {root} --unified --entry {entry} --out o"));
+        self.passes(&format!("build {root} --entry {entry} --out o"));
         self.selected(&format!("o/{entry}"))
     }
 
@@ -205,7 +205,7 @@ fn an_entry_returns_traps_or_runs_out_of_gas_under_the_chosen_profile() {
     assert_ne!(public, private);
     let ws = Workspace::new("lanes", &[("flat.mb", &public)]);
     for engine in ["", " --interpreter"] {
-        let shown = ws.passes(&format!("test flat.mb --unified{engine}"));
+        let shown = ws.passes(&format!("test flat.mb{engine}"));
         for needle in [
             "ok: keccak-f[1600] zero state (",
             "ok: keccak-f[1600] pattern state (",
@@ -315,7 +315,7 @@ test \"bytes field\" {
         &[("failing.mb", failing), ("buffered.mb", buffered)],
     );
     for engine in ["", " --interpreter"] {
-        let shown = ws.fails(&format!("test failing.mb --unified{engine}"));
+        let shown = ws.fails(&format!("test failing.mb{engine}"));
         for needle in [
             "ok: passes (",
             "FAIL fails (",
@@ -328,7 +328,7 @@ test \"bytes field\" {
         assert_eq!(sites.len(), 1, "{stream:?}");
         assert_eq!((sites[0].1, sites[0].2), ("V0002", 3), "{stream:?}");
     }
-    ws.passes("test buffered.mb --unified --interpreter");
+    ws.passes("test buffered.mb --interpreter");
     let stream = ws.stream("test buffered.mb");
     assert_eq!(stream.status("lower"), "unsupported", "{stream:?}");
     assert_eq!(stream.status("test"), "skipped", "{stream:?}");
@@ -367,7 +367,7 @@ fn a_secret_condition_stops_a_function_build_and_a_warning_does_not() {
     }
     assert!(!ws.0.join("o").exists());
 
-    let shown = ws.passes("check released.mb --unified --json");
+    let shown = ws.passes("check released.mb --json");
     for count in ["\"errors\":0,", "\"warnings\":1}"] {
         assert!(shown.contains(count), "{count}\n{shown}");
     }
@@ -394,11 +394,11 @@ test \"imported, never run\" { assert(false); }
 fn an_entry_calls_an_imported_module_whose_tests_never_run() {
     let ws = Workspace::new("modules", &[("main.mb", ROOT), ("lib/math.mb", MATH)]);
     for engine in ["", " --interpreter"] {
-        let shown = ws.passes(&format!("test main.mb --unified{engine}"));
+        let shown = ws.passes(&format!("test main.mb{engine}"));
         assert!(shown.contains("ok: root ("), "{shown}");
         assert!(!shown.contains("never run"), "{shown}");
     }
-    let ir = ws.passes("inspect main.mb --unified --ir");
+    let ir = ws.passes("inspect main.mb --ir");
     assert!(ir.contains("lib/math.mb::double"), "{ir}");
 
     let twice = ws.build("main.mb", "twice");
@@ -438,12 +438,15 @@ fn f() -> u32 { return s::sha256_rotr(1u32, 2u64); }
     );
     let stream = ws.stream("check main.mb");
     assert_eq!(stream.sites(), [("resolve", "L0203", 1, 43)]);
-    let shown = ws.fails("check main.mb --unified");
+    let unknown = &stream.diagnostics[0];
+    assert_eq!(unknown.message, "unknown variable or constant `y`");
+    assert_eq!(unknown.site.as_ref().unwrap().path, "lib/math.mb");
+    let shown = ws.fails("check main.mb");
     assert!(shown.contains("--> lib/math.mb:1:43"), "{shown}");
 
     let stream = ws.stream("check gone.mb");
     assert_eq!(stream.sites(), [("resolve", "L0440", 1, 1)]);
-    let shown = ws.fails("check gone.mb --unified");
+    let shown = ws.fails("check gone.mb");
     assert!(shown.contains("--> gone.mb:1:"), "{shown}");
 
     let stream = ws.stream("check private.mb");
@@ -483,7 +486,7 @@ test \"names\" {
     );
     for engine in ["", " --interpreter"] {
         for (file, name) in [("names.mb", "names"), ("std/main.mb", "root")] {
-            let shown = ws.passes(&format!("test {file} --unified{engine}"));
+            let shown = ws.passes(&format!("test {file}{engine}"));
             assert!(shown.contains(&format!("ok: {name} (")), "{shown}");
         }
     }
@@ -554,7 +557,7 @@ fn a_profile_is_checked_before_the_root_of_a_build_is_read() {
         ("--emit-source-only", "unknown flag '--emit-source-only'"),
         ("--legacy-sidecars", "unknown flag '--legacy-sidecars'"),
     ] {
-        let shown = ws.fails(&format!("build absent.mb --unified --out o {options}"));
+        let shown = ws.fails(&format!("build absent.mb --out o {options}"));
         assert!(shown.contains(message), "{options}: {shown}");
         assert!(!shown.contains("failed to read"), "{options}: {shown}");
         assert!(!ws.0.join("o").exists(), "{options}");
@@ -754,7 +757,7 @@ fn roles_differing_in_case_publish_both_artifacts_or_nothing() {
     } else {
         let built = ws.build("case.mb", "P");
         assert_ne!(built.bytes("Peer.mbvm"), built.bytes("peer.mbvm"));
-        ws.passes("run o/P --unified");
+        ws.passes("run o/P");
     }
 }
 
@@ -776,7 +779,7 @@ fn protocols_with_the_same_role_names_share_a_destination() {
         let manifest = built.text(&format!("{protocol}.manifest.json"));
         let recorded = format!("\"protocol\": \"{protocol}\"");
         assert!(manifest.contains(&recorded), "{manifest}");
-        ws.passes(&format!("run o/{protocol} --unified"));
+        ws.passes(&format!("run o/{protocol}"));
     }
     assert_ne!(schnorr.bytes("Prover.mbvm"), helpers.bytes("Prover.mbvm"));
 }
@@ -831,24 +834,21 @@ fn a_function_build_replaces_no_input_and_no_other_build() {
         assert_eq!(ws.files(""), before, "{command}");
     };
     refuses(
-        "build in/P --unified --entry P --out in",
+        "build in/P --entry P --out in",
         &["same file as the input in/P"],
     );
     refuses(
-        "build main.mb --unified --entry P --out in",
+        "build main.mb --entry P --out in",
         &["in/P", "not a directory"],
     );
     refuses(
-        "build main.mb --unified --entry P --out unowned",
+        "build main.mb --entry P --out unowned",
         &["unowned/P/current does not select a build"],
     );
     let replaced = "refusing to replace the selected build o/P";
-    refuses(
-        "build other.mb --unified --entry P --out o",
-        &[replaced, "other.mb"],
-    );
+    refuses("build other.mb --entry P --out o", &[replaced, "other.mb"]);
     ws.write("main.mb", protocol);
-    refuses("build main.mb --unified --out o", &[replaced, "main.mb"]);
+    refuses("build main.mb --out o", &[replaced, "main.mb"]);
 }
 
 #[cfg(unix)]
@@ -857,7 +857,7 @@ fn a_function_build_refuses_an_import_linked_into_its_destination() {
     let ws = Workspace::new("links", &[("main.mb", ROOT), ("lib/math.mb", MATH)]);
     let import = ws.0.join("lib/math.mb");
     fs::create_dir_all(ws.0.join("o/twice")).unwrap();
-    let command = "build main.mb --unified --entry twice --out o";
+    let command = "build main.mb --entry twice --out o";
     let link = |name: &str| ws.0.join("o/twice").join(name);
     let refuses = |linked: &Path| {
         let shown = ws.fails(command);

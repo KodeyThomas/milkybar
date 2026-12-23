@@ -21,7 +21,7 @@ test "enabled requests pass" {
 `milkybar test` runs the tests of a file:
 
 ```console
-$ milkybar test approval.mb --unified
+$ milkybar test approval.mb
 ok: enabled requests pass (gas …)
 summary: 1 test(s) passed, 0 failed
 ```
@@ -58,13 +58,13 @@ test "enabled requests pass" {
 `check` reports mistakes without running anything. `run` plays one session:
 
 ```console
-$ milkybar check approval.mb --unified
+$ milkybar check approval.mb
 parse: passed
 resolve: passed
 type: passed
 effects: passed
 secrecy: passed
-$ milkybar run approval.mb --unified
+$ milkybar run approval.mb
 protocol Approval
   [submit] Client -> Server send enabled: 01
   verify Server: PASS
@@ -83,7 +83,7 @@ Each role has its own variables. The server knows `enabled` only because the cli
 ```
 
 ```console fails
-$ milkybar check approval.mb --unified
+$ milkybar check approval.mb
 parse: passed
 error[L0203]: unknown variable or constant `enabled`
   --> approval.mb:11:36
@@ -123,7 +123,7 @@ The test and the server call the same function, so one change affects both:
 ```
 
 ```console fails
-$ milkybar test approval.mb --unified
+$ milkybar test approval.mb
 FAIL enabled requests pass (the assertion is false)
 error[V0002]: the assertion is false
   --> approval.mb:19:5
@@ -132,7 +132,7 @@ error[V0002]: the assertion is false
    |     ^^^^^^^^^^^^^^^^^^^^^
 test failed
 summary: 0 test(s) passed, 1 failed
-$ milkybar run approval.mb --unified
+$ milkybar run approval.mb
 protocol Approval
   [submit] Client -> Server send enabled: 01
   verify Server: FAIL
