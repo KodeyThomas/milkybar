@@ -8,9 +8,24 @@ texts. The generated protocols are not here.
               `RESPELLED` changes their source
   errors.txt  the errors of the sources that the legacy parser reads and then refuses, as
               crates/milkybar-cli/tests/frozen/refusals.txt has them
+  ../refused_inputs.txt
+              each recorded protocol whose tree the analyzer refuses, with the first error there,
+              the one of the unified frontend and the unified text. 126 of the texts are what
+              `milkybar-convert` prints, and 8 are written by hand
 
 Generated with release binaries
   milkybar-convert SHA-256: 73350291299f000454f127ef2ff4ef467edc1e24912e96670233e3d49a5e45dc
   milkybar SHA-256:         8f8535d87329acc4b49c7c0d9e5827f7301fda0bf85b98b73c8c6df986eda6cd
 `the_kept_results_are_those_of_the_legacy_parser_and_the_converter` compares every entry with the
 parser and the converter of the repository. An entry is never written again to remove a difference.
+
+CI run 51360135131 compared every entry, and the 126 texts, with the parser and the converter of
+  a8cd3cedff6ff6b82cf8acf0954244be8f75171c
+That converter is crates/milkybar-convert as last changed in
+  f39f12ab253fc67f3ae0d9342d96753c7b06905c (tree 98fdd4b6ddb651c3ed3214e66bfea3769acefb5f)
+
+SHA-256 of each file
+  766eca95e80eeed37e0f6736bc2362dd10a654ab8c9fa2a944628e613e290312  texts.txt
+  832c174b935171659bde448a62fe67bd66fc7be1f496b850fa64c9e4f5751e5a  trees.txt
+  bfa37cec47dbfa43f99625150d2d8a693a9b445b3f331887a295cdd54c953150  errors.txt
+  4404440caa2c3da833466afcd695d26608b947548b9a5c23ceb6dd42b022f715  ../refused_inputs.txt

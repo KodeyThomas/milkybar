@@ -19,6 +19,7 @@ const TREES: &str = include_str!("../../milkybar-core/tests/trees/legacy.txt");
 const INPUTS: &str = include_str!("../../milkybar-core/tests/inputs.txt");
 const END: &str = "\n%%%%\n";
 const REFUSED: &str = include_str!("refused_inputs.txt");
+const TEXTS: &str = include_str!("core_inputs/texts.txt");
 const ROOT: &str = "main.mb";
 
 mod common {
@@ -149,6 +150,27 @@ fn the_unified_text_of_a_refused_tree_is_its_converted_source() {
         }
     }
     assert_eq!(written, WRITTEN);
+}
+
+/// `core_inputs.rs` respells five of these protocols before it compares them, so their sources have
+/// no kept text.
+#[test]
+fn the_unified_text_of_a_refused_tree_is_its_kept_text() {
+    let kept: HashMap<_, _> = (entries(TEXTS).into_iter())
+        .map(|entry| (entry.sha256, entry.text))
+        .collect();
+    let (mut same, mut unconvertible, mut respelled) = (0, 0, 0);
+    for case in &refused() {
+        match kept.get(case.sha256) {
+            Some(text) if text.starts_with("unconvertible ") => unconvertible += 1,
+            Some(text) => {
+                assert_eq!(*text, case.text, "{}", case.sha256);
+                same += 1;
+            }
+            None => respelled += 1,
+        }
+    }
+    assert_eq!((same, unconvertible, respelled), (126, 3, 5));
 }
 
 /// The engine reads these trees as they are: what a role knows here stays a secret.
