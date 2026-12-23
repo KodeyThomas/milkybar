@@ -173,7 +173,7 @@ Delete a part once everything in the second column has moved. The last column na
 
 These tests and tools read or write old syntax and must be converted with the family they exercise, not dropped:
 
-- Protocols written inside Rust tests. List them with `grep -rlE 'protocol [A-Za-z]+ *\{' crates conformance --include='*.rs'`. Most are in the attack engine, `expand.rs` and `analyzer.rs`.
+- Protocols written inside Rust tests. List them with `grep -rlE 'protocol [A-Za-z]+ *\{' crates conformance --include='*.rs'`. Most are in the attack engine, `expand.rs` and `analyzer.rs`. [`core_inputs.rs`](../../crates/milkybar-proto/tests/core_inputs.rs) compares the engine input and the verdicts of each protocol in the tests of `milkybar-core`, and of each that `false_holds_gen.rs` writes, with those of its converted text.
 - `false_holds_gen.rs`, which writes random protocols, and `measure-scaling.sh`, which writes large ones.
 - `conformance/tests/support/protocol.rs`. The vectors themselves do not change.
 - `shared_expressions.rs`, `frontend_smoke.rs` and `check_json_cli.rs`. Keep their malformed inputs as unified cases.
