@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::token::TokenKind;
+use milkybar_source::scan::{self, TokenKind};
 
 pub const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
@@ -74,7 +74,7 @@ fn qualifiers(text: &str) -> Vec<Range<usize>> {
     if aliases.is_empty() {
         return Vec::new();
     }
-    let Ok(tokens) = crate::lexer::lex(text) else {
+    let Ok(tokens) = scan::scan(text) else {
         return Vec::new();
     };
     tokens

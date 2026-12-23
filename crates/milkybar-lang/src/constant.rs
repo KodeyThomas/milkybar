@@ -460,12 +460,11 @@ pub fn normalize(
 mod tests {
     use super::*;
     use crate::ast::Stmt;
-    use crate::{lexer, parser};
+    use crate::preview;
 
     fn expression(src: &str) -> Expr {
         let src = format!("fn f() -> u64 {{ return {src}; }}");
-        let mut program = parser::parse(&lexer::lex(&src).unwrap()).unwrap();
-        let body = program.funcs.remove(0).body;
+        let body = preview::functions(&src).unwrap().remove(0).body;
         match body.stmts.into_iter().next() {
             Some(Stmt::Return { value: Some(e), .. }) => e,
             other => panic!("{other:?}"),

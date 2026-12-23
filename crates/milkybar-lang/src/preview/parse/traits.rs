@@ -1,4 +1,4 @@
-use milkybar_source::scan::TokenKind;
+use milkybar_source::scan::{MAX_DEPTH, TokenKind};
 
 use super::Parser;
 use crate::ast::{
@@ -44,7 +44,7 @@ impl Parser<'_> {
     }
 
     fn nested_bounds(&mut self, bounds: &mut Vec<Bound>, depth: usize) -> Result<(), Diagnostic> {
-        if depth > crate::parser::MAX_DEPTH {
+        if depth > MAX_DEPTH {
             let message = "the bounds are nested too deeply";
             return Err(Diagnostic::error(codes::TOO_DEEP, message, self.span()));
         }

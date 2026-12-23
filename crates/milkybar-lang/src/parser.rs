@@ -28,27 +28,6 @@ pub(crate) fn parse_type_prefix(tokens: &[Token]) -> Result<TypePrefix, Vec<Diag
     }
 }
 
-pub(crate) fn place(target: Expr) -> Result<Place, Diagnostic> {
-    match target {
-        Expr::Local { name, span } => Ok(Place::Local { name, span }),
-        Expr::Field { base, field, span } => Ok(Place::Field {
-            base: Box::new(place(*base)?),
-            field,
-            span,
-        }),
-        Expr::Index { base, index, span } => Ok(Place::Index {
-            base: Box::new(place(*base)?),
-            index: *index,
-            span,
-        }),
-        other => Err(Diagnostic::error(
-            codes::SYNTAX,
-            "invalid assignment target (expected a variable, field, or index)",
-            other.span(),
-        )),
-    }
-}
-
 pub const MAX_DEPTH: usize = 256;
 
 const BOUND: &str = "a bound on a type parameter";
@@ -799,7 +778,7 @@ impl<'t> Parser<'t> {
     fn parse_assign_or_expr(&mut self) -> Option<Stmt> {
         let expr = self.parse_expr()?;
         if self.at(&TokenKind::Assign) {
-            let place = match place(expr) {
+            let place = match Place::of(expr) {
                 Ok(place) => place,
                 Err(error) => {
                     self.error(error);

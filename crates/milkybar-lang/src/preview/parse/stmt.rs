@@ -1,10 +1,9 @@
-use milkybar_source::scan::TokenKind;
+use milkybar_source::scan::{MAX_DEPTH, TokenKind};
 
 use super::{Parser, RESERVED, unsupported};
 use crate::ast::{Block, Expr, Place, Stmt};
 use crate::codes;
 use crate::draws;
-use crate::parser::{MAX_DEPTH, place};
 use crate::span::{Diagnostic, Span};
 
 pub(super) fn asserts(block: &Block) -> bool {
@@ -277,7 +276,7 @@ impl Parser<'_> {
         let target = self.expr()?;
         let stmt = if self.eat(&TokenKind::Assign) {
             let at = target.span();
-            let place = place(target)?;
+            let place = Place::of(target)?;
             let value = self.expr()?;
             let span = at.merge(value.span());
             Stmt::Assign {
