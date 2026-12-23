@@ -5,10 +5,7 @@ use std::collections::BTreeSet;
 use common::{APPROVAL, RULES, imported};
 use milkybar_core::parser::parse_str;
 use milkybar_lang::{InterpOptions, Span, codes, lexer};
-use milkybar_lower::{
-    DifferentialVerdict, EntryShape, InterpTestOutcome, LoweredSet, lower_entries,
-    run_tests_differential,
-};
+use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, LoweredSet, run_tests_differential};
 use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, Stop};
 use milkybar_proto::plan::{Direct, Program, Site, compile};
@@ -551,15 +548,8 @@ fn artifacts_do_not_depend_on_the_checkout() {
     assert_eq!(artifacts("/srv/b/"), here);
 }
 
-fn load_precompile_contracts() {
-    let library = milkybar_lang::compile(RULES).unwrap();
-    let entries = [("accepted", EntryShape::new())];
-    lower_entries(&library, &entries, &Profile::default_profile()).unwrap();
-}
-
 #[test]
 fn a_direct_run_lexes_no_generated_text() {
-    load_precompile_contracts();
     let root = imported();
     let files = [("approval.mb", root.as_str()), ("rules.mb", RULES)];
     let before = lexer::lexed();
