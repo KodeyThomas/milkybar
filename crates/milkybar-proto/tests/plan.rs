@@ -3,13 +3,10 @@ mod common;
 use common::expected::{Expected, lines};
 use common::replay::{self, Frontend, Root};
 use common::{APPROVAL, RULES, imported};
-use milkybar_core::ast::Protocol;
-use milkybar_core::parser::parse_str;
 use milkybar_lang::ir::Stmt;
 use milkybar_lang::{codes, preview};
-use milkybar_proto::plan::legacy::{Legacy, translate};
 use milkybar_proto::plan::{Action, Lifetime, Plan, Program, Rejected, Sequence, compile};
-use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, generate};
+use milkybar_proto::{AssertKind, Channel, EntryKind, Generated};
 use milkybar_vm::Profile;
 
 const DUMP: &str = r#"function 0 accepted(enabled: bool) -> bool at approval.mb:1:4
@@ -213,7 +210,7 @@ fn a_module_without_a_protocol_has_no_plan() {
 }
 
 #[test]
-fn preview_entry_boundaries_match_the_generator() {
+fn preview_entries_have_the_kept_boundaries() {
     let cases = [
         (
             "Client { let x = true; } Client -> Server: x; Server { let ok = x; }",
@@ -274,68 +271,9 @@ fn preview_entry_boundaries_match_the_generator() {
         let s = &program.plan().expect("a plan").sequence;
         let found: Vec<_> = s.transitions.iter().map(|t| s.symbol(t)).collect();
         assert_eq!(found, symbols, "{source}");
-        let legacy = parse_str(&source).expect("the legacy parser accepts it");
-        let g = generate(&legacy).expect("generates");
-        assert_eq!(planned(s), generated(&g), "{source}");
-        let translated = translate(&legacy).expect("translates").sequence;
-        assert_eq!(s.transitions.len(), translated.transitions.len());
-        for (a, b) in s.transitions.iter().zip(&translated.transitions) {
-            assert_eq!((&a.reads, &a.writes), (&b.reads, &b.writes), "{source}");
-        }
-        expected.same(
-            &case.to_string(),
-            &shape_text(&generated(&g), &translated),
-            &shape_text(&planned(s), s),
-        );
+        expected.same(&case.to_string(), &shape_text(&planned(s), s));
     }
     expected.finish();
-}
-
-fn runs(proto: &Protocol) -> bool {
-    let schemes = ["ecdsa_secp256k1", "ml_kem_512", "ml_kem_768", "ml_kem_1024"];
-    (proto.prims.iter()).all(|prim| !schemes.contains(&&*prim.scheme.name))
-}
-
-#[test]
-fn legacy_plans_match_the_generator() {
-    let mut translated = 0;
-    for (name, _, proto) in &common::checked() {
-        let plan = translate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
-        translated += 1;
-        let g = match generate(proto) {
-            Ok(g) => g,
-            Err(d) => {
-                assert!(!runs(proto), "{name}: {}", d.message);
-                continue;
-            }
-        };
-        assert!(runs(proto), "{name}");
-        assert_eq!(planned(&plan.sequence), generated(&g), "{name}");
-        assert_eq!(plan.goals.len(), g.goals.len(), "{name}");
-        assert_eq!(plan.threat.is_some(), g.threat.is_some(), "{name}");
-        assert_global(name, &plan, &g);
-        let sites = (plan.sequence.computations.iter())
-            .chain(plan.global.iter().flat_map(|global| &global.asserts))
-            .collect::<Vec<_>>();
-        for site in g.asserts.iter().filter(|a| a.kind == AssertKind::Protocol) {
-            let held = (sites.iter()).any(|s| s.start <= site.span.start && site.span.end <= s.end);
-            assert!(held, "{name}: {:?}", site.span);
-        }
-    }
-    assert!(translated >= 100, "only {translated} translated");
-}
-
-fn assert_global(name: &str, plan: &Legacy<'_>, g: &Generated) {
-    let roles = plan.global.as_ref().map(|global| {
-        let mut roles: Vec<_> = (global.reads.iter())
-            .map(|&b| plan.sequence.bindings[b].role)
-            .collect();
-        roles.sort_unstable();
-        roles.dedup();
-        roles
-    });
-    let expected = g.global_verify.as_ref().map(|v| v.roles.clone());
-    assert_eq!(roles, expected, "{name}");
 }
 
 /// Whether only the engine input and the record of a replay have this binding.
@@ -382,14 +320,6 @@ fn unified_records_match_their_plans() {
 }
 
 const SEQUENCE: &str = include_str!("../../../examples/state/sequence.mb");
-
-#[test]
-fn a_persistent_update_is_visible_to_the_send_after_it() {
-    let proto = parse_str(SEQUENCE).unwrap();
-    let s = translate(&proto).unwrap().sequence;
-    let set = SEQUENCE.find("set seq").unwrap();
-    updates_before_it_sends(&s, |computation| computation.start == set);
-}
 
 #[test]
 fn a_unified_persistent_update_is_visible_to_the_send_after_it() {

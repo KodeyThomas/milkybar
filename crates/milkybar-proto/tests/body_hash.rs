@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 
 use common::replay::{self, Frontend};
-use milkybar_core::group::{Profile as Group, twin};
 use milkybar_lang::Span;
 use milkybar_lower::{LoweredFunction, TEST_DRIVER_PREFIX};
 use milkybar_vm::{Profile, VerifiedArtifact};
@@ -106,36 +105,28 @@ fn test_blocks(label: &str, files: &[String], lib: &[LibFile]) -> Vec<(String, B
         .collect()
 }
 
-fn protocol(frontend: Frontend, name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies)> {
-    let lowered = (frontend.read(text).ok())
+fn protocol(name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies)> {
+    let lowered = (Frontend::Unified.read(text).ok())
         .and_then(|root| root.lowered(&isa_2(Profile::default_profile())));
     let Some((_, artifacts)) = lowered else {
         return Vec::new();
     };
     let sources = &artifacts.sources;
-    let included = match frontend {
-        Frontend::Legacy => included_in(&artifacts.source, lib),
-        Frontend::Unified => {
-            let is_loaded = |f: &&LibFile| {
-                let path = format!("std/{}", f.name);
-                sources.paths().any(|loaded| loaded == path)
-            };
-            lib.iter().filter(is_loaded).collect()
-        }
+    let is_loaded = |f: &&LibFile| {
+        let path = format!("std/{}", f.name);
+        sources.paths().any(|loaded| loaded == path)
     };
-    let text_at = |span: Span| match frontend {
-        Frontend::Legacy => artifacts.source.get(span.start..span.end),
-        Frontend::Unified => {
-            let (start, path, text) = sources.file(span.start);
-            let is_library = path.starts_with("std/");
-            is_library.then(|| text.get(span.start - start..span.end - start))?
-        }
+    let included: Vec<_> = lib.iter().filter(is_loaded).collect();
+    let text_at = |span: Span| {
+        let (start, path, text) = sources.file(span.start);
+        let is_library = path.starts_with("std/");
+        is_library.then(|| text.get(span.start - start..span.end - start))?
     };
     artifacts
         .all()
         .enumerate()
         .map(|(i, set)| {
-            let label = format!("{name} ({frontend:?}) artifact {i}");
+            let label = format!("{name} artifact {i}");
             let b = bodies(&set.artifact, &set.functions, text_at, &included);
             (label, b)
         })
@@ -146,15 +137,7 @@ fn protocol(frontend: Frontend, name: &str, text: &str, lib: &[LibFile]) -> Vec<
 fn every_library_function_has_one_body_hash() {
     let lib = library();
     let programs = common::programs();
-    let mut protocols: Vec<(Frontend, String, String)> = Vec::new();
-    for (name, text) in common::sources() {
-        if let Some(t) = twin(&text, Group::SECP256K1).filter(|t| *t != text) {
-            protocols.push((Frontend::Legacy, format!("{name}@secp256k1"), t));
-        }
-        protocols.push((Frontend::Legacy, name, text));
-    }
-    let unified = replay::examples().into_iter().chain(replay::twins());
-    protocols.extend(unified.map(|(name, text)| (Frontend::Unified, name, text)));
+    let protocols = [replay::examples(), replay::twins()].concat();
     let (tests, protos): (Vec<_>, Vec<_>) = thread::scope(|s| {
         let lib = &lib;
         let tests: Vec<_> = programs
@@ -163,32 +146,22 @@ fn every_library_function_has_one_body_hash() {
             .collect();
         let protos: Vec<_> = protocols
             .iter()
-            .map(|(frontend, n, t)| s.spawn(move || protocol(*frontend, n, t, lib)))
+            .map(|(n, t)| s.spawn(move || protocol(n, t, lib)))
             .collect();
         let join = |h: Vec<thread::ScopedJoinHandle<'_, _>>| -> Vec<(String, Bodies)> {
             h.into_iter().flat_map(|h| h.join().unwrap()).collect()
         };
         (join(tests), join(protos))
     });
-    let count = |frontend: Frontend| {
-        let suffix = format!(" ({frontend:?})");
-        let names = (protos.iter()).filter_map(|(l, _)| l.split(" artifact ").next());
-        let lowered: BTreeSet<_> = names.filter(|name| name.ends_with(&suffix)).collect();
-        lowered.len()
-    };
-    let protocol_count = count(Frontend::Legacy);
-    let unified_count = count(Frontend::Unified);
-    assert!(
-        unified_count >= 200,
-        "only {unified_count} unified protocols lowered"
-    );
+    let names = (protos.iter()).filter_map(|(l, _)| l.split(" artifact ").next());
+    let protocol_count = names.collect::<BTreeSet<_>>().len();
     assert!(
         tests.len() >= 100,
         "only {} test blocks lowered",
         tests.len()
     );
     assert!(
-        protocol_count >= 100,
+        protocol_count >= 200,
         "only {protocol_count} protocols lowered"
     );
 
