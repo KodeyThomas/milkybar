@@ -111,7 +111,7 @@ sed 's/x > 10u8/x > 11u8/' examples/unified/small_cap.mb > p.mb
 python3 gate.py p.mb
 ```
 
-`gate.py` runs the tests, prints each diagnostic at its site and exits 0 only for a passing stream:
+`gate.py` runs the tests, prints each diagnostic at its site and exits 0 only for a passing stream. It calls `milkybar`, so put the binary on your `PATH`:
 
 ```python
 import json
