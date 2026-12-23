@@ -7,8 +7,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 PROTO = "milkybar-proto::differential"
+SECP256K1_PART = "unified_secp256k1_roles_match_the_runtime_part"
 ISOLATED = [
-    "unified_secp256k1_roles_match_the_runtime",
+    *(f"{SECP256K1_PART}_{part}" for part in (1, 2, 3, 4)),
     "unified_roles_match_the_runtime",
     "generated_secp256k1_roles_match_the_runtime",
     "generated_roles_match_the_runtime",
@@ -28,7 +29,10 @@ WORKSPACE_SHARDS = [1, 2, 3, 4, 5, 6]
 COMPILE_SECONDS = 12
 DEFAULT_SECONDS = 10
 FALLBACK_SECONDS = {
-    f"{PROTO} unified_secp256k1_roles_match_the_runtime": 650,
+    f"{PROTO} {SECP256K1_PART}_1": 210,
+    f"{PROTO} {SECP256K1_PART}_2": 180,
+    f"{PROTO} {SECP256K1_PART}_3": 110,
+    f"{PROTO} {SECP256K1_PART}_4": 160,
     f"{PROTO} unified_roles_match_the_runtime": 210,
     f"{PROTO} generated_secp256k1_roles_match_the_runtime": 80,
     f"{PROTO} generated_roles_match_the_runtime": 40,
