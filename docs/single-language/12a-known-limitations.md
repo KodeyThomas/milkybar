@@ -149,13 +149,39 @@ The engine input holds scalars, points, `Bytes<N>`, counters, declared primitive
 
 | Limit in every profile | Value | Rules |
 |---|---:|---|
-| Nesting of blocks and expressions | 256 levels | |
-| Nesting of generic types | 64 levels | [M14](SPEC.md#implementations-and-coherence) |
+| Nesting of blocks, expressions and written types | 256 levels | |
+| Nesting of generic types, [as counted below](#how-type-nesting-is-counted) | 64 levels | [M14](SPEC.md#implementations-and-coherence) |
 | Instances of generic types, functions and implementations | 4,096 | M14 |
 | Width of `Bytes<N>` | 65,536 | [X10](SPEC.md#byte-buffers) |
 | Session count of a role in a `threat` block | 8 | [J1](SPEC.md#declaring-a-threat-and-a-goal) |
 
 `test --max-cases` and `run --event-limit` change two further defaults, 65,536 cases of a property and 10,000 dispatched events.
+
+### How type nesting is counted
+
+This describes what the compiler does. The rule itself is [M14](SPEC.md#implementations-and-coherence).
+
+The 64-level limit counts generic types such as your own `Wrap<T>`, `Option`, `Result` and `Vec`, and the arrays inside them.
+
+```milkybar
+struct Wrap<T> { inner: T }
+struct Row { cells: Wrap<Wrap<u8>> }
+```
+
+| Type | Levels |
+|---|---:|
+| `Wrap<u8>` or `Option<u8>` | 1 |
+| `Wrap<[u8; 4]>` | 1, because an array of scalars adds none |
+| `Wrap<[[u8; 4]; 2]>` | 2 |
+| `Wrap<Wrap<u8>>` | 2 |
+| `Wrap<Row>` | 1, because `Row` isn't generic and the count starts again |
+| `[[[u8; 2]; 2]; 2]` on its own | Not counted |
+
+A call of a generic function adds no level. Its deepest type argument is what counts. An array type written on a `let` inside a generic function isn't counted either.
+
+The 256-level syntax limit applies to each type as you write it. It doesn't add up types that refer to each other: an array built through `type` aliases, or a chain of non-generic structs, can be far deeper than 256 levels and still check.
+
+**Known gap.** M14 says all profiles allow types nested 64 levels deep, but the compiler counts only the levels above, so it accepts deeper types than that sentence suggests. It also has no depth check for chains of aliases or non-generic structs. In a release build made on 23 December 2026, before the last legacy code was deleted, a chain of 20,000 structs overflowed the stack instead of reporting a limit, and a chain of 100,000 array aliases was killed by the operating system. Neither has been checked again on a current build. If you generate types, keep these chains short.
 
 ## Outside this version
 
