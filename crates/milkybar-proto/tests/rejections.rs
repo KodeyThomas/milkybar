@@ -258,6 +258,14 @@ fn the_unified_frontend_rejects_what_the_generator_rejects() {
             codes::UNKNOWN_NAME,
             "x",
         ),
+        (
+            r#"role A { } role B { } step a { A { let s = "x"; } A -> B: s; }"#,
+            codes::UNSUPPORTED,
+            "\"x\"",
+        ),
+        ("role A { } step s { A -> C: x; }", codes::UNKNOWN_NAME, "C"),
+        ("role A { } role A { }", codes::DUPLICATE, "A"),
+        ("group G = Ristretto255; role A { }", codes::DUPLICATE, "G"),
     ] {
         let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
         let rejected = plan::compile("main.mb", |path| match path {

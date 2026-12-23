@@ -2,6 +2,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use common::expected::{self, Expected, without_code};
 use common::{APPROVAL, RULES, imported};
 use milkybar_core::parser::parse_str;
 use milkybar_lang::{InterpOptions, Span, codes, lexer};
@@ -40,6 +41,29 @@ fn recorded(symbol: &str, args: &[&[u8]], result: Result<Vec<u8>, Site>) -> Entr
         args: args.iter().map(|a| a.to_vec()).collect(),
         result,
     }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn run_text(script: Script, run: &Run) -> String {
+    let site = |site: &Site| format!("{:?} at {}..{}", site.kind, site.span.start, site.span.end);
+    let mut text = format!("with {script:?}\n");
+    for Entry {
+        symbol,
+        args,
+        result,
+    } in &run.entries
+    {
+        let args: Vec<_> = args.iter().map(|arg| hex(arg)).collect();
+        let result = match result {
+            Ok(out) => hex(out),
+            Err(at) => format!("rejected by {}", site(at)),
+        };
+        text += &format!("{symbol}({}) = {result}\n", args.join(", "));
+    }
+    text + &expected::session(&run.session, site)
 }
 
 fn direct_run(
@@ -254,7 +278,8 @@ fn direct_entries_are_the_generated_ones() {
             "verify { assert Server.ok; } verify Client { assert x; }",
         ),
     ];
-    for (body, verify) in cases {
+    let expected = Expected::read("direct", "case");
+    for (case, (body, verify)) in cases.into_iter().enumerate() {
         let source = format!(
             "protocol P {{ role Client {{}} role Server {{}} step s {{ {body} }} {verify} }}"
         );
@@ -265,6 +290,16 @@ fn direct_entries_are_the_generated_ones() {
         assert_eq!(direct.messages, g.messages, "{source}");
         assert_eq!(direct.schedule, g.schedule, "{source}");
         assert_eq!(direct.global_verify, g.global_verify, "{source}");
+        expected.same(
+            &format!("{case} layout"),
+            &expected::layout(&g.roles, &g.messages, &g.schedule, g.global_verify.as_ref()),
+            &expected::layout(
+                &direct.roles,
+                &direct.messages,
+                &direct.schedule,
+                direct.global_verify.as_ref(),
+            ),
+        );
 
         let old = artifact::lower(&g, &profile).unwrap();
         let new = direct.lower(&profile).unwrap();
@@ -281,6 +316,11 @@ fn direct_entries_are_the_generated_ones() {
             manifests[1].replace(groupless, legacy),
             "{source}"
         );
+        expected.same(
+            &format!("{case} manifest"),
+            &without_code(&manifests[0].replace(legacy, groupless)),
+            &without_code(&manifests[1]),
+        );
         assert_eq!(old.all().count(), new.all().count(), "{source}");
         for (old, new) in old.all().zip(new.all()) {
             assert_same_artifact(&source, &g, old, new);
@@ -288,11 +328,15 @@ fn direct_entries_are_the_generated_ones() {
 
         let bytes: [Option<&[u8]>; 4] = [Some(&[0]), Some(&[1]), Some(&[2]), None];
         let changed = (0..g.messages.len()).flat_map(|m| bytes.map(|b| vec![(m, b)]));
+        let mut sessions = [String::new(), String::new()];
         for script in std::iter::once(Vec::new()).chain(changed) {
             let direct_result = on_both(&direct, &script);
             let mut interp = Interp::new(&g, InterpOptions::default()).unwrap();
             let interpreted = generated_run(&source, &g, &mut interp, &script);
             assert_eq!(direct_result, interpreted, "{source} {script:?}");
+            for (sessions, run) in sessions.iter_mut().zip([&interpreted, &direct_result]) {
+                *sessions += &run_text(&script, run);
+            }
 
             let mut old_vm = Vm::new(&old, profile.clone());
             let compiled = generated_run(&source, &g, &mut old_vm, &script);
@@ -301,7 +345,9 @@ fn direct_entries_are_the_generated_ones() {
             direct_run(&direct, &script, |s, a| new_vm.execute(s, a)).unwrap();
             assert_eq!(new_vm.gas, old_vm.gas, "{source} {script:?}");
         }
+        expected.same(&format!("{case} sessions"), &sessions[0], &sessions[1]);
     }
+    expected.finish();
 }
 
 #[test]

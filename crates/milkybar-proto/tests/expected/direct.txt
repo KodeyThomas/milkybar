@@ -1,0 +1,2069 @@
+== case 0 layout
+role Client: 1 bytes
+  x: Bool at 0
+labels of Client: x: Let
+  Client_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [0 at 0] of 1 bytes, draws []
+role Server: 2 bytes
+  x: Bool at 0
+  ok: Bool at 1
+labels of Server: x: Received, ok: Let
+  Server_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0] of 1 bytes, sends [] of 0 bytes, draws []
+  Server_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message Client.x to Server: Bool, sent as 0 in s
+run Client_step_s_0
+run Server_step_s_0
+run Server_verify
+== case 0 manifest
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "3021ccc542f3f76e5186c80363273022cf2d899806465ffb3b7793880828e403",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "Client",
+      "state_len": 1,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Client.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Client_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 2]",
+          "rejections": []
+        }
+      ]
+    },
+    {
+      "name": "Server",
+      "state_len": 2,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "received", "secret": false },
+        { "var": "ok", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Server.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Server_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 2]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 1, "message": 0, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 2]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 1, "message": null, "secret": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "Client", "to": "Server", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["Client_step_s_0", "Server_step_s_0", "Server_verify"],
+  "global_verify": null,
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "approval.mb", "start": 0, "end": 153, "sha256": "3021ccc542f3f76e5186c80363273022cf2d899806465ffb3b7793880828e403" }
+  ],
+== case 0 sessions
+with []
+Client_step_s_0() = 0101
+Server_step_s_0(01) = 0101
+Server_verify(0101) = 
+state 0: 01
+state 1: 0101
+sent 0: 01
+delivered 0: 01
+role 0: finished, accepted false
+role 1: finished, accepted true
+with [(0, Some([0]))]
+Client_step_s_0() = 0101
+Server_step_s_0(00) = 0000
+Server_verify(0000) = rejected by Protocol at 139..148
+state 0: 01
+state 1: 0000
+sent 0: 01
+delivered 0: 00
+role 0: finished, accepted false
+role 1: rejected by Protocol at 139..148, accepted false
+with [(0, Some([1]))]
+Client_step_s_0() = 0101
+Server_step_s_0(01) = 0101
+Server_verify(0101) = 
+state 0: 01
+state 1: 0101
+sent 0: 01
+delivered 0: 01
+role 0: finished, accepted false
+role 1: finished, accepted true
+with [(0, Some([2]))]
+Client_step_s_0() = 0101
+Server_step_s_0(02) = rejected by Decode(0) at 95..96
+state 0: 01
+state 1: none
+sent 0: 01
+delivered 0: 02
+role 0: finished, accepted false
+role 1: rejected by Decode(0) at 95..96, accepted false
+with [(0, None)]
+Client_step_s_0() = 0101
+state 0: 01
+state 1: none
+sent 0: 01
+delivered 0: none
+role 0: finished, accepted false
+role 1: waits for 0, accepted false
+== case 1 layout
+role Client: 2 bytes
+  x: Bool at 0
+  y: Bool at 1
+labels of Client: x: Let, y: Let
+  Client_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [0 at 0, 1 at 1] of 2 bytes, draws []
+role Server: 3 bytes
+  x: Bool at 0
+  y: Bool at 1
+  ok: Bool at 2
+labels of Server: x: Received, y: Received, ok: Let
+  Server_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0, 1 at 1] of 2 bytes, sends [] of 0 bytes, draws []
+  Server_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message Client.x to Server: Bool, sent as 0 in s
+message Client.y to Server: Bool, sent as 1 in s
+run Client_step_s_0
+run Server_step_s_0
+run Server_verify
+== case 1 manifest
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "7aee704f0650444009a3704bf234c8b7dcc3f589bc98d182a1b006506be66dca",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "Client",
+      "state_len": 2,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Client.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Client_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 2,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 },
+            { "message": 1, "var": "y", "type": "Bool", "offset": 1, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 4]",
+          "rejections": []
+        }
+      ]
+    },
+    {
+      "name": "Server",
+      "state_len": 3,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "received", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 1, "len": 1, "label": "received", "secret": false },
+        { "var": "ok", "type": "Bool", "offset": 2, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Server.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Server_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 2,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 },
+            { "message": 1, "var": "y", "type": "Bool", "offset": 1, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 2]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 3]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 1, "message": 0, "secret": false },
+            { "tag": 2, "kind": "decode", "line": 1, "message": 1, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 3]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 2, "message": null, "secret": false },
+            { "tag": 2, "kind": "assert", "line": 2, "message": null, "secret": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "Client", "to": "Server", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null },
+    { "from": "Client", "to": "Server", "var": "y", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 1, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["Client_step_s_0", "Server_step_s_0", "Server_verify"],
+  "global_verify": null,
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "approval.mb", "start": 0, "end": 222, "sha256": "7aee704f0650444009a3704bf234c8b7dcc3f589bc98d182a1b006506be66dca" }
+  ],
+== case 1 sessions
+with []
+Client_step_s_0() = 01000100
+Server_step_s_0(0100) = 010000
+Server_verify(010000) = rejected by Protocol at 193..202
+state 0: 0100
+state 1: 010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted false
+role 1: rejected by Protocol at 193..202, accepted false
+with [(0, Some([0]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0000) = 000001
+Server_verify(000001) = rejected by Protocol at 204..217
+state 0: 0100
+state 1: 000001
+sent 0: 01
+sent 1: 00
+delivered 0: 00
+delivered 1: 00
+role 0: finished, accepted false
+role 1: rejected by Protocol at 204..217, accepted false
+with [(0, Some([1]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0100) = 010000
+Server_verify(010000) = rejected by Protocol at 193..202
+state 0: 0100
+state 1: 010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted false
+role 1: rejected by Protocol at 193..202, accepted false
+with [(0, Some([2]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0200) = rejected by Decode(0) at 110..111
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: 02
+delivered 1: 00
+role 0: finished, accepted false
+role 1: rejected by Decode(0) at 110..111, accepted false
+with [(0, None)]
+Client_step_s_0() = 01000100
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: none
+delivered 1: 00
+role 0: finished, accepted false
+role 1: waits for 0, accepted false
+with [(1, Some([0]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0100) = 010000
+Server_verify(010000) = rejected by Protocol at 193..202
+state 0: 0100
+state 1: 010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted false
+role 1: rejected by Protocol at 193..202, accepted false
+with [(1, Some([1]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0101) = 010101
+Server_verify(010101) = rejected by Protocol at 204..217
+state 0: 0100
+state 1: 010101
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 01
+role 0: finished, accepted false
+role 1: rejected by Protocol at 204..217, accepted false
+with [(1, Some([2]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0102) = rejected by Decode(1) at 131..132
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 02
+role 0: finished, accepted false
+role 1: rejected by Decode(1) at 131..132, accepted false
+with [(1, None)]
+Client_step_s_0() = 01000100
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: none
+role 0: finished, accepted false
+role 1: waits for 1, accepted false
+== case 2 layout
+role Client: 2 bytes
+  x: Bool at 0
+  y: Bool at 1
+labels of Client: x: Let, y: Let
+  Client_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [0 at 0, 1 at 1] of 2 bytes, draws []
+  Client_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role Server: 4 bytes
+  x: Bool at 0
+  a: Bool at 1
+  y: Bool at 2
+  b: Bool at 3
+labels of Server: x: Received, a: Let, y: Received, b: Let
+  Server_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0] of 1 bytes, sends [] of 0 bytes, draws []
+  Server_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 1 bytes, sends [] of 0 bytes, draws []
+  Server_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message Client.x to Server: Bool, sent as 0 in s
+message Client.y to Server: Bool, sent as 1 in s
+run Client_step_s_0
+run Server_step_s_0
+run Server_step_s_1
+run Server_verify
+run Client_verify
+== case 2 manifest
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "fb8fcd81e790560ec04f0c0310aebb02abaeeded065c250b0b95d1325dffeaf2",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "Client",
+      "state_len": 2,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Client.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Client_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 2,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 },
+            { "message": 1, "var": "y", "type": "Bool", "offset": 1, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 4]",
+          "rejections": []
+        },
+        {
+          "symbol": "Client_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 2]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 2, "message": null, "secret": false }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Server",
+      "state_len": 4,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "received", "secret": false },
+        { "var": "a", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 2, "len": 1, "label": "received", "secret": false },
+        { "var": "b", "type": "Bool", "offset": 3, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Server.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Server_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 4]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 1, "message": 0, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_step_s_1",
+          "kind": "step",
+          "step": "s",
+          "index": 1,
+          "takes_state": true,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 1, "var": "y", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 2,
+          "args": [
+            { "name": "state", "type": "[u8; 4]", "first_word": 0, "words": 1 },
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 1, "words": 1 }
+          ],
+          "result": "[u8; 4]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 2, "message": 1, "secret": false },
+            { "tag": 2, "kind": "assert", "line": 2, "message": null, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 4]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 2, "message": null, "secret": false },
+            { "tag": 2, "kind": "assert", "line": 2, "message": null, "secret": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "Client", "to": "Server", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null },
+    { "from": "Client", "to": "Server", "var": "y", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 1, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["Client_step_s_0", "Server_step_s_0", "Server_step_s_1", "Server_verify", "Client_verify"],
+  "global_verify": null,
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "approval.mb", "start": 0, "end": 293, "sha256": "fb8fcd81e790560ec04f0c0310aebb02abaeeded065c250b0b95d1325dffeaf2" }
+  ],
+== case 2 sessions
+with []
+Client_step_s_0() = 01000100
+Server_step_s_0(01) = 01010000
+Server_step_s_1(01010000, 00) = 01010000
+Server_verify(01010000) = rejected by Protocol at 280..288
+Client_verify(0100) = 
+state 0: 0100
+state 1: 01010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted true
+role 1: rejected by Protocol at 280..288, accepted false
+with [(0, Some([0]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(00) = 00000000
+Server_step_s_1(00000000, 00) = rejected by Protocol at 189..202
+Client_verify(0100) = 
+state 0: 0100
+state 1: 00000000
+sent 0: 01
+sent 1: 00
+delivered 0: 00
+delivered 1: 00
+role 0: finished, accepted true
+role 1: rejected by Protocol at 189..202, accepted false
+with [(0, Some([1]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(01) = 01010000
+Server_step_s_1(01010000, 00) = 01010000
+Server_verify(01010000) = rejected by Protocol at 280..288
+Client_verify(0100) = 
+state 0: 0100
+state 1: 01010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted true
+role 1: rejected by Protocol at 280..288, accepted false
+with [(0, Some([2]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(02) = rejected by Decode(0) at 110..111
+Client_verify(0100) = 
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: 02
+delivered 1: 00
+role 0: finished, accepted true
+role 1: rejected by Decode(0) at 110..111, accepted false
+with [(0, None)]
+Client_step_s_0() = 01000100
+Client_verify(0100) = 
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: none
+delivered 1: 00
+role 0: finished, accepted true
+role 1: waits for 0, accepted false
+with [(1, Some([0]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(01) = 01010000
+Server_step_s_1(01010000, 00) = 01010000
+Server_verify(01010000) = rejected by Protocol at 280..288
+Client_verify(0100) = 
+state 0: 0100
+state 1: 01010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted true
+role 1: rejected by Protocol at 280..288, accepted false
+with [(1, Some([1]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(01) = 01010000
+Server_step_s_1(01010000, 01) = rejected by Protocol at 189..202
+Client_verify(0100) = 
+state 0: 0100
+state 1: 01010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 01
+role 0: finished, accepted true
+role 1: rejected by Protocol at 189..202, accepted false
+with [(1, Some([2]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(01) = 01010000
+Server_step_s_1(01010000, 02) = rejected by Decode(1) at 166..167
+Client_verify(0100) = 
+state 0: 0100
+state 1: 01010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 02
+role 0: finished, accepted true
+role 1: rejected by Decode(1) at 166..167, accepted false
+with [(1, None)]
+Client_step_s_0() = 01000100
+Server_step_s_0(01) = 01010000
+Client_verify(0100) = 
+state 0: 0100
+state 1: 01010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: none
+role 0: finished, accepted true
+role 1: waits for 1, accepted false
+== case 3 layout
+role Client: 4 bytes
+  x: Bool at 0
+  y: Bool at 1
+  z: Bool at 2
+  w: Bool at 3
+labels of Client: x: Let, y: Received, z: Let, w: Received
+  Client_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [0 at 0] of 1 bytes, draws []
+  Client_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 1 bytes, sends [2 at 0] of 1 bytes, draws []
+  Client_step_t_0 Step { step: "t", index: 0 }: takes state, [3 at 0] of 1 bytes, sends [] of 0 bytes, draws []
+  Client_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role Server: 4 bytes
+  x: Bool at 0
+  y: Bool at 1
+  z: Bool at 2
+  w: Bool at 3
+labels of Server: x: Received, y: Let, z: Received, w: Let
+  Server_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0] of 1 bytes, sends [1 at 0] of 1 bytes, draws []
+  Server_step_s_1 Step { step: "s", index: 1 }: takes state, [2 at 0] of 1 bytes, sends [] of 0 bytes, draws []
+  Server_step_t_0 Step { step: "t", index: 0 }: takes state, [] of 0 bytes, sends [3 at 0] of 1 bytes, draws []
+message Client.x to Server: Bool, sent as 0 in s
+message Server.y to Client: Bool, sent as 1 in s
+message Client.z to Server: Bool, sent as 2 in s
+message Server.w to Client: Bool, sent as 3 in t
+run Client_step_s_0
+run Server_step_s_0
+run Client_step_s_1
+run Server_step_s_1
+run Server_step_t_0
+run Client_step_t_0
+run Client_verify
+== case 3 manifest
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "7a700795f059b34e2ec5461c4b11d0ea6b1a51aeeed2c3210823c1b9fc6947ae",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "Client",
+      "state_len": 4,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 1, "len": 1, "label": "received", "secret": false },
+        { "var": "z", "type": "Bool", "offset": 2, "len": 1, "label": "let", "secret": false },
+        { "var": "w", "type": "Bool", "offset": 3, "len": 1, "label": "received", "secret": false }
+      ],
+      "artifact": "Client.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Client_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 5]",
+          "rejections": []
+        },
+        {
+          "symbol": "Client_step_s_1",
+          "kind": "step",
+          "step": "s",
+          "index": 1,
+          "takes_state": true,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 1, "var": "y", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 2, "var": "z", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 2,
+          "args": [
+            { "name": "state", "type": "[u8; 4]", "first_word": 0, "words": 1 },
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 1, "words": 1 }
+          ],
+          "result": "[u8; 5]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 2, "message": 1, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Client_step_t_0",
+          "kind": "step",
+          "step": "t",
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 3, "var": "w", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 2,
+          "args": [
+            { "name": "state", "type": "[u8; 4]", "first_word": 0, "words": 1 },
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 1, "words": 1 }
+          ],
+          "result": "[u8; 4]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 3, "message": 3, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Client_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 4]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 3, "message": null, "secret": false }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Server",
+      "state_len": 4,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "received", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false },
+        { "var": "z", "type": "Bool", "offset": 2, "len": 1, "label": "received", "secret": false },
+        { "var": "w", "type": "Bool", "offset": 3, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Server.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Server_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 1, "var": "y", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 5]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 1, "message": 0, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_step_s_1",
+          "kind": "step",
+          "step": "s",
+          "index": 1,
+          "takes_state": true,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 2, "var": "z", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 2,
+          "args": [
+            { "name": "state", "type": "[u8; 4]", "first_word": 0, "words": 1 },
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 1, "words": 1 }
+          ],
+          "result": "[u8; 4]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 2, "message": 2, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_step_t_0",
+          "kind": "step",
+          "step": "t",
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 3, "var": "w", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 4]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 5]",
+          "rejections": []
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "Client", "to": "Server", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null },
+    { "from": "Server", "to": "Client", "var": "y", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 1, "authenticated": false, "decode": null },
+    { "from": "Client", "to": "Server", "var": "z", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 2, "authenticated": false, "decode": null },
+    { "from": "Server", "to": "Client", "var": "w", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "t", "reveal": false, "wire": 3, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["Client_step_s_0", "Server_step_s_0", "Client_step_s_1", "Server_step_s_1", "Server_step_t_0", "Client_step_t_0", "Client_verify"],
+  "global_verify": null,
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "approval.mb", "start": 0, "end": 300, "sha256": "7a700795f059b34e2ec5461c4b11d0ea6b1a51aeeed2c3210823c1b9fc6947ae" }
+  ],
+== case 3 sessions
+with []
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+Client_step_t_0(01010100, 01) = 01010101
+Client_verify(01010101) = 
+state 0: 01010101
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+with [(0, Some([0]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(00) = 0000000000
+Client_step_s_1(01000000, 00) = 0100000000
+Server_step_s_1(00000000, 00) = 00000000
+Server_step_t_0(00000000) = 0000000000
+Client_step_t_0(01000000, 00) = 01000000
+Client_verify(01000000) = rejected by Protocol at 287..295
+state 0: 01000000
+state 1: 00000000
+sent 0: 01
+sent 1: 00
+sent 2: 00
+sent 3: 00
+delivered 0: 00
+delivered 1: 00
+delivered 2: 00
+delivered 3: 00
+role 0: rejected by Protocol at 287..295, accepted false
+role 1: finished, accepted false
+with [(0, Some([1]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+Client_step_t_0(01010100, 01) = 01010101
+Client_verify(01010101) = 
+state 0: 01010101
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+with [(0, Some([2]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(02) = rejected by Decode(0) at 95..96
+state 0: 01000000
+state 1: none
+sent 0: 01
+sent 1: none
+sent 2: none
+sent 3: none
+delivered 0: 02
+delivered 1: none
+delivered 2: none
+delivered 3: none
+role 0: waits for 1, accepted false
+role 1: rejected by Decode(0) at 95..96, accepted false
+with [(0, None)]
+Client_step_s_0() = 0100000001
+state 0: 01000000
+state 1: none
+sent 0: 01
+sent 1: none
+sent 2: none
+sent 3: none
+delivered 0: none
+delivered 1: none
+delivered 2: none
+delivered 3: none
+role 0: waits for 1, accepted false
+role 1: waits for 0, accepted false
+with [(1, Some([0]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 00) = 0100000000
+Server_step_s_1(01010000, 00) = 01010000
+Server_step_t_0(01010000) = 0101000000
+Client_step_t_0(01000000, 00) = 01000000
+Client_verify(01000000) = rejected by Protocol at 287..295
+state 0: 01000000
+state 1: 01010000
+sent 0: 01
+sent 1: 01
+sent 2: 00
+sent 3: 00
+delivered 0: 01
+delivered 1: 00
+delivered 2: 00
+delivered 3: 00
+role 0: rejected by Protocol at 287..295, accepted false
+role 1: finished, accepted false
+with [(1, Some([1]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+Client_step_t_0(01010100, 01) = 01010101
+Client_verify(01010101) = 
+state 0: 01010101
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+with [(1, Some([2]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 02) = rejected by Decode(1) at 151..152
+state 0: 01000000
+state 1: 01010000
+sent 0: 01
+sent 1: 01
+sent 2: none
+sent 3: none
+delivered 0: 01
+delivered 1: 02
+delivered 2: none
+delivered 3: none
+role 0: rejected by Decode(1) at 151..152, accepted false
+role 1: waits for 2, accepted false
+with [(1, None)]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+state 0: 01000000
+state 1: 01010000
+sent 0: 01
+sent 1: 01
+sent 2: none
+sent 3: none
+delivered 0: 01
+delivered 1: none
+delivered 2: none
+delivered 3: none
+role 0: waits for 1, accepted false
+role 1: waits for 2, accepted false
+with [(2, Some([0]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 00) = 01010000
+Server_step_t_0(01010000) = 0101000000
+Client_step_t_0(01010100, 00) = 01010100
+Client_verify(01010100) = rejected by Protocol at 287..295
+state 0: 01010100
+state 1: 01010000
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 00
+delivered 0: 01
+delivered 1: 01
+delivered 2: 00
+delivered 3: 00
+role 0: rejected by Protocol at 287..295, accepted false
+role 1: finished, accepted false
+with [(2, Some([1]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+Client_step_t_0(01010100, 01) = 01010101
+Client_verify(01010101) = 
+state 0: 01010101
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+with [(2, Some([2]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 02) = rejected by Decode(2) at 199..200
+state 0: 01010100
+state 1: 01010000
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: none
+delivered 0: 01
+delivered 1: 01
+delivered 2: 02
+delivered 3: none
+role 0: waits for 3, accepted false
+role 1: rejected by Decode(2) at 199..200, accepted false
+with [(2, None)]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+state 0: 01010100
+state 1: 01010000
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: none
+delivered 0: 01
+delivered 1: 01
+delivered 2: none
+delivered 3: none
+role 0: waits for 3, accepted false
+role 1: waits for 2, accepted false
+with [(3, Some([0]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+Client_step_t_0(01010100, 00) = 01010100
+Client_verify(01010100) = rejected by Protocol at 287..295
+state 0: 01010100
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: 00
+role 0: rejected by Protocol at 287..295, accepted false
+role 1: finished, accepted false
+with [(3, Some([1]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+Client_step_t_0(01010100, 01) = 01010101
+Client_verify(01010101) = 
+state 0: 01010101
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+with [(3, Some([2]))]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+Client_step_t_0(01010100, 02) = rejected by Decode(3) at 266..267
+state 0: 01010100
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: 02
+role 0: rejected by Decode(3) at 266..267, accepted false
+role 1: finished, accepted false
+with [(3, None)]
+Client_step_s_0() = 0100000001
+Server_step_s_0(01) = 0101000001
+Client_step_s_1(01000000, 01) = 0101010001
+Server_step_s_1(01010000, 01) = 01010100
+Server_step_t_0(01010100) = 0101010101
+state 0: 01010100
+state 1: 01010101
+sent 0: 01
+sent 1: 01
+sent 2: 01
+sent 3: 01
+delivered 0: 01
+delivered 1: 01
+delivered 2: 01
+delivered 3: none
+role 0: waits for 3, accepted false
+role 1: finished, accepted false
+== case 4 layout
+role Client: 2 bytes
+  x: Bool at 0
+  v: Bool at 1
+labels of Client: x: Let, v: Let
+  Client_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [0 at 0] of 1 bytes, draws []
+  Client_step_t_0 Step { step: "t", index: 0 }: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role Server: 3 bytes
+  s: Bool at 0
+  x: Bool at 1
+  u: Bool at 2
+labels of Server: s: Let, x: Received, u: Let
+  Server_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [] of 0 bytes, draws []
+  Server_step_s_1 Step { step: "s", index: 1 }: takes state, [0 at 0] of 1 bytes, sends [] of 0 bytes, draws []
+  Server_step_t_0 Step { step: "t", index: 0 }: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message Client.x to Server: Bool, sent as 0 in s
+run Server_step_s_0
+run Client_step_s_0
+run Server_step_s_1
+run Server_step_t_0
+run Client_step_t_0
+== case 4 manifest
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "3b2323654fa54a0d240370bd2125dd37fb345315220f1e77e710152961879fb8",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "Client",
+      "state_len": 2,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false },
+        { "var": "v", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Client.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Client_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 3]",
+          "rejections": []
+        },
+        {
+          "symbol": "Client_step_t_0",
+          "kind": "step",
+          "step": "t",
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 2]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 2]",
+          "rejections": []
+        }
+      ]
+    },
+    {
+      "name": "Server",
+      "state_len": 3,
+      "state": [
+        { "var": "s", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false },
+        { "var": "x", "type": "Bool", "offset": 1, "len": 1, "label": "received", "secret": false },
+        { "var": "u", "type": "Bool", "offset": 2, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Server.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Server_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 3]",
+          "rejections": []
+        },
+        {
+          "symbol": "Server_step_s_1",
+          "kind": "step",
+          "step": "s",
+          "index": 1,
+          "takes_state": true,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 2,
+          "args": [
+            { "name": "state", "type": "[u8; 3]", "first_word": 0, "words": 1 },
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 1, "words": 1 }
+          ],
+          "result": "[u8; 3]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 1, "message": 0, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_step_t_0",
+          "kind": "step",
+          "step": "t",
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 3]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 3]",
+          "rejections": []
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "Client", "to": "Server", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["Server_step_s_0", "Client_step_s_0", "Server_step_s_1", "Server_step_t_0", "Client_step_t_0"],
+  "global_verify": null,
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "approval.mb", "start": 0, "end": 195, "sha256": "3b2323654fa54a0d240370bd2125dd37fb345315220f1e77e710152961879fb8" }
+  ],
+== case 4 sessions
+with []
+Server_step_s_0() = 010000
+Client_step_s_0() = 010001
+Server_step_s_1(010000, 01) = 010100
+Server_step_t_0(010100) = 010101
+Client_step_t_0(0100) = 0101
+state 0: 0101
+state 1: 010101
+sent 0: 01
+delivered 0: 01
+role 0: finished, accepted false
+role 1: finished, accepted false
+with [(0, Some([0]))]
+Server_step_s_0() = 010000
+Client_step_s_0() = 010001
+Server_step_s_1(010000, 00) = 010000
+Server_step_t_0(010000) = 010000
+Client_step_t_0(0100) = 0101
+state 0: 0101
+state 1: 010000
+sent 0: 01
+delivered 0: 00
+role 0: finished, accepted false
+role 1: finished, accepted false
+with [(0, Some([1]))]
+Server_step_s_0() = 010000
+Client_step_s_0() = 010001
+Server_step_s_1(010000, 01) = 010100
+Server_step_t_0(010100) = 010101
+Client_step_t_0(0100) = 0101
+state 0: 0101
+state 1: 010101
+sent 0: 01
+delivered 0: 01
+role 0: finished, accepted false
+role 1: finished, accepted false
+with [(0, Some([2]))]
+Server_step_s_0() = 010000
+Client_step_s_0() = 010001
+Server_step_s_1(010000, 02) = rejected by Decode(0) at 120..121
+Client_step_t_0(0100) = 0101
+state 0: 0101
+state 1: 010000
+sent 0: 01
+delivered 0: 02
+role 0: finished, accepted false
+role 1: rejected by Decode(0) at 120..121, accepted false
+with [(0, None)]
+Server_step_s_0() = 010000
+Client_step_s_0() = 010001
+Client_step_t_0(0100) = 0101
+state 0: 0101
+state 1: 010000
+sent 0: 01
+delivered 0: none
+role 0: finished, accepted false
+role 1: waits for 0, accepted false
+== case 5 layout
+role Client: 2 bytes
+  x: Bool at 0
+  y: Bool at 1
+labels of Client: x: Let, y: Let
+  Client_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [0 at 0, 1 at 1] of 2 bytes, draws []
+  Client_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role Server: 3 bytes
+  x: Bool at 0
+  y: Bool at 1
+  ok: Bool at 2
+labels of Server: x: Received, y: Received, ok: Let
+  Server_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0, 1 at 1] of 2 bytes, sends [] of 0 bytes, draws []
+  Server_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message Client.x to Server: Bool, sent as 0 in s
+message Client.y to Server: Bool, sent as 1 in s
+run Client_step_s_0
+run Server_step_s_0
+run Client_verify
+run Server_verify
+check verify_global over [0, 1]
+== case 5 manifest
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "894b840a7deae6fb6176d9e93108f25498cfc53a2fdaf0ffa7fe8e033d84fc4d",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "Client",
+      "state_len": 2,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Client.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Client_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 2,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 },
+            { "message": 1, "var": "y", "type": "Bool", "offset": 1, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 4]",
+          "rejections": []
+        },
+        {
+          "symbol": "Client_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 2]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": []
+        }
+      ]
+    },
+    {
+      "name": "Server",
+      "state_len": 3,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "received", "secret": false },
+        { "var": "y", "type": "Bool", "offset": 1, "len": 1, "label": "received", "secret": false },
+        { "var": "ok", "type": "Bool", "offset": 2, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Server.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Server_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 2,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 },
+            { "message": 1, "var": "y", "type": "Bool", "offset": 1, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 2]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 3]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 1, "message": 0, "secret": false },
+            { "tag": 2, "kind": "decode", "line": 1, "message": 1, "secret": false }
+          ]
+        },
+        {
+          "symbol": "Server_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 3]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 3, "message": null, "secret": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "Client", "to": "Server", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null },
+    { "from": "Client", "to": "Server", "var": "y", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 1, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["Client_step_s_0", "Server_step_s_0", "Client_verify", "Server_verify"],
+  "global_verify": {
+    "symbol": "verify_global",
+    "roles": ["Client", "Server"],
+    "artifact": "P.verify_global.mbvm",
+    "functions": [
+    ],
+    "nargs": 2,
+    "args": [
+      { "name": "state_Client", "type": "[u8; 2]", "first_word": 0, "words": 1 },
+      { "name": "state_Server", "type": "[u8; 3]", "first_word": 1, "words": 1 }
+    ],
+    "result": "()",
+    "rejections": [
+      { "tag": 1, "kind": "assert", "line": 2, "message": null, "secret": false },
+      { "tag": 2, "kind": "assert", "line": 2, "message": null, "secret": false },
+      { "tag": 3, "kind": "assert", "line": 3, "message": null, "secret": false }
+    ]
+  },
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "approval.mb", "start": 0, "end": 353, "sha256": "894b840a7deae6fb6176d9e93108f25498cfc53a2fdaf0ffa7fe8e033d84fc4d" }
+  ],
+== case 5 sessions
+with []
+Client_step_s_0() = 01000100
+Server_step_s_0(0100) = 010000
+Client_verify(0100) = 
+Server_verify(010000) = 
+verify_global(0100, 010000) = 
+state 0: 0100
+state 1: 010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted true
+role 1: finished, accepted true
+whole check: passed
+with [(0, Some([0]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0000) = 000001
+Client_verify(0100) = 
+Server_verify(000001) = rejected by Protocol at 303..311
+state 0: 0100
+state 1: 000001
+sent 0: 01
+sent 1: 00
+delivered 0: 00
+delivered 1: 00
+role 0: finished, accepted true
+role 1: rejected by Protocol at 303..311, accepted false
+with [(0, Some([1]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0100) = 010000
+Client_verify(0100) = 
+Server_verify(010000) = 
+verify_global(0100, 010000) = 
+state 0: 0100
+state 1: 010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted true
+role 1: finished, accepted true
+whole check: passed
+with [(0, Some([2]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0200) = rejected by Decode(0) at 110..111
+Client_verify(0100) = 
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: 02
+delivered 1: 00
+role 0: finished, accepted true
+role 1: rejected by Decode(0) at 110..111, accepted false
+with [(0, None)]
+Client_step_s_0() = 01000100
+Client_verify(0100) = 
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: none
+delivered 1: 00
+role 0: finished, accepted true
+role 1: waits for 0, accepted false
+with [(1, Some([0]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0100) = 010000
+Client_verify(0100) = 
+Server_verify(010000) = 
+verify_global(0100, 010000) = 
+state 0: 0100
+state 1: 010000
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 00
+role 0: finished, accepted true
+role 1: finished, accepted true
+whole check: passed
+with [(1, Some([1]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0101) = 010101
+Client_verify(0100) = 
+Server_verify(010101) = 
+verify_global(0100, 010101) = rejected by Protocol at 215..243
+state 0: 0100
+state 1: 010101
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 01
+role 0: finished, accepted true
+role 1: finished, accepted true
+whole check: rejected by Protocol at 215..243
+with [(1, Some([2]))]
+Client_step_s_0() = 01000100
+Server_step_s_0(0102) = rejected by Decode(1) at 131..132
+Client_verify(0100) = 
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: 02
+role 0: finished, accepted true
+role 1: rejected by Decode(1) at 131..132, accepted false
+with [(1, None)]
+Client_step_s_0() = 01000100
+Client_verify(0100) = 
+state 0: 0100
+state 1: none
+sent 0: 01
+sent 1: 00
+delivered 0: 01
+delivered 1: none
+role 0: finished, accepted true
+role 1: waits for 1, accepted false
+== case 6 layout
+role Client: 1 bytes
+  x: Bool at 0
+labels of Client: x: Let
+  Client_step_s_0 Step { step: "s", index: 0 }: takes [] of 0 bytes, sends [0 at 0] of 1 bytes, draws []
+  Client_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role Server: 2 bytes
+  x: Bool at 0
+  ok: Bool at 1
+labels of Server: x: Received, ok: Let
+  Server_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0] of 1 bytes, sends [] of 0 bytes, draws []
+message Client.x to Server: Bool, sent as 0 in s
+run Client_step_s_0
+run Server_step_s_0
+run Client_verify
+check verify_global over [1]
+== case 6 manifest
+{
+  "format": "milkybar-proto-manifest-5",
+  "protocol": "P",
+  "source_sha256": "6dcbfa70ae300c13edc44e46b87acf4bb2c7fca320ed063ae1a186e7adf0278f",
+  "isa": "vm-isa-2",
+  "gas_schedule": "mb-vm-gas-v2",
+  "profile": { "name": "default", "gas_limit": 10000000000, "stack_words_per_frame": 1024, "call_depth": 256, "memory_bytes": 67108864 },
+  "group": {
+    "group": "none",
+    "encoding": "none",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": []
+  },
+  "bytes_capacity_words": 1,
+  "randomness": { "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+  "roles": [
+    {
+      "name": "Client",
+      "state_len": 1,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Client.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Client_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 1,
+          "outbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 0,
+          "args": [],
+          "result": "[u8; 2]",
+          "rejections": []
+        },
+        {
+          "symbol": "Client_verify",
+          "kind": "verify",
+          "step": null,
+          "index": 0,
+          "takes_state": true,
+          "inbox_len": 0,
+          "inbox": [],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "state", "type": "[u8; 1]", "first_word": 0, "words": 1 }
+          ],
+          "result": "()",
+          "rejections": [
+            { "tag": 1, "kind": "assert", "line": 1, "message": null, "secret": false }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Server",
+      "state_len": 2,
+      "state": [
+        { "var": "x", "type": "Bool", "offset": 0, "len": 1, "label": "received", "secret": false },
+        { "var": "ok", "type": "Bool", "offset": 1, "len": 1, "label": "let", "secret": false }
+      ],
+      "artifact": "Server.mbvm",
+      "functions": [
+      ],
+      "entries": [
+        {
+          "symbol": "Server_step_s_0",
+          "kind": "step",
+          "step": "s",
+          "index": 0,
+          "takes_state": false,
+          "inbox_len": 1,
+          "inbox": [
+            { "message": 0, "var": "x", "type": "Bool", "offset": 0, "len": 1 }
+          ],
+          "outbox_len": 0,
+          "outbox": [],
+          "rand_len": 0,
+          "draws": [],
+          "nargs": 1,
+          "args": [
+            { "name": "msgs", "type": "[u8; 1]", "first_word": 0, "words": 1 }
+          ],
+          "result": "[u8; 2]",
+          "rejections": [
+            { "tag": 1, "kind": "decode", "line": 1, "message": 0, "secret": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "messages": [
+    { "from": "Client", "to": "Server", "var": "x", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": null }
+  ],
+  "draws": [],
+  "schedule": ["Client_step_s_0", "Server_step_s_0", "Client_verify"],
+  "global_verify": {
+    "symbol": "verify_global",
+    "roles": ["Server"],
+    "artifact": "P.verify_global.mbvm",
+    "functions": [
+    ],
+    "nargs": 1,
+    "args": [
+      { "name": "state_Server", "type": "[u8; 2]", "first_word": 0, "words": 1 }
+    ],
+    "result": "()",
+    "rejections": [
+      { "tag": 1, "kind": "assert", "line": 1, "message": null, "secret": false }
+    ]
+  },
+  "goals": [],
+  "threat": null,
+  "files": [
+    { "path": "approval.mb", "start": 0, "end": 181, "sha256": "6dcbfa70ae300c13edc44e46b87acf4bb2c7fca320ed063ae1a186e7adf0278f" }
+  ],
+== case 6 sessions
+with []
+Client_step_s_0() = 0101
+Server_step_s_0(01) = 0101
+Client_verify(01) = 
+verify_global(0101) = 
+state 0: 01
+state 1: 0101
+sent 0: 01
+delivered 0: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: passed
+with [(0, Some([0]))]
+Client_step_s_0() = 0101
+Server_step_s_0(00) = 0000
+Client_verify(01) = 
+verify_global(0000) = rejected by Protocol at 132..148
+state 0: 01
+state 1: 0000
+sent 0: 01
+delivered 0: 00
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: rejected by Protocol at 132..148
+with [(0, Some([1]))]
+Client_step_s_0() = 0101
+Server_step_s_0(01) = 0101
+Client_verify(01) = 
+verify_global(0101) = 
+state 0: 01
+state 1: 0101
+sent 0: 01
+delivered 0: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: passed
+with [(0, Some([2]))]
+Client_step_s_0() = 0101
+Server_step_s_0(02) = rejected by Decode(0) at 95..96
+Client_verify(01) = 
+state 0: 01
+state 1: none
+sent 0: 01
+delivered 0: 02
+role 0: finished, accepted true
+role 1: rejected by Decode(0) at 95..96, accepted false
+with [(0, None)]
+Client_step_s_0() = 0101
+Client_verify(01) = 
+state 0: 01
+state 1: none
+sent 0: 01
+delivered 0: none
+role 0: finished, accepted true
+role 1: waits for 0, accepted false

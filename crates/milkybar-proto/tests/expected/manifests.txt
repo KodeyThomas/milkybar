@@ -1,0 +1,132 @@
+== asymmetric capacity
+9
+== asymmetric primitives
+
+    { "name": "S", "kind": "sig", "scheme": "ed25519", "module": "std/mbs_ed25519.mb" },
+    { "name": "Q", "kind": "kem", "scheme": "dhkem_x25519_hkdf_sha256", "module": "std/dhkem_x25519_hkdf_sha256.mb" }
+== group ristretto255 draws
+[
+    { "role": "A", "var": "x", "step": null, "type": "Scalar" },
+    { "role": "A", "var": "r", "step": "s", "type": "Scalar" }
+  ],
+== group ristretto255 group
+{
+    "group": "Ristretto255",
+    "encoding": "ristretto255",
+    "hash": "sha256",
+    "order": "0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "descriptor": {
+      "shape": "twisted-edwards",
+      "params": ["0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec", "0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3"]
+    },
+    "generators": [
+      {
+        "name": "G",
+        "index": 0,
+        "affine": ["0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a", "0x6666666666666666666666666666666666666666666666666666666666666658"],
+        "encoding": "e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76"
+      },
+      {
+        "name": "H",
+        "index": 1,
+        "affine": ["0x55b9a9332b0485ec593b15b9fb072028d217f3173121a4d239ce982a959f2bc0", "0x3733a61bb03e9ad4635e63d3577c7838e7db93622683409da437b87302af129a"],
+        "encoding": "e2fc46446bbab3fe9179c23b935a395180e15894fae35fe13064eb53967c747e"
+      }
+    ]
+  },
+== group ristretto255 messages
+[
+    { "from": "A", "to": "B", "var": "X", "type": "Point", "encoding": "point-ristretto255", "len": 32, "channel": "knows", "step": null, "reveal": false, "wire": null, "authenticated": true, "decode": "mbg_decode" },
+    { "from": "A", "to": "B", "var": "half", "type": "Scalar", "encoding": "scalar-le32", "len": 32, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": "mb_scalar_decode" },
+    { "from": "A", "to": "B", "var": "R", "type": "Point", "encoding": "point-ristretto255", "len": 32, "channel": "wire", "step": "s", "reveal": false, "wire": 1, "authenticated": false, "decode": "mbg_decode" },
+    { "from": "A", "to": "B", "var": "on", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 2, "authenticated": false, "decode": null }
+  ],
+== group ristretto255 randomness
+{ "draw_len": 64, "Scalar": "wide-reduce-le64", "Bytes": "first-32" },
+== group ristretto255 states
+
+        { "var": "x", "type": "Scalar", "offset": 0, "len": 32, "label": "secret", "secret": true },
+        { "var": "X", "type": "Point", "offset": 32, "len": 128, "label": "public", "secret": false },
+        { "var": "half", "type": "Scalar", "offset": 160, "len": 32, "label": "let", "secret": false },
+        { "var": "on", "type": "Bool", "offset": 192, "len": 1, "label": "let", "secret": false },
+        { "var": "r", "type": "Scalar", "offset": 193, "len": 32, "label": "nonce", "secret": true },
+        { "var": "R", "type": "Point", "offset": 225, "len": 128, "label": "let", "secret": false }
+      ],
+      
+        { "var": "X", "type": "Point", "offset": 0, "len": 128, "label": "knows", "secret": false },
+        { "var": "half", "type": "Scalar", "offset": 128, "len": 32, "label": "received", "secret": false },
+        { "var": "R", "type": "Point", "offset": 160, "len": 128, "label": "received", "secret": false },
+        { "var": "on", "type": "Bool", "offset": 288, "len": 1, "label": "received", "secret": false }
+      ],
+== group secp256k1 draws
+[
+    { "role": "A", "var": "x", "step": null, "type": "Scalar" },
+    { "role": "A", "var": "r", "step": "s", "type": "Scalar" }
+  ],
+== group secp256k1 group
+{
+    "group": "Secp256k1",
+    "encoding": "sec1_compressed",
+    "hash": "sha256",
+    "order": "0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+    "descriptor": {
+      "shape": "short-weierstrass",
+      "params": ["0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f", "0x0", "0x7"]
+    },
+    "generators": [
+      {
+        "name": "G",
+        "index": 0,
+        "affine": ["0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", "0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"],
+        "encoding": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      },
+      {
+        "name": "H",
+        "index": 1,
+        "affine": ["0x65245512bd159729ef314cccfff947507af3e971fd172fbb32503ff35d504db0", "0xa441d898b9d39523580b7e91c2ff7cd13305018abdd9bf293d7250e77307cfb2"],
+        "encoding": "0265245512bd159729ef314cccfff947507af3e971fd172fbb32503ff35d504db0"
+      }
+    ]
+  },
+== group secp256k1 messages
+[
+    { "from": "A", "to": "B", "var": "X", "type": "Point", "encoding": "point-sec1-compressed", "len": 33, "channel": "knows", "step": null, "reveal": false, "wire": null, "authenticated": true, "decode": "mbg_decode" },
+    { "from": "A", "to": "B", "var": "half", "type": "Scalar", "encoding": "scalar-be32", "len": 32, "channel": "wire", "step": "s", "reveal": false, "wire": 0, "authenticated": false, "decode": "mb_scalar_decode" },
+    { "from": "A", "to": "B", "var": "R", "type": "Point", "encoding": "point-sec1-compressed", "len": 33, "channel": "wire", "step": "s", "reveal": false, "wire": 1, "authenticated": false, "decode": "mbg_decode" },
+    { "from": "A", "to": "B", "var": "on", "type": "Bool", "encoding": "bool-u8", "len": 1, "channel": "wire", "step": "s", "reveal": false, "wire": 2, "authenticated": false, "decode": null }
+  ],
+== group secp256k1 randomness
+{ "draw_len": 64, "Scalar": "wide-reduce-be48", "Bytes": "first-32" },
+== group secp256k1 states
+
+        { "var": "x", "type": "Scalar", "offset": 0, "len": 32, "label": "secret", "secret": true },
+        { "var": "X", "type": "Point", "offset": 32, "len": 65, "label": "public", "secret": false },
+        { "var": "half", "type": "Scalar", "offset": 97, "len": 32, "label": "let", "secret": false },
+        { "var": "on", "type": "Bool", "offset": 129, "len": 1, "label": "let", "secret": false },
+        { "var": "r", "type": "Scalar", "offset": 130, "len": 32, "label": "nonce", "secret": true },
+        { "var": "R", "type": "Point", "offset": 162, "len": 65, "label": "let", "secret": false }
+      ],
+      
+        { "var": "X", "type": "Point", "offset": 0, "len": 65, "label": "knows", "secret": false },
+        { "var": "half", "type": "Scalar", "offset": 65, "len": 32, "label": "received", "secret": false },
+        { "var": "R", "type": "Point", "offset": 97, "len": 65, "label": "received", "secret": false },
+        { "var": "on", "type": "Bool", "offset": 162, "len": 1, "label": "received", "secret": false }
+      ],
+== hash ristretto255
+"bytes_capacity_words": 5
+== hash secp256k1
+"bytes_capacity_words": 7
+== hash sha256
+"bytes_capacity_words": 6
+== symmetric declarations
+"primitives": [
+    { "name": "E", "kind": "aead", "scheme": "chacha20_poly1305", "module": "std/chacha20_poly1305.mb" }
+  ],
+  "psks": [
+    {
+      "name": "k",
+      "type": "Bytes",
+      "len": 32,
+      "roles": ["Client", "Server"]
+    }
+  ],

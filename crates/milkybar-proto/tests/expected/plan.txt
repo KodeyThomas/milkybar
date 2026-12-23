@@ -1,0 +1,67 @@
+== case 0
+entry ("Client_step_s_0", Step { step: "s", index: 0 }, false, [], [0], [])
+entry ("Server_step_s_0", Step { step: "s", index: 0 }, false, [0], [], [])
+entry ("Server_verify", Verify, true, [], [], [])
+reads and writes ([], [0])
+reads and writes ([], [1, 2])
+reads and writes ([2], [])
+message ("Client", "Server", "x", Some("s"), false)
+state [("x", false)]
+state [("x", false), ("ok", false)]
+== case 1
+entry ("Client_step_s_0", Step { step: "s", index: 0 }, false, [], [0, 1], [])
+entry ("Server_step_s_0", Step { step: "s", index: 0 }, false, [0, 1], [], [])
+reads and writes ([], [0, 1])
+reads and writes ([], [2, 3, 4])
+message ("Client", "Server", "x", Some("s"), false)
+message ("Client", "Server", "y", Some("s"), false)
+state [("x", false), ("y", false)]
+state [("x", false), ("y", false), ("ok", false)]
+== case 2
+entry ("Client_step_s_0", Step { step: "s", index: 0 }, false, [], [0, 1], [])
+entry ("Server_step_s_0", Step { step: "s", index: 0 }, false, [0], [], [])
+entry ("Server_step_s_1", Step { step: "s", index: 1 }, true, [1], [], [])
+entry ("Server_verify", Verify, true, [], [], [])
+entry ("Client_verify", Verify, true, [], [], [])
+reads and writes ([], [0, 1])
+reads and writes ([], [2, 3])
+reads and writes ([], [4, 5])
+reads and writes ([3, 5], [])
+reads and writes ([0], [])
+message ("Client", "Server", "x", Some("s"), false)
+message ("Client", "Server", "y", Some("s"), false)
+state [("x", false), ("y", false)]
+state [("x", false), ("a", false), ("y", false), ("b", false)]
+== case 3
+entry ("Client_step_s_0", Step { step: "s", index: 0 }, false, [], [0], [])
+entry ("Server_step_s_0", Step { step: "s", index: 0 }, false, [0], [1], [])
+entry ("Client_step_s_1", Step { step: "s", index: 1 }, true, [1], [2], [])
+entry ("Server_step_s_1", Step { step: "s", index: 1 }, true, [2], [], [])
+entry ("Server_step_t_0", Step { step: "t", index: 0 }, true, [], [3], [])
+entry ("Client_step_t_0", Step { step: "t", index: 0 }, true, [3], [], [])
+reads and writes ([], [0])
+reads and writes ([], [1, 2])
+reads and writes ([], [3, 4])
+reads and writes ([], [5])
+reads and writes ([5], [6])
+reads and writes ([], [7])
+message ("Client", "Server", "x", Some("s"), false)
+message ("Server", "Client", "y", Some("s"), false)
+message ("Client", "Server", "z", Some("s"), false)
+message ("Server", "Client", "w", Some("t"), false)
+state [("x", false), ("y", false), ("z", false), ("w", false)]
+state [("x", false), ("y", false), ("z", false), ("w", false)]
+== case 4
+entry ("Server_step_s_0", Step { step: "s", index: 0 }, false, [], [], [])
+entry ("Client_step_s_0", Step { step: "s", index: 0 }, false, [], [0], [])
+entry ("Server_step_s_1", Step { step: "s", index: 1 }, true, [0], [], [])
+entry ("Server_step_t_0", Step { step: "t", index: 0 }, true, [], [], [])
+entry ("Client_step_t_0", Step { step: "t", index: 0 }, true, [], [], [])
+reads and writes ([], [0])
+reads and writes ([], [1])
+reads and writes ([], [2])
+reads and writes ([2], [3])
+reads and writes ([1], [4])
+message ("Client", "Server", "x", Some("s"), false)
+state [("x", false), ("v", false)]
+state [("s", false), ("x", false), ("u", false)]

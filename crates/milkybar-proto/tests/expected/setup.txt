@@ -1,0 +1,203 @@
+== case 0
+draw A.k: 32 bytes, step -
+draw A.p: 16 bytes, step -
+draw B.n: 64 bytes, step -
+labels of A: k: Secret secret, same: Let secret, p: Public, ok: Let
+entry of A: Setup(0)
+entry of A: Step { step: "s", index: 0 }
+entry of A: Verify
+labels of B: p: Knows, n: Nonce secret, q: Let, ok: Received
+entry of B: Setup(0)
+entry of B: Step { step: "s", index: 0 }
+entry of B: Verify
+takes (0, [123, 139, 5, 163, 34, 62, 176, 222, 194, 246, 6, 82, 235, 158, 43, 84, 185, 63, 242, 117, 221, 192, 182, 38, 187, 76, 195, 55, 43, 154, 73, 142])
+takes (1, [152, 59, 20, 68, 215, 11, 118, 108, 37, 93, 15, 48, 18, 144, 148, 136])
+takes (2, [49, 33, 241, 8, 184, 71, 183, 191, 40, 179, 111, 102, 4, 131, 148, 119, 111, 94, 252, 48, 171, 123, 19, 84, 195, 77, 91, 92, 154, 233, 58, 62, 48, 21, 213, 81, 233, 65, 26, 166, 160, 66, 5, 40, 108, 184, 167, 1, 252, 64, 145, 145, 121, 194, 15, 249, 236, 181, 37, 99, 11, 101, 71, 239])
+state 0: 7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e01983b1444d70b766c255d0f301290948801
+state 1: 983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f66048394776f5efc30ab7b1354c34d5b5c9ae93a3e3015d551e9411aa6a04205286cb8a701fc40919179c20ff9ecb525630b6547ef983b1444d70b766c255d0f301290948801
+sent 0: 983b1444d70b766c255d0f3012909488
+sent 1: 01
+delivered 0: 983b1444d70b766c255d0f3012909488
+delivered 1: 01
+role 0: finished, accepted true
+role 1: finished, accepted true
+== case 1
+draw B.x: 7 bytes, step -
+draw B.y: 1 bytes, step -
+draw C.c: 9 bytes, step -
+draw A.a: 5 bytes, step -
+draw A.z: 3 bytes, step -
+draw B.w: 2 bytes, step -
+draw C.d: 4 bytes, step -
+labels of A: one: Let, x: Knows, a: Secret secret, z: Public, fine: Let
+entry of A: Setup(0)
+entry of A: Setup(1)
+entry of A: Step { step: "s", index: 0 }
+entry of A: Verify
+labels of B: x: Public, y: Let, z: Knows, w: Let
+entry of B: Setup(0)
+entry of B: Setup(1)
+labels of C: c: Let, z: Knows, d: Let, ok: Let, fine: Received
+entry of C: Setup(0)
+entry of C: Setup(1)
+entry of C: Step { step: "s", index: 0 }
+entry of C: Step { step: "s", index: 1 }
+entry of C: Verify
+takes (0, [123, 139, 5, 163, 34, 62, 176])
+takes (1, [222])
+takes (2, [194, 246, 6, 82, 235, 158, 43, 84, 185])
+takes (3, [63, 242, 117, 221, 192])
+takes (4, [182, 38, 187])
+takes (5, [76, 195])
+takes (6, [55, 43, 154, 73])
+state 0: 017b8b05a3223eb03ff275ddc0b626bb01
+state 1: 7b8b05a3223eb0deb626bb4cc3
+state 2: c2f60652eb9e2b54b9b626bb372b9a490101
+sent 0: 7b8b05a3223eb0
+sent 1: b626bb
+sent 2: b626bb
+sent 3: 01
+delivered 0: 7b8b05a3223eb0
+delivered 1: b626bb
+delivered 2: b626bb
+delivered 3: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+role 2: finished, accepted true
+== case 2
+draw A.first: 8 bytes, step -
+draw A.a: 6 bytes, step s
+draw B.b: 10 bytes, step s
+draw A.c: 11 bytes, step s
+draw B.d: 12 bytes, step s
+draw A.e: 13 bytes, step t
+draw B.f: 14 bytes, step t
+labels of A: first: Public, a: Let, go: Let, c: Secret secret, back: Received, e: Let, same: Let
+entry of A: Setup(0)
+entry of A: Step { step: "s", index: 0 }
+entry of A: Step { step: "s", index: 1 }
+entry of A: Step { step: "t", index: 0 }
+entry of A: Verify
+labels of B: first: Knows, b: Let, go: Received, d: Nonce secret, back: Let, f: Let
+entry of B: Setup(0)
+entry of B: Step { step: "s", index: 0 }
+entry of B: Step { step: "s", index: 1 }
+entry of B: Step { step: "t", index: 0 }
+entry of B: Verify
+takes (0, [123, 139, 5, 163, 34, 62, 176, 222])
+takes (1, [194, 246, 6, 82, 235, 158])
+takes (2, [43, 84, 185, 63, 242, 117, 221, 192, 182, 38])
+takes (3, [187, 76, 195, 55, 43, 154, 73, 142, 152, 59, 20])
+takes (4, [68, 215, 11, 118, 108, 37, 93, 15, 48, 18, 144, 148])
+takes (5, [136, 49, 33, 241, 8, 184, 71, 183, 191, 40, 179, 111, 102])
+takes (6, [4, 131, 148, 119, 111, 94, 252, 48, 171, 123, 19, 84, 195, 77])
+state 0: 7b8b05a3223eb0dec2f60652eb9e01bb4cc3372b9a498e983b1401883121f108b847b7bf28b36f6601
+state 1: 7b8b05a3223eb0de2b54b93ff275ddc0b6260144d70b766c255d0f3012909401048394776f5efc30ab7b1354c34d
+sent 0: 7b8b05a3223eb0de
+sent 1: 01
+sent 2: 01
+delivered 0: 7b8b05a3223eb0de
+delivered 1: 01
+delivered 2: 01
+role 0: finished, accepted true
+role 1: finished, accepted true
+== case 3
+draw C.x: 4 bytes, step -
+draw A.a: 2 bytes, step -
+draw B.b: 3 bytes, step -
+draw C.c: 5 bytes, step -
+labels of A: x: Knows, a: Public, ok: Let
+entry of A: Setup(0)
+entry of A: Step { step: "s", index: 0 }
+labels of B: a: Knows, b: Public, ok: Received
+entry of B: Setup(0)
+entry of B: Step { step: "s", index: 0 }
+labels of C: x: Public, b: Knows, c: Secret secret, ok: Received
+entry of C: Setup(0)
+entry of C: Setup(1)
+entry of C: Step { step: "s", index: 0 }
+entry of C: Verify
+takes (0, [123, 139, 5, 163])
+takes (1, [34, 62])
+takes (2, [176, 222, 194])
+takes (3, [246, 6, 82, 235, 158])
+state 0: 7b8b05a3223e01
+state 1: 223eb0dec201
+state 2: 7b8b05a3b0dec2f60652eb9e01
+sent 0: 7b8b05a3
+sent 1: 223e
+sent 2: b0dec2
+sent 3: 01
+sent 4: 01
+delivered 0: 7b8b05a3
+delivered 1: 223e
+delivered 2: b0dec2
+delivered 3: 01
+delivered 4: 01
+role 0: finished, accepted false
+role 1: finished, accepted false
+role 2: finished, accepted true
+== case 4
+draw A.no: 32 bytes, step -
+draw A.other: 32 bytes, step -
+labels of A: no: Secret secret, other: Public, ok: Let
+entry of A: Setup(0)
+entry of A: Step { step: "s", index: 0 }
+entry of A: Step { step: "t", index: 0 }
+entry of A: Verify
+labels of B: ok: Received
+entry of B: Step { step: "s", index: 0 }
+entry of B: Verify
+takes (0, [123, 139, 5, 163, 34, 62, 176, 222, 194, 246, 6, 82, 235, 158, 43, 84, 185, 63, 242, 117, 221, 192, 182, 38, 187, 76, 195, 55, 43, 154, 73, 142])
+takes (1, [152, 59, 20, 68, 215, 11, 118, 108, 37, 93, 15, 48, 18, 144, 148, 136, 49, 33, 241, 8, 184, 71, 183, 191, 40, 179, 111, 102, 4, 131, 148, 119])
+state 0: 7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f660483947701
+state 1: 01
+sent 0: 01
+delivered 0: 01
+role 0: rejected by an assertion, accepted false
+role 1: finished, accepted true
+== case 5
+draw A.k: 32 bytes, step -
+draw A.other: 32 bytes, step -
+draw B.mine: 32 bytes, step s
+labels of A: k: Secret secret, other: Public, ok: Let
+entry of A: Setup(0)
+entry of A: Step { step: "s", index: 0 }
+entry of A: Verify
+labels of B: other: Knows, ok: Received, mine: Secret secret
+entry of B: Setup(0)
+entry of B: Step { step: "s", index: 0 }
+entry of B: Verify
+takes (0, [123, 139, 5, 163, 34, 62, 176, 222, 194, 246, 6, 82, 235, 158, 43, 84, 185, 63, 242, 117, 221, 192, 182, 38, 187, 76, 195, 55, 43, 154, 73, 142])
+takes (1, [152, 59, 20, 68, 215, 11, 118, 108, 37, 93, 15, 48, 18, 144, 148, 136, 49, 33, 241, 8, 184, 71, 183, 191, 40, 179, 111, 102, 4, 131, 148, 119])
+takes (2, [111, 94, 252, 48, 171, 123, 19, 84, 195, 77, 91, 92, 154, 233, 58, 62, 48, 21, 213, 81, 233, 65, 26, 166, 160, 66, 5, 40, 108, 184, 167, 1])
+state 0: 7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f660483947701
+state 1: 983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f6604839477016f5efc30ab7b1354c34d5b5c9ae93a3e3015d551e9411aa6a04205286cb8a701
+sent 0: 983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f6604839477
+sent 1: 01
+delivered 0: 983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f6604839477
+delivered 1: 01
+role 0: rejected by an assertion, accepted false
+role 1: rejected by an assertion, accepted false
+== case 6
+draw A.k: 32 bytes, step -
+draw A.n: 16 bytes, step -
+labels of A: k: Secret secret, n: Let, same: Let secret, hdr: Let, back: Received
+entry of A: Setup(0)
+entry of A: Step { step: "s", index: 0 }
+entry of A: Step { step: "s", index: 1 }
+entry of A: Verify
+labels of B: tag: Public, hdr: Received, back: Let
+entry of B: Setup(0)
+entry of B: Step { step: "s", index: 0 }
+entry of B: Verify
+takes (0, [123, 139, 5, 163, 34, 62, 176, 222, 194, 246, 6, 82, 235, 158, 43, 84, 185, 63, 242, 117, 221, 192, 182, 38, 187, 76, 195, 55, 43, 154, 73, 142])
+takes (1, [152, 59, 20, 68, 215, 11, 118, 108, 37, 93, 15, 48, 18, 144, 148, 136])
+state 0: 7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e983b1444d70b766c255d0f3012909488014d423031983b1444d70b766c255d0f301290948800ff983b1444d70b766c255d0f3012909488
+state 1: 6162634d423031983b1444d70b766c255d0f301290948800ff983b1444d70b766c255d0f3012909488
+sent 0: 4d423031983b1444d70b766c255d0f301290948800ff
+sent 1: 983b1444d70b766c255d0f3012909488
+delivered 0: 4d423031983b1444d70b766c255d0f301290948800ff
+delivered 1: 983b1444d70b766c255d0f3012909488
+role 0: finished, accepted true
+role 1: finished, accepted true

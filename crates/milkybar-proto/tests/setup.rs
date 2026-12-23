@@ -1,12 +1,16 @@
+#[path = "common/expected.rs"]
+mod expected;
+
 use std::fmt::Write;
 
+use expected::Expected;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_host::oracle::{self, RunOptions};
 use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::{self, Abort, Interp, Session, interpret};
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
-use milkybar_proto::{Channel, DRAW_LEN, Draw, EntryKind, generate};
+use milkybar_proto::{Channel, DRAW_LEN, Draw, EntryKind, Role, generate};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 
@@ -177,7 +181,8 @@ const EQUIVALENT: [&str; 7] = [
 
 #[test]
 fn setup_and_draws_match_the_legacy_protocol() {
-    for legacy in EQUIVALENT {
+    let expected = Expected::read("setup", "case");
+    for (case, legacy) in EQUIVALENT.into_iter().enumerate() {
         let parsed = milkybar_core::parser::parse_str(legacy).unwrap();
         let errors: Vec<_> = (milkybar_core::analyzer::analyze(&parsed).into_iter())
             .filter(|d| d.severity == milkybar_core::span::Severity::Error)
@@ -198,6 +203,10 @@ fn setup_and_draws_match_the_legacy_protocol() {
         let source = unified(legacy);
         let program = program(&source);
         let direct = program.direct().unwrap().unwrap();
+        let mut oracle = Recorder(Stream::new());
+        let input = &program.plan().unwrap().engine_input;
+        let _ = oracle::run(input, &RunOptions::default(), &mut oracle).unwrap();
+        assert_eq!(oracle.0.taken, stream.taken, "{legacy}");
         let (new, taken) = run(&source);
         let named = |draws: &[Draw]| -> Vec<_> {
             (draws.iter())
@@ -222,7 +231,29 @@ fn setup_and_draws_match_the_legacy_protocol() {
             };
             assert_eq!(kinds(new), kinds(old), "{legacy}");
         }
+        let rejected = "an assertion";
+        let old = [
+            setup_text(&g.roles, &g.draws, &stream.taken),
+            expected::session(&old, |_| rejected.to_string()),
+        ];
+        let new = [
+            setup_text(&direct.roles, &direct.draws, &taken),
+            expected::session(&new, |_| rejected.to_string()),
+        ];
+        expected.same(&case.to_string(), &old.concat(), &new.concat());
     }
+    expected.finish();
+}
+
+fn setup_text(roles: &[Role], draws: &[Draw], taken: &[(usize, Vec<u8>)]) -> String {
+    let mut text = expected::draws(draws);
+    for role in roles {
+        text += &expected::labels(role);
+        for entry in &role.entries {
+            let _ = writeln!(text, "entry of {}: {:?}", role.name, entry.kind);
+        }
+    }
+    text + &expected::lines(taken, "takes")
 }
 
 #[test]

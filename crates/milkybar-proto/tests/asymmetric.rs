@@ -1,5 +1,6 @@
 mod common;
 
+use common::expected::Expected;
 use common::session::{Run, Script, blocked_or_rejected, load, program, replayed, text};
 use milkybar_core::parser::parse_str;
 use milkybar_lang::codes;
@@ -265,11 +266,14 @@ fn the_manifest_records_the_primitives_and_the_longest_input() {
         let (_, rest) = json.split_once(from).unwrap();
         rest.split_once(to).unwrap().0.to_string()
     };
-    for (from, to) in [
-        ("\"primitives\": [", "]"),
-        ("\"bytes_capacity_words\": ", ","),
+    let expected = Expected::read("manifests", "asymmetric");
+    for (name, from, to) in [
+        ("primitives", "\"primitives\": [", "]"),
+        ("capacity", "\"bytes_capacity_words\": ", ","),
     ] {
         assert_eq!(part(&new, from, to), part(&old, from, to));
+        expected.same(name, &part(&old, from, to), &part(&new, from, to));
     }
+    expected.finish();
     assert!(part(&new, "\"primitives\": [", "]").contains("std/mbs_ed25519.mb"));
 }

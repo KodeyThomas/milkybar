@@ -1,0 +1,870 @@
+== ristretto255 0 layout
+draw A.r: 64 bytes, step -
+role A: 864 bytes
+  r: Scalar at 0
+  half: Scalar at 32
+  Q: Point at 64
+  R: Point at 192
+  N: Point at 320
+  D: Point at 448
+  M: Point at 576
+  less: Scalar at 704
+  E: Point at 736
+labels of A: r: Nonce secret, half: Let, Q: Public, R: Let, N: Let, D: Let, M: Let, less: Received, E: Received
+  A_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 32 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [1 at 0, 2 at 32, 3 at 64, 4 at 96, 5 at 128] of 160 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [6 at 0, 7 at 32] of 64 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 864 bytes
+  Q: Point at 0
+  half: Scalar at 128
+  R: Point at 160
+  N: Point at 288
+  D: Point at 416
+  M: Point at 544
+  one: Scalar at 672
+  less: Scalar at 704
+  E: Point at 736
+labels of B: Q: Knows, half: Received, R: Received, N: Received, D: Received, M: Received, one: Let, less: Let, E: Let
+  B_setup Setup(0): takes [0 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [1 at 0, 2 at 32, 3 at 64, 4 at 96, 5 at 128] of 160 bytes, sends [6 at 0, 7 at 32] of 64 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.Q to B: Point, known
+message A.half to B: Scalar, sent as 0 in s
+message A.R to B: Point, sent as 1 in s
+message A.N to B: Point, sent as 2 in s
+message A.D to B: Point, sent as 3 in s
+message A.M to B: Point, sent as 4 in s
+message B.less to A: Scalar, sent as 5 in s
+message B.E to A: Point, sent as 6 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run B_verify
+== ristretto255 0 session
+state 0: a8cbf9bef7e0a4c7d6fb7d84f28f5f0939255858de377f6f990ae5addbc3f408f7e97a2e8d31092c6bce7b51ef7c6f0a000000000000000000000000000000085ce2f8d35f4862ac86486281199843633ac8da3e74aef41f498f92224a9cae67d4b4f5784868c3020403246717ec169ff79e26608ea126a1ab69ee77d1b1671201000000000000000000000000000000000000000000000000000000000000001aa4b378fa08f9cd4afc16fb8b35275c2715b9ad8337efeb1095ddb15c024d2a52e603c2f99f0513be025e9a67cb38c5c3bd12ae1a9c23279f8deab111f355273d80dbe6072133dfe2b21a85aae66874bfa6ae5d529414d18503cf74a0fb9f680100000000000000000000000000000000000000000000000000000000000000d7177e4563fc8f17736c63e0e7ef1200f85099bb5f9738f2e8e16841364d0441842be7b9cef2628f492e1a17a8aab419d1975065d21ddc1b9db6dd737f6c2149738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c0100000000000000000000000000000000000000000000000000000000000000d6863e0905c5778799ade47767f2e52b4126475dc69f263aeab5376fe083160e3ec143c570c88d3baa1afb7612e2bba1fcb97ed726424e57a878f8ea21427d7884e968f105c86248d1e98e1493792b8f6917cdefe64001b4d1935c47ea75575e7aa89bdfaf4606390b27da000ffd91f463328a2df94fc91a11369ac4db0ca375c0b764a3c0a09203ab74241cb3b27115fb0cce01a252fe551c72f64f0f970302911d072ca0b79d5379b79d7ee667bc9cc53725c18b510be0b6706dddb5635118d4b4f5784868c3020403246717ec169ff79e26608ea126a1ab69ee77d1b167120100000000000000000000000000000000000000000000000000000000000000d35b4c8705f70632b503e90474cad8a3d8ea46527cc81014ef6a224ea3fdb255f6e97a2e8d31092c6bce7b51ef7c6f0a0000000000000000000000000000000828d2bc46be3331825fe85e33a7f3ae64cb1e4fb8306c0439ef768806ff3ac26c94c61f2e1af03b40e10e267ebb77a26ba4dbb179445d0bff7b0cd5b17d322637010000000000000000000000000000000000000000000000000000000000000016e881ba9c0370e88c939c1f1810edff07af6644a068c70d171e97bec9b2fb3e
+state 1: 5ce2f8d35f4862ac86486281199843633ac8da3e74aef41f498f92224a9cae67d4b4f5784868c3020403246717ec169ff79e26608ea126a1ab69ee77d1b1671201000000000000000000000000000000000000000000000000000000000000001aa4b378fa08f9cd4afc16fb8b35275c2715b9ad8337efeb1095ddb15c024d2af7e97a2e8d31092c6bce7b51ef7c6f0a0000000000000000000000000000000828d2bc46be3331825fe85e33a7f3ae64cb1e4fb8306c0439ef768806ff3ac26c94c61f2e1af03b40e10e267ebb77a26ba4dbb179445d0bff7b0cd5b17d322637010000000000000000000000000000000000000000000000000000000000000016e881ba9c0370e88c939c1f1810edff07af6644a068c70d171e97bec9b2fb3e842be7b9cef2628f492e1a17a8aab419d1975065d21ddc1b9db6dd737f6c2149738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c0100000000000000000000000000000000000000000000000000000000000000d6863e0905c5778799ade47767f2e52b4126475dc69f263aeab5376fe083160ed6849db6f88d19025fc451652f60e6e1d5af02e9686b81e3b3660cdaf99d6d1f3fec4bbb7891cedf99e3a144dc0c4b93ec68d59228ca07f626c92295cc092b7b0100000000000000000000000000000000000000000000000000000000000000dabd8ed6b3cf9a6c610ae4a5f7619ce70692d36972f40e89fc4ae12e1f00b9584efeb94bcf0fd1ec5e74d590306f98144c3660792aca7a46ba06605c8bdc502b508cbc5d261a2ed21c69a3867761071d571f73943cf3fd02b8576e00e5a3c56f01000000000000000000000000000000000000000000000000000000000000001aa4b378fa08f9cd4afc16fb8b35275c2715b9ad8337efeb1095ddb15c024d2a0100000000000000000000000000000000000000000000000000000000000000f6e97a2e8d31092c6bce7b51ef7c6f0a0000000000000000000000000000000852e603c2f99f0513be025e9a67cb38c5c3bd12ae1a9c23279f8deab111f355273d80dbe6072133dfe2b21a85aae66874bfa6ae5d529414d18503cf74a0fb9f680100000000000000000000000000000000000000000000000000000000000000d7177e4563fc8f17736c63e0e7ef1200f85099bb5f9738f2e8e16841364d0441
+sent 0: 94741f5d5d52755ece4f23f044ee27d5d1ea1e2bd196b462166b16152a9d0259
+sent 1: f7e97a2e8d31092c6bce7b51ef7c6f0a00000000000000000000000000000008
+sent 2: b66c7a534fe8bcb9ad1e39fe63a875015adf5bb94ab01f37085670e0d89e1110
+sent 3: ee81df4c98e8f41dad1cfc76fd0569cc3cc62a819aa3e91f35679276a0a59320
+sent 4: eefaa2024e81f38f6f6dc6e5d8b79a68e29dbd2eee981feaed6c4cdac60c1423
+sent 5: 40ac6f7a2a2a460e10d57a5e1f1b19c53d9646779bfdff7afd5ffadc1eaa6b39
+sent 6: f6e97a2e8d31092c6bce7b51ef7c6f0a00000000000000000000000000000008
+sent 7: b66c7a534fe8bcb9ad1e39fe63a875015adf5bb94ab01f37085670e0d89e1110
+delivered 0: 94741f5d5d52755ece4f23f044ee27d5d1ea1e2bd196b462166b16152a9d0259
+delivered 1: f7e97a2e8d31092c6bce7b51ef7c6f0a00000000000000000000000000000008
+delivered 2: b66c7a534fe8bcb9ad1e39fe63a875015adf5bb94ab01f37085670e0d89e1110
+delivered 3: ee81df4c98e8f41dad1cfc76fd0569cc3cc62a819aa3e91f35679276a0a59320
+delivered 4: eefaa2024e81f38f6f6dc6e5d8b79a68e29dbd2eee981feaed6c4cdac60c1423
+delivered 5: 40ac6f7a2a2a460e10d57a5e1f1b19c53d9646779bfdff7afd5ffadc1eaa6b39
+delivered 6: f6e97a2e8d31092c6bce7b51ef7c6f0a00000000000000000000000000000008
+delivered 7: b66c7a534fe8bcb9ad1e39fe63a875015adf5bb94ab01f37085670e0d89e1110
+role 0: finished, accepted true
+role 1: finished, accepted true
+== ristretto255 1 layout
+draw A.m: 64 bytes, step -
+draw A.r: 64 bytes, step -
+role A: 448 bytes
+  m: Scalar at 0
+  r: Scalar at 32
+  C: Point at 64
+  U: Point at 192
+  V: Point at 320
+labels of A: m: Secret secret, r: Nonce secret, C: Let, U: Let, V: Let
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0, 1]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0, 1 at 32, 2 at 64] of 96 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 384 bytes
+  C: Point at 0
+  U: Point at 128
+  V: Point at 256
+labels of B: C: Received, U: Received, V: Received
+  B_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0, 1 at 32, 2 at 64] of 96 bytes, sends [] of 0 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.C to B: Point, sent as 0 in s
+message A.U to B: Point, sent as 1 in s
+message A.V to B: Point, sent as 2 in s
+run A_setup
+run A_step_s_0
+run B_step_s_0
+run A_verify
+run B_verify
+== ristretto255 1 session
+state 0: a8cbf9bef7e0a4c7d6fb7d84f28f5f0939255858de377f6f990ae5addbc3f408e2495cf0f99c8cf695b95c4dda85d79c6c41c321d55fee604453b6087ef3a60914703b9347c0eb63ff9cda3cb66ea85280445aafcd45f51f2e9e279a71f9b45b9f521d84f3b568bd1c55b9dbe0e698aa5312c0c1356d7a70b929f0c3b9c48b4b14831946bc4e10e6bc0d104b0f5c2a816d29e223f2610f0a1926a7cd405819757d000611d3ce3b69aa963230e5a8296c15484430359b7d71406a462024dd4a4737eb85ff23315ec88e72deafe722928eca76fe9f1411ccc16aa163a63ab7e15aaa00a64ef54407f5d8aa37abc0e8c9f9fcfa0ec7010ff8576c31abbfc0802172ef0f72935cb708caa74680c9aa20f7a08a3ee07a33db8a93a8565ba800f8996f900b4039ff42e24c77df36f1ff1c85b23bfa592d5babf4c138279b5b4c5152522d3cef47a0668a8944e2b6ea621b9547ebf3e07e0ec9ff48653c08b7fb03983c88f3c8e6edfc70f9210cc34433c26726c2d017bcdc365372c07f98a9cc518a56f7569004b3d2ca27b46b64a507838b27a313d90107fe82c2658b98b0d3807340aebc990aabb2585aef8f0308de3ff530add36077f8313704268b000e7b2d9f25
+state 1: 4a1fdccd72b5201d9320fb18512d124822f98bcb861fe841b022957eb6af98228bcb9b3a03b4c3b0a8194882be63914b93979cd688aa2769e27f26014c5fcc2e0100000000000000000000000000000000000000000000000000000000000000ee6e32ce7cf0ba1ad34f741eb054da68222a2c44eaed7b52e93f14b1096c6e46c02b9f952a98ce39d2a4213117f317d2282007fbb9153b59ec85042b33a9b9559a12af0273b837a49d4083266293dbe738787c57d3635e63d49a3eb01ba6333701000000000000000000000000000000000000000000000000000000000000007ca4db09ac10bdb0e4e30a3ee7622314df8e8db83af8e853a5ca9df6aa3bb251889ee62c4b5246bd7f0aef1ac5be74e35fcf4490722627ea100121c4b237794c3d8d338cb43476bb88a157724ac5aec2485055e9b384f43fe1d12cb3aa34542701000000000000000000000000000000000000000000000000000000000000004a09159e4c026e4c4668d7a346b91787286668299aa51f68b7244077935ce201
+sent 0: c01eb2bd23deefdf6d4df768228ca6997048cd677233df1af4e29d624ec7a746
+sent 1: e2fc46446bbab3fe9179c23b935a395180e15894fae35fe13064eb53967c747e
+sent 2: 9cb2ce111da0d377e4e68413c04c2b60444f2360fb1757f8baf6d81748c75853
+delivered 0: c01eb2bd23deefdf6d4df768228ca6997048cd677233df1af4e29d624ec7a746
+delivered 1: e2fc46446bbab3fe9179c23b935a395180e15894fae35fe13064eb53967c747e
+delivered 2: 9cb2ce111da0d377e4e68413c04c2b60444f2360fb1757f8baf6d81748c75853
+role 0: finished, accepted true
+role 1: finished, accepted true
+== ristretto255 2 layout
+draw B.y: 64 bytes, step -
+draw A.x: 64 bytes, step -
+draw C.z: 64 bytes, step -
+draw A.w: 64 bytes, step s
+role A: 834 bytes
+  Y: Point at 0
+  x: Scalar at 128
+  X: Point at 160
+  S: Point at 288
+  ok: Bool at 416
+  w: Scalar at 417
+  W: Point at 449
+  O: Point at 577
+  Z: Point at 705
+  same: Bool at 833
+labels of A: Y: Knows, x: Secret secret, X: Public, S: Let secret, ok: Let, w: Nonce secret, W: Let secret, O: Let, Z: Received, same: Received
+  A_setup Setup(0): takes [0 at 0] of 32 bytes, sends [1 at 0, 2 at 32] of 64 bytes, draws [1]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [3 at 0, 4 at 1] of 33 bytes, draws [3]
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [5 at 0, 6 at 32] of 33 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 674 bytes
+  y: Scalar at 0
+  Y: Point at 32
+  X: Point at 160
+  S: Point at 288
+  ok: Bool at 416
+  O: Point at 417
+  Z: Point at 545
+  same: Bool at 673
+labels of B: y: Secret secret, Y: Public, X: Knows, S: Let secret, ok: Received, O: Received, Z: Let, same: Let
+  B_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 32 bytes, draws [0]
+  B_setup_1 Setup(1): takes state, [1 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [3 at 0, 4 at 1] of 33 bytes, sends [5 at 0, 6 at 32] of 33 bytes, draws []
+role C: 288 bytes
+  X: Point at 0
+  z: Scalar at 128
+  T: Point at 160
+labels of C: X: Knows, z: Secret secret, T: Let secret
+  C_setup Setup(0): takes [2 at 0] of 32 bytes, sends [] of 0 bytes, draws [2]
+  C_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message B.Y to A: Point, known
+message A.X to B: Point, known
+message A.X to C: Point, known
+message A.ok to B: Bool, sent as 0 in s
+message A.O to B: Point, sent as 1 in s
+message B.Z to A: Point, sent as 2 in s
+message B.same to A: Bool, sent as 3 in s
+run B_setup
+run A_setup
+run B_setup_1
+run C_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run C_verify
+check verify_global over [0, 1]
+== ristretto255 2 session
+state 0: 7422a6e4145a38036ec9fd4e4220231190111e150f34ddb273b17054e3e6741baeca4da6de0d6fa4e2171e1bcfd3667e56b73d325c9586511f970c840bf8fe3d0100000000000000000000000000000000000000000000000000000000000000d6863e0905c5778799ade47767f2e52b4126475dc69f263aeab5376fe083160ee2495cf0f99c8cf695b95c4dda85d79c6c41c321d55fee604453b6087ef3a609ff67bdd7267af3367ece6b3c87a5ec5b5526386e511efb4e9a652bf03e543c37164d61b7b99e4df8c58bcf92c165c246ed683185049ad4c21e334d3e8b83923701000000000000000000000000000000000000000000000000000000000000001bc68433239ee676e971be6eab226e4b33d9a78e5def54d8f53c52cfaa0456137612ebddba6d9f17c700f2656c9f2017d3ae41b84e8b7a2bd8ad2174bfe47b5e2664a6a87d42135dc40ad2e37c51f3c0121fcaa5f02e476e43553fe3de32f03b010000000000000000000000000000000000000000000000000000000000000003d832ee37152400b682176ffbba9c2850d4545104ab3940cffd28baf486232f01c4883980cb4aab125005de0f7b55a70fdc8aa1e5a35b6131ce5e075f0bc235003b09cb298486a661597c83b4658362d345748002b76cd3bb5edda80c452e692771a24f99f52b111a1dae6f0ab34452096971b5c022b93cf21ab854f90e43626f0100000000000000000000000000000000000000000000000000000000000000fe8e319c5221ecf55fcf8a44aebf944951867989af1b35ab2bd100a7439622040000000000000000000000000000000000000000000000000000000000000000b023c74276d5bd865bf044b4e209880a849c4634c09f2dd1ce134960811b9154b023c74276d5bd865bf044b4e209880a849c4634c09f2dd1ce134960811b915400000000000000000000000000000000000000000000000000000000000000007422a6e4145a38036ec9fd4e4220231190111e150f34ddb273b17054e3e6741baeca4da6de0d6fa4e2171e1bcfd3667e56b73d325c9586511f970c840bf8fe3d0100000000000000000000000000000000000000000000000000000000000000d6863e0905c5778799ade47767f2e52b4126475dc69f263aeab5376fe083160e01
+state 1: a8cbf9bef7e0a4c7d6fb7d84f28f5f0939255858de377f6f990ae5addbc3f40869d41846310d9d70b6d1e5e857554be62e68af9a2de223e46249228c8093de36738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c01000000000000000000000000000000000000000000000000000000000000001779c1f6fa3a887866521b88980d1ad4bed9b8a23960d9c5154ac8901f7ce9718e634856445f103eae5a1cdf8c75fe107e13f846cf82016ba93b77da3d30773e52a868999ab8bead10a7f00320863f560c68b62ad1bae3c933e7249d4760d6320100000000000000000000000000000000000000000000000000000000000000d2397bccdc611989168e419154dd91b4cc265871a210ab270ac3ad3055fba96c77ed1422459260e838ff0d9a9360dfe82c51be47b17485d42752de8b401b8421c79b595782bdeca23bf52d1c83ae0c3fede0355a0fd1b891bcaac01c21cd0f44010000000000000000000000000000000000000000000000000000000000000003d832ee37152400b682176ffbba9c2850d4545104ab3940cffd28baf486232f01000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000069d41846310d9d70b6d1e5e857554be62e68af9a2de223e46249228c8093de36738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c01000000000000000000000000000000000000000000000000000000000000001779c1f6fa3a887866521b88980d1ad4bed9b8a23960d9c5154ac8901f7ce97101
+state 2: 8e634856445f103eae5a1cdf8c75fe107e13f846cf82016ba93b77da3d30773e52a868999ab8bead10a7f00320863f560c68b62ad1bae3c933e7249d4760d6320100000000000000000000000000000000000000000000000000000000000000d2397bccdc611989168e419154dd91b4cc265871a210ab270ac3ad3055fba96c435bce925249195daccf2f3596620a1e034dad1724024052d6fd2ec00d6db508b4514867140d20d691a03ba4a5629bc52f0f43f969148caf15fb634161b07f12c05afe927810e3d69022b9f39de8f3d9d477565ab962592a784c206e54d2845201000000000000000000000000000000000000000000000000000000000000000940dfe2a2f07deaf1fbc0da380f55d4e6142872c875c103b1ec6b0c3b61d352
+sent 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+sent 1: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+sent 2: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+sent 3: 01
+sent 4: 0000000000000000000000000000000000000000000000000000000000000000
+sent 5: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+sent 6: 01
+delivered 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+delivered 1: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+delivered 2: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+delivered 3: 01
+delivered 4: 0000000000000000000000000000000000000000000000000000000000000000
+delivered 5: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+delivered 6: 01
+role 0: finished, accepted true
+role 1: finished, accepted false
+role 2: finished, accepted true
+whole check: passed
+== ristretto255 3 layout
+draw A.x: 64 bytes, step -
+role A: 416 bytes
+  x: Scalar at 0
+  ten: Point at 32
+  X: Point at 160
+  Y: Point at 288
+labels of A: x: Secret secret, ten: Let, X: Let, Y: Received
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 32 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 256 bytes
+  X: Point at 0
+  Y: Point at 128
+labels of B: X: Received, Y: Let
+  B_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0] of 32 bytes, sends [1 at 0] of 32 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run B_verify
+== ristretto255 3 session
+state 0: a8cbf9bef7e0a4c7d6fb7d84f28f5f0939255858de377f6f990ae5addbc3f4084ff97748221f954414f836d84e8e7e207786bcd20eb67044756dca307e792c602c7be86ab07488ba43e8e03d85a67625cfbf98c8544de4c877241b7aaafc7f6301000000000000000000000000000000000000000000000000000000000000003ec65b03954ce7432525b9b3f4a9f5747f57b40903d1bf8892527366325fe03669d41846310d9d70b6d1e5e857554be62e68af9a2de223e46249228c8093de36738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c01000000000000000000000000000000000000000000000000000000000000001779c1f6fa3a887866521b88980d1ad4bed9b8a23960d9c5154ac8901f7ce9710000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+state 1: none
+sent 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+sent 1: none
+delivered 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+delivered 1: none
+role 0: waits for 1, accepted false
+role 1: rejected by ("assert Y == X", Protocol), accepted false
+== ristretto255 4 layout
+draw A.x: 64 bytes, step -
+role A: 416 bytes
+  x: Scalar at 0
+  Two: Point at 32
+  X: Point at 160
+  Y: Point at 288
+labels of A: x: Secret secret, Two: Public, X: Let, Y: Received
+  A_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 32 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [1 at 0] of 32 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [2 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 384 bytes
+  Two: Point at 0
+  X: Point at 128
+  Y: Point at 256
+labels of B: Two: Knows, X: Received, Y: Let
+  B_setup Setup(0): takes [0 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [1 at 0] of 32 bytes, sends [2 at 0] of 32 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.Two to B: Point, known
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run B_verify
+check verify_global over [0, 1]
+== ristretto255 4 session
+state 0: a8cbf9bef7e0a4c7d6fb7d84f28f5f0939255858de377f6f990ae5addbc3f4080ece43284ea1c5835fa4d715458e0d08ace733187d3b043d6c045a9f4c38ab36c9a3f86aae465f0e56513864510f3997561fa2c9e85ea21dc2292309f3cd6022010000000000000000000000000000000000000000000000000000000000000001b4696d553f1ab70224f7c1c9ac795d13b40373085fe51ddc682f0b85a7982469d41846310d9d70b6d1e5e857554be62e68af9a2de223e46249228c8093de36738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c01000000000000000000000000000000000000000000000000000000000000001779c1f6fa3a887866521b88980d1ad4bed9b8a23960d9c5154ac8901f7ce97156948feea5cf67f0c92b0bfaa48c7827079aaccdbdab34e85dc3e089e4cad929a87eb339a0c6cd7cc2499d8000c3aef5d29a3658c0ebed032934171f2ee7dc1501000000000000000000000000000000000000000000000000000000000000002466c468fa1b0fc7acda11e93115e58b1c4d646f3e4425de266c894a2d103260
+state 1: 3621d9299a2031a466f70a9875842db37fcb5fd278cc75f92d4e5d611b45ee1fe4dd22778010b28a10d0ddcf35d7a144216299cbe36ba86b31952ef0a294176e0100000000000000000000000000000000000000000000000000000000000000ec4b9692aac0e548fddb083e365386a2ec4bfc8cf7a01ae22397d0f47a58675b7422a6e4145a38036ec9fd4e4220231190111e150f34ddb273b17054e3e6741baeca4da6de0d6fa4e2171e1bcfd3667e56b73d325c9586511f970c840bf8fe3d0100000000000000000000000000000000000000000000000000000000000000d6863e0905c5778799ade47767f2e52b4126475dc69f263aeab5376fe083160e944c40dee67dad791d8358ba31b18287c72bd235555f128d3835ca1f75615b3b737bdec6852edcdbacaf380f06c3be12313ea22372b8e74e402b1041f3c04f79236097669ede67620b9e0724277db954e2676ddce43f3ee75d2c819a304d402ba63eea9bf406fc0a88a6ad0fe27609e0ade4011c14d5b517c85b9ca68ae74917
+sent 0: 6a493210f7499cd17fecb510ae0cea23a110e8d5b901f8acadd3095c73a3b919
+sent 1: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+sent 2: ea0ecec9211974d3c080d53230e9addfb9ce8414fa4e68aa96d53a18c339e841
+delivered 0: 6a493210f7499cd17fecb510ae0cea23a110e8d5b901f8acadd3095c73a3b919
+delivered 1: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+delivered 2: ea0ecec9211974d3c080d53230e9addfb9ce8414fa4e68aa96d53a18c339e841
+role 0: rejected by ("assert Y - X == G", Protocol), accepted false
+role 1: finished, accepted true
+== ristretto255 diffie_hellman layout
+draw A.a: 64 bytes, step -
+draw B.b: 64 bytes, step -
+role A: 416 bytes
+  a: Scalar at 0
+  X: Point at 32
+  Y: Point at 160
+  ka: Point at 288
+labels of A: a: Secret secret, X: Let, Y: Received, ka: Let secret
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 32 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 416 bytes
+  b: Scalar at 0
+  X: Point at 32
+  Y: Point at 160
+  kb: Point at 288
+labels of B: b: Secret secret, X: Received, Y: Let, kb: Let secret
+  B_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [1]
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [0 at 0] of 32 bytes, sends [1 at 0] of 32 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+check verify_global over [0, 1]
+== ristretto255 diffie_hellman session
+state 0: a8cbf9bef7e0a4c7d6fb7d84f28f5f0939255858de377f6f990ae5addbc3f40869d41846310d9d70b6d1e5e857554be62e68af9a2de223e46249228c8093de36738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c01000000000000000000000000000000000000000000000000000000000000001779c1f6fa3a887866521b88980d1ad4bed9b8a23960d9c5154ac8901f7ce9718e634856445f103eae5a1cdf8c75fe107e13f846cf82016ba93b77da3d30773e52a868999ab8bead10a7f00320863f560c68b62ad1bae3c933e7249d4760d6320100000000000000000000000000000000000000000000000000000000000000d2397bccdc611989168e419154dd91b4cc265871a210ab270ac3ad3055fba96c77ed1422459260e838ff0d9a9360dfe82c51be47b17485d42752de8b401b8421c79b595782bdeca23bf52d1c83ae0c3fede0355a0fd1b891bcaac01c21cd0f44010000000000000000000000000000000000000000000000000000000000000003d832ee37152400b682176ffbba9c2850d4545104ab3940cffd28baf486232f
+state 1: e2495cf0f99c8cf695b95c4dda85d79c6c41c321d55fee604453b6087ef3a6097422a6e4145a38036ec9fd4e4220231190111e150f34ddb273b17054e3e6741baeca4da6de0d6fa4e2171e1bcfd3667e56b73d325c9586511f970c840bf8fe3d0100000000000000000000000000000000000000000000000000000000000000d6863e0905c5778799ade47767f2e52b4126475dc69f263aeab5376fe083160eff67bdd7267af3367ece6b3c87a5ec5b5526386e511efb4e9a652bf03e543c37164d61b7b99e4df8c58bcf92c165c246ed683185049ad4c21e334d3e8b83923701000000000000000000000000000000000000000000000000000000000000001bc68433239ee676e971be6eab226e4b33d9a78e5def54d8f53c52cfaa0456137612ebddba6d9f17c700f2656c9f2017d3ae41b84e8b7a2bd8ad2174bfe47b5e2664a6a87d42135dc40ad2e37c51f3c0121fcaa5f02e476e43553fe3de32f03b010000000000000000000000000000000000000000000000000000000000000003d832ee37152400b682176ffbba9c2850d4545104ab3940cffd28baf486232f
+sent 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+sent 1: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+delivered 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+delivered 1: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: passed
+== ristretto255 diffie_hellman with ones layout
+draw A.a: 64 bytes, step -
+draw B.b: 64 bytes, step -
+role A: 416 bytes
+  a: Scalar at 0
+  X: Point at 32
+  Y: Point at 160
+  ka: Point at 288
+labels of A: a: Secret secret, X: Let, Y: Received, ka: Let secret
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 32 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 416 bytes
+  b: Scalar at 0
+  X: Point at 32
+  Y: Point at 160
+  kb: Point at 288
+labels of B: b: Secret secret, X: Received, Y: Let, kb: Let secret
+  B_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [1]
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [0 at 0] of 32 bytes, sends [1 at 0] of 32 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+check verify_global over [0, 1]
+== ristretto255 diffie_hellman with ones session
+state 0: 000f9c44e31106a447938568a71b0ed065bef517d273ecce3d9a307c1b419903d74cfbb65542eee1102600404727f71aaaf605272f36e5a1dbf65e44fb6bd67d37ec84e4e250e29e0368e541b7c1f27082abbf781080f8c2ff08f4fe814d1e730100000000000000000000000000000000000000000000000000000000000000fcb040a9cdf0ecda4aee086aa6e4fd9f030ae69674918dde4db4175751c9de6716b30449aabd111eefd9ffbfb8d808e55509fad8d0c91a5e2409a1bb04942902b6137b1b1daf1d61fc971abe483e0d8f7d544087ef7f073d00f70b017eb2e10c0100000000000000000000000000000000000000000000000000000000000000fcb040a9cdf0ecda4aee086aa6e4fd9f030ae69674918dde4db4175751c9de679502a63078a8a024b9065a315409884aa4266bc4b110a1eadc97903b5e020a295cb0a5cd8faf9fccd32dbd071e05d470c746419f8770e83a64095eb8bec009310100000000000000000000000000000000000000000000000000000000000000f53aecec10e6b3a32ea2bda20b8fe0220887b01aca04ad241e9176339d9d694e
+state 1: 000f9c44e31106a447938568a71b0ed065bef517d273ecce3d9a307c1b41990316b30449aabd111eefd9ffbfb8d808e55509fad8d0c91a5e2409a1bb04942902b6137b1b1daf1d61fc971abe483e0d8f7d544087ef7f073d00f70b017eb2e10c0100000000000000000000000000000000000000000000000000000000000000fcb040a9cdf0ecda4aee086aa6e4fd9f030ae69674918dde4db4175751c9de67d74cfbb65542eee1102600404727f71aaaf605272f36e5a1dbf65e44fb6bd67d37ec84e4e250e29e0368e541b7c1f27082abbf781080f8c2ff08f4fe814d1e730100000000000000000000000000000000000000000000000000000000000000fcb040a9cdf0ecda4aee086aa6e4fd9f030ae69674918dde4db4175751c9de679502a63078a8a024b9065a315409884aa4266bc4b110a1eadc97903b5e020a295cb0a5cd8faf9fccd32dbd071e05d470c746419f8770e83a64095eb8bec009310100000000000000000000000000000000000000000000000000000000000000f53aecec10e6b3a32ea2bda20b8fe0220887b01aca04ad241e9176339d9d694e
+sent 0: c80b7e4d05ae260beb5fce8c88b9f7fddc78df8019dec4bdaf9ae2de32cd203f
+sent 1: c80b7e4d05ae260beb5fce8c88b9f7fddc78df8019dec4bdaf9ae2de32cd203f
+delivered 0: c80b7e4d05ae260beb5fce8c88b9f7fddc78df8019dec4bdaf9ae2de32cd203f
+delivered 1: c80b7e4d05ae260beb5fce8c88b9f7fddc78df8019dec4bdaf9ae2de32cd203f
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: passed
+== ristretto255 diffie_hellman with zeros layout
+draw A.a: 64 bytes, step -
+draw B.b: 64 bytes, step -
+role A: 416 bytes
+  a: Scalar at 0
+  X: Point at 32
+  Y: Point at 160
+  ka: Point at 288
+labels of A: a: Secret secret, X: Let, Y: Received, ka: Let secret
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 32 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 416 bytes
+  b: Scalar at 0
+  X: Point at 32
+  Y: Point at 160
+  kb: Point at 288
+labels of B: b: Secret secret, X: Received, Y: Let, kb: Let secret
+  B_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [1]
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [0 at 0] of 32 bytes, sends [1 at 0] of 32 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+check verify_global over [0, 1]
+== ristretto255 diffie_hellman with zeros session
+state 0: 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+state 1: 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+sent 0: 0000000000000000000000000000000000000000000000000000000000000000
+sent 1: 0000000000000000000000000000000000000000000000000000000000000000
+delivered 0: 0000000000000000000000000000000000000000000000000000000000000000
+delivered 1: 0000000000000000000000000000000000000000000000000000000000000000
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: passed
+== ristretto255 schnorr layout
+draw Prover.x: 64 bytes, step -
+draw Prover.k: 64 bytes, step commit
+draw Verifier.c: 64 bytes, step challenge
+role Prover: 384 bytes
+  x: Scalar at 0
+  X: Point at 32
+  k: Scalar at 160
+  R: Point at 192
+  c: Scalar at 320
+  s: Scalar at 352
+labels of Prover: x: Secret secret, X: Public, k: Nonce secret, R: Let, c: Received, s: Let
+  Prover_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 32 bytes, draws [0]
+  Prover_step_commit_0 Step { step: "commit", index: 0 }: takes state, [] of 0 bytes, sends [1 at 0] of 32 bytes, draws [1]
+  Prover_step_challenge_0 Step { step: "challenge", index: 0 }: takes state, [2 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  Prover_step_respond_0 Step { step: "respond", index: 0 }: takes state, [] of 0 bytes, sends [3 at 0] of 32 bytes, draws []
+role Verifier: 320 bytes
+  X: Point at 0
+  R: Point at 128
+  c: Scalar at 256
+  s: Scalar at 288
+labels of Verifier: X: Knows, R: Received, c: Let, s: Received
+  Verifier_setup Setup(0): takes [0 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  Verifier_step_commit_0 Step { step: "commit", index: 0 }: takes state, [1 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  Verifier_step_challenge_0 Step { step: "challenge", index: 0 }: takes state, [] of 0 bytes, sends [2 at 0] of 32 bytes, draws [2]
+  Verifier_step_respond_0 Step { step: "respond", index: 0 }: takes state, [3 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  Verifier_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message Prover.X to Verifier: Point, known
+message Prover.R to Verifier: Point, sent as 0 in commit
+message Verifier.c to Prover: Scalar, sent as 1 in challenge
+message Prover.s to Verifier: Scalar, sent as 2 in respond
+run Prover_setup
+run Verifier_setup
+run Prover_step_commit_0
+run Verifier_step_commit_0
+run Verifier_step_challenge_0
+run Prover_step_challenge_0
+run Prover_step_respond_0
+run Verifier_step_respond_0
+run Verifier_verify
+== ristretto255 schnorr session
+state 0: a8cbf9bef7e0a4c7d6fb7d84f28f5f0939255858de377f6f990ae5addbc3f40869d41846310d9d70b6d1e5e857554be62e68af9a2de223e46249228c8093de36738b4de123f053a08009cfe49851189054c6ae827ccb9a85abc5efb53bd8d57c01000000000000000000000000000000000000000000000000000000000000001779c1f6fa3a887866521b88980d1ad4bed9b8a23960d9c5154ac8901f7ce971e2495cf0f99c8cf695b95c4dda85d79c6c41c321d55fee604453b6087ef3a609ff67bdd7267af3367ece6b3c87a5ec5b5526386e511efb4e9a652bf03e543c37164d61b7b99e4df8c58bcf92c165c246ed683185049ad4c21e334d3e8b83923701000000000000000000000000000000000000000000000000000000000000001bc68433239ee676e971be6eab226e4b33d9a78e5def54d8f53c52cfaa045613435bce925249195daccf2f3596620a1e034dad1724024052d6fd2ec00d6db50851707250406471903da30abbd3add033888235b88a9bfaa16c01fc679bde6003
+state 1: 7422a6e4145a38036ec9fd4e4220231190111e150f34ddb273b17054e3e6741baeca4da6de0d6fa4e2171e1bcfd3667e56b73d325c9586511f970c840bf8fe3d0100000000000000000000000000000000000000000000000000000000000000d6863e0905c5778799ade47767f2e52b4126475dc69f263aeab5376fe083160e8e634856445f103eae5a1cdf8c75fe107e13f846cf82016ba93b77da3d30773e52a868999ab8bead10a7f00320863f560c68b62ad1bae3c933e7249d4760d6320100000000000000000000000000000000000000000000000000000000000000d2397bccdc611989168e419154dd91b4cc265871a210ab270ac3ad3055fba96c435bce925249195daccf2f3596620a1e034dad1724024052d6fd2ec00d6db50851707250406471903da30abbd3add033888235b88a9bfaa16c01fc679bde6003
+sent 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+sent 1: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+sent 2: 435bce925249195daccf2f3596620a1e034dad1724024052d6fd2ec00d6db508
+sent 3: 51707250406471903da30abbd3add033888235b88a9bfaa16c01fc679bde6003
+delivered 0: 16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35
+delivered 1: f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f
+delivered 2: 435bce925249195daccf2f3596620a1e034dad1724024052d6fd2ec00d6db508
+delivered 3: 51707250406471903da30abbd3add033888235b88a9bfaa16c01fc679bde6003
+role 0: finished, accepted false
+role 1: finished, accepted true
+== secp256k1 0 layout
+draw A.r: 48 bytes, step -
+role A: 486 bytes
+  r: Scalar at 0
+  half: Scalar at 32
+  Q: Point at 64
+  R: Point at 129
+  N: Point at 194
+  D: Point at 259
+  M: Point at 324
+  less: Scalar at 389
+  E: Point at 421
+labels of A: r: Nonce secret, half: Let, Q: Public, R: Let, N: Let, D: Let, M: Let, less: Received, E: Received
+  A_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 33 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [1 at 0, 2 at 32, 3 at 65, 4 at 98, 5 at 131] of 164 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [6 at 0, 7 at 32] of 65 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 486 bytes
+  Q: Point at 0
+  half: Scalar at 65
+  R: Point at 97
+  N: Point at 162
+  D: Point at 227
+  M: Point at 292
+  one: Scalar at 357
+  less: Scalar at 389
+  E: Point at 421
+labels of B: Q: Knows, half: Received, R: Received, N: Received, D: Received, M: Received, one: Let, less: Let, E: Let
+  B_setup Setup(0): takes [0 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [1 at 0, 2 at 32, 3 at 65, 4 at 98, 5 at 131] of 164 bytes, sends [6 at 0, 7 at 32] of 65 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.Q to B: Point, known
+message A.half to B: Scalar, sent as 0 in s
+message A.R to B: Point, sent as 1 in s
+message A.N to B: Point, sent as 2 in s
+message A.D to B: Point, sent as 3 in s
+message A.M to B: Point, sent as 4 in s
+message B.less to A: Scalar, sent as 5 in s
+message B.E to A: Point, sent as 6 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run B_verify
+== secp256k1 0 session
+state 0: 563e988afa24ed7fb86a36f370f2a0f82baf686e76b3aacb93394740e278fef37fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a1f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9388f7b0f632de8140fe337e62a37f3566500a99934c2231b6cb9fd7584b8e672008698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19d2cdbbded8e4de289e0af5f319fb95d8ef4bfb8da7c764886a0a0f3d3593bd4e0024b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61e32121c704ec86846447415830951ee7a4fb799fe52bceaa80a83de2ceed0d5f00d80fbb92984097ea0928fb8ddc7a0b794e86913c2a2e1c55b218319b4badac1ba93d97a70348b95b117193655694a76dc8c0dd7ac6444235cc9aee412044b4e700f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9c77084f09cd217ebf01cc819d5c80ca99aff5666cb3ddce4934602897b4715bd007fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a08698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19d2cdbbded8e4de289e0af5f319fb95d8ef4bfb8da7c764886a0a0f3d3593bd4e00
+state 1: f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9388f7b0f632de8140fe337e62a37f3566500a99934c2231b6cb9fd7584b8e672007fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a18698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19d2cdbbded8e4de289e0af5f319fb95d8ef4bfb8da7c764886a0a0f3d3593bd4e0024b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61e32121c704ec86846447415830951ee7a4fb799fe52bceaa80a83de2ceed0d5f00d80fbb92984097ea0928fb8ddc7a0b794e86913c2a2e1c55b218319b4badac1ba93d97a70348b95b117193655694a76dc8c0dd7ac6444235cc9aee412044b4e700f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9c77084f09cd217ebf01cc819d5c80ca99aff5666cb3ddce4934602897b4715bd0000000000000000000000000000000000000000000000000000000000000000017fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a08698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19d2cdbbded8e4de289e0af5f319fb95d8ef4bfb8da7c764886a0a0f3d3593bd4e00
+sent 0: 02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9
+sent 1: 7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a1
+sent 2: 028698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19
+sent 3: 0324b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+sent 4: 03d80fbb92984097ea0928fb8ddc7a0b794e86913c2a2e1c55b218319b4badac1b
+sent 5: 03f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9
+sent 6: 7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0
+sent 7: 028698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19
+delivered 0: 02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9
+delivered 1: 7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a1
+delivered 2: 028698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19
+delivered 3: 0324b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+delivered 4: 03d80fbb92984097ea0928fb8ddc7a0b794e86913c2a2e1c55b218319b4badac1b
+delivered 5: 03f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9
+delivered 6: 7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0
+delivered 7: 028698a2333a6a99093d970419ac557db48e6edfffce0f8b8c0c9229474bd6fc19
+role 0: finished, accepted true
+role 1: finished, accepted true
+== secp256k1 1 layout
+draw A.m: 48 bytes, step -
+draw A.r: 48 bytes, step -
+role A: 259 bytes
+  m: Scalar at 0
+  r: Scalar at 32
+  C: Point at 64
+  U: Point at 129
+  V: Point at 194
+labels of A: m: Secret secret, r: Nonce secret, C: Let, U: Let, V: Let
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0, 1]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0, 1 at 33, 2 at 66] of 99 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 195 bytes
+  C: Point at 0
+  U: Point at 65
+  V: Point at 130
+labels of B: C: Received, U: Received, V: Received
+  B_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0, 1 at 33, 2 at 66] of 99 bytes, sends [] of 0 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.C to B: Point, sent as 0 in s
+message A.U to B: Point, sent as 1 in s
+message A.V to B: Point, sent as 2 in s
+run A_setup
+run A_step_s_0
+run B_step_s_0
+run A_verify
+run B_verify
+== secp256k1 1 session
+state 0: 563e988afa24ed7fb86a36f370f2a0f82baf686e76b3aacb93394740e278fef3adcea5aa80f2f64eac2746c0aabf59579a64085bd053b0d6fd2315a5dd83bdca3d62a64c2afd7199bc80eca70ad36729f6a991ffdc00e3369f4d136a281512f26bd8c7972b99ea4761769ede3ae4a93bea10862362cfffa180533c59e77652750065245512bd159729ef314cccfff947507af3e971fd172fbb32503ff35d504db0a441d898b9d39523580b7e91c2ff7cd13305018abdd9bf293d7250e77307cfb200c4d48192804d52999b538a4ac1c62d5953eb168d8bd25b653970900dc576b020cd0dd75b6aff84021296cda220647c585eff42468c1c8e33d1931c99b16d62d100
+state 1: 3d62a64c2afd7199bc80eca70ad36729f6a991ffdc00e3369f4d136a281512f26bd8c7972b99ea4761769ede3ae4a93bea10862362cfffa180533c59e77652750065245512bd159729ef314cccfff947507af3e971fd172fbb32503ff35d504db0a441d898b9d39523580b7e91c2ff7cd13305018abdd9bf293d7250e77307cfb200c4d48192804d52999b538a4ac1c62d5953eb168d8bd25b653970900dc576b020cd0dd75b6aff84021296cda220647c585eff42468c1c8e33d1931c99b16d62d100
+sent 0: 033d62a64c2afd7199bc80eca70ad36729f6a991ffdc00e3369f4d136a281512f2
+sent 1: 0265245512bd159729ef314cccfff947507af3e971fd172fbb32503ff35d504db0
+sent 2: 03c4d48192804d52999b538a4ac1c62d5953eb168d8bd25b653970900dc576b020
+delivered 0: 033d62a64c2afd7199bc80eca70ad36729f6a991ffdc00e3369f4d136a281512f2
+delivered 1: 0265245512bd159729ef314cccfff947507af3e971fd172fbb32503ff35d504db0
+delivered 2: 03c4d48192804d52999b538a4ac1c62d5953eb168d8bd25b653970900dc576b020
+role 0: finished, accepted true
+role 1: finished, accepted true
+== secp256k1 2 layout
+draw B.y: 48 bytes, step -
+draw A.x: 48 bytes, step -
+draw C.z: 48 bytes, step -
+draw A.w: 48 bytes, step s
+role A: 456 bytes
+  Y: Point at 0
+  x: Scalar at 65
+  X: Point at 97
+  S: Point at 162
+  ok: Bool at 227
+  w: Scalar at 228
+  W: Point at 260
+  O: Point at 325
+  Z: Point at 390
+  same: Bool at 455
+labels of A: Y: Knows, x: Secret secret, X: Public, S: Let secret, ok: Let, w: Nonce secret, W: Let secret, O: Let, Z: Received, same: Received
+  A_setup Setup(0): takes [0 at 0] of 33 bytes, sends [1 at 0, 2 at 33] of 66 bytes, draws [1]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [3 at 0, 4 at 1] of 34 bytes, draws [3]
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [5 at 0, 6 at 33] of 34 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 359 bytes
+  y: Scalar at 0
+  Y: Point at 32
+  X: Point at 97
+  S: Point at 162
+  ok: Bool at 227
+  O: Point at 228
+  Z: Point at 293
+  same: Bool at 358
+labels of B: y: Secret secret, Y: Public, X: Knows, S: Let secret, ok: Received, O: Received, Z: Let, same: Let
+  B_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 33 bytes, draws [0]
+  B_setup_1 Setup(1): takes state, [1 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [3 at 0, 4 at 1] of 34 bytes, sends [5 at 0, 6 at 33] of 34 bytes, draws []
+role C: 162 bytes
+  X: Point at 0
+  z: Scalar at 65
+  T: Point at 97
+labels of C: X: Knows, z: Secret secret, T: Let secret
+  C_setup Setup(0): takes [2 at 0] of 33 bytes, sends [] of 0 bytes, draws [2]
+  C_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message B.Y to A: Point, known
+message A.X to B: Point, known
+message A.X to C: Point, known
+message A.ok to B: Bool, sent as 0 in s
+message A.O to B: Point, sent as 1 in s
+message B.Z to A: Point, sent as 2 in s
+message B.same to A: Bool, sent as 3 in s
+run B_setup
+run A_setup
+run B_setup_1
+run C_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run C_verify
+check verify_global over [0, 1]
+== secp256k1 2 session
+state 0: 24b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed000adcea5aa80f2f64eac2746c0aabf59579a64085bd053b0d6fd2315a5dd83bdca7aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661feae0092bcb0b92a3fc81483b8545a4c61854db09c7f7c24a0b062c212355daa88600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100
+state 1: 563e988afa24ed7fb86a36f370f2a0f82baf686e76b3aacb93394740e278fef324b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed0007aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661feae0092bcb0b92a3fc81483b8545a4c61854db09c7f7c24a0b062c212355daa8860017bc05d2b20ca39c7bce8fc56ef26114b79cab8c2ef2c847ba9c545860db9607cf289001fbeda2d4706467e215493e19dea6926a15a87d3e965469d1a130463e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100
+state 2: 7aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661feae0092bcb0b92a3fc81483b8545a4c61854db09c7f7c24a0b062c212355daa88600ce45ec7b2b0aafb6bf1dd8134c7f11f99e191f8f48c9c64b6231b3aacf5ae19e6326e847fac4f16efd7f5ab7787f75d2997b6780974a17e2cff9331fc5bd6a4b7326d7964ba15b6e4977af4844f605167f42808fdbe3243c280fb37162eb215900
+sent 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+sent 1: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+sent 2: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+sent 3: none
+sent 4: none
+sent 5: none
+sent 6: none
+delivered 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+delivered 1: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+delivered 2: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+delivered 3: none
+delivered 4: none
+delivered 5: none
+delivered 6: none
+role 0: rejected by ("O", Encode(Some(4))), accepted false
+role 1: waits for 3, accepted false
+role 2: finished, accepted true
+== secp256k1 3 layout
+draw A.x: 48 bytes, step -
+role A: 227 bytes
+  x: Scalar at 0
+  ten: Point at 32
+  X: Point at 97
+  Y: Point at 162
+labels of A: x: Secret secret, ten: Let, X: Let, Y: Received
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 33 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 130 bytes
+  X: Point at 0
+  Y: Point at 65
+labels of B: X: Received, Y: Let
+  B_step_s_0 Step { step: "s", index: 0 }: takes [0 at 0] of 33 bytes, sends [1 at 0] of 33 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run B_verify
+== secp256k1 3 session
+state 0: 563e988afa24ed7fb86a36f370f2a0f82baf686e76b3aacb93394740e278fef3a0434d9e47f3c86235477c7b1ae6ae5d3442d49b1943c2b752a68e2a47e247c7893aba425419bc27a3b6c7e693a24c696f794c2ed877a1593cbee53b037368d70024b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+state 1: none
+sent 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+sent 1: none
+delivered 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+delivered 1: none
+role 0: waits for 1, accepted false
+role 1: rejected by ("assert Y == X", Protocol), accepted false
+== secp256k1 4 layout
+draw A.x: 48 bytes, step -
+role A: 227 bytes
+  x: Scalar at 0
+  Two: Point at 32
+  X: Point at 97
+  Y: Point at 162
+labels of A: x: Secret secret, Two: Public, X: Let, Y: Received
+  A_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 33 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [1 at 0] of 33 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [2 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 195 bytes
+  Two: Point at 0
+  X: Point at 65
+  Y: Point at 130
+labels of B: Two: Knows, X: Received, Y: Let
+  B_setup Setup(0): takes [0 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [1 at 0] of 33 bytes, sends [2 at 0] of 33 bytes, draws []
+  B_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message A.Two to B: Point, known
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+run B_verify
+check verify_global over [0, 1]
+== secp256k1 4 session
+state 0: 563e988afa24ed7fb86a36f370f2a0f82baf686e76b3aacb93394740e278fef3c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee51ae168fea63dc339a3c58419466ceaeef7f632653266d0e1236431a950cfe52a0024b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed0002da59c1367c33fa5c26665aa4881d268a8135fd331a12caf7ca2d1343ac7892e1450887e2e701f67578d31aefc4e3921660e0d11071b6d5d97b267e281ff689c00
+state 1: c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee51ae168fea63dc339a3c58419466ceaeef7f632653266d0e1236431a950cfe52a0024b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed0002da59c1367c33fa5c26665aa4881d268a8135fd331a12caf7ca2d1343ac7892e1450887e2e701f67578d31aefc4e3921660e0d11071b6d5d97b267e281ff689c00
+sent 0: 02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+sent 1: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+sent 2: 022da59c1367c33fa5c26665aa4881d268a8135fd331a12caf7ca2d1343ac7892e
+delivered 0: 02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+delivered 1: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+delivered 2: 022da59c1367c33fa5c26665aa4881d268a8135fd331a12caf7ca2d1343ac7892e
+role 0: rejected by ("assert Y - X == G", Protocol), accepted false
+role 1: finished, accepted true
+== secp256k1 diffie_hellman layout
+draw A.a: 48 bytes, step -
+draw B.b: 48 bytes, step -
+role A: 227 bytes
+  a: Scalar at 0
+  X: Point at 32
+  Y: Point at 97
+  ka: Point at 162
+labels of A: a: Secret secret, X: Let, Y: Received, ka: Let secret
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 33 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 227 bytes
+  b: Scalar at 0
+  X: Point at 32
+  Y: Point at 97
+  kb: Point at 162
+labels of B: b: Secret secret, X: Received, Y: Let, kb: Let secret
+  B_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [1]
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [0 at 0] of 33 bytes, sends [1 at 0] of 33 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+check verify_global over [0, 1]
+== secp256k1 diffie_hellman session
+state 0: 563e988afa24ed7fb86a36f370f2a0f82baf686e76b3aacb93394740e278fef324b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed0007aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661feae0092bcb0b92a3fc81483b8545a4c61854db09c7f7c24a0b062c212355daa8860017bc05d2b20ca39c7bce8fc56ef26114b79cab8c2ef2c847ba9c545860db9607cf289001fbeda2d4706467e215493e19dea6926a15a87d3e965469d1a130463e00
+state 1: adcea5aa80f2f64eac2746c0aabf59579a64085bd053b0d6fd2315a5dd83bdca24b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed0007aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661feae0092bcb0b92a3fc81483b8545a4c61854db09c7f7c24a0b062c212355daa8860017bc05d2b20ca39c7bce8fc56ef26114b79cab8c2ef2c847ba9c545860db9607cf289001fbeda2d4706467e215493e19dea6926a15a87d3e965469d1a130463e00
+sent 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+sent 1: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+delivered 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+delivered 1: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: passed
+== secp256k1 diffie_hellman with ones layout
+draw A.a: 48 bytes, step -
+draw B.b: 48 bytes, step -
+role A: 227 bytes
+  a: Scalar at 0
+  X: Point at 32
+  Y: Point at 97
+  ka: Point at 162
+labels of A: a: Secret secret, X: Let, Y: Received, ka: Let secret
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 33 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 227 bytes
+  b: Scalar at 0
+  X: Point at 32
+  Y: Point at 97
+  kb: Point at 162
+labels of B: b: Secret secret, X: Received, Y: Let, kb: Let secret
+  B_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [1]
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [0 at 0] of 33 bytes, sends [1 at 0] of 33 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+check verify_global over [0, 1]
+== secp256k1 diffie_hellman with ones session
+state 0: 4551231950b75fc4402da1732fc9bec04551231950b75fc4402da1732fc9bebe5ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9fa3b65ab9d88ffd75a896cd84caf26e9b3324d4bdac9bcfe98edafcaae30fc3fb005ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9fa3b65ab9d88ffd75a896cd84caf26e9b3324d4bdac9bcfe98edafcaae30fc3fb007da8021618c01dd6bc38e605f46abf7285f9099597bca87533e4aa33262b266c265f59443dc41dda00c4cc62cba0238883508a3aa960d795241a4e2bac251fa500
+state 1: 4551231950b75fc4402da1732fc9bec04551231950b75fc4402da1732fc9bebe5ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9fa3b65ab9d88ffd75a896cd84caf26e9b3324d4bdac9bcfe98edafcaae30fc3fb005ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9fa3b65ab9d88ffd75a896cd84caf26e9b3324d4bdac9bcfe98edafcaae30fc3fb007da8021618c01dd6bc38e605f46abf7285f9099597bca87533e4aa33262b266c265f59443dc41dda00c4cc62cba0238883508a3aa960d795241a4e2bac251fa500
+sent 0: 035ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9f
+sent 1: 035ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9f
+delivered 0: 035ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9f
+delivered 1: 035ef26ebb3aa8c6c1f45a9e6262a9b923b0baf051b995e8c3cc5f29c40d641d9f
+role 0: finished, accepted true
+role 1: finished, accepted false
+whole check: passed
+== secp256k1 diffie_hellman with zeros layout
+draw A.a: 48 bytes, step -
+draw B.b: 48 bytes, step -
+role A: 227 bytes
+  a: Scalar at 0
+  X: Point at 32
+  Y: Point at 97
+  ka: Point at 162
+labels of A: a: Secret secret, X: Let, Y: Received, ka: Let secret
+  A_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [0]
+  A_step_s_0 Step { step: "s", index: 0 }: takes state, [] of 0 bytes, sends [0 at 0] of 33 bytes, draws []
+  A_step_s_1 Step { step: "s", index: 1 }: takes state, [1 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  A_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+role B: 227 bytes
+  b: Scalar at 0
+  X: Point at 32
+  Y: Point at 97
+  kb: Point at 162
+labels of B: b: Secret secret, X: Received, Y: Let, kb: Let secret
+  B_setup Setup(0): takes [] of 0 bytes, sends [] of 0 bytes, draws [1]
+  B_step_s_0 Step { step: "s", index: 0 }: takes state, [0 at 0] of 33 bytes, sends [1 at 0] of 33 bytes, draws []
+message A.X to B: Point, sent as 0 in s
+message B.Y to A: Point, sent as 1 in s
+run A_setup
+run B_setup
+run A_step_s_0
+run B_step_s_0
+run A_step_s_1
+run A_verify
+check verify_global over [0, 1]
+== secp256k1 diffie_hellman with zeros session
+state 0: 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+state 1: 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+sent 0: none
+sent 1: none
+delivered 0: none
+delivered 1: none
+role 0: rejected by ("X", Encode(Some(0))), accepted false
+role 1: waits for 0, accepted false
+== secp256k1 schnorr layout
+draw Prover.x: 48 bytes, step -
+draw Prover.k: 48 bytes, step commit
+draw Verifier.c: 48 bytes, step challenge
+role Prover: 258 bytes
+  x: Scalar at 0
+  X: Point at 32
+  k: Scalar at 97
+  R: Point at 129
+  c: Scalar at 194
+  s: Scalar at 226
+labels of Prover: x: Secret secret, X: Public, k: Nonce secret, R: Let, c: Received, s: Let
+  Prover_setup Setup(0): takes [] of 0 bytes, sends [0 at 0] of 33 bytes, draws [0]
+  Prover_step_commit_0 Step { step: "commit", index: 0 }: takes state, [] of 0 bytes, sends [1 at 0] of 33 bytes, draws [1]
+  Prover_step_challenge_0 Step { step: "challenge", index: 0 }: takes state, [2 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  Prover_step_respond_0 Step { step: "respond", index: 0 }: takes state, [] of 0 bytes, sends [3 at 0] of 32 bytes, draws []
+role Verifier: 194 bytes
+  X: Point at 0
+  R: Point at 65
+  c: Scalar at 130
+  s: Scalar at 162
+labels of Verifier: X: Knows, R: Received, c: Let, s: Received
+  Verifier_setup Setup(0): takes [0 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  Verifier_step_commit_0 Step { step: "commit", index: 0 }: takes state, [1 at 0] of 33 bytes, sends [] of 0 bytes, draws []
+  Verifier_step_challenge_0 Step { step: "challenge", index: 0 }: takes state, [] of 0 bytes, sends [2 at 0] of 32 bytes, draws [2]
+  Verifier_step_respond_0 Step { step: "respond", index: 0 }: takes state, [3 at 0] of 32 bytes, sends [] of 0 bytes, draws []
+  Verifier_verify Verify: takes state, [] of 0 bytes, sends [] of 0 bytes, draws []
+message Prover.X to Verifier: Point, known
+message Prover.R to Verifier: Point, sent as 0 in commit
+message Verifier.c to Prover: Scalar, sent as 1 in challenge
+message Prover.s to Verifier: Scalar, sent as 2 in respond
+run Prover_setup
+run Verifier_setup
+run Prover_step_commit_0
+run Verifier_step_commit_0
+run Verifier_step_challenge_0
+run Prover_step_challenge_0
+run Prover_step_respond_0
+run Verifier_step_respond_0
+run Verifier_verify
+== secp256k1 schnorr session
+state 0: 563e988afa24ed7fb86a36f370f2a0f82baf686e76b3aacb93394740e278fef324b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed000adcea5aa80f2f64eac2746c0aabf59579a64085bd053b0d6fd2315a5dd83bdca7aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661feae0092bcb0b92a3fc81483b8545a4c61854db09c7f7c24a0b062c212355daa88600ce45ec7b2b0aafb6bf1dd8134c7f11f99e191f8f48c9c64b6231b3aacf5ae19e979d7cc10ba344ed88477a621e88d0fb3d904a50b4b5c9fe0dbcd6abafb58168
+state 1: 24b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de611cdede38fb13797b9bb8bea7cf6ae1185b0486601ad431557f57c21c3112eed0007aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661feae0092bcb0b92a3fc81483b8545a4c61854db09c7f7c24a0b062c212355daa88600ce45ec7b2b0aafb6bf1dd8134c7f11f99e191f8f48c9c64b6231b3aacf5ae19e979d7cc10ba344ed88477a621e88d0fb3d904a50b4b5c9fe0dbcd6abafb58168
+sent 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+sent 1: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+sent 2: ce45ec7b2b0aafb6bf1dd8134c7f11f99e191f8f48c9c64b6231b3aacf5ae19e
+sent 3: 979d7cc10ba344ed88477a621e88d0fb3d904a50b4b5c9fe0dbcd6abafb58168
+delivered 0: 0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61
+delivered 1: 027aa397c520093bdc362fe467fb026285d2380b4d6a92967215c2a307cb661fea
+delivered 2: ce45ec7b2b0aafb6bf1dd8134c7f11f99e191f8f48c9c64b6231b3aacf5ae19e
+delivered 3: 979d7cc10ba344ed88477a621e88d0fb3d904a50b4b5c9fe0dbcd6abafb58168
+role 0: finished, accepted false
+role 1: finished, accepted true

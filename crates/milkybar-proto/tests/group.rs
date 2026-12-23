@@ -1,5 +1,6 @@
 mod common;
 
+use common::expected::{self, Expected};
 use common::session::agrees_on_malformed;
 use milkybar_core::codes::{LOW_ENTROPY_DLOG, SECRET_SENT, UNENCODABLE};
 use milkybar_core::drbg::Sha256CtrDrbg;
@@ -9,12 +10,15 @@ use milkybar_core::term::Value;
 use milkybar_host::oracle::{self, RunOptions};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::module::std_file;
+use milkybar_lang::preview::Curve;
 use milkybar_lang::{Diagnostic, InterpOptions, Span, codes};
 use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, interpret};
 use milkybar_proto::encoding::Defect;
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
-use milkybar_proto::{AssertKind, Channel, DRAW_LEN, Generated, Ty, generate, manifest};
+use milkybar_proto::{
+    AssertKind, Channel, DRAW_LEN, Draw, Generated, Role, Ty, generate, manifest,
+};
 use milkybar_vm::Profile;
 use milkybar_vm::verifier::ISA_VERSION;
 use rand_core::{CryptoRng, RngCore};
@@ -244,7 +248,12 @@ fn over_secp256k1(source: &str) -> String {
     twin
 }
 
-fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(&str, &str)]) {
+fn matches_the_legacy_protocol(
+    (expected, case): (&Expected, &str),
+    source: &str,
+    fill: Option<u8>,
+    sent_secrets: &[(&str, &str)],
+) {
     let g = legacy(source);
     let program = program(source);
     let direct = program.direct().unwrap().unwrap();
@@ -252,14 +261,30 @@ fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(
     assert_eq!(direct.messages, g.messages, "{source}");
     assert_eq!(direct.schedule, g.schedule, "{source}");
     assert_eq!(direct.global_verify, g.global_verify, "{source}");
-    let mut roles = g.roles.clone();
-    for (role, name) in sent_secrets {
-        let role = roles.iter_mut().find(|r| r.name == *role).unwrap();
-        let binding = role.state.iter().position(|v| v.name == *name).unwrap();
-        let secret = &mut role.labels[binding].secret;
-        assert!(!std::mem::replace(secret, true), "{source}: {name}");
-    }
-    assert_eq!(direct.roles, roles, "{source}");
+    let marked = |mut roles: Vec<Role>, is_secret: bool| {
+        for (role, name) in sent_secrets {
+            let role = roles.iter_mut().find(|r| r.name == *role).unwrap();
+            let binding = role.state.iter().position(|v| v.name == *name).unwrap();
+            let secret = &mut role.labels[binding].secret;
+            let was = std::mem::replace(secret, is_secret);
+            assert_ne!(was, is_secret, "{source}: {name}");
+        }
+        roles
+    };
+    assert_eq!(direct.roles, marked(g.roles.clone(), true), "{source}");
+    let laid = |roles: &[Role], draws: &[Draw], global| {
+        let layout = expected::layout(roles, &g.messages, &g.schedule, global);
+        expected::draws(draws) + &layout
+    };
+    expected.same(
+        &format!("{case} layout"),
+        &laid(&g.roles, &g.draws, g.global_verify.as_ref()),
+        &laid(
+            &marked(direct.roles.clone(), false),
+            &direct.draws,
+            direct.global_verify.as_ref(),
+        ),
+    );
 
     let ran = run(&direct, fill, &[]);
     let taken = ran.taken.clone();
@@ -299,73 +324,98 @@ fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(
     let global = new.global.as_ref().map(|r| r.as_ref().map_err(site));
     let old_global = (old.global.as_ref()).map(|r| r.as_ref().map_err(old_site));
     assert_eq!(global, old_global, "{source}");
-
-    let mut oracle = Stream::new(fill);
-    let parsed = parse_str(source).unwrap();
+    expected.same(
+        &format!("{case} session"),
+        &expected::session(&old, |s| format!("{:?}", old_site(s))),
+        &expected::session(&new, |s| format!("{:?}", site(s))),
+    );
     let unencodable = (new.aborted.iter().flatten()).find_map(|abort| match abort {
         Abort::Rejected(site) if matches!(site.kind, AssertKind::Encode(_)) => Some(site),
         _ => None,
     });
-    let report = match oracle::run(&parsed, &RunOptions::default(), &mut oracle) {
-        Ok(report) => report,
-        Err(error) => {
-            assert_eq!(error.code, UNENCODABLE, "{source}");
-            let sent = &source[error.span.start..error.span.end];
-            let site = unencodable.unwrap_or_else(|| panic!("{source}: {error:?}"));
-            assert_eq!(&source[site.span.start..site.span.end], sent);
-            return;
-        }
-    };
-    assert_eq!(unencodable, None, "{source}");
-    assert_eq!(taken, oracle.taken, "{source}");
+    let curve = Curve::of(&program.checked().protocol.as_ref().unwrap().groups).unwrap();
+    let parsed = parse_str(source).unwrap();
+    for input in [&parsed, &program.plan().unwrap().engine_input] {
+        let mut oracle = Stream::new(fill);
+        let report = match oracle::run(input, &RunOptions::default(), &mut oracle) {
+            Ok(report) => report,
+            Err(error) => {
+                assert_eq!(error.code, UNENCODABLE, "{source}");
+                let sent = &source[error.span.start..error.span.end];
+                let site = unencodable.unwrap_or_else(|| panic!("{source}: {error:?}"));
+                assert_eq!(&source[site.span.start..site.span.end], sent);
+                continue;
+            }
+        };
+        assert_eq!(unencodable, None, "{source}");
+        assert_eq!(taken, oracle.taken, "{source}");
 
-    let accepted = new.aborted.iter().all(Option::is_none) && !matches!(global, Some(Err(_)));
-    assert_eq!(accepted, report.all_passed(), "{source}");
-    for (id, message) in g.messages.iter().enumerate() {
-        let Some(sent) = &new.sent[id] else { continue };
-        let value = match message.channel {
-            Channel::Wire { wire, .. } => report.wire[wire].delivered.as_ref().unwrap(),
-            Channel::Known => &report.roles[&message.from][&message.var],
-        };
-        assert_eq!(*sent, encoded(value), "{source}: {}", message.var);
-    }
-    for ((role, state), aborted) in g.roles.iter().zip(&new.states).zip(&new.aborted) {
-        let (Some(state), None) = (state, aborted) else {
-            continue;
-        };
-        for v in &role.state {
-            let raw = &state[v.offset..v.offset + g.backend.state_len(v.ty)];
-            let bytes = match v.ty {
-                Ty::Point => interp.call("mbp_point_wire", &[raw]).unwrap(),
-                _ => raw.to_vec(),
+        let accepted = new.aborted.iter().all(Option::is_none) && !matches!(global, Some(Err(_)));
+        assert_eq!(accepted, report.all_passed(), "{source}");
+        for (id, message) in g.messages.iter().enumerate() {
+            let Some(sent) = &new.sent[id] else { continue };
+            let value = match message.channel {
+                Channel::Wire { wire, .. } => report.wire[wire].delivered.as_ref().unwrap(),
+                Channel::Known => &report.roles[&message.from][&message.var],
             };
-            let value = &report.roles[&role.name][&v.name];
-            assert_eq!(bytes, encoded(value), "{source}: {}.{}", role.name, v.name);
+            assert_eq!(*sent, encoded(value), "{source}: {}", message.var);
+        }
+        for ((role, state), aborted) in g.roles.iter().zip(&new.states).zip(&new.aborted) {
+            let (Some(state), None) = (state, aborted) else {
+                continue;
+            };
+            for v in &role.state {
+                let raw = &state[v.offset..v.offset + g.backend.state_len(v.ty)];
+                let bytes = match v.ty {
+                    Ty::Point => {
+                        let wire = interp.call("mbp_point_wire", &[raw]).unwrap();
+                        assert_eq!(curve.encode_stored(raw).as_ref(), Some(&wire), "{source}");
+                        wire
+                    }
+                    _ => raw.to_vec(),
+                };
+                let value = &report.roles[&role.name][&v.name];
+                assert_eq!(bytes, encoded(value), "{source}: {}.{}", role.name, v.name);
+            }
         }
     }
 }
 
-fn every_protocol_matches(over_curve: impl Fn(&str) -> String + Sync) {
+fn every_protocol_matches(curve: &str, over_curve: impl Fn(&str) -> String + Sync) {
     let over_curve = &over_curve;
-    let fixed = [Some(0), Some(0xff)].map(|fill| (DIFFIE_HELLMAN, fill));
-    let cases = (EQUIVALENT.into_iter().chain([DIFFIE_HELLMAN])).map(|source| (source, None));
+    let expected = Expected::read("group", curve);
+    let drawn = [
+        ("diffie_hellman", None),
+        ("diffie_hellman with zeros", Some(0)),
+        ("diffie_hellman with ones", Some(0xff)),
+    ];
+    let cases = (EQUIVALENT.into_iter().enumerate())
+        .map(|(case, source)| (case.to_string(), source, None))
+        .chain(drawn.map(|(case, fill)| (case.to_string(), DIFFIE_HELLMAN, fill)));
     std::thread::scope(|scope| {
-        for (source, fill) in cases.chain(fixed) {
-            scope.spawn(move || matches_the_legacy_protocol(&over_curve(source), fill, &[]));
+        let expected = &expected;
+        for (case, source, fill) in cases {
+            scope.spawn(move || {
+                matches_the_legacy_protocol((expected, &case), &over_curve(source), fill, &[]);
+            });
         }
         let secrets = &[("Prover", "s")];
-        scope.spawn(move || matches_the_legacy_protocol(&over_curve(SCHNORR), None, secrets));
+        scope.spawn(move || {
+            let source = over_curve(SCHNORR);
+            matches_the_legacy_protocol((expected, "schnorr"), &source, None, secrets);
+        });
     });
+    expected.finish();
 }
 
 #[test]
 fn a_group_protocol_matches_the_legacy_protocol_and_the_oracle() {
-    every_protocol_matches(str::to_string);
+    every_protocol_matches("ristretto255", str::to_string);
 }
 
 #[test]
 fn m21_a_secp256k1_protocol_matches_the_legacy_protocol_and_the_oracle() {
-    every_protocol_matches(over_secp256k1);
+    every_protocol_matches("secp256k1", over_secp256k1);
 }
 
 const ROUNDS: &str = "protocol P {
@@ -976,14 +1026,17 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
             A -> B: half; A -> B: R; A -> B: on; }
         verify B { assert on; assert X != R; }
     }";
-    for (source, draw, point, stored) in [
+    let expected = Expected::read("manifests", "group");
+    for (curve, source, draw, point, stored) in [
         (
+            "ristretto255",
             ristretto.to_string(),
             "wide-reduce-le64",
             "point-ristretto255",
             128,
         ),
         (
+            "secp256k1",
             over_secp256k1(ristretto),
             "wide-reduce-be48",
             "point-sec1-compressed",
@@ -1014,6 +1067,7 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
             let [old, new] = [0, 1].map(|i| between(&manifests[i], section, next));
             assert_eq!(new, old, "{section}");
             assert!(new.contains(part), "{section}: {new}");
+            expected.same(&format!("{curve} {section}"), &old, &new);
         }
         let states = |json: &str| -> Vec<String> {
             (json.split(r#""state": ["#).skip(1))
@@ -1024,7 +1078,9 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
         assert_eq!(new, old);
         assert_eq!(new.len(), 2);
         assert!(new[0].contains(&format!("\"len\": {stored}")), "{}", new[0]);
+        expected.same(&format!("{curve} states"), &old.concat(), &new.concat());
     }
+    expected.finish();
 }
 
 #[test]
