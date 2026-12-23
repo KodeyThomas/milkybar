@@ -1,6 +1,6 @@
 # Tutorials
 
-Write programs in the [unified language](../single-language/SPEC.md), one small step at a time. Start with the first page. After that, take them in any order.
+Write [Milkybar](../single-language/SPEC.md) programs, one small step at a time. Start with the first page. After that, take them in any order. The language revision is `milkybar-0.1`, still a draft pending maintainer signoff.
 
 | Tutorial | What you do |
 |---|---|
@@ -29,9 +29,13 @@ Use an empty directory for each page.
 - `…` stands for text that can differ on your machine or in another release, such as an amount of gas.
 - The pages show output as it looks in a pipe. A terminal draws the same errors with slightly different spacing and one more note.
 
+## Step through a run
+
+`milkybar debug FILE.mb` runs one honest session of a protocol and opens it in your browser. Try it on a protocol from these pages, such as `approval.mb`. On a machine without a browser, add `--out trace.json` to save the trace instead. It needs a protocol with steps, not `on` handlers. See the [debugger](../../gui/README.md) and its [command](../../crates/milkybar-cli/README.md#milkybar-debug).
+
 ## What does not work yet
 
-Only a part of the specification works so far. A construct that is not available yet is reported as `unsupported`, never ignored.
+Some of the specification is not available yet. A construct like that is reported as `unsupported`, never ignored. [Known limitations](../single-language/12a-known-limitations.md) lists them.
 
 No command on these pages gives a security verdict. `check` finds mistakes in a program and `run` plays one honest session. The search for attacks is `milkybar scan`, which the [root page](../../README.md#example) shows.
 

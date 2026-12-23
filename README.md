@@ -51,6 +51,7 @@ cargo build --release --locked -p milkybar-cli
 target/release/milkybar check  examples/goals/schnorr.mb   # static checks
 target/release/milkybar run    examples/goals/schnorr.mb   # one honest session on the VM
 target/release/milkybar scan   examples/goals/schnorr.mb   # exit 2: one goal is attacked
+target/release/milkybar debug  examples/goals/schnorr.mb   # one session, step by step, in your browser
 ```
 
 Test functions, and build a program that runs without its source:
@@ -103,7 +104,7 @@ Read every verdict together with its printed model, bounds, and reason.
 | Task | Command |
 |---|---|
 | Check types, effects, and secrecy (`--all` also lowers every entry) | `milkybar check <file.mb\|-> [--all] [--stdin-filename PATH] [--json]` |
-| Execute one protocol session on the VM | `milkybar run <file.mb\|build> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values]` |
+| Execute one protocol session on the VM | `milkybar run <file.mb\|build> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values] [--events FILE]` |
 | Open one session in the [debugger](gui/README.md) or export JSON | `milkybar debug <file.mb> [--out TRACE.json]` |
 | Search for protocol attacks | `milkybar scan <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values] [--gas-detail]` |
 | Run tests and properties | `milkybar test <file.mb> [--profile P [--gas N]] [--interpreter [--fuel N]] [--samples N]` |
@@ -122,17 +123,15 @@ On a terminal, output is coloured and laid out for reading; piped output and `--
 ## Architecture
 
 ```
- protocol .mb ──► core ──► attack search ──┐
-                   │                       ├──► verdicts
-                   └──► proto ──┐          │
-                                ├──► lower ──► vm-isa-2 ──► host / fuzz / symvm
- implementation .mb ──► lang ───┘
+ .mb ──► lang ──┬──► proto ──┬──► core attack search ──► verdicts
+                │            │
+                └────────────┴──► lower ──► vm-isa-2 ──► host / fuzz / symvm
 ```
 
 | Crate | Role |
 |---|---|
-| [`milkybar-core`](crates/milkybar-core/README.md) | Protocol language, analyzer, runtime, attack engine |
-| [`milkybar-lang`](crates/milkybar-lang/README.md) | Implementation language, interpreter, secrecy analysis |
+| [`milkybar-lang`](crates/milkybar-lang/README.md) | The language: parser, checks, secrecy analysis, interpreter |
+| [`milkybar-core`](crates/milkybar-core/README.md) | Protocol analyzer, attack engine, and a runtime that tests compare against |
 | [`milkybar-lower`](crates/milkybar-lower/README.md) | Lowering to `vm-isa-2` |
 | [`milkybar-vm`](crates/milkybar-vm/README.md) | Deterministic, gas-metered 256-bit stack VM |
 | [`milkybar-proto`](crates/milkybar-proto/README.md) | Protocol plans and their lowering to one artifact per role |
@@ -155,19 +154,23 @@ The full model is in the [attack engine reference](crates/milkybar-core/src/atta
 
 ## Documentation
 
+The language revision is `milkybar-0.1`. Its [specification](docs/single-language/SPEC.md) is a draft, pending maintainer signoff. `milkybar --version` lists the revision names your compiler accepts.
+
 | Area | Reference |
 |---|---|
 | Tutorials | [docs/tutorials](docs/tutorials/README.md) |
-| CLI, diagnostics, JSON schema, exit codes | [milkybar-cli](crates/milkybar-cli/README.md) |
-| Protocol language and semantics | [milkybar-core](crates/milkybar-core/README.md) |
+| Which command to use | [Choose how to check a program](docs/single-language/14a-capabilities.md) |
+| Syntax and what is not available | [Grammar reference](docs/single-language/12-grammar-reference.md), [known limitations](docs/single-language/12a-known-limitations.md) |
+| Meaning and conformance cases | [Specification](docs/single-language/SPEC.md) |
+| CLI, diagnostics, JSON schema, exit codes | [milkybar-cli](crates/milkybar-cli/README.md), [tooling contracts](docs/single-language/14c-tooling-contracts.md) |
+| Debugger | [gui](gui/README.md) |
 | Attack engine and threat model | [attack](crates/milkybar-core/src/attack/README.md) |
-| Implementation language | [milkybar-lang](crates/milkybar-lang/README.md) |
-| Standard crypto libraries | [lib/lang](lib/lang/README.md) |
+| Standard libraries | [Library reference](docs/single-language/14b-library-reference.md), [lib/lang](lib/lang/README.md) |
 | Lowering and the VM | [milkybar-lower](crates/milkybar-lower/README.md), [milkybar-vm](crates/milkybar-vm/README.md) |
 
 ## Development
 
-The [draft language specification](docs/single-language/SPEC.md) defines the proposed unified language and its conformance cases. The [migration plan](docs/single-language/README.md) covers implementation order and release criteria.
+The [design documents](docs/single-language/README.md) cover how the language was built and the [release criteria](docs/single-language/10-release.md).
 
 ```sh
 cargo fmt --all -- --check
