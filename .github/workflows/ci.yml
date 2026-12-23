@@ -64,21 +64,26 @@ jobs:
       - run: cargo build --release --locked -p milkybar-cli
       - run: scripts/check-ct-asm.sh target/release/milkybar
 
-  workspace:
-    name: workspace tests
+  workspace-build:
+    name: workspace build and checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
       - uses: taiki-e/install-action@nextest
       - run: cargo build --workspace --all-targets --release --locked
       # Blocking on any change of a work count or output size that scripts/scaling-baseline.txt
       # does not record (docs/single-language/01b-scaling.md).
       - run: scripts/measure-scaling.sh --check
-      - run: |
-          filter=$(python3 scripts/ci_sweeps.py --workspace)
-          cargo nextest run --workspace --release --locked --no-fail-fast -E "$filter"
+      # The tests that the shards below must run, each exactly once.
+      - run: cargo nextest list --workspace --release --locked --message-format json > "$RUNNER_TEMP/tests.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-list
+          path: ${{ runner.temp }}/tests.json
       - run: cargo test --workspace --release --locked --doc
       - name: Checker dependency guard
         run: |
@@ -89,6 +94,33 @@ jobs:
       - name: Offline model-check certificate
         run: cargo run --release --locked -p milkybar-cert -- check certs/paired_echo.cert.json --root certs/paired_echo.inputs --expect-digest "$(cat certs/paired_echo.cert.json.sha256)"
       - run: shellcheck scripts/*.sh
+
+  workspace:
+    name: workspace tests (${{ matrix.shard }})
+    needs: test-plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.test-plan.outputs.plan).workspace }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          save-if: false
+      - uses: taiki-e/install-action@nextest
+      - env:
+          TARGETS: ${{ matrix.targets }}
+          FILTER: ${{ matrix.filter }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          cargo nextest run --profile workspace --workspace --release --locked --no-fail-fast "${targets[@]}" -E "$FILTER"
+      - run: cp target/nextest/workspace/junit.xml "$RUNNER_TEMP/workspace-${{ matrix.shard }}.xml"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-times-workspace-${{ matrix.shard }}
+          path: ${{ runner.temp }}/workspace-${{ matrix.shard }}.xml
 
   examples:
     name: examples and corpus
@@ -116,44 +148,60 @@ jobs:
 
   test:
     name: build, test, examples
-    needs: [workspace, examples, sweeps]
+    needs: [workspace-build, workspace, examples, sweeps]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - run: |
+          test "${{ needs.workspace-build.result }}" = success
           test "${{ needs.workspace.result }}" = success
           test "${{ needs.examples.result }}" = success
           test "${{ needs.sweeps.result }}" = success
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-list
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: test-times-*
+          path: ${{ runner.temp }}/test-times
+          merge-multiple: true
+      # Blocking: every listed test ran in exactly one shard.
+      - run: python3 scripts/ci_sweeps.py --reports "$RUNNER_TEMP/test-times" --check-coverage "$RUNNER_TEMP/tests.json"
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push'
+        with:
+          path: ${{ runner.temp }}/test-times
+          key: test-times-v1-${{ github.run_id }}
 
-  sweep-plan:
+  test-plan:
     runs-on: ubuntu-latest
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/sweeps/A.xml
-          key: sweep-times-v1-A-${{ github.run_id }}
-          restore-keys: sweep-times-v1-A-
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/sweeps/B.xml
-          key: sweep-times-v1-B-${{ github.run_id }}
-          restore-keys: sweep-times-v1-B-
+          path: ${{ runner.temp }}/test-times
+          key: test-times-v1-${{ github.run_id }}
+          restore-keys: test-times-v1-
       - run: python3 -B scripts/test_ci_sweeps.py
       - id: plan
         run: |
-          matrix=$(python3 scripts/ci_sweeps.py --reports "$RUNNER_TEMP/sweeps")
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          cargo metadata --no-deps --locked --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          plan=$(python3 scripts/ci_sweeps.py --reports "$RUNNER_TEMP/test-times" --plan "$RUNNER_TEMP/metadata.json")
+          jq . <<< "$plan"
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
 
   sweeps:
     name: test sweeps (${{ matrix.shard }})
-    needs: sweep-plan
+    needs: test-plan
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.sweep-plan.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.test-plan.outputs.plan).sweeps }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -165,15 +213,11 @@ jobs:
         run: |
           read -ra targets <<< "$TARGETS"
           cargo nextest run --profile sweeps --release --locked --no-fail-fast "${targets[@]}" -E "$FILTER"
-      - if: github.event_name == 'push'
-        run: |
-          mkdir -p "$RUNNER_TEMP/sweeps"
-          cp target/nextest/sweeps/junit.xml "$RUNNER_TEMP/sweeps/${{ matrix.shard }}.xml"
-      - uses: actions/cache/save@v4
-        if: github.event_name == 'push'
+      - run: cp target/nextest/sweeps/junit.xml "$RUNNER_TEMP/sweeps-${{ matrix.shard }}.xml"
+      - uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/sweeps/${{ matrix.shard }}.xml
-          key: sweep-times-v1-${{ matrix.shard }}-${{ github.run_id }}
+          name: test-times-sweeps-${{ matrix.shard }}
+          path: ${{ runner.temp }}/sweeps-${{ matrix.shard }}.xml
 
   engines:
     name: engine differential and wall clock
