@@ -222,6 +222,22 @@ fn a_syntax_error_names_what_is_expected_and_what_is_found() {
 }
 
 #[test]
+fn only_the_first_syntax_error_of_a_file_is_reported() {
+    let both = "fn f( -> u8 { return 1; }\nconst N u8 = 1;\n";
+    refused(both, Stage::Parse, codes::SYNTAX, both.find("->").unwrap());
+    let fixed = both.replace("f( ->", "f() ->");
+    let second = fixed.find("u8 = 1").unwrap();
+    refused(&fixed, Stage::Parse, codes::SYNTAX, second);
+
+    let unread = "fn f() -> u8 { return @; }\nconst N u8 = $;\n";
+    let found: Vec<_> = (errors(unread).iter())
+        .map(|(stage, error)| (*stage, error.code, text(unread, error).to_string()))
+        .collect();
+    let expected = ["@", "$"].map(|at| (Stage::Parse, codes::UNEXPECTED_CHAR, at.to_string()));
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn l1_l3_a_malformed_value_of_a_role_is_one_error_at_its_place() {
     let before = "protocol P { role A { let x = ";
     for (value, stage, code, site) in [
@@ -274,6 +290,14 @@ fn l1_l3_a_malformed_value_of_a_role_is_one_error_at_its_place() {
             codes::UNTERMINATED,
             before.len() + open,
         );
+    }
+    // The first has 65,535 bits and the second 65,539.
+    for (zeros, stage, code) in [
+        (19_728, Stage::Type, codes::OUT_OF_RANGE),
+        (19_729, Stage::Parse, codes::BAD_INT_LITERAL),
+    ] {
+        let source = format!("{before}1{}; }} }}", "0".repeat(zeros));
+        refused(&source, stage, code, before.len());
     }
 }
 

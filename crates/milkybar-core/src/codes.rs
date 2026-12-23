@@ -14,10 +14,12 @@ pub const PREFIXES: &[(char, &str)] = &[
 pub const RESERVED: &[(&str, &str, &str)] = &[
     ("M0200", "M0219", "WS20"),
     ("M0221", "M0299", "WS20"),
-    ("L0400", "L0459", "WS14, WS16 and WS17"),
+    ("L0400", "L0443", "WS14, WS16 and WS17"),
+    ("L0445", "L0447", "WS14, WS16 and WS17"),
+    ("L0449", "L0459", "WS14, WS16 and WS17"),
 ];
 
-/// A code that nothing reports any more. It stays registered, because saved output may name it.
+/// A code that no command reports any more. It stays registered, because saved output may name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Retired {
     pub code: &'static str,
@@ -28,9 +30,21 @@ pub struct Retired {
 
 pub const RETIRED: &[Retired] = &[
     Retired {
+        code: UNRESOLVED_PATH,
+        replacement: Some(LANG_UNKNOWN_NAME),
+        note: None,
+    },
+    Retired {
+        code: LEGACY_AMBIGUOUS,
+        replacement: None,
+        note: Some("No code replaces it, because there are no transitional bundles any more."),
+    },
+    Retired {
         code: INT_OVERFLOW,
         replacement: Some(LANG_OUT_OF_RANGE),
-        note: Some("A literal can have more than 64 bits now, if its type holds it."),
+        note: Some(
+            "A literal can have more than 64 bits now, if its type holds it. One of more than 65,536 bits is `L0003` whatever its type.",
+        ),
     },
     Retired {
         code: UNTERMINATED_STRING,
@@ -228,12 +242,12 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_UNTERMINATED,
         title: "unterminated string or comment",
-        explanation: "A string literal has no closing `\"`, or a `/*` comment has no closing `*/`. Close it.",
+        explanation: "A string literal has no closing `\"` on its line, or a `/*` comment has no closing `*/`. Close the string. Write a comment with `//`, because a block comment is not supported even if it is closed.",
     },
     Code {
         code: LANG_UNEXPECTED_CHAR,
         title: "unexpected character",
-        explanation: "The lexer met a character that starts no token of the implementation language. Remove it. In a unified file it can also be a carriage return without a line feed, which some editors show as a line break. End the line with a line feed or with both.",
+        explanation: "The character starts no token of the language. Remove it. It can also be a carriage return without a line feed, which some editors show as a line break. End the line with a line feed or with both.",
     },
     Code {
         code: LANG_BAD_INT_LITERAL,
@@ -243,12 +257,12 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_BAD_ESCAPE,
         title: "bad escape in a string",
-        explanation: "A string literal has an unknown escape, a `\\x` escape without two hex digits, or a non-ASCII character. Write other bytes as `\\xNN`.",
+        explanation: "A plain string has only the escapes `\\\"` and `\\\\`. A byte string `b\"..\"` also has `\\n`, `\\t` and `\\xNN` with two hex digits, and otherwise holds only printable ASCII. Write any other byte there as `\\xNN`.",
     },
     Code {
         code: LANG_SYNTAX,
         title: "syntax error",
-        explanation: "The parser expected one token and found another; the message says what it expected. The parser resumes at the next item, so later errors are reported too.",
+        explanation: "The parser expected one token and found another; the message says what it expected. It stops at the first syntax error in a file, so a later one is only reported once this one is fixed.",
     },
     Code {
         code: LANG_TOO_DEEP,
@@ -283,7 +297,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_NOT_CONSTANT,
         title: "not a constant expression",
-        explanation: "A `const` or `table` initialiser uses something that cannot be folded at compile time (a call, a field access, `declassify`, a later constant), or folds to a value past the compile-time budget. An array length or repeat count names a variable, parameter, function or type, or cannot be folded; use an integer or a `const`.",
+        explanation: "A `const` or `table` initialiser uses something that cannot be folded at compile time (a call, a field access, `declassify`), or folds to a value past the compile-time budget. An array length or repeat count names a variable, parameter, function or type, or cannot be folded; use an integer or a `const`.",
     },
     Code {
         code: LANG_ARITY,
@@ -313,7 +327,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_NO_EFFECT,
         title: "statement has no effect",
-        explanation: "An expression statement that is not a call computes a value and throws it away. Bind it with `let`, or drop it.",
+        explanation: "A statement is only a call of a built-in function, or a `declassify`. It computes a value and throws it away. Bind it with `let`, or drop it.",
     },
     Code {
         code: LANG_CANNOT_INFER,
@@ -413,7 +427,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: DECLASSIFY_REASON,
         title: "`declassify` without a reason",
-        explanation: "`declassify` takes a non-empty string-literal reason, which `lang audit` lists.",
+        explanation: "`declassify` takes a non-empty string-literal reason, which `milkybar audit` lists.",
     },
     Code {
         code: QUALIFIER,
@@ -473,7 +487,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: IMPORT_NOT_FOUND,
         title: "import not found",
-        explanation: "The imported file does not exist, the `std/` file is unknown, or the import is relative where only `std/` resolves. Fix the path.",
+        explanation: "The imported file does not exist, or the `std/` file is unknown. Fix the path.",
     },
     Code {
         code: IMPORT_CYCLE,
@@ -488,7 +502,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: IMPORT_ALIAS,
         title: "import alias clash",
-        explanation: "An import alias clashes with another alias or an item, or an `import` follows another item. Rename the alias, or move the imports to the top.",
+        explanation: "Two imports in one file have the same alias. Rename one of them.",
     },
     Code {
         code: UNRESOLVED_PATH,
@@ -508,7 +522,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: PUB_MISPLACED,
         title: "misplaced `pub`",
-        explanation: "`pub` does not apply to a `test` block, a local or an `import`. Remove it.",
+        explanation: "Only a function, a type, a struct, an enum, a trait, a field, a role or a constant can be `pub`. Remove it from anything else, such as a `test` block or an `import`.",
     },
     Code {
         code: LEGACY_AMBIGUOUS,
@@ -1023,7 +1037,9 @@ mod tests {
             assert!(lookup(r.code).is_some(), "{}", r.code);
             assert!(reservation(r.code).is_none(), "{}", r.code);
             assert!(r.replacement.is_some() || r.note.is_some(), "{}", r.code);
-            if let Some(code) = r.replacement {
+            let noted = r.note.into_iter().flat_map(|note| note.split('`'));
+            let noted = noted.filter(|part| is_well_formed(part));
+            for code in noted.chain(r.replacement) {
                 assert!(lookup(code).is_some() && retired(code).is_none(), "{code}");
             }
         }

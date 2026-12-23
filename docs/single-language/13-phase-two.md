@@ -144,6 +144,7 @@ Everything waits for R7, R8 and the decisions below, except 2I1 if it becomes a 
 | 11 | What does a public library item promise? | Signature, errors, bytes and secrecy labels stay. Gas may change after review. Existing paths stay. | 2K1 |
 | 12 | May an author import internal modules such as `std/prims.mb`? | No, once public interfaces replace them and the example of [H11](SPEC.md#which-participant-is-this) no longer needs them. This is a breaking change and needs a rule. | 2K1, 2K6 |
 | 13 | How does the library report an error? | `Option` for one reason, `Result` with a named `enum` for several. Keep the old functions until nothing uses them. | 2K1–2K6 |
+| 14 | Should the parser go on after a syntax error? It stops at the first one in a file, so `check` and the editor show one at a time. | Yes, at the next item, if no error is shown that only follows from an earlier one | I |
 
 ## Before this becomes a plan
 
