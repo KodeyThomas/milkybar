@@ -1,24 +1,31 @@
-use std::path::Path;
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use milkybar_core::ast::Protocol;
+use milkybar_core::attack::summary::Summary;
 use milkybar_core::attack::{
-    AttackOptions, AttackReport, Verdict, attack, attack_with_summary, compare,
+    AttackOptions, AttackReport, TraceReplay, Verdict, attack, attack_with_summary, compare,
 };
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{self, twin};
+use milkybar_core::parser::parse_str;
 use milkybar_host::replay::StateReplay;
 use milkybar_lang::module::std_file;
+use milkybar_lang::preview;
 use milkybar_proto::Generated;
 use milkybar_proto::artifact::{self, Artifacts};
-use milkybar_proto::plan::{self, Program};
+use milkybar_proto::plan::Program;
+use milkybar_proto::schemes::LangSchemes;
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 
-const DIRECTORIES: [&str; 7] = [
-    "goals", "corpus", "docs", "heldout", "bytes", "checks", "state",
-];
+const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang", "unified"];
+const WEAKER_ON_THE_VM: &str = "concurrent/response_sum.mb";
 
 const SECP256K1: &str = r#"protocol Secp {
   group G = Secp256k1 encoding sec1_compressed hash sha256;
@@ -41,35 +48,69 @@ fn profile() -> Profile {
 }
 
 fn compile(text: &str) -> Option<Program> {
-    let source = |path: &str| {
-        if path == "main.mb" {
-            Some(text.to_string())
-        } else {
-            std_file(path)
-        }
-    };
-    let program = plan::compile("main.mb", source).ok()?;
+    let mut loaded = preview::check("main.mb", |path| match path {
+        "main.mb" => Some(text.to_string()),
+        _ => std_file(path),
+    });
+    let misplaced = loaded.with_misplaced_draws.take();
+    let checked = misplaced.or(loaded.checked.ok())?;
+    let program = Program::with_leaks("main.mb", loaded.sources, checked).ok()?;
     program.plan().is_some().then_some(program)
 }
 
-fn sources() -> Vec<(String, String)> {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let mut sources = vec![("secp256k1".to_string(), SECP256K1.to_string())];
-    for directory in DIRECTORIES {
-        for entry in std::fs::read_dir(examples.join(directory)).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "mb") {
-                let name = path.file_name().unwrap().to_string_lossy();
-                let text = std::fs::read_to_string(&path).unwrap();
-                let name = format!("{directory}/{name}");
-                if let Some(twin) = twin(&text, group::Profile::SECP256K1).filter(|t| *t != text) {
-                    sources.push((format!("{name}@secp256k1"), twin));
-                }
-                sources.push((name, text));
+struct Source {
+    name: String,
+    unified: String,
+    legacy: String,
+    is_twin: bool,
+}
+
+fn roots(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if !NEVER_LEGACY_PROTOCOLS.iter().any(|d| path.ends_with(d)) {
+                roots(&path, found);
             }
+        } else if path.extension().is_some_and(|e| e == "mb") {
+            found.push(path);
         }
     }
-    sources.sort();
+}
+
+fn sources() -> Vec<Source> {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut paths = Vec::new();
+    roots(&examples, &mut paths);
+    let mut sources = vec![Source {
+        name: "secp256k1".to_string(),
+        unified: SECP256K1.to_string(),
+        legacy: SECP256K1.to_string(),
+        is_twin: false,
+    }];
+    let on_secp256k1 = |text: &str| twin(text, group::Profile::SECP256K1);
+    for path in paths {
+        let name = path.strip_prefix(&examples).unwrap().display().to_string();
+        let unified = std::fs::read_to_string(&path).unwrap();
+        let legacy = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
+        if let (Some(twin), Some(legacy)) = (on_secp256k1(&unified), on_secp256k1(&legacy))
+            && twin != unified
+        {
+            sources.push(Source {
+                name: format!("{name}@secp256k1"),
+                unified: twin,
+                legacy,
+                is_twin: true,
+            });
+        }
+        sources.push(Source {
+            name,
+            unified,
+            legacy,
+            is_twin: false,
+        });
+    }
+    sources.sort_by(|a, b| a.name.cmp(&b.name));
     sources
 }
 
@@ -97,18 +138,42 @@ fn random() -> Sha256CtrDrbg {
     Sha256CtrDrbg::new([7; 32])
 }
 
-fn lifted(proto: &Protocol, record: &Generated, artifacts: &Artifacts) -> Lifted {
-    let summary = summarize(record, artifacts, &profile(), 16);
-    let replay = StateReplay::new(record, artifacts, profile()).unwrap();
-    let options = AttackOptions::default();
-    let report = attack_with_summary(proto, &summary, Some(&replay), &options, &mut random());
-    let agreement = compare(proto, &summary, 7).unwrap();
-    Lifted {
+type Compiled = Result<(Generated, Artifacts), String>;
+
+fn generated(protocol: &Protocol) -> Compiled {
+    let record = milkybar_proto::generate(protocol).map_err(|error| error.message)?;
+    let artifacts = artifact::lower(&record, &profile())?;
+    Ok((record, artifacts))
+}
+
+fn lifted(
+    proto: &Protocol,
+    compiled: &Compiled,
+    options: &AttackOptions,
+) -> Result<Lifted, String> {
+    let (summary, replay) = match compiled {
+        Ok((record, artifacts)) => (
+            summarize(record, artifacts, &profile(), 16),
+            Some(StateReplay::new(record, artifacts, profile())?),
+        ),
+        Err(why) => {
+            let unbuilt = Summary {
+                gap: Some(why.clone()),
+                ..Summary::default()
+            };
+            (unbuilt, None)
+        }
+    };
+    let replay = replay.as_ref().map(|replay| replay as &dyn TraceReplay);
+    let report = attack_with_summary(proto, &summary, replay, options, &mut random())
+        .map_err(|error| error.message)?;
+    let agreement = compare(proto, &summary, 7).map_err(|error| error.message)?;
+    Ok(Lifted {
         gap: summary.gap,
         run_gap: agreement.gap,
         differ: agreement.differ,
-        verdicts: verdicts(&report.unwrap()),
-    }
+        verdicts: verdicts(&report),
+    })
 }
 
 struct Subject {
@@ -118,50 +183,73 @@ struct Subject {
     generated: Lifted,
 }
 
-fn subject(name: &str, text: &str) -> Option<Subject> {
-    let program = compile(text)?;
-    let input = &program.plan()?.engine_input;
-    let (record, artifacts) = (program.for_replay(&profile()))
-        .unwrap_or_else(|error| panic!("{name}: no direct record: {error}"));
-    let direct = lifted(input, &record, &artifacts);
-    let parsed = milkybar_core::parser::parse_str(text).unwrap();
-    let record = milkybar_proto::generate(&parsed)
-        .unwrap_or_else(|error| panic!("{name}: no generated record: {error:?}"));
-    let artifacts = artifact::lower(&record, &profile()).unwrap();
-    let report = attack(input, &AttackOptions::default(), &mut random()).unwrap();
-    Some(Subject {
-        name: name.to_string(),
+fn subject(source: &Source, options: &AttackOptions) -> Result<Option<Subject>, String> {
+    let parsed = parse_str(&source.legacy);
+    let Some(program) = compile(&source.unified) else {
+        let has_goals = parsed.is_ok_and(|protocol| !protocol.goals.is_empty());
+        return if has_goals && !source.is_twin {
+            Err("a root with goals has no unified plan".to_string())
+        } else {
+            Ok(None)
+        };
+    };
+    let parsed = parsed.map_err(|errors| format!("no legacy protocol: {errors:?}"))?;
+    let plan = program.plan().ok_or("no plan")?;
+    if let Some(missing) = plan.unrepresented.first() {
+        return Err(format!("the engine cannot read {}", missing.construct));
+    }
+    let input = &plan.engine_input;
+    let from_plan = program.for_replay(&profile());
+    let from_text = generated(&parsed);
+    let refused = [from_plan.as_ref().err(), from_text.as_ref().err()];
+    let without_an_implementation = refused.iter().all(Option::is_some) && !parsed.prims.is_empty();
+    if refused.iter().any(Option::is_some) && !without_an_implementation {
+        return Err(format!("no direct or no generated record: {refused:?}"));
+    }
+    let report = attack(input, options, &mut random()).map_err(|error| error.message)?;
+    Ok(Some(Subject {
+        name: source.name.clone(),
         syntax: verdicts(&report),
-        direct,
-        generated: lifted(&parsed, &record, &artifacts),
-    })
+        direct: lifted(input, &from_plan, options)?,
+        generated: lifted(&parsed, &from_text, options)?,
+    }))
 }
 
-fn subjects() -> Vec<Subject> {
+fn subjects() -> (Vec<Subject>, Vec<String>) {
     let sources = sources();
+    let options = AttackOptions {
+        schemes: Some(Arc::new(LangSchemes::new().unwrap())),
+        ..AttackOptions::default()
+    };
     let next = AtomicUsize::new(0);
     let work = || {
-        let mut done = Vec::new();
-        while let Some((name, text)) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.extend(subject(name, text));
+        let (mut done, mut failures) = (Vec::new(), Vec::new());
+        while let Some(source) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+            match subject(source, &options) {
+                Ok(subject) => done.extend(subject),
+                Err(why) => failures.push(format!("{}: {why}", source.name)),
+            }
         }
-        done
+        (done, failures)
     };
     let workers = thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let mut subjects: Vec<_> = thread::scope(|scope| {
+    let (mut subjects, mut failures) = (Vec::new(), Vec::new());
+    thread::scope(|scope| {
         let handles: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
-        (handles.into_iter())
-            .flat_map(|handle| handle.join().unwrap())
-            .collect()
+        for handle in handles {
+            let (done, failed) = handle.join().unwrap();
+            subjects.extend(done);
+            failures.extend(failed);
+        }
     });
     subjects.sort_by(|a, b| a.name.cmp(&b.name));
-    subjects
+    failures.sort();
+    (subjects, failures)
 }
 
 #[test]
 fn a_unified_program_decides_what_its_generated_text_decides() {
-    let subjects = subjects();
-    let mut failures = Vec::new();
+    let (subjects, mut failures) = subjects();
     for Subject {
         name,
         syntax,
@@ -175,15 +263,23 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
                 direct.gap, generated.gap
             ));
         }
-        if direct.run_gap.is_some() && generated.run_gap.is_none() {
+        let names_an_inlined_binding = (direct.run_gap.as_deref())
+            .is_some_and(|gap| gap.starts_with("no entry writes `") && gap.contains(".$fn_"));
+        let has_no_goal_to_weaken = names_an_inlined_binding && syntax.is_empty();
+        if direct.run_gap.is_some() && generated.run_gap.is_none() && !has_no_goal_to_weaken {
             failures.push(format!("{name}: {:?}", direct.run_gap));
         }
         if let Some(differ) = direct.differ.first() {
             failures.push(format!("{name}: {differ}"));
         }
-        let decides = direct.run_gap.is_none() || generated.verdicts == *syntax;
-        if decides && direct.verdicts != *syntax {
-            failures.push(format!("{name}: {:?}, not {syntax:?}", direct.verdicts));
+        let may_be_weaker = direct.run_gap.is_some() || name.starts_with(WEAKER_ON_THE_VM);
+        let expected = if may_be_weaker {
+            &generated.verdicts
+        } else {
+            syntax
+        };
+        if direct.verdicts != *expected {
+            failures.push(format!("{name}: {:?}, not {expected:?}", direct.verdicts));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

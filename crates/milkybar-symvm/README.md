@@ -560,13 +560,13 @@ So the two views cannot drift, and a test asserts that they agree. For a hand-wr
 ## 7. Migration and gate
 
 - **Both engines side by side.** `milkybar attack --engine ast|vm|both`, with `ast` as the default until the gate passes. Under `both`, any disagreement is printed and the more conservative verdict is reported.
-- **Differential harness.** `scripts/check-engines.sh` runs both engines on `examples/goals`, `heldout`, `corpus` and `docs`, and classifies each goal as one of:
+- **Differential harness.** `scripts/check-engines.sh` runs both engines on every protocol under `examples/` except `lang` and `unified`, through the legacy and the unified frontend, and classifies each goal as one of:
   - same;
   - VM stronger (AST `UNKNOWN`, VM decided and matching the ground truth);
   - VM weaker;
   - conflict, a P0.
 
-  A CI job runs it in soundness-only mode. A Rust test additionally compares, for every protocol, the honest and marker-run `RunData` of both engines up to atom renaming by label: `envs`, `wires`, `accepted` and `aborted`.
+  A CI job runs it in soundness-only mode. A Rust test additionally compares, for every protocol, the honest and marker-run `RunData` of both engines up to atom renaming by label: `envs`, `wires`, `accepted` and `aborted`. A unified role in which an inlined helper adds a `$fn_` binding has no such run, since direct lowering keeps no state for it, so `--engine vm` leaves its goals `UNKNOWN`. No example with goals has one.
 - **Gate to become the default:**
   - 0 false HOLDS and 0 false VIOLATED on heldout and corpus, with every VIOLATED confirmed on the VM;
   - verdict for verdict at least as good as the AST engine (no goal weaker);

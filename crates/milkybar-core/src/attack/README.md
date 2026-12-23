@@ -1076,10 +1076,11 @@ Same shape as WS18 §7, so one gate serves both:
 
 `scripts/check-engines.sh` is the harness WS18 §7 names, built ahead of the VM
 engine it is for. It runs `milkybar scan` at a fixed seed on every protocol
-of `examples/{goals,heldout,corpus,docs,timed,primitives,concurrent}`, once
-with a reference engine and once with a candidate, and classifies each goal. A
-CI job (`engines` in `ci.yml`) runs it with `--soundness-only --time` and puts
-the output in the job summary.
+under `examples/` except `lang` and `unified`, once with a reference engine and
+once with a candidate, and classifies each goal. It does so through the legacy
+frontend and again with `--unified`, and fails if a goal, a verdict or a class
+differs between the two. A CI job (`engines` in `ci.yml`) runs it with
+`--soundness-only --time` and puts the output in the job summary.
 
 - **The candidate, until WS18 M8–M11.** The only other engine today is the AST
   engine with the schedule flipped: `interleave;` added to a sequential
