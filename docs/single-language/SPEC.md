@@ -1,12 +1,19 @@
 # Milkybar unified language specification
 
-**Draft 0.3 · Pending maintainer signoff · Source files `.mb`**
+<!-- lands-with-code: milkybar-0.1 -->
+**Revision 0.1, `milkybar-0.1` · Pending maintainer signoff · Source files `.mb`**
 
 This page says what a Milkybar program means. Come here when you need the exact rule: why a program is rejected, what survives a failed entry or what a verdict covers. To write your first program, start with the [tutorials](../tutorials/README.md). To look up a spelling, use the [grammar reference](12-grammar-reference.md).
 
 Some valid constructs aren't available yet. [Known limitations](12a-known-limitations.md) lists them.
 
 ## Language revision
+
+<!-- lands-with-code: milkybar-0.1 -->
+This is revision 0.1, written `milkybar-0.1`. It's a named point you can refer to, not a stability promise. Later 0.x revisions may change what a program means, or refuse one that worked. Each such change gets a new identifier. A tool either reads an older file with the meaning it had or refuses it. It never silently reads it differently.
+
+<!-- lands-with-code: milkybar-0.1 -->
+`unified-0.3` is another name for this same revision. Build manifests and project files that say `unified-0.3` are still accepted, and new ones say `milkybar-0.1`. Compare identifiers for equality only: the lower number doesn't mean older. `milkybar --version` lists the revisions it accepts.
 
 You can't choose a language revision for a command on a single source file. The compiler reads it with the rules it implements.
 
