@@ -1,0 +1,156 @@
+# 12a · Known limitations
+
+[Plan](README.md) / [Grammar reference](12-grammar-reference.md) / [Release criteria](10-release.md)
+
+This page lists what a valid program, or one that the [specification](SPEC.md) describes, cannot do yet. Ordinary errors are not listed. Every [conformance case](10a-conformance.md#covered) has a test, but some rules allow an implementation to report a construct as unsupported, and those are here too.
+
+| Kind | What it means |
+|---|---|
+| [Language](#language), [Commands](#commands), [Builds](#builds) | Gaps in the implementation. No stage is scheduled for them unless the row names one. |
+| [Analysis](#analysis) | Programs that check and run, but get no verdict or a weaker one |
+| [Limits](#limits) | Fixed bounds of a profile or of the compiler |
+| [Outside this version](#outside-this-version) | Excluded on purpose |
+
+## How a limitation is reported
+
+| Report | Meaning |
+|---|---|
+| Stage `unsupported`, often with `L0460` | The construct is not available. The program is not run or published in part ([S2](SPEC.md#status)). |
+| Stage `limited`, often with `L0214` | The program needs more than its profile allows ([T3](SPEC.md#types)) |
+| Verdict `UNSUPPORTED` | No analysis exists for the goal or for a construct in the protocol ([J7](SPEC.md#verdicts)) |
+| Verdict `UNKNOWN` | An analysis ran and did not decide the goal |
+
+None of these is evidence that a protocol is secure, and neither is a successful `check`, `test`, `build` or `run` ([O2](SPEC.md#outcomes)).
+
+## Language
+
+| Not available | Write instead | Rules |
+|---|---|---|
+| Parameters of an alias, as in `type A<const N: usize> = [u8; N];` | The full type, or a `struct` with parameters | [M13](SPEC.md#traits-and-associated-items) |
+| `()` as a written type or value | Leave out the result of the function | [T2](SPEC.md#types), [G4](SPEC.md#target-declaration-order) |
+| An imported type after `as`, as in `x as m::Total`, which is a syntax error | A local `type Total = m::Total;` | [X3](SPEC.md#expressions) |
+| A role helper with a contract or with `<..>` parameters | A module function | [G4](SPEC.md#target-declaration-order), [N5](SPEC.md#who-owns-a-name) |
+| A call of a helper that changes a field inside a larger expression | Bind its result with `let` first | [E5](SPEC.md#stateful-helpers) |
+| A helper that uses a field declared without its type | `state public n: u64 = 0;` | E5 |
+| A `Checked<T>`, a `bytes`, or a value that contains one, kept by a role | Read `.ok` and `.v` in the same expression. Convert bytes to `[u8; N]` or `Bytes<N>`. | [X7](SPEC.md#built-in-functions), [X10](SPEC.md#byte-buffers) |
+| A `bytes` in a structure or an array, on the VM | Separate values. The interpreter accepts it. | X10 |
+| A `Point` of the `group` line in an array, a structure or a variant that a role holds | A binding for each point | [M21](SPEC.md#legacy-group-declarations) |
+| `random(T)` for an array other than `[u8; N]`, a structure, an `enum`, a `Vec`, a `Point`, more than 64 bytes or an integer above 512 bits | Draw the components separately | [H15](SPEC.md#draws-in-handlers) |
+| `K.expand` and `E.dec` into a `Bytes<N>` other than `Bytes<32>` | For `expand`, take 32 bytes and slice them | [Y7, Y8](SPEC.md#declared-primitives), C138 |
+| An operation of a declared primitive, or `c + 1` on a `Counter`, in `verify { .. }` over all roles | Compute it in a role | [Y5](SPEC.md#declared-primitives), [Y12](SPEC.md#counters) |
+| A `psk` in a protocol with handlers | — | [Y6](SPEC.md#declared-primitives) |
+| A module item whose name the compiler needs for an entry, such as a function `Server_verify` for a role `Server`, or a constant `state`, `msgs` or `rand` | Another name | [N3](SPEC.md#names) |
+
+**Schemes without an implementation.** `ecdsa_secp256k1`, `ml_kem_512`, `ml_kem_768` and `ml_kem_1024` pass a plain `check`. `check --all`, `build` and `run` stop at the scheme with `M1001`, and nothing replaces it ([Y11](SPEC.md#declared-primitives), C143).
+
+## Commands
+
+| Command | Limitation | Rules |
+|---|---|---|
+| `run` | Plays one session of a protocol with steps. Fields kept for [later sessions](SPEC.md#quota) are covered only by the compiler's own tests. | [R4](SPEC.md#protocols) |
+| `run --events` | Takes no `--tamper`, `--drop` or `--trace`. Change the event list instead. A `fifo-v1` run shows one order of delivery and no other. | [H8](SPEC.md#delivery-policies) |
+| `test`, every input of a property | Takes `bool`, integers, fields and `enum`s without payloads. Any other input type is unsupported. | [F3](SPEC.md#properties) |
+| `test --samples` | Also takes arrays and structures of those types, up to 65,536 words. It does not take `bytes`, `Checked<T>`, `Vec` or a `distinct` type. | [F6](SPEC.md#reproducible-sampling) |
+| `check`, `test`, `run`, `build` | Contracts are not evaluated without `--contracts`, and are then reported as unchecked | [F2](SPEC.md#properties) |
+| `fuzz` | Refuses a protocol with handlers or with a construct outside the [engine input](#analysis), and exits 3 | [K2](SPEC.md#values-outside-the-engine-input) |
+| `check --all`, `test`, `build`, `run` | `--profile` takes `default` and `researcher`, but no custom profile | [T8](SPEC.md#wide-integers), [H18](SPEC.md#bounds) |
+| `lsp` | Runs no test, property or session, and shows no verdict | [D8](11c-language-server.md) |
+
+## Builds
+
+A build refuses what its manifest has no field for, because dropping it would change the meaning ([O9](SPEC.md#persistent-artifact-compatibility)). Nothing is published. `check --all`, `run` from source and `scan` are not affected.
+
+| Protocol | `build` refuses | Cases |
+|---|---|---|
+| With steps | `interleave`, `rom programmable`, `corrupt R after step s`, `forward after step s`, `healing after step s` and `never` | C129 |
+| With steps | A draw inside an `if`, a `for` or a nested block | C168 |
+| With handlers | A `threat` block, a `goal` and a declared primitive such as `sig` | |
+
+For a function, `build --entry` also refuses a result that may be secret, a generic function, and a parameter or result without an entry layout. Parameters without one are fields, `Scalar`, `Point`, `bytes`, `Bytes<N>`, structures and arrays of anything but `u8`. `check --all` reports the same types for every `pub fn` of the root.
+
+A function build has no session, so `run` refuses it. `lower exec` runs its entry.
+
+### Differences from the legacy `compile`
+
+A [test](../../crates/milkybar-cli/tests/unified_builds.rs) builds all 177 converted protocols both ways ([#462](https://github.com/KodeyThomas/milkybar/pull/462)). Of these, 117 are published by both and 42 rejected by both. The others are the exceptions below. The [release criteria](10-release.md#compatibility-exceptions) give the reason for each difference.
+
+| Roots | Unified build | Legacy `compile` |
+|---|---|---|
+| Ten: the five in `examples/concurrent`, the three in `examples/timed`, `corpus/or_proof_hvzk_inexpressible.mb` and `docs/unsupported_goals.mb` | Unsupported (`L0460`) at each declaration of the first row above | Published without those declarations, and without saying so |
+| Six: `kdf_confusion`, `kdf_labels`, `nonce_reuse`, `psk_channel`, `psk_corrupt` and `signed_dh_bip340` in `examples/primitives` | Published | Refused, because it labels a public value as secret. The value is public under [E3](SPEC.md#labels-in-sequential-protocols). |
+| Two: `kem_static_mlkem` and `signed_kem_ecdsa` in `examples/primitives` | Unsupported (`M1001`), no implementation of the scheme | The same |
+
+### Older builds
+
+A build of a protocol with handlers from a compiler without role families or without `fifo-v1` is refused. Build it again from its source. Builds and artifacts of other protocols keep their readers ([O7](SPEC.md#persistent-artifact-compatibility), C60, C174).
+
+## Analysis
+
+`scan` is a bounded search. A `HOLDS` covers the printed bounds and assumptions, or states a proof rule. The [model and limits](../../README.md#model-and-limits) of the engine apply to unified programs unchanged.
+
+### Protocols with handlers
+
+No analysis exists for them. `scan` checks the program, then reports every goal as `UNSUPPORTED` with the reason `no analysis exists for a protocol with handlers`, and exits 3 ([Threats and goals](SPEC.md#threats-and-goals), [J7](SPEC.md#verdicts), [#466](https://github.com/KodeyThomas/milkybar/pull/466)).
+
+- Without goals it prints the reason, gives no verdict and also exits 3.
+- After any error of `check` it prints the diagnostics, gives no verdict and exits 1. This includes a leaked secret. For a protocol with steps, `scan` continues after a leak and shows the attack.
+- An accepting run is one execution. It says nothing about other events or orders ([H16](SPEC.md#accepting-runs)).
+
+### Protocols with steps
+
+| Situation | Verdict | Rules |
+|---|---|---|
+| The protocol uses anything that the engine input does not hold. Examples are integers, arrays, structures, `!`, `&&`, `if`, `match`, loops and mutable variables. | Every goal is `UNSUPPORTED`. The reason names the first such construct. | [K2](SPEC.md#values-outside-the-engine-input), C109 |
+| Values of a group that is imported and not named by the `group` line | Every goal is `UNSUPPORTED` | K2 |
+| `zero_knowledge` and `never` | `UNSUPPORTED`. Other goals keep their verdicts. | [J6](SPEC.md#secrecy-agreement-and-soundness), C122 |
+| `interleave` together with any `after step` | A `healing` goal is `UNKNOWN`, and no secrecy goal is `HOLDS` | [J10](SPEC.md#compromise-after-a-step), C129 |
+| A goal that depends on ECDSA or on a decapsulation failure of ML-KEM | Never `HOLDS` | [Y11](SPEC.md#declared-primitives), C143 |
+| An attack that cannot be replayed on the VM because a scheme has no implementation | `UNKNOWN` | Y11 |
+
+The engine input holds scalars, points, `Bytes<N>`, counters, declared primitives and their hashes, comparisons and boolean literals. A module function can compute with these if its body is a sequence of `let` bindings and a `return`.
+
+## Limits
+
+| Limit | `default` | `researcher` | Rules |
+|---|---:|---:|---|
+| Bits of an integer or of a field modulus | 4,096 | 65,536 | [T8](SPEC.md#wide-integers) |
+| Stack words of one frame, which hold the state, draws and messages of an entry | 1,024 | 65,536 | [T3](SPEC.md#types) |
+| Role instances of a protocol | 1,024 | 65,536 | [H6](SPEC.md#role-families-and-composition) |
+| Messages sent by one handler entry | 4,096 | 262,144 | [H18](SPEC.md#bounds) |
+| Draw slots of one handler entry | 256 | 4,096 | H18 |
+
+| Limit in every profile | Value | Rules |
+|---|---:|---|
+| Nesting of blocks and expressions | 256 levels | |
+| Nesting of generic types | 64 levels | [M14](SPEC.md#implementations-and-coherence) |
+| Instances of generic types, functions and implementations | 4,096 | M14 |
+| Width of `Bytes<N>` | 65,536 | [X10](SPEC.md#byte-buffers) |
+| Session count of a role in a `threat` block | 8 | [J1](SPEC.md#declaring-a-threat-and-a-goal) |
+
+`test --max-cases` and `run --event-limit` change two further defaults, 65,536 cases of a property and 10,000 dispatched events.
+
+## Outside this version
+
+The specification excludes these. They are not planned features.
+
+| Excluded | Rules |
+|---|---|
+| `while`, unbounded loops and recursion | [X4](SPEC.md#expressions), [N4](SPEC.md#names) |
+| Block comments, and `match` as a statement | [L1](SPEC.md#source), [T4](SPEC.md#constructing-and-inspecting-values) |
+| More than one protocol in a module, and steps with handlers in one protocol | [N2](SPEC.md#names), [H1](SPEC.md#events) |
+| Role families in a protocol with steps | [H17](SPEC.md#steps-and-families) |
+| A `nonce` in a branch, in a loop or in a role with handlers | [K2](SPEC.md#values-outside-the-engine-input), [E3](SPEC.md#labels-in-sequential-protocols) |
+| Nested protocols, roles created at run time and storage shared by roles | [H5](SPEC.md#role-families-and-composition) |
+| Floating-point numbers, unbounded integers and implicit conversions between domains | [M3](SPEC.md#supported-mathematical-domains) |
+| Type parameters of traits, and default bodies of trait functions | [M13](SPEC.md#traits-and-associated-items) |
+
+## Planned
+
+| Change | Until then |
+|---|---|
+| The [default switch](10-release.md#default-switch) (R6) makes the unified frontend the only one | Every command needs `--unified`. Without it, the legacy frontend reads the file, and neither frontend retries what the other rejects. |
+| The [old frontends are deleted](01c-legacy-retirement.md#what-can-be-deleted) (R7) after the switch | The legacy commands stay |
+
+## Change a limitation
+
+The change that removes a limitation deletes its row and updates the [grammar](12-grammar-reference.md) if the syntax changes. A change that adds one names the rule that allows it. A verdict never gets stronger to remove a row ([O2](SPEC.md#outcomes)).
