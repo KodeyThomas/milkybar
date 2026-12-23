@@ -224,6 +224,36 @@ fn judge<T: Sync>(
     checked
 }
 
+#[test]
+fn probe() {
+    let native = runnable();
+    for (name, _, proto) in &native {
+        println!("PROBE legacy {:?} {name}", proto.group_profile().unwrap());
+    }
+    for (name, source, proto) in &native {
+        if proto.group_profile().is_ok_and(|p| p.group == GroupId::Ristretto255) {
+            let source = twin(source, group::Profile::SECP256K1).unwrap();
+            let proto = milkybar_core::parser::parse_str(&source).unwrap();
+            let run = milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1));
+            println!("PROBE legacy twin {} {name}@secp256k1", run.is_ok_and(|r| r.all_passed()));
+        }
+    }
+    for (name, source) in replay::examples().iter().chain(&replay::twins()) {
+        for group in [group::Profile::LEGACY, group::Profile::SECP256K1] {
+            if passing(Frontend::Unified, source, group).is_some() {
+                println!("PROBE unified {group:?} {name}");
+            }
+        }
+    }
+    for (name, source) in replay::examples() {
+        if let Some(root) = passing(Frontend::Unified, &source, group::Profile::SECP256K1) {
+            let mut n = Tally::default();
+            let found = check(&name, &source, &root, false, &mut n);
+            println!("PROBE native {name} {found:?} {n:?}");
+        }
+    }
+}
+
 fn is_schnorr_or_diffie_hellman(name: &str) -> bool {
     name == "examples/schnorr.mb" || name == "examples/diffie_hellman.mb"
 }

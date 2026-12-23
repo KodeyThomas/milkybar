@@ -46,7 +46,36 @@ fn a_stopped_role_takes_no_later_draws() {
     on_both(a_stopped_role_draws_nothing);
 }
 
+#[test]
+fn probe() {
+    use milkybar_host::Run;
+    let shape = |(report, run): (runtime::ReplayReport, Run)| {
+        let sessions: Vec<_> = (run.sessions.iter())
+            .map(|s| {
+                let ends: Vec<_> = (s.aborted.iter())
+                    .map(|end| match end {
+                        Some(Abort::Rejected(at)) => format!("{} {:?}", at.entry, at.kind),
+                        other => format!("{other:?}"),
+                    })
+                    .collect();
+                format!("{:?} {:?} {:?} {:?} {ends:?}", s.states, s.sent, s.delivered, s.accepted)
+            })
+            .collect();
+        format!("{:?} {:?} {:?} {sessions:?}", report.longterm, report.sessions, report.accepted)
+    };
+    let legacy = shape(a_stopped_role_gives(Frontend::Legacy));
+    let unified = shape(a_stopped_role_gives(Frontend::Unified));
+    println!("PROBE aborted same={}", legacy == unified);
+    if legacy != unified {
+        println!("PROBE legacy {legacy}\nPROBE unified {unified}");
+    }
+}
+
 fn a_stopped_role_draws_nothing(frontend: Frontend) {
+    a_stopped_role_gives(frontend);
+}
+
+fn a_stopped_role_gives(frontend: Frontend) -> (runtime::ReplayReport, milkybar_host::Run) {
     let root = frontend.read(SRC).unwrap();
     let mut rng = SplitMix64(3);
     let mut scalar = || {
@@ -106,4 +135,5 @@ fn a_stopped_role_draws_nothing(frontend: Frontend) {
         assert_eq!(ours, &expected[..], "session 1 `{}`", w.var);
     }
     assert!(run.sessions[1].aborted.iter().all(Option::is_none));
+    (report, run)
 }

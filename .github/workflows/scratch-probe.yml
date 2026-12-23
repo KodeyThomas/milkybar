@@ -1,0 +1,18 @@
+name: Scratch probe
+
+on:
+  push:
+    branches: [scratch/r7-host]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked --no-fail-fast -p milkybar-host -p milkybar-fuzz --test differential --test scripted --test state --test unknown --test aborted_session --test planted --test secp256k1 -- --nocapture --test-threads 1

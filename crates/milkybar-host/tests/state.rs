@@ -126,6 +126,65 @@ fn accepts(frontend: Frontend, src: &str, replaying: bool) -> [bool; 2] {
     ours
 }
 
+fn shape(run: &Run) -> String {
+    let sessions: Vec<_> = (run.sessions.iter())
+        .map(|s| {
+            let ends: Vec<_> = (s.aborted.iter())
+                .map(|end| match end {
+                    Some(Abort::Rejected(at)) => format!("{} {:?}", at.entry, at.kind),
+                    other => format!("{other:?}"),
+                })
+                .collect();
+            format!("{:?} {:?} {:?} {:?} {ends:?}", s.states, s.sent, s.delivered, s.accepted)
+        })
+        .collect();
+    format!("{sessions:?}")
+}
+
+fn told(name: &str, [legacy, unified]: [String; 2]) {
+    println!("PROBE {name} same={}", legacy == unified);
+    if legacy != unified {
+        println!("PROBE legacy {legacy}\nPROBE unified {unified}");
+    }
+}
+
+#[test]
+fn probe() {
+    let checked = src("assert seq > last;");
+    let over = checked.replace("seq: Counter = 0;", "seq: Counter = 18446744073709551614;");
+    let kept = server("let before = last; set last = seq; assert seq != 2;");
+    for (name, src, n, replaying) in [
+        ("honest", &checked, 2, false),
+        ("replayed", &checked, 2, true),
+        ("unchecked", &src(""), 2, true),
+        ("kept", &kept, 3, false),
+        ("overflow", &over, 2, false),
+    ] {
+        let found = [Frontend::Legacy, Frontend::Unified].map(|frontend| {
+            let (r, run, _) = both(frontend, src, n, replaying);
+            let wire: Vec<_> = r.wire.iter().map(|w| format!("{} {:?}", w.var, w.sent)).collect();
+            format!("{:?} {:?} {:?} {wire:?} {}", r.longterm, r.sessions, r.accepted, shape(&run))
+        });
+        told(name, found);
+    }
+    let ratchet = include_str!("../../../examples/state/ratchet.mb");
+    let toggle = "protocol Toggle {
+    group G = Secp256k1 encoding sec1_compressed hash sha256;
+    role A { state public P: Point = G; state public Q: Point = G - G; }
+    role B { public ready = true; }
+    step swap { A { let old = P; set P = Q; set Q = old; } }
+    verify A { assert P != Q; }
+}";
+    let carry = "protocol Carry { group G = Ristretto255;
+             role A { public X = G; public E0 = 2 * G; public E1 = 3 * G; } role B { public ready = true; }
+             step s { A { let y = true; } A -> B: y; } verify B { assert y; } }";
+    for (name, src) in [("ratchet", ratchet), ("toggle", toggle), ("carry", carry)] {
+        let found =
+            [Frontend::Legacy, Frontend::Unified].map(|f| shape(&honest(f, src, 3).0));
+        told(name, found);
+    }
+}
+
 #[test]
 fn the_counter_persists_across_sessions() {
     on_both(|frontend| {

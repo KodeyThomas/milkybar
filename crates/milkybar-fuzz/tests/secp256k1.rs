@@ -94,7 +94,11 @@ fn honest_sessions(twins: &[(String, String)], read: impl Fn(&str) -> Option<Roo
                             let config = Config::new(&r.name, 7);
                             let proto = root.protocol();
                             match Fuzzer::new(proto, &g, &artifacts, profile.clone(), config) {
-                                Ok(_) => roles += 1,
+                                Ok(_) => {
+                                    let kind = matches!(root, Root::Legacy(_));
+                                    println!("PROBE legacy={kind} {name} {}", r.name);
+                                    roles += 1;
+                                }
                                 Err(e) => failures.push(format!("{name} {}: {e}", r.name)),
                             }
                         }

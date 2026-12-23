@@ -52,7 +52,12 @@ fn fuzz(src: &str, role: &str, n: usize, fault: &Fault) -> [Report; 2] {
         };
         let config = Config::new(role, 7);
         let f = Fuzzer::new(root.protocol(), &g, &artifacts, profile, config).unwrap();
-        f.fuzz(n)
+        let report = f.fuzz(n);
+        println!("PROBE {frontend:?} {} of {}", report.accepted, report.cases);
+        for finding in &report.findings {
+            println!("PROBE {frontend:?} {:?} {} cases: {}", finding.class, finding.cases.len(), finding.summary);
+        }
+        report
     })
 }
 

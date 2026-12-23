@@ -81,6 +81,7 @@ fn replay_attacks(frontend: Frontend, path: &std::path::Path, map: fn(&str) -> S
         assert_eq!(net.log.len(), trace.wires.len(), "{name} {goal}");
         let divergences = net.inner.finish();
         assert!(divergences.is_empty(), "{name} {goal}: {divergences:?}");
+        println!("PROBE {frontend:?} {name} {:?} {goal}", root.protocol().group_profile().unwrap());
     }
     traces.len()
 }

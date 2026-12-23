@@ -11,6 +11,7 @@ fn unknown(frontend: Frontend, src: &str, profile: Profile) -> (Unknown, Generat
     let u = Host::new(&g, &artifacts, profile)
         .run(&mut RngDraws(&mut SplitMix64(1)), &mut HonestNetwork)
         .unwrap_err();
+    println!("PROBE {frontend:?} {u:?} {u}");
     (u, g)
 }
 
