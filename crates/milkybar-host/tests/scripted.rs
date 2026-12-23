@@ -7,7 +7,7 @@ use milkybar_host::{Host, RecordingNetwork, ScriptedNetwork, SplitMix64, TraceDr
 use milkybar_vm::Profile;
 use replay::Frontend;
 
-fn replay_goals(frontend: Frontend, map: fn(&str) -> String) -> usize {
+fn replay_goals(map: fn(&str) -> String) -> usize {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/goals");
     let mut files: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
@@ -18,7 +18,7 @@ fn replay_goals(frontend: Frontend, map: fn(&str) -> String) -> usize {
     std::thread::scope(|scope| {
         let handles: Vec<_> = files
             .iter()
-            .map(|path| scope.spawn(move || replay_attacks(frontend, path, map)))
+            .map(|path| scope.spawn(move || replay_attacks(path, map)))
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).sum()
     })
@@ -29,35 +29,22 @@ fn over_secp256k1(source: &str) -> String {
 }
 
 #[test]
-fn goal_attacks_replay_on_the_vm() {
-    let replayed = replay_goals(Frontend::Legacy, str::to_string);
-    assert!(replayed >= 8, "only {replayed} attacks replayed");
-}
-
-#[test]
 fn goal_attacks_replay_on_unified_roles() {
-    let replayed = replay_goals(Frontend::Unified, str::to_string);
-    assert!(replayed >= 8, "only {replayed} attacks replayed");
-}
-
-#[test]
-fn secp256k1_goal_attacks_replay_on_the_vm() {
-    let replayed = replay_goals(Frontend::Legacy, over_secp256k1);
-    println!("replayed {replayed} secp256k1 attacks on the VM");
-    assert!(replayed >= 8, "only {replayed} attacks replayed");
+    let replayed = replay_goals(str::to_string);
+    assert!(replayed >= 11, "only {replayed} attacks replayed");
 }
 
 #[test]
 fn secp256k1_goal_attacks_replay_on_unified_roles() {
-    let replayed = replay_goals(Frontend::Unified, over_secp256k1);
-    assert!(replayed >= 8, "only {replayed} attacks replayed");
+    let replayed = replay_goals(over_secp256k1);
+    assert!(replayed >= 11, "only {replayed} attacks replayed");
 }
 
-fn replay_attacks(frontend: Frontend, path: &std::path::Path, map: fn(&str) -> String) -> usize {
+fn replay_attacks(path: &std::path::Path, map: fn(&str) -> String) -> usize {
     let profile = Profile::default_profile();
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     let source = map(&std::fs::read_to_string(path).unwrap());
-    let root = (frontend.read(&source)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let root = (Frontend::Unified.read(&source)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let options = AttackOptions::default();
     let report = attack(root.protocol(), &options, &mut SplitMix64(7)).unwrap();
     let traces: Vec<_> = report

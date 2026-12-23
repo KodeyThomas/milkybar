@@ -9,7 +9,7 @@ use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::{self, Abort, Executor, Rejection, Stop};
 use milkybar_proto::{AssertKind, AssertSite, Generated};
 use milkybar_vm::Profile;
-use replay::{Frontend, on_both};
+use replay::Frontend;
 
 const A: usize = 0;
 const B: usize = 1;
@@ -70,20 +70,11 @@ impl Network for Changed {
 
 /// Where each role stopped, which the interpreter, the VM and the host must agree on, and what
 /// `host_output` prints for each assertion of the source, in order.
-fn stopped(
-    frontend: Frontend,
-    source: &str,
-    deliver: Deliver,
-) -> (Vec<Option<AssertSite>>, Vec<String>) {
+fn stopped(source: &str, deliver: Deliver) -> (Vec<Option<AssertSite>>, Vec<String>) {
     let profile = Profile::default_profile();
-    let root = frontend.read(source).unwrap();
+    let root = Frontend::Unified.read(source).unwrap();
     let (g, artifacts) = root.lower(&profile).unwrap();
-    let has_lines = g.asserts.iter().all(|site| site.line > 0);
-    let has_none = g.asserts.iter().all(|site| site.line == 0);
-    assert_eq!(
-        (has_lines, has_none),
-        (frontend == Frontend::Legacy, frontend == Frontend::Unified)
-    );
+    assert!(g.asserts.iter().all(|site| site.line == 0));
 
     let options = InterpOptions {
         fuel: u64::MAX / 2,
@@ -119,64 +110,50 @@ fn stopped(
     (sites.collect(), checks)
 }
 
-/// The entry, the kind and the text of an assertion. The legacy frontend ends a statement after its
-/// semicolon, and places a decode at the whole send.
 fn described<'s>(source: &'s str, site: &'s AssertSite) -> (&'s str, AssertKind, &'s str) {
-    let text = source[site.span.start..site.span.end].trim_end_matches(';');
-    let text = match site.kind {
-        AssertKind::Decode(_) => text.rsplit(' ').next().unwrap(),
-        _ => text,
-    };
+    let text = &source[site.span.start..site.span.end];
     (&site.entry, site.kind, text)
 }
 
 #[test]
 fn an_honest_session_passes_every_assertion() {
-    on_both(|frontend| {
-        let (sites, checks) = stopped(frontend, PROTOCOL, honest);
-        assert_eq!(sites, [None, None]);
-        assert_eq!(checks, ["PASS"; 5]);
-    });
+    let (sites, checks) = stopped(PROTOCOL, honest);
+    assert_eq!(sites, [None, None]);
+    assert_eq!(checks, ["PASS"; 5]);
 }
 
 #[test]
 fn the_second_assertion_of_an_entry_is_the_one_that_fails() {
-    on_both(|frontend| {
-        let (sites, checks) = stopped(frontend, PROTOCOL, another_sum);
-        assert_eq!(sites[A], None);
-        assert_eq!(
-            described(PROTOCOL, sites[B].as_ref().unwrap()),
-            ("B_step_s_0", AssertKind::Protocol, "assert a + b == c")
-        );
-        assert_eq!(checks, ["PASS", "PASS", "PASS", "FAIL", "NOT RUN"]);
-    });
+    let (sites, checks) = stopped(PROTOCOL, another_sum);
+    assert_eq!(sites[A], None);
+    assert_eq!(
+        described(PROTOCOL, sites[B].as_ref().unwrap()),
+        ("B_step_s_0", AssertKind::Protocol, "assert a + b == c")
+    );
+    assert_eq!(checks, ["PASS", "PASS", "PASS", "FAIL", "NOT RUN"]);
 }
 
 #[test]
 fn a_malformed_message_stops_its_receiver_before_every_assertion() {
-    on_both(|frontend| {
-        let (sites, checks) = stopped(frontend, PROTOCOL, no_scalar);
-        assert_eq!(sites[A], None);
-        assert_eq!(
-            described(PROTOCOL, sites[B].as_ref().unwrap()),
-            ("B_step_s_0", AssertKind::Decode(SUM), "c")
-        );
-        assert_eq!(checks, ["PASS", "PASS", "NOT RUN", "NOT RUN", "NOT RUN"]);
-    });
+    let (sites, checks) = stopped(PROTOCOL, no_scalar);
+    assert_eq!(sites[A], None);
+    assert_eq!(
+        described(PROTOCOL, sites[B].as_ref().unwrap()),
+        ("B_step_s_0", AssertKind::Decode(SUM), "c")
+    );
+    assert_eq!(checks, ["PASS", "PASS", "NOT RUN", "NOT RUN", "NOT RUN"]);
 }
 
 #[test]
 fn a_counter_overflow_stops_between_two_assertions() {
     let source = PROTOCOL.replace("Counter = 0;", "Counter = 18446744073709551615;");
-    on_both(|frontend| {
-        let (sites, checks) = stopped(frontend, &source, honest);
-        assert_eq!(
-            described(&source, sites[A].as_ref().unwrap()),
-            ("A_step_s_0", AssertKind::Protocol, "n + 1")
-        );
-        assert_eq!(sites[B], None);
-        assert_eq!(checks, ["PASS", "NOT RUN", "NOT RUN", "NOT RUN", "NOT RUN"]);
-    });
+    let (sites, checks) = stopped(&source, honest);
+    assert_eq!(
+        described(&source, sites[A].as_ref().unwrap()),
+        ("A_step_s_0", AssertKind::Protocol, "n + 1")
+    );
+    assert_eq!(sites[B], None);
+    assert_eq!(checks, ["PASS", "NOT RUN", "NOT RUN", "NOT RUN", "NOT RUN"]);
 }
 
 struct Stops(Rejection);
@@ -190,22 +167,20 @@ impl Executor for Stops {
 /// The first entry to run is one of A.
 #[test]
 fn a_rejection_at_no_assertion_of_its_entry_is_an_error() {
-    on_both(|frontend| {
-        let root = frontend.read(PROTOCOL).unwrap();
-        let (g, _) = root.lower(&Profile::default_profile()).unwrap();
-        let of_b = g.asserts_of("B_step_s_0").next().unwrap();
-        let tag = Rejection::Tag(RejectTag {
-            tag: of_b.tag,
-            function: of_b.function.clone(),
-            scope: 0,
-            span: Span::new(0, 0),
-            blame: None,
-        });
-        let span = Rejection::At(Span::new(of_b.span.start, of_b.span.end));
-        for rejection in [tag, span, Rejection::At(Span::new(0, 0))] {
-            let honest = &mut |_: usize, sent: &[u8]| Some(sent.to_vec());
-            let found = drive::run(&g, &mut Stops(rejection), &DRAWS, honest);
-            assert!(found.is_err_and(|why| why.contains("has no assertion")));
-        }
+    let root = Frontend::Unified.read(PROTOCOL).unwrap();
+    let (g, _) = root.lower(&Profile::default_profile()).unwrap();
+    let of_b = g.asserts_of("B_step_s_0").next().unwrap();
+    let tag = Rejection::Tag(RejectTag {
+        tag: of_b.tag,
+        function: of_b.function.clone(),
+        scope: 0,
+        span: Span::new(0, 0),
+        blame: None,
     });
+    let span = Rejection::At(Span::new(of_b.span.start, of_b.span.end));
+    for rejection in [tag, span, Rejection::At(Span::new(0, 0))] {
+        let honest = &mut |_: usize, sent: &[u8]| Some(sent.to_vec());
+        let found = drive::run(&g, &mut Stops(rejection), &DRAWS, honest);
+        assert!(found.is_err_and(|why| why.contains("has no assertion")));
+    }
 }
