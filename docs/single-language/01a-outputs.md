@@ -6,7 +6,7 @@
 
 ## Failure to eliminate
 
-[compile.rs](../../crates/milkybar-cli/src/compile.rs) writes `<Protocol>.mb` before full lowering finishes. A file named `Demo.mb` containing `protocol Demo` can be replaced by generated source when the destination is its parent. [Role artifact paths](../../crates/milkybar-proto/src/manifest.rs) also collide across protocols with the same role names.
+[compile.rs](https://github.com/KodeyThomas/milkybar/blob/1b6a3ca36acc3452da830b0f59f5eb07f485e526/crates/milkybar-cli/src/compile.rs) writes `<Protocol>.mb` before full lowering finishes. A file named `Demo.mb` containing `protocol Demo` can be replaced by generated source when the destination is its parent. [Role artifact paths](../../crates/milkybar-proto/src/manifest.rs) also collide across protocols with the same role names.
 
 ## Changes
 

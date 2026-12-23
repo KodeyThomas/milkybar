@@ -13,7 +13,7 @@ At `1b6a3ca3` the local release CLI checked 177 protocol examples outside `examp
 | Run succeeded, generated secrecy check refused compilation | `kdf_confusion`, `kdf_labels`, `nonce_reuse`, `psk_channel`, `psk_corrupt`, `signed_dh_bip340` |
 | Execution and compilation refused an unavailable VM implementation | `kem_static_mlkem`, `signed_kem_ecdsa` |
 
-[Run](../../crates/milkybar-cli/src/vm_run.rs) and [compile](../../crates/milkybar-cli/src/compile.rs) have different checks. The [example script](../../scripts/check-examples.sh) exercises run without covering every compile outcome. A successful run alone cannot qualify a file for distribution.
+[Run](https://github.com/KodeyThomas/milkybar/blob/1b6a3ca36acc3452da830b0f59f5eb07f485e526/crates/milkybar-cli/src/vm_run.rs) and [compile](https://github.com/KodeyThomas/milkybar/blob/1b6a3ca36acc3452da830b0f59f5eb07f485e526/crates/milkybar-cli/src/compile.rs) have different checks. The [example script](../../scripts/check-examples.sh) exercises run without covering every compile outcome. A successful run alone cannot qualify a file for distribution.
 
 ## First pull request
 
