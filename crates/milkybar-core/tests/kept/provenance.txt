@@ -23,7 +23,10 @@ That parser is deleted. CI run 51415186854 compared every entry with it for the 
 with 3,000 more generated protocols of each of the seeds
   803a4b14bb96be29d3c7be652425caec98b6d1c0d375a0ea1897789605378300 (run 51411409187)
   f2e3dd8d5386d794b8c880c9bf765790ce09ecb2bc21804bfb347197a0ca70fe (run 51413295677)
-  e704254e6f09176485850ae457c3bae0564490cbc79ce1db99cfb6cd4d174218
+  e704254e6f09176485850ae457c3bae0564490cbc79ce1db99cfb6cd4d174218 (run 51415186854)
+Run 51411409187 has the conclusion failure. Every comparison with the parser passed in it, also that
+of the 3,000 protocols. After that, write_the_mutated_protocols failed, because a mutated text stopped
+the lexer of the parser, as described below. No file here is from that run.
 
 The files of generated and mutated protocols were written by CI run 51415186854 from the tests of
   d472dc1f61d9e4f6d1bad7141a01ce1962180bcb (branch scratch/r7-parser-last)
