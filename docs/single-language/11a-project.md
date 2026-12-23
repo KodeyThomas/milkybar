@@ -22,7 +22,7 @@ A `check` that leaves out the profile tests other limits than the build has. Two
 ```json
 {
   "format": "milkybar-project-1",
-  "language": "milkybar-0.1",
+  "language": "unified-0.3",
   "out": "build",
   "targets": [
     { "name": "approval", "root": "src/approval.mb" },
@@ -39,7 +39,7 @@ A `check` that leaves out the profile tests other limits than the build has. Two
 | Field | Meaning | If absent |
 |---|---|---|
 | `format` | Version of this file | Rejected |
-| `language` | [Language revision](SPEC.md#language-revision) of every root, as in `build.json`. <!-- lands-with-code: milkybar-0.1 --> Write `milkybar-0.1`. `unified-0.3` names the same revision and is still accepted. | Rejected |
+| `language` | [Language revision](SPEC.md#language-revision) of every root, as in `build.json`. <!-- lands-with-code: milkybar-0.1 --> Write `unified-0.3` today. A coming compiler change will accept `milkybar-0.1`, the same revision under its new name, and keep accepting `unified-0.3`. | Rejected |
 | `out` | Directory for builds | `build` |
 | `targets` | At least one target, in the order they run | Rejected |
 | `name` | Selects the target and names its directory in `out` | Rejected |

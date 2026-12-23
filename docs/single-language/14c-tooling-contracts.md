@@ -20,7 +20,7 @@ To gate a script or CI job on `check`, `test`, `build` or `run`, add `--json` an
 No flag chooses a language revision for a single source file. The compiler reads the file with the rules it implements.
 
 <!-- lands-with-code: milkybar-0.1 -->
-`milkybar --version` lists the [language revisions](SPEC.md#language-revision) that the binary accepts.
+`milkybar --version` prints the compiler version only. A coming change will make it list the [language revisions](SPEC.md#language-revision) that the binary accepts too.
 
 | Command | Flags | Machine-readable output |
 |---|---|---|
@@ -261,7 +261,7 @@ A build cannot record everything that source can say. If the manifest has no fie
 | A standalone entry from the former `compile` or `lower compile` | `lower exec` | Runs. No file is rewritten. | C60 |
 | The whole directory that the former `compile` wrote | `run` | Refused: it has no `build.json` or `current`. Run its entries with `lower exec`, or build from source. | C60 |
 | A handler build from before role families or `fifo-v1` | `run` | `unsupported`. Build again from source. | — |
-| A build whose `language` is `unified-0.3` <!-- lands-with-code: milkybar-0.1 --> | `run` | Runs. It names the same revision as `milkybar-0.1`. | — |
+| A build whose `language` is `unified-0.3` <!-- lands-with-code: milkybar-0.1 --> | `run` | Runs. It will keep running once new builds say `milkybar-0.1`, which names the same revision. | — |
 | An unknown `format`, `language`, `isa` or `gas_schedule`, also in a nested manifest or map | `run` | `unsupported`, code `V0004`. No fallback to an older reader. | C62 |
 | A missing or changed file, or manifests that contradict each other | `run` | `failed`, code `V0004`. Nothing runs. | C61, C175 |
 

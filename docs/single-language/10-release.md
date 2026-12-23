@@ -6,7 +6,7 @@
 
 ## Language revision
 
-The first signed-off revision is 0.1, identifier `milkybar-0.1`. Signing it off gives it a name to refer to. It doesn't promise stability: later 0.x revisions may change the language, as the [specification](SPEC.md#language-revision) says.
+The first signed-off revision will be 0.1, identifier `milkybar-0.1`. Signing it off gives it a name to refer to. It doesn't promise stability: later 0.x revisions may change the language, as the [specification](SPEC.md#language-revision) says.
 
 - [ ] New builds and project files write `milkybar-0.1`, and `unified-0.3` ones are still accepted.
 - [ ] `milkybar --version` lists the accepted revisions.
