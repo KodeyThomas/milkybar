@@ -55,6 +55,25 @@ a failure of any kind but the last. Wall time and memory are for investigation a
 The legacy rows are the pre-switch figures for the [default switch](10-release.md#default-switch).
 When the legacy commands go, move their last rows into that review.
 
+### For the default switch review
+
+Both frontends now read the same protocol, so their rows compare directly. In these figures the
+unified frontend is above the legacy one, and the release maintainer has to accept or reject each:
+
+| Figure | Legacy | Unified |
+|---|---:|---:|
+| Artifact bytes, 5 steps | 7,037 | 7,227 |
+| Artifact bytes, 20 steps | 38,464 | 45,164 |
+| Artifact bytes, 80 steps | 302,308 | 425,048 |
+| Entry sidecar bytes, 80 steps | 63,549 | 64,499 |
+| Files, any number of steps N | 2N + 6 | 2N + 7 |
+| Artifact passes, any number of steps | 4 | 8 |
+| Artifact passes, N constant assertions | 2N | 3N |
+
+The gap in artifact bytes grows with the number of steps. It comes from the `Bytes<1>` messages: the
+same protocol with `u8` messages gives 123,472 bytes for 80 steps. The `hash` and `threat` lines do
+not change the artifacts. Source maps and total output are smaller than the legacy ones at every size.
+
 ## Separate pull requests
 
 1. Index line starts once per file. In [sidecar generation](../../crates/milkybar-cli/src/exec.rs), resolve and sort the shared line table once per artifact. Preserve existing serialized bytes initially.
