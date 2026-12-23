@@ -203,7 +203,7 @@ def crashed(r): return isinstance(r[0], int) and (r[0] < 0 or r[0] == 101 or r[0
 
 def codes(r): return re.findall(r"^(?:error|unsupported|limited)\[([A-Z]\d+)\]: (.*)$", r[3] + r[2], re.M)
 
-def check(text, binary=RELEASE, limit=20): return run([binary, "check", "MAIN"], text, limit)
+def check(text, binary=RELEASE, limit=6): return run([binary, "check", "MAIN"], text, limit)
 
 def later(what):
     common = [["check", "--all", "MAIN"], ["audit", "MAIN"], ["inspect", "--ir", "MAIN"], ["fmt", "--check", "MAIN"]]
@@ -238,13 +238,15 @@ def study(name, make):
         growth = []
         for n in range(1, top + 1):
             s = check(make(n)[0])[1]
-            if s > 0.3: growth.append((n, round(s, 2)))
+            if s > 0.1: growth.append((n, round(s, 2)))
+            if s > 3: break
         lines.append(f"SLOW {name} | {growth[:12]}")
     text, what = make(top)
     slow = check(text)[1]
     if slow > 2: lines.append(f"SLOW {name} | check of {top} takes {slow:.1f}s")
-    for binary, limit in ((RELEASE, 30), (DEBUG, 120)):
-        for args in ([["check", "MAIN"]] if binary == DEBUG else []) + later(what):
+    for binary, limit in ((RELEASE, 10), (DEBUG, 40)):
+        if slow > 2 and binary == DEBUG: break
+        for args in [["check", "--all", "MAIN"], ["test" if what == "fn" else "run", "MAIN"]] if binary == DEBUG else later(what):
             r = run([binary] + args, text, limit)
             tag = f"{'debug' if binary == DEBUG else 'release'} {args[0]}"
             if crashed(r): lines.append(f"CRASH {name} | n={top} {tag} | {r[0]} {(r[3] + r[2]).strip().splitlines()[-2:]}")
@@ -252,8 +254,8 @@ def study(name, make):
             elif r[1] > (5 if binary == RELEASE else 40): lines.append(f"SLOW {name} | n={top} {tag} {r[1]:.1f}s")
             elif binary == RELEASE and r[0] != 0 and args[0] != "fmt": lines.append(f"EXIT {name} | n={top} {tag} | {r[0]} {(codes(r) or [(r[3] + r[2]).strip().splitlines()[-1:]])[0]}")
     deep, _ = make(30000)
-    for binary, args in ((RELEASE, ["check", "MAIN"]), (DEBUG, ["check", "MAIN"]), (RELEASE, ["fmt", "--check", "MAIN"]), (DEBUG, ["fmt", "--check", "MAIN"])):
-        r = run([binary] + args, deep, 60)
+    for binary, args in ((RELEASE, ["check", "MAIN"]), (DEBUG, ["check", "MAIN"]), (RELEASE, ["fmt", "--check", "MAIN"])):
+        r = run([binary] + args, deep, 20)
         found = [c for c, _ in codes(r)]
         tag = f"{'debug' if binary == DEBUG else 'release'} {args[0]}"
         if crashed(r): lines.append(f"CRASH {name} | n=30000 {tag} | {r[0]} {(r[3] + r[2]).strip().splitlines()[-2:]}")
@@ -273,10 +275,14 @@ def pair(env, one, two):
     name = f"{env}: {one} / {two}"
     if r[0] != 0: return f"SKIP {name} | {codes(r)[:1]}"
     for n in (8, 14, 20, 26, 40, 60):
-        r = check(make(n)[0], limit=10)
+        r = check(make(n)[0], limit=4)
         if crashed(r): return f"CRASH {name} | n={n} {r[0]}"
-        if r[0] == "timeout" or r[1] > 3:
-            times = [(k, round(check(make(k)[0], limit=30)[1], 2)) for k in range(max(1, n - 8), n + 1)]
+        if r[0] == "timeout" or r[1] > 1:
+            times = []
+            for k in range(1, n + 1):
+                s = check(make(k)[0], limit=4)[1]
+                if s > 0.05: times.append((k, round(s, 2)))
+                if s > 1.5: break
             return f"SLOW {name} | n={n} | {times}"
         if r[0] != 0:
             if codes(r)[:1] and codes(r)[0][0] == "L0102": break
@@ -292,20 +298,22 @@ def main():
         jobs.append((study, (f"{place} body / {form}", lambda n, p=place, k=form: body(p, k, n))))
     for env, one, two in itertools.product(["function", "role", "algebra"], WRAPS, WRAPS):
         if one != two: jobs.append((pair, (env, one, two)))
-    done = []
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        for f in [pool.submit(f, *a) for f, a in jobs]:
-            try: done.append(f.result())
-            except Exception as e: done.append(f"ERROR {e!r}")
-    text = "\n".join(done)
-    open("nesting.txt", "w").write(text + "\n")
-    count = collections.Counter(l.split(" ")[0] for l in text.splitlines())
-    print(dict(count))
-    for word in ("ERROR", "CRASH", "TIMEOUT", "SLOW", "DEEP", "REFUSED", "EXIT"):
-        found = [l for l in text.splitlines() if l.startswith(word)]
-        print(f"\n===== {word}: {len(found)}"); print("\n".join(found[:400]))
-    print("\n===== LIMIT"); print("\n".join(l for l in text.splitlines() if l.startswith("LIMIT")))
-    print("\n===== SKIP"); print("\n".join(l for l in text.splitlines() if l.startswith("SKIP") and ": " not in l.split("|")[0]))
+    shard, shards = int(sys.argv[1]), int(sys.argv[2])
+    jobs = [j for i, j in enumerate(sorted(jobs, key=lambda j: j[0] is study)) if i % shards == shard]
+    started, out, lock = time.time(), open("nesting.txt", "w"), threading.Lock()
+    def one(job):
+        f, a = job
+        if time.time() - started > 40 * 60: text = f"NOTRUN {a if f is pair else a[0]}"
+        else:
+            try: text = f(*a)
+            except Exception as e: text = f"ERROR {a[0]} {e!r}"
+        with lock:
+            out.write(text + "\n"); out.flush()
+            for line in text.splitlines():
+                if not line.startswith(("FAST", "SKIP")): print(line, flush=True)
+    with ThreadPoolExecutor(os.cpu_count()) as pool: list(pool.map(one, jobs))
+    out.close()
+    print(dict(collections.Counter(l.split(" ")[0] for l in open("nesting.txt"))))
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["print"]:

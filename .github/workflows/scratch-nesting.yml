@@ -10,7 +10,11 @@ permissions:
 jobs:
   explore:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -19,9 +23,9 @@ jobs:
           save-if: false
       - run: cargo build --locked -p milkybar-cli
       - run: cargo build --release --locked -p milkybar-cli
-      - run: python3 .scratch-nesting/explore.py
+      - run: python3 .scratch-nesting/explore.py ${{ matrix.shard }} 3
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: nesting
+          name: nesting-${{ matrix.shard }}
           path: nesting.txt
