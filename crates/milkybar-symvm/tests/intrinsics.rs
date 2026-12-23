@@ -1,3 +1,6 @@
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -7,6 +10,7 @@ use milkybar_proto::drive::{self, Executor, Stop};
 use milkybar_symvm::pin::PINS;
 use milkybar_symvm::{Codec, Group, Input, Intrinsic, Lift, Node, Reason, Unknown, lift};
 use milkybar_vm::{Outcome, Profile, U256};
+use replay::{Frontend, on_both};
 
 fn profile() -> Profile {
     Profile {
@@ -60,13 +64,13 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
 }
 
 fn lifts(
+    frontend: Frontend,
     bind: impl Fn(&LoweredSet, &Group) -> Vec<Intrinsic>,
 ) -> Vec<(String, Result<Lift, Unknown>)> {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let source = std::fs::read_to_string(root.join("examples/corpus/schnorr_fiat_shamir.mb"));
-    let proto = milkybar_core::parser::parse_str(&source.unwrap()).unwrap();
-    let g = milkybar_proto::generate(&proto).unwrap();
-    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).unwrap();
+    let root = frontend.read(&source.unwrap()).unwrap();
+    let (g, artifacts) = root.lower(&profile()).unwrap();
     let c = &g.curve;
     let generators: Vec<[U256; 2]> = c.generators.iter().map(|g| g.affine.map(word)).collect();
     let group = Group::new(word(c.order), c.descriptor.map(word), &generators).unwrap();
@@ -112,7 +116,11 @@ fn lifted<'a>(lifts: &'a [(String, Result<Lift, Unknown>)], symbol: &str) -> &'a
 
 #[test]
 fn every_entry_lifts_whole_through_the_pinned_meanings() {
-    let lifts = lifts(intrinsics);
+    on_both(every_entry_lifts_whole);
+}
+
+fn every_entry_lifts_whole(frontend: Frontend) {
+    let lifts = lifts(frontend, intrinsics);
     assert_eq!(lifts.len(), 5);
     for (symbol, l) in &lifts {
         assert!(l.is_ok(), "{symbol}: {l:?}");
@@ -182,7 +190,7 @@ fn unbound(lifts: &[(String, Result<Lift, Unknown>)]) {
 
 #[test]
 fn a_body_that_is_not_the_pinned_one_is_unknown() {
-    unbound(&lifts(|set, g| {
+    let other_bodies = |set: &LoweredSet, g: &Group| {
         let mut bound = intrinsics(set, g);
         for i in &mut bound {
             if let Some(h) = &mut i.body_sha256 {
@@ -190,23 +198,27 @@ fn a_body_that_is_not_the_pinned_one_is_unknown() {
             }
         }
         bound
-    }));
+    };
+    on_both(|frontend| unbound(&lifts(frontend, other_bodies)));
 }
 
 #[test]
 fn a_row_named_with_another_meaning_is_unknown() {
-    unbound(&lifts(|set, g| {
+    let other_meanings = |set: &LoweredSet, g: &Group| {
         let mut bound = intrinsics(set, g);
         let meanings: Vec<_> = bound.iter().map(|i| i.meaning).collect();
         for (i, m) in bound.iter_mut().zip(meanings.iter().cycle().skip(1)) {
             i.meaning = *m;
         }
         bound
-    }));
+    };
+    on_both(|frontend| unbound(&lifts(frontend, other_meanings)));
 }
 
 #[test]
 fn without_the_binding_the_codec_bodies_stop_the_lift() {
-    let lifts = lifts(|_, _| Vec::new());
-    assert!(lifts.iter().any(|(_, l)| l.is_err()));
+    on_both(|frontend| {
+        let lifts = lifts(frontend, |_, _| Vec::new());
+        assert!(lifts.iter().any(|(_, l)| l.is_err()));
+    });
 }
