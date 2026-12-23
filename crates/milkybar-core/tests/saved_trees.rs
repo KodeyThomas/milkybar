@@ -1,3 +1,5 @@
+#[path = "common/errors.rs"]
+mod errors;
 #[path = "common/trees.rs"]
 mod trees;
 
@@ -14,8 +16,11 @@ use trees::{Entry, TAGS, entries, read, write};
 const SAVED: &str = include_str!("trees/legacy.txt");
 const INPUTS: &str = include_str!("inputs.txt");
 const END: &str = "\n%%%%\n";
+const ERRORS: &str = include_str!("kept/errors.txt");
+const SOURCES: &str = include_str!("kept/sources.txt");
+const TREES: &str = include_str!("kept/trees.txt");
 
-fn digest(source: &str) -> String {
+fn digest(source: impl AsRef<[u8]>) -> String {
     let digest = Sha256::digest(source);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -95,6 +100,68 @@ fn every_saved_tree_is_the_one_of_the_legacy_parser() {
         differences[..differences.len().min(5)].join("\n")
     );
     assert_eq!(sources.len(), entries.len());
+}
+
+#[test]
+fn every_kept_error_is_the_one_of_the_legacy_parser() {
+    let mut kept = entries(ERRORS).into_iter();
+    for (name, source) in sources() {
+        let Err(errors) = parse_str(&source) else {
+            continue;
+        };
+        let (sha256, text) = (digest(&source), errors::write(&errors));
+        let entry = (kept.next())
+            .filter(|entry| (entry.name, entry.sha256, entry.text) == (&*name, &*sha256, &*text))
+            .unwrap_or_else(|| panic!("the next entry must be:\n== {name} {sha256}\n{text}"));
+        assert_eq!(errors::read(entry.text), errors, "{name} {sha256}");
+    }
+    assert!(kept.next().is_none());
+}
+
+#[test]
+fn every_kept_tree_is_the_one_of_the_legacy_parser() {
+    let sources: Vec<_> = SOURCES.split_terminator(END).collect();
+    let entries = entries(TREES);
+    assert_eq!(sources.len(), entries.len());
+    for (source, entry) in sources.into_iter().zip(&entries) {
+        assert_eq!(entry.sha256, digest(source), "{}\n{source}", entry.name);
+        let tree = parse_str(source).unwrap_or_else(|errors| panic!("{errors:?}\n{source}"));
+        assert_eq!(entry.text, write(&tree), "{}\n{source}", entry.name);
+        assert_eq!(entry.tree(), Some(tree), "{}\n{source}", entry.name);
+    }
+}
+
+#[test]
+fn every_refused_text_has_its_errors() {
+    let (saved, kept) = (entries(SAVED), entries(ERRORS));
+    let refused: Vec<_> = (saved.iter())
+        .filter_map(|entry| {
+            Some((
+                entry.name,
+                entry.sha256,
+                entry.text.strip_prefix("refused ")?,
+            ))
+        })
+        .collect();
+    let first = |entry: &Entry<'static>| errors::read(entry.text)[0].code;
+    let kept: Vec<_> = (kept.iter())
+        .map(|entry| (entry.name, entry.sha256, first(entry)))
+        .collect();
+    assert_eq!(kept, refused);
+}
+
+#[test]
+fn the_kept_files_have_their_recorded_digests() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/kept");
+    let provenance = fs::read_to_string(directory.join("provenance.txt")).unwrap();
+    let listed: Vec<_> = (provenance.lines())
+        .filter_map(|line| line.trim_start().split_once("  "))
+        .filter(|(sha256, _)| sha256.len() == 64)
+        .map(|(sha256, file)| (sha256.to_string(), file))
+        .collect();
+    let found = ["errors.txt", "expressions.txt", "sources.txt", "trees.txt"]
+        .map(|file| (digest(fs::read(directory.join(file)).unwrap()), file));
+    assert_eq!(listed, found);
 }
 
 #[test]

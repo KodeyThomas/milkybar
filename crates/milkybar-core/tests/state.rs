@@ -9,7 +9,7 @@ use milkybar_core::runtime::{OsRng, Replay, replay};
 use milkybar_core::span::Severity;
 use milkybar_core::term::Value;
 use milkybar_core::token::TokenKind;
-use milkybar_core::{ast, group, parser, span};
+use milkybar_core::{ast, group, span};
 
 fn proto(items: &str, body: &str) -> String {
     format!(

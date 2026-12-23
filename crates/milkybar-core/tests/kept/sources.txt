@@ -1,0 +1,2573 @@
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Verifier = 1; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.s healing after step commit;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal never { Prover.x == Verifier.c };
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { corrupt Prover; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { rom programmable; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { interleave; rom programmable; corrupt Verifier; leak Prover.k; network passive; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { leak Prover.x; leak Verifier.s; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x forward; goal secrecy Prover.x forward after step commit;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { corrupt Prover after step commit; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal never { Prover.x * G != Verifier.X };
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { interleave; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Verifier.c;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.k; goal secrecy Prover.k; goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol P {
+        role A { let m = random(Bytes<4>); }
+        role B {}
+        step s { A -> B: m; }
+        verify B { assert m == m; }
+        threat { leak A.m; }
+        goal secrecy A.m;
+        goal agreement B accepts with A on { m };
+        goal never { A.m[0..2] ++ B.m[2..4] == B.m };
+    }
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal agreement Verifier accepts with Prover on { X, R } non_injective;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal zero_knowledge Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 8; sessions Verifier = 1; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { corrupt Verifier, Prover after step respond; corrupt Prover; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { corrupt Verifier, Prover; corrupt Prover; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { network passive; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat {  }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { leak Prover.s after step commit; leak Prover.x; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+
+%%%%
+protocol P {
+        group G = Secp256k1 encoding sec1_compressed hash sha256;
+        group H = Secp256k1 encoding sec1_compressed hash sha256;
+        group Secp256k1 encoding sec1_compressed hash sha256;
+        group K = Secp256k1 encoding sec1_compressed hash sha256;
+        role A { secret m = random(Scalar); nonce r = random(Scalar); }
+        role B { }
+        step s {
+            A { let C = m * H + r * K; let U = H; let V = K + G; }
+            A -> B: C; A -> B: U; A -> B: V;
+        }
+        verify A { assert C - r * K == H * m; assert H != K; assert G != H; }
+        verify B { assert U == H; assert V - G == K; assert C != U; }
+    }
+%%%%
+protocol P {
+        group G = Secp256k1 encoding sec1_compressed hash sha256;
+        role A { secret x = random(Scalar); let ten = 10 * G; }
+        role B { }
+        step s { A { let X = x * G; } A -> B: X; B { let Y = X + G; assert Y == X; } B -> A: Y; }
+        verify A { assert X == x * G; }
+        verify B { assert X == X; }
+    }
+%%%%
+protocol P {
+        group G = Ristretto255;
+        role A { knows B.Y; secret x = random(Scalar); public X = x * G; }
+        role B { secret y = random(Scalar); public Y = y * G; knows A.X; let S = y * X; }
+        role C { knows A.X; secret z = random(Scalar); let T = z * X; }
+        step s {
+            A { let S = x * Y; let ok = X == X; nonce w = random(Scalar); let W = w * S; }
+            A -> B: ok;
+            A { let O = X - X; } A -> B: O;
+            B { let Z = O + Y; let same = O == -O; } B -> A: Z; B -> A: same;
+        }
+        verify A { assert Z == Y; assert inv(w) * W == S; assert same; }
+        verify C { assert inv(z) * T == X; }
+        verify { assert A.S == B.S; }
+    }
+%%%%
+protocol P {
+    group G = Secp256k1 encoding sec1_compressed hash sha256;
+    role A { secret a = random(Scalar); }
+    role B { secret b = random(Scalar); }
+    step s {
+        A { let X = a * G; } A -> B: X;
+        B { let Y = G * b; let kb = b * X; } B -> A: Y;
+        A { let ka = Y * a; }
+    }
+    verify A { assert X == G * a; assert ka == a * Y; }
+    verify { assert A.ka == B.kb; assert A.a * B.Y == B.b * A.X; }
+}
+%%%%
+// Interactive Schnorr Proof of Knowledge
+protocol Schnorr {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s = k + c * x;
+        }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert s * G == R + c * X;
+    }
+}
+
+%%%%
+protocol P {
+        group G = Secp256k1 encoding sec1_compressed hash sha256;
+        role A { nonce r = random(Scalar); let half = inv(2); public Q = 3 * G; }
+        role B { knows A.Q; }
+        step s {
+            A { let R = inv(r) * G; let N = -r * G; let D = 2 * R - N; let M = -Q; }
+            A -> B: half; A -> B: R; A -> B: N; A -> B: D; A -> B: M;
+            B { let one = half + half; let less = one - half * 3; let E = (D + N) * half; }
+            B -> A: less;
+            B -> A: E;
+        }
+        verify A { assert r * R == G; assert E == R; assert less == -half; assert N != R; }
+        verify B { assert M + Q == G - G; assert Q == G * 3; }
+    }
+%%%%
+protocol P {
+        group G = Secp256k1 encoding sec1_compressed hash sha256;
+        role A { knows B.Y; secret x = random(Scalar); public X = x * G; }
+        role B { secret y = random(Scalar); public Y = y * G; knows A.X; let S = y * X; }
+        role C { knows A.X; secret z = random(Scalar); let T = z * X; }
+        step s {
+            A { let S = x * Y; let ok = X == X; nonce w = random(Scalar); let W = w * S; }
+            A -> B: ok;
+            A { let O = X - X; } A -> B: O;
+            B { let Z = O + Y; let same = O == -O; } B -> A: Z; B -> A: same;
+        }
+        verify A { assert Z == Y; assert inv(w) * W == S; assert same; }
+        verify C { assert inv(z) * T == X; }
+        verify { assert A.S == B.S; }
+    }
+%%%%
+protocol P {
+        group G = Ristretto255 encoding ristretto255 hash sha256;
+        group H = Ristretto255;
+        group Ristretto255 encoding ristretto255 hash sha256;
+        group K = Ristretto255 encoding ristretto255 hash sha256;
+        role A { secret m = random(Scalar); nonce r = random(Scalar); }
+        role B { }
+        step s {
+            A { let C = m * H + r * K; let U = H; let V = K + G; }
+            A -> B: C; A -> B: U; A -> B: V;
+        }
+        verify A { assert C - r * K == H * m; assert H != K; assert G != H; }
+        verify B { assert U == H; assert V - G == K; assert C != U; }
+    }
+%%%%
+// Interactive Schnorr Proof of Knowledge
+protocol Schnorr {
+    group G = Secp256k1 encoding sec1_compressed hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s = k + c * x;
+        }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert s * G == R + c * X;
+    }
+}
+
+%%%%
+protocol P {
+        group G = Secp256k1 encoding sec1_compressed hash sha256;
+        role A { secret x = random(Scalar); public Two = 2 * G; }
+        role B { knows A.Two; }
+        step s { A { let X = x * G; } A -> B: X; B { let Y = X + Two; } B -> A: Y; }
+        verify A { assert Y - X == G; }
+        verify B { assert Y != X; }
+        verify { assert A.x * G == B.X; assert A.x * G == B.Y; }
+    }
+%%%%
+protocol P {
+        group G = Ristretto255;
+        role A { nonce r = random(Scalar); let half = inv(2); public Q = 3 * G; }
+        role B { knows A.Q; }
+        step s {
+            A { let R = inv(r) * G; let N = -r * G; let D = 2 * R - N; let M = -Q; }
+            A -> B: half; A -> B: R; A -> B: N; A -> B: D; A -> B: M;
+            B { let one = half + half; let less = one - half * 3; let E = (D + N) * half; }
+            B -> A: less;
+            B -> A: E;
+        }
+        verify A { assert r * R == G; assert E == R; assert less == -half; assert N != R; }
+        verify B { assert M + Q == G - G; assert Q == G * 3; }
+    }
+%%%%
+protocol P {
+        group G = Ristretto255;
+        role A { secret x = random(Scalar); public Two = 2 * G; }
+        role B { knows A.Two; }
+        step s { A { let X = x * G; } A -> B: X; B { let Y = X + Two; } B -> A: Y; }
+        verify A { assert Y - X == G; }
+        verify B { assert Y != X; }
+        verify { assert A.x * G == B.X; assert A.x * G == B.Y; }
+    }
+%%%%
+protocol P {
+    group G = Ristretto255;
+    role A { secret a = random(Scalar); }
+    role B { secret b = random(Scalar); }
+    step s {
+        A { let X = a * G; } A -> B: X;
+        B { let Y = G * b; let kb = b * X; } B -> A: Y;
+        A { let ka = Y * a; }
+    }
+    verify A { assert X == G * a; assert ka == a * Y; }
+    verify { assert A.ka == B.kb; assert A.a * B.Y == B.b * A.X; }
+}
+%%%%
+protocol P {
+        group G = Ristretto255;
+        role A { secret x = random(Scalar); let ten = 10 * G; }
+        role B { }
+        step s { A { let X = x * G; } A -> B: X; B { let Y = X + G; assert Y == X; } B -> A: Y; }
+        verify A { assert X == x * G; }
+        verify B { assert X == X; }
+    }
+%%%%
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); } verify A { assert "x" == "x"; } }
+%%%%
+protocol T { group G = Ristretto255; role A { } step s { A { assert G == G; } } }
+%%%%
+protocol T { group G = Ristretto255; role A { let b = true; let h = hash("t", b); } }
+%%%%
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); let h = hash_scalar("t", "s", x); } }
+%%%%
+protocol T { group G = Ristretto255; role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } step y { A_step_x { let c = b + b; } } step x_step_y { A { let d = a + a; } } }
+%%%%
+protocol T { group G = Ristretto255; role A { let s = "x"; } }
+%%%%
+protocol T { group G = Ristretto255; role A { } role B { } step a { A { let s = "x"; } A -> B: s; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = G * k; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = k + c * x;let v2 = (k - (x - j)) * G;let v3 = k + c * x; } reveal Alice -> Carol: v0;Alice -> Bob: v3;reveal Alice -> Carol: v3;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = k + c * x;let v2 = k + c * x;let v3 = (j * c) == one * 1; } reveal Alice -> Bob: v0;reveal Alice -> Bob: v1; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = k; }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k == x; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; let t = s; } Alice -> Bob: s; Alice -> Bob: t; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = ((j + x) + one) * G;let v1 = c * B - G * one;secret v2 = (x - j) + 0 * one; } Alice -> Bob: v0;Alice -> Bob: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (x - (x - x)) * B - G * one;assert ((k + x) * c) * G != ((k + x) * c) * B;let v2 = k + c * x;let v3 = k + c * x;let v4 = -(k) * G; } reveal Alice -> Bob: v0;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = c * G;let v1 = k + c * x;let v2 = k + c * x;let v3 = k + c * x;let v4 = k + c * x;let v5 = k + c * x; } reveal Alice -> Carol: v0;Alice -> Carol: v2;Alice -> Bob: v3;Alice -> Carol: v3;Alice -> Bob: v5;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; let t = x - k; } Alice -> Bob: s; Alice -> Bob: t; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k * c) * B - G * one;assert x * G != x * B;let v2 = (k + x) * G;let v3 = (x - j) == one * 1; } Alice -> Bob: v2;Alice -> Bob: v3; } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = s[0..1]; } reveal A -> B: x; }
+            }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = (k - k) == one * 1;let v2 = ((k + x) * k) + 0 * one; } Alice -> Carol: v1;reveal Alice -> Bob: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = j + 0 * one;let v1 = j * B - G * one;let v2 = k + c * x;secret v3 = v0 + 0 * one;let v4 = (one - x) + 0 * one;assert (v4 * v0) * G != (v4 * v0) * B; } Alice -> Bob: v0;Alice -> Carol: v1;Alice -> Carol: v2;Alice -> Carol: v3;Alice -> Bob: v4;Alice -> Carol: v4;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = ((x - j) - j) * B - G * one;let v1 = k + c * x;secret v2 = k + 0 * one;assert (x - j) * G != (x - j) * B;let v4 = (x - j) * G; } Alice -> Bob: v0;Alice -> Carol: v1;Alice -> Carol: v2;Alice -> Carol: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert j * G != j * B;assert (c * (k + x)) * G != (c * (k + x)) * B;let v2 = one * G;let v3 = k + c * x;let v4 = k + c * x;let v5 = (k + x) + 0 * one; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; let t = j + x; } Alice -> Bob: s; Alice -> Bob: t; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; } Alice -> Bob: s; reveal Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one + 0 * one;let v1 = (((k + x) * x) + x) == one * 1;let v2 = (x - j) * B - G * one; } Alice -> Carol: v0;Alice -> Bob: v1;reveal Alice -> Carol: v1; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = x + 0 * one;let v1 = -(c) == one * 1;let v2 = ((x - j) + x) * G;secret v3 = ((x - j) * x) + 0 * one; } Alice -> Bob: v1;Alice -> Carol: v3;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = (k + 1) * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one * G;assert -(k) * G != -(k) * B;let v2 = (k * (k + x)) * B - G * one;let v3 = k + c * x;let v4 = k + c * x;let v5 = k + c * x; } Alice -> Carol: v3;reveal Alice -> Bob: v4;Alice -> Carol: v5;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (j - one) * G;secret v1 = ((x - j) - c) + 0 * one;let v2 = k + c * x;let v3 = one + 0 * one;let v4 = k + c * x;let v5 = k + c * x; } Alice -> Bob: v1;reveal Alice -> Carol: v2;reveal Alice -> Carol: v3;reveal Alice -> Bob: v5;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + 0 * one;let v1 = (j * x) == one * 1;let v2 = k + c * x;let v3 = ((k + x) + v0) == one * 1;secret v4 = j + 0 * one;let v5 = k + c * x; } Alice -> Bob: v0;Alice -> Bob: v2;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x == one; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret t = k + x; } Alice -> Bob: t; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k + x; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = M.mac(open, G); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = k * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x); } reveal Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k + x - (k + 0); } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; } Alice -> Bob: s; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert one * G != one * B;let v1 = one + 0 * one;let v2 = ((c + (k + x)) + one) == one * 1;let v3 = j + 0 * one; } Alice -> Bob: v1;Alice -> Bob: v3;Alice -> Carol: v3;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x * k; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one * B - G * one;let v1 = k + c * x;let v2 = ((k + x) - (x - j)) * B - G * one;let v3 = ((x - j) * c) * G; } Alice -> Carol: v0;Alice -> Carol: v1; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert ((k + x) - x) * G != ((k + x) - x) * B;let v1 = one * G;let v2 = ((x - j) * j) + 0 * one;secret v3 = -((k + x)) + 0 * one; } Alice -> Bob: v1;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (x - j) * G;let v1 = k + c * x;let v2 = k + c * x;let v3 = (one - (k + x)) + 0 * one;secret v4 = (x - j) + 0 * one;let v5 = -(((k + x) + one)) + 0 * one; } Alice -> Carol: v1;Alice -> Carol: v2;Alice -> Bob: v5;Alice -> Carol: v5; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = ((k + x) - c) * B - G * one;assert x * G != x * B;let v2 = k + c * x; }  } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = M.mac(open, x); } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k + x) * G;secret v1 = x + 0 * one;let v2 = ((k + x) - x) * G; } Alice -> Carol: v1;Alice -> Bob: v2;Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+                role A { secret x = random(Scalar); nonce k = random(Scalar); }
+                role B {}
+                step s { A {  let s = k + x; } A -> B: s; }
+                verify B { assert s * G != G; }
+                threat { sessions A = 2, B = 2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, k); } reveal Alice -> Bob: k; Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = -(one) + 0 * one;let v1 = k + 0 * one;assert -(v1) * G != -(v1) * B;let v3 = (c + k) + 0 * one; } Alice -> Bob: v0;Alice -> Carol: v0;reveal Alice -> Carol: v3; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, k + 0); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = x * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; let t = k + 2 * x; } Alice -> Bob: s; Alice -> Bob: t; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let c = E.enc(k, n, "a", x); let d = E.enc(k, n, "b", 7); } Alice -> Bob: n; Alice -> Bob: c; Alice -> Bob: d; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x * B; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = (j * c) + 0 * one;let v1 = (j * (k + x)) == one * 1;assert (c + (x - j)) * G != (c + (x - j)) * B; } Alice -> Carol: v1;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = (x - j) + 0 * one;assert one * G != one * B;let v2 = k + c * x;let v3 = k + c * x;secret v4 = -((x - j)) + 0 * one; } Alice -> Bob: v0;reveal Alice -> Bob: v3;Alice -> Carol: v3;Alice -> Carol: v4;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k + one * x; let w = v; } Alice -> Bob: w; Alice -> Carol: w; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (one - (x - j)) * B - G * one;let v1 = k + c * x;let v2 = (c + (x - j)) * G;secret v3 = (j + one) + 0 * one;let v4 = k + c * x; } reveal Alice -> Carol: v0;Alice -> Carol: v1;Alice -> Carol: v3;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); secret y: Scalar = 5; }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = -y * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, k); } Alice -> Bob: h; reveal Alice -> Bob: x; reveal Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k + x) + 0 * one;let v1 = k + c * x;let v2 = (x - j) * G;let v3 = k + c * x;let v4 = (one + (x - j)) == one * 1;let v5 = k + c * x; } Alice -> Carol: v2;reveal Alice -> Carol: v3; } }
+%%%%
+protocol T { group G = Ristretto255;
+                role P { secret x = random(Scalar); nonce k = random(Scalar); }
+                role V {}
+                step s { P { let s = k + x; } P -> V: s; }  }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (j + one) + 0 * one;let v1 = k + c * x;let v2 = (x - j) == one * 1;let v3 = ((k + x) * k) * B - G * one;let v4 = (x - one) == one * 1;let v5 = k + c * x; } Alice -> Carol: v0;Alice -> Bob: v1;Alice -> Carol: v2;reveal Alice -> Bob: v4;Alice -> Bob: v5; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = j + 0 * one;let v1 = c + 0 * one;assert (k + x) * G != (k + x) * B;let v3 = (c - k) == one * 1;let v4 = (x - c) + 0 * one; } reveal Alice -> Bob: v0;Alice -> Carol: v0;Alice -> Bob: v1;reveal Alice -> Carol: v3;reveal Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = x + 0 * one;let v1 = k + c * x;secret v2 = c + 0 * one;let v3 = (k + x) + 0 * one;let v4 = -((v3 + v0)) + 0 * one;let v5 = k + c * x; } Alice -> Bob: v0;Alice -> Carol: v1;reveal Alice -> Bob: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x * y, k); let g = h; } Alice -> Bob: g; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, k, j + 0); } Alice -> Bob: h; reveal Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = B - G; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k * c) + 0 * one;let v1 = k + c * x;let v2 = (((k + x) * c) + v0) + 0 * one;let v3 = one * G; } reveal Alice -> Carol: v2;Alice -> Bob: v3;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; } reveal Alice -> Bob: s; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = (x - (x - j)) + 0 * one;let v1 = (c + (x - j)) * B - G * one;let v2 = (j + (x - j)) + 0 * one;assert (x * k) * G != (x * k) * B;let v4 = k + c * x;let v5 = x == one * 1; } Alice -> Carol: v0;Alice -> Bob: v1;Alice -> Carol: v1;Alice -> Bob: v4;Alice -> Carol: v4;Alice -> Bob: v5;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k + 2 * j; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = -x * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + 0 * one;assert (v0 - k) * G != (v0 - k) * B;let v2 = (c - (k + x)) == one * 1;assert j * G != j * B;let v4 = (k - x) + 0 * one; } Alice -> Bob: v0;Alice -> Carol: v0;reveal Alice -> Bob: v2;Alice -> Carol: v2;reveal Alice -> Bob: v4;Alice -> Carol: v4; } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = n[0..8]; } reveal A -> B: x; }
+            }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = 2 * k + x; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (j - (x - j)) + 0 * one;assert ((k + x) - (c + v0)) * G != ((k + x) - (c + v0)) * B;assert (x - (x - v0)) * G != (x - (x - v0)) * B;let v3 = k + c * x;let v4 = -(((k + x) + (x - j))) + 0 * one;let v5 = (j + c) == one * 1; } reveal Alice -> Bob: v3;Alice -> Bob: v4;reveal Alice -> Carol: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = one + 2; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+                role A { secret x = random(Scalar);  }
+                role B {}
+                step s { A { nonce k = random(Scalar); let s = k + x; } A -> B: s; }
+                verify B { assert s * G != G; }
+                threat { sessions A = 2, B = 2; } }
+%%%%
+protocol P {
+    group G = Ristretto255;
+    group H = Ristretto255;
+    fn pk(s: Scalar) -> Point { s * G }
+fn pk_scalar(s: Scalar) -> Scalar { -(s + 1) }
+fn commit(m: Scalar, P: Point) -> Point { let a = m * H; let b = pk(m) - P; a + b }
+fn respond(k: Scalar, c: Scalar, x: Scalar) -> Scalar { let cx = c * x; k + cx }
+fn accepts(s: Scalar, R: Point, c: Scalar, X: Point) -> Bool {
+            let left = pk(s); let right = R + c * X; left == right }
+role Alice {
+        secret x = random(Scalar);
+        public X = pk(x);
+        let Y = commit(3, pk(pk_scalar(1)));
+    }
+    role Bob { knows Alice.X; }
+    step first {
+        Alice { nonce k = random(Scalar); let R = pk(k); }
+        Alice -> Bob: R;
+        Bob { let c = random(Scalar); }
+        Bob -> Alice: c;
+    }
+    step second {
+        Alice { let s = respond(k, c, x); }
+        Alice -> Bob: s;
+        Bob { assert accepts(s, R, c, X); let ok = accepts(s, R, c, X); }
+    }
+    verify Bob { assert ok; }
+}
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let s = k + x; let h = hash("t", x, k); } Alice -> Bob: h; Alice -> Bob: s; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (x + j) + 0 * one;let v1 = k + c * x;let v2 = k + c * x; } Alice -> Bob: k;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x; } reveal Alice -> Bob: v; reveal Alice -> Carol: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = ((x - j) - one) + 0 * one;let v1 = k + c * x;let v2 = (k + x) * B - G * one;let v3 = ((k + x) - j) + 0 * one;let v4 = j + 0 * one;let v5 = k + c * x; } reveal Alice -> Bob: v1;reveal Alice -> Bob: v3;Alice -> Carol: v3; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = -(c) + 0 * one;let v1 = ((k - (x - j)) + one) + 0 * one;let v2 = ((x - j) * c) + 0 * one; } Alice -> Carol: v0; } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = n ++ r; } A -> B: x; }
+            }
+%%%%
+ protocol P { group G = Ristretto255; fn commit(m: Scalar, r: Scalar) -> Bytes { let h = hash("t", m, r); h }
+                role Alice { secret x = random(Scalar); nonce k = random(Scalar); }
+                role Bob {}
+                step s { Alice { let h = commit(x, k); } reveal Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert (x - k) * G != (x - k) * B;let v1 = k + c * x;let v2 = ((j * c) + j) == one * 1;let v3 = j + 0 * one;let v4 = (c - (x + k)) * G;let v5 = k + c * x; } reveal Alice -> Bob: v2;Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k * G + x * B; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); let c = x; }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = c * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = one; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert ((k + x) + k) * G != ((k + x) + k) * B;secret v1 = c + 0 * one;let v2 = (k + x) * B - G * one;assert x * G != x * B;let v4 = k + c * x;let v5 = k + c * x; } reveal Alice -> Bob: v2;Alice -> Carol: v2;Alice -> Bob: v5; } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = (b"ab" ++ s)[0..2]; } A -> B: x; }
+            }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = s == s; } A -> B: x; }
+            }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, k); } Alice -> Bob: h; reveal Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; public y = x + k; }  } }
+%%%%
+protocol T { group G = Ristretto255;
+                role P { secret x = random(Scalar); nonce k = random(Scalar); }
+                role V {}
+                step s { P { let s = k + x; } P -> V: s; } threat { sessions V = 1; } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = s[0..1]; } A -> B: x; }
+            }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one * G;let v1 = (x - j) + 0 * one;let v2 = k + c * x;let v3 = (x - j) == one * 1; } reveal Alice -> Bob: v2;Alice -> Bob: v3;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = one + 0 * one;let v2 = one + 0 * one;let v3 = k + c * x; } Alice -> Bob: v1;Alice -> Bob: v2;reveal Alice -> Carol: v2;Alice -> Bob: v3;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one * B - G * one;let v1 = k * G;let v2 = (j - -((x - j))) * G;let v3 = (one + j) * B - G * one;let v4 = (x - one) + 0 * one;let v5 = v4 == one * 1; } Alice -> Bob: v0;reveal Alice -> Bob: v1;Alice -> Carol: v1;Alice -> Bob: v2;Alice -> Bob: v4;Alice -> Carol: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = (x + 1) * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = (c - c) + 0 * one;let v2 = k + c * x;let v3 = (c * j) + 0 * one;let v4 = c + 0 * one; } Alice -> Carol: v0;Alice -> Carol: v1;Alice -> Bob: v2;Alice -> Carol: v2;Alice -> Carol: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one + 0 * one;secret v1 = (j * x) + 0 * one;secret v2 = (one - v0) + 0 * one; } Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x * G; } Alice -> Bob: v; } }
+%%%%
+ protocol P { group G = Ristretto255; fn commit(m: Scalar, r: Scalar) -> Bytes { let h = hash("t", m, r); h }
+                role Alice { secret x = random(Scalar); nonce k = random(Scalar); }
+                role Bob {}
+                step s { Alice { let h = commit(x, x); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;secret v1 = x + 0 * one;let v2 = k + c * x; } reveal Alice -> Bob: v0;Alice -> Carol: v0;Alice -> Bob: v1;Alice -> Bob: v2;Alice -> Bob: k;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let p = K.extract("salt", k); let v: M.Key = K.expand(p, "a"); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = ((x - j) + one) + 0 * one;let v2 = j == one * 1; } Alice -> Bob: v0;Alice -> Bob: v2;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = K.extract(k, G); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = -(x + 3 * one) + k; let w = v; } Alice -> Bob: w; Alice -> Carol: w; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = c * G;let v1 = k + c * x;let v2 = k == one * 1; } Alice -> Carol: v1; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = inv(x) * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = x + 0 * one;let v1 = ((x - j) + j) + 0 * one;let v2 = (k + x) * B - G * one; } reveal Alice -> Bob: v0;Alice -> Carol: v1;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert j * G != j * B;let v1 = -(x) + 0 * one;let v2 = k + c * x;let v3 = (one - (k + x)) + 0 * one;let v4 = k + c * x; } Alice -> Carol: v1;Alice -> Bob: v2;reveal Alice -> Bob: v3;Alice -> Bob: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one + 0 * one;let v1 = (x * j) * B - G * one;let v2 = x == one * 1;assert (c - -(x)) * G != (c - -(x)) * B;let v4 = ((k + x) + v0) * G; } Alice -> Carol: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one * B - G * one;assert (one - j) * G != (one - j) * B;let v2 = (x * (x - j)) + 0 * one; } Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); secret y: Scalar = 5; }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = y * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash_scalar("t", x, k); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k + x) == one * 1;let v1 = (((x - j) - (x - j)) + one) + 0 * one;let v2 = (x - c) * G;let v3 = k + c * x;let v4 = k + c * x;let v5 = k * G; } Alice -> Bob: v1;reveal Alice -> Carol: v1;reveal Alice -> Carol: v2;Alice -> Bob: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;assert j * G != j * B;let v2 = k * G; } Alice -> Carol: v2;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); secret y: Scalar = 5; }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; assert y * G == 5 * G; }  } }
+%%%%
+ protocol P { group G = Ristretto255; fn commit(m: Scalar, r: Scalar) -> Bytes { let h = hash("t", m, r); h }
+                role Alice { secret x = random(Scalar); nonce k = random(Scalar); }
+                role Bob {}
+                step s { Alice { let h = commit(x, k); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;secret v1 = -((k + x)) + 0 * one;let v2 = (x + (x - j)) * G;let v3 = k + c * x;secret v4 = ((c * j) + (x - j)) + 0 * one; } Alice -> Carol: v0;Alice -> Bob: v1;Alice -> Bob: v3;Alice -> Carol: v4;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let P = one * G; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let g = hash("t", x, k); let h = hash_scalar("u", y, k); } Alice -> Bob: g; Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = c * G;let v1 = (x - j) * B - G * one;let v2 = (k + x) + 0 * one; } Alice -> Bob: v0; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = (k + c) + 0 * one;let v1 = k + c * x;let v2 = k == one * 1;let v3 = (x - j) == one * 1; } Alice -> Carol: v3;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = ((x - j) - one) * B - G * one;let v1 = x * B - G * one;let v2 = ((k + x) * j) == one * 1;let v3 = j + 0 * one;assert (-(j) * one) * G != (-(j) * one) * B;let v5 = (x - j) + 0 * one; } Alice -> Carol: v0;Alice -> Bob: v2;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let p = K.extract("salt", k); let q: M.Key = K.expand(p, "a"); let v = M.mac(q, x); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = -(one) * G;let v1 = c + 0 * one;let v2 = k + 0 * one;let v3 = v1 == one * 1;let v4 = v1 + 0 * one; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); let c = x; }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; let p = -B - G * x + 2 * B; let same = p != B; let d = inv(-x);
+                assert p == p; assert same == true; let Q = B * (x + -one); secret z = s - 0; } Alice -> Bob: s; Bob { let P = s * G; } reveal Alice -> Carol: x; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = x == one * 1;let v1 = (k + x) * B - G * one;let v2 = k + c * x;let v3 = -((x - j)) * G;let v4 = k == one * 1; } Alice -> Bob: v1;Alice -> Carol: v1;Alice -> Bob: v4;Alice -> Bob: k; } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let y = b"ab"; let x = y ++ y; } reveal A -> B: x; }
+            }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = j + 0 * one;let v1 = (k + x) == one * 1;let v2 = (j - -((k + x))) * G; } Alice -> Bob: v0;Alice -> Carol: v0;reveal Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (c - x) * G;let v1 = k == one * 1;let v2 = (x - (k + x)) == one * 1;let v3 = -(-(k)) == one * 1;let v4 = one == one * 1;secret v5 = one + 0 * one; } Alice -> Bob: v1;Alice -> Bob: v2;Alice -> Bob: v3;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = ((k + x) * one) * B - G * one;let v2 = (one - (k + x)) + 0 * one;let v3 = ((k + x) + j) + 0 * one;let v4 = ((v2 + j) + j) + 0 * one; } Alice -> Bob: v0;reveal Alice -> Carol: v0;reveal Alice -> Bob: v3;Alice -> Carol: v3; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = x * B - G * one;let v1 = (k + x) + 0 * one;let v2 = k + c * x; }  } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let y = b"ab" ++ r; let x = y[2..4]; } A -> B: x; }
+            }
+%%%%
+protocol T { group G = Ristretto255;
+                role P { secret x = random(Scalar); nonce k = random(Scalar); }
+                role V {}
+                step s { P { let s = k + x; } P -> V: s; } threat { sessions V = 2, P = 1; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key); let c = E.enc(k, n, "a", x); }
+            role Bob {} step s { Alice { let d = E.enc(k, n, "b", 7); } Alice -> Bob: n; Alice -> Bob: c; Alice -> Bob: d; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, k); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = inv(x); } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let s = k + x; let h = hash("t", x, k); } Alice -> Bob: s; Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert one * G != one * B;let v1 = ((k + x) * x) + 0 * one;let v2 = c + 0 * one;assert (one * j) * G != (one * j) * B; } Alice -> Carol: v1;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); nonce n: Scalar = 5; }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1;  }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = (j - (x - j)) + 0 * one;secret v2 = (j - x) + 0 * one;let v3 = k + 0 * one; } Alice -> Bob: v0;Alice -> Bob: v1;reveal Alice -> Bob: k; } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = b"ab" ++ s; } A -> B: x; }
+            }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = ((k + x) - one) + 0 * one;secret v1 = (x + (x - j)) + 0 * one;secret v2 = (x - one) + 0 * one;let v3 = k + c * x;let v4 = c + 0 * one;let v5 = x * G; } reveal Alice -> Carol: v0;reveal Alice -> Carol: v1;Alice -> Bob: v2;Alice -> Bob: v4;Alice -> Carol: v4;Alice -> Bob: v5;Alice -> Carol: v5; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert ((k + x) * x) * G != ((k + x) * x) * B;let v1 = k + c * x;let v2 = (one + c) * B - G * one; } Alice -> Bob: v1;Alice -> Bob: v2;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let s = k + x; } reveal Alice -> Bob: k; Alice -> Bob: s; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (x - j) * B - G * one;secret v1 = j + 0 * one;let v2 = (x - j) == one * 1;let v3 = k + c * x;let v4 = x == one * 1; } Alice -> Bob: v0;reveal Alice -> Carol: v3;reveal Alice -> Bob: v4; } }
+%%%%
+protocol P {
+            group G = Ristretto255 encoding ristretto255 hash sha256;
+            group Ristretto255 encoding ristretto255 hash sha256;
+            group H = Ristretto255 encoding ristretto255 hash sha256;
+            role A { knows B.Y; secret x = random(Scalar); public X: Point = x * H; }
+            role B { public Y = 3 * G; knows A.X; }
+            step s { A { nonce k: Scalar = random(Scalar); let r = k + x; } A -> B: r; }
+            step t { B { let ok = r * H == X; } B -> A: ok; }
+            verify A { assert ok; assert X != Y; }
+            verify B {}
+            verify { assert A.x * H == B.X; assert B.ok; }
+        }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k * G;let v1 = k + c * x;let v2 = ((k + x) - j) * B - G * one;let v3 = k + c * x; } Alice -> Bob: v0;reveal Alice -> Bob: v1;Alice -> Carol: v2;Alice -> Bob: v3;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = j * G;let v1 = k * G;let v2 = k + c * x; } Alice -> Bob: v0;Alice -> Carol: v0;Alice -> Carol: v1;Alice -> Carol: v2;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = 2 * k + x; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = j + 0 * one;let v1 = k + c * x;let v2 = (((k + x) - one) * x) + 0 * one;let v3 = (one + c) * G;assert (k + x) * G != (k + x) * B; } Alice -> Bob: v1;Alice -> Carol: v1;reveal Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+                role A { secret x = random(Scalar); nonce k = random(Scalar); }
+                role B {}
+                step s { A {  let s = k + x; } A -> B: s; }
+                verify B { assert s * G != G; }
+                threat { sessions A = 1, B = 1; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = ((k + x) - (x - j)) == one * 1;let v1 = k + c * x;let v2 = (x - j) + 0 * one;let v3 = v2 * B - G * one; } Alice -> Bob: v0;Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x * G; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let c = E.enc(k, n, "a", x); }Alice { let d = E.enc(k, n, "b", 7); } Alice -> Bob: n; Alice -> Bob: c; Alice -> Bob: d; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x - k; let w = v; } Alice -> Bob: w; Alice -> Carol: w; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = ((x - j) * (k + x)) + 0 * one;let v1 = k + c * x;let v2 = (c - (k + x)) * G; } Alice -> Bob: v2; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key); let c = E.enc(k, n, "a", x); let d = E.enc(k, n, "b", 7); }
+            role Bob {} step s {  Alice -> Bob: n; Alice -> Bob: c; Alice -> Bob: d; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (c - x) * B - G * one;let v1 = -(one) + 0 * one;let v2 = k + c * x;let v3 = k + c * x; } reveal Alice -> Carol: v0;reveal Alice -> Carol: v2;reveal Alice -> Carol: v3;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = (x - j) + 0 * one;assert c * G != c * B;let v2 = (c + (x - j)) * G;let v3 = k + c * x; } reveal Alice -> Bob: v0;Alice -> Carol: v0;Alice -> Bob: v2;reveal Alice -> Bob: k;reveal Alice -> Carol: k; } }
+%%%%
+ protocol P { group G = Ristretto255; fn commit(m: Scalar, r: Scalar) -> Bytes { let h = hash("t", m, r); h }
+                role Alice { secret x = random(Scalar); nonce k = random(Scalar); }
+                role Bob {}
+                step s { Alice { let h = commit(x, x); } reveal Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = M.mac(open, x); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k - j) * G;assert one * G != one * B;let v2 = one == one * 1;let v3 = j == one * 1;let v4 = ((k - k) + one) + 0 * one;secret v5 = -((x - j)) + 0 * one; } Alice -> Bob: v0;Alice -> Carol: v0;Alice -> Carol: v5;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = j == one * 1;assert j * G != j * B; }  } }
+%%%%
+protocol P {
+                role A { secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }
+                role B {}
+                step s { A { let on = true; let x = n ++ r; } reveal A -> B: x; }
+            }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x * G, B, one); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k + x) * B - G * one;let v1 = k + c * x;let v2 = -(((k + x) * (k + x))) * B - G * one;let v3 = k + c * x;let v4 = one * B - G * one; } Alice -> Bob: v0;reveal Alice -> Carol: v1;Alice -> Bob: v2;Alice -> Carol: v2;Alice -> Carol: v4;Alice -> Bob: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = one * G;let v1 = (x - j) == one * 1;secret v2 = one + 0 * one;let v3 = (j + (x - j)) + 0 * one;let v4 = (one + c) + 0 * one;assert (c + one) * G != (c + one) * B; } Alice -> Bob: v0;reveal Alice -> Bob: v1;Alice -> Carol: v3;Alice -> Bob: k;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = K.extract("salt", k); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert ((x - j) - ((k + x) + c)) * G != ((x - j) - ((k + x) + c)) * B;let v1 = (c + c) * B - G * one;let v2 = k + c * x;let v3 = k + c * x; } Alice -> Bob: v2;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); public y = x; }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1;  }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k + x) + 0 * one;let v1 = (one * (x - j)) + 0 * one;assert ((k + x) + (k + x)) * G != ((k + x) + (k + x)) * B;secret v3 = x + 0 * one; } reveal Alice -> Bob: v0;Alice -> Carol: v1;Alice -> Carol: v3;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let c = k; let h = hash("t", x, c); } Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = ((x - j) + (x - j)) + 0 * one;let v2 = ((one + k) + j) + 0 * one;let v3 = ((k + x) + (x - j)) + 0 * one;let v4 = j * G; } Alice -> Bob: v0;Alice -> Carol: v0;Alice -> Bob: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = ((k + x) - x) * B - G * one;let v2 = k + c * x; } Alice -> Bob: v2;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (x - j) + 0 * one;let v1 = ((c * k) + (x - j)) * B - G * one;let v2 = (x - j) + 0 * one;let v3 = ((k + x) - one) * B - G * one;let v4 = k + c * x; } Alice -> Bob: v1;reveal Alice -> Carol: v2;Alice -> Bob: v4;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = k + c * x;let v2 = k + c * x;assert x * G != x * B;assert (k * (k + x)) * G != (k * (k + x)) * B;let v5 = (j - (x * (k + x))) + 0 * one; } Alice -> Carol: v5;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = (x * G) + B; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k + x; let w = v; } Alice -> Bob: w; Alice -> Carol: w; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; nonce n = x; }  } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = k; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x * B; } reveal Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let g = hash("t", x, k); let h = hash("t", x, j); } Alice -> Bob: g; Alice -> Bob: h; Alice -> Carol: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let p = x * k; } reveal Alice -> Bob: p; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, k); } reveal Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let c = E.enc(k, n, "a", G); let v: Point = E.dec(k, n, "a", c); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", x, y, k); } Alice -> Bob: h; reveal Alice -> Bob: k; reveal Alice -> Bob: x; } }
+%%%%
+protocol P { group G = Ristretto255;
+        role Alice { secret x = random(Scalar); nonce k = random(Scalar); }
+        role Bob {} role Carol {}
+        step s { Alice { let s = k + x; let t = k + 2 * x; }
+            Alice -> Bob: s; Alice -> Bob: t; Alice -> Carol: t;
+            Bob { let u = t + 1; } Bob -> Carol: u; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (x - j) + 0 * one;let v1 = ((c + k) + (k + x)) * G;let v2 = (x - j) * G;let v3 = (x - k) * G;let v4 = (one * x) * B - G * one;secret v5 = (k + x) + 0 * one; } reveal Alice -> Bob: v1;reveal Alice -> Carol: v1;reveal Alice -> Bob: v3;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = K.extract("salt", open); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = k + c * x;let v2 = one == one * 1;let v3 = k + c * x;let v4 = -((x - (k + x))) + 0 * one; } Alice -> Carol: v0;Alice -> Bob: v1;Alice -> Carol: v2;reveal Alice -> Bob: v3;reveal Alice -> Carol: v4;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = E.enc(k, n, "a", x); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); secret v0 = (((x - j) - k) + (x - j)) + 0 * one;let v1 = j == one * 1;let v2 = j + 0 * one;assert c * G != c * B;assert (k * (k + x)) * G != (k * (k + x)) * B;let v5 = k == one * 1; } Alice -> Carol: v0;Alice -> Bob: v1;reveal Alice -> Carol: v2;Alice -> Carol: v5; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = (k * x) * B - G * one;let v2 = one == one * 1;let v3 = c * B - G * one;let v4 = (j * (x - j)) * G;let v5 = k + c * x; } Alice -> Carol: v2;Alice -> Bob: v3;Alice -> Carol: v3;reveal Alice -> Bob: v4;Alice -> Carol: v5;Alice -> Bob: k; } }
+%%%%
+protocol T { group G = Ristretto255;
+                role P { secret x = random(Scalar); nonce k = random(Scalar); }
+                role V {}
+                step s { P { let s = k + x; } P -> V: s; } threat { sessions V = 2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; secret y = random(Scalar); let h = hash("t", k); } reveal Alice -> Bob: h; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = x * G;assert (k + x) * G != (k + x) * B;secret v2 = (c * (k + x)) + 0 * one;let v3 = k + c * x;let v4 = x * G; } Alice -> Bob: v2;Alice -> Carol: v2;Alice -> Bob: v3;reveal Alice -> Carol: v3;Alice -> Carol: v4; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = -(x) == one * 1;let v1 = (x - j) + 0 * one;let v2 = -((v1 - j)) * B - G * one; } Alice -> Bob: v1;Alice -> Carol: v1;Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let v = x; } Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = (k - j) * G;secret v2 = x + 0 * one;let v3 = (x - j) + 0 * one;let v4 = ((j * v3) + j) == one * 1;assert one * G != one * B; } Alice -> Bob: v1;Alice -> Carol: v1;reveal Alice -> Carol: v4;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol T { group G = Ristretto255;
+                role P { secret x = random(Scalar); nonce k = random(Scalar); }
+                role V {}
+                step s { P { let s = k + x; } P -> V: s; } threat {} }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = k + c * x;let v2 = (x + (x - j)) + 0 * one; } Alice -> Carol: v0;Alice -> Bob: v1;Alice -> Bob: v2;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (c * j) * B - G * one;let v1 = ((x - j) * (k + x)) + 0 * one;let v2 = k + c * x; } reveal Alice -> Bob: v0;Alice -> Bob: v1;Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = ((k + x) - (x - j)) * B - G * one;secret v2 = ((x - j) - ((x - j) * one)) + 0 * one;let v3 = -(((x - j) - (k + x))) + 0 * one;let v4 = -((c + (k + x))) + 0 * one; } Alice -> Bob: v0;Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); assert one * G != one * B;let v1 = (c + x) + 0 * one;let v2 = k + c * x; } reveal Alice -> Bob: v1;Alice -> Bob: v2;Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = (k + (k + x)) * G;let v1 = (k + one) + 0 * one;secret v2 = j + 0 * one; } Alice -> Bob: v1;Alice -> Bob: v2;Alice -> Bob: k;reveal Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = -(k) * G;let v1 = c * B - G * one;let v2 = (x - one) + 0 * one;let v3 = x == one * 1;let v4 = k + c * x; } Alice -> Carol: v1; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = c + 0 * one;assert one * G != one * B;let v3 = (one - (x - j)) == one * 1;assert v1 * G != v1 * B;secret v5 = (x * k) + 0 * one; } Alice -> Bob: v0;reveal Alice -> Bob: v3;Alice -> Carol: v5;reveal Alice -> Bob: k;Alice -> Carol: k; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = k + c * x;let v1 = ((x - x) + j) * G;let v2 = (k + x) == one * 1;let v3 = (one + j) * G; } Alice -> Bob: v0;Alice -> Carol: v0;reveal Alice -> Carol: v2; } }
+%%%%
+protocol P { group G = Ristretto255; mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; psk k: E.Key shared Alice, Bob;
+            role Alice { secret x = random(Scalar); nonce n = random(E.Nonce);
+                let open = random(M.Key);  }
+            role Bob {} step s { Alice { let v = M.mac(open, k); }  Alice -> Bob: v; } }
+%%%%
+protocol P { group G = Ristretto255;
+            role Alice { knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar);  }
+            role Bob { public B = 7 * G; }
+            role Carol {}
+            step s { Alice { let one: Scalar = 1; let c = random(Scalar); let v0 = j == one * 1;assert (j - one) * G != (j - one) * B;let v2 = j * B - G * one;let v3 = k * G;assert c * G != c * B;assert ((k + j) * j) * G != ((k + j) * j) * B; } Alice -> Bob: v2;Alice -> Bob: k;reveal Alice -> Carol: k; } }
+%%%%
+protocol P {
+        role A { secret k: Bytes<32> = random(Bytes<32>); let n = random(Bytes<16>); let same = k[0..16] ++ k[16..32] == k; }
+        role B { public tag = b"ab" ++ b"c"; }
+        step s { A { let hdr = b"MB01" ++ n ++ b"\x00\xff"; } A -> B: hdr; B { let back: Bytes<16> = hdr[4..20]; } B -> A: back; }
+        verify A { assert back == n; assert same; }
+        verify B { assert hdr[0..4] == b"MB01"; assert hdr[20..22] == b"\x00\xff"; assert tag[1..3] == b"bc"; }
+    }
+%%%%
+protocol P {
+        role A { secret k = random(Bytes<32>); public other = random(Bytes<32>); }
+        role B { knows A.other; }
+        step s { A { let ok = true; } A -> B: ok; B { secret mine = random(Bytes<32>); } }
+        verify A { assert k == other; }
+        verify B { assert mine == other; }
+    }
+%%%%
+protocol P {
+        role A { secret k = random(Bytes<32>); let same = k == k; public p = random(Bytes<16>); }
+        role B { knows A.p; nonce n = random(Bytes<64>); let q = p; }
+        step s { A { let ok = true; } A -> B: ok; }
+        verify A { assert same; assert k == k; }
+        verify B { assert ok; assert q == p; }
+    }
+%%%%
+protocol P {
+        role A { public first = random(Bytes<8>); }
+        role B { knows A.first; }
+        step s {
+            A { let a = random(Bytes<6>); let go = true; }
+            B { let b = random(Bytes<10>); }
+            A { secret c = random(Bytes<11>); }
+            A -> B: go;
+            B { nonce d = random(Bytes<12>); let back = go; }
+            B -> A: back;
+        }
+        step t { A { let e = random(Bytes<13>); let same = e == e; } B { let f = random(Bytes<14>); } }
+        verify A { assert back; assert same; assert a == a; }
+        verify B { assert first == first; assert f == f; assert b == b; }
+    }
+%%%%
+protocol P {
+        role A { let one = true; knows B.x; secret a = random(Bytes<5>); public z = random(Bytes<3>); }
+        role B { public x = random(Bytes<7>); let y = random(Bytes<1>); knows A.z; let w = random(Bytes<2>); }
+        role C { let c = random(Bytes<9>); knows A.z; let d = random(Bytes<4>); }
+        step s { C { let ok = d == d; } A { let fine = one; } A -> C: fine; }
+        verify A { assert x == x; }
+        verify C { assert fine; assert z == z; assert ok; }
+    }
+%%%%
+protocol P {
+        role A { secret no = random(Bytes<32>); public other = random(Bytes<32>); }
+        role B { }
+        step s { A { let ok = true; } A -> B: ok; }
+        step t { A { assert no == other; } }
+        verify A { assert ok; }
+        verify B { assert ok; }
+    }
+%%%%
+protocol P {
+        role A { knows C.x; public a = random(Bytes<2>); }
+        role B { knows A.a; public b = random(Bytes<3>); }
+        role C { public x = random(Bytes<4>); knows B.b; secret c = random(Bytes<5>); }
+        step s { A { let ok = true; } A -> B: ok; B -> C: ok; }
+        verify C { assert ok; assert c == c; assert b == b; }
+    }
+%%%%

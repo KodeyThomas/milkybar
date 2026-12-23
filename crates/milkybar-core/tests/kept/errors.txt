@@ -1,0 +1,101 @@
+== bad_fn_arity.mb fe4e0684c8e2dafb6432831bc7c2604e7aacde114ff3964d3ad6e07b9b03eed1
+M0403 251:258 `add2` expects 2 argument(s), got 1
+== bad_fn_capture.mb f5a1cbd6e6a7019b669b10dc8fdba77937de1683b635d080ae994fcbd52ecc31
+M0304 203:204 free identifier `x` in `fn` body; only parameters, local `let`s, and group generators are in scope
+== bad_fn_hash_scalar.mb 56c225b230bf8dc0f0f6cb14b8478888dfc3aff901501799807005da7bea4f08
+M0107 239:265 `hash_scalar` is not allowed inside a `fn` body in S1
+== bad_fn_random.mb f607dfd355e0c44ac5173b516bdf25a998ac2cdce037ad5b5e26c6114873fe74
+M0107 225:239 `random` is not allowed inside a `fn` body in S1
+== bad_fn_recursion.mb d40600e8b613ba94e7cb4e31c0f0a0db10448ae6c8d99ce604dc8d2efe2c6251
+M0305 154:210 recursive `fn` call cycle: `ping -> pong -> ping`
+== bad_fn_arity.mb@secp256k1 bffaaf721cc81c159f4f0e4507f9597287caf3eb3eba4ff169413cad9830467b
+M0403 251:258 `add2` expects 2 argument(s), got 1
+== bad_fn_capture.mb@secp256k1 71dbf9eb05f4d03671cac2e359d8d0132fb6ac5a4803262c009d455166db6f35
+M0304 203:204 free identifier `x` in `fn` body; only parameters, local `let`s, and group generators are in scope
+== bad_fn_hash_scalar.mb@secp256k1 b0b9ab98a35ccc9c957e75aabba41832f5185b94236c156c15e67004b0582676
+M0107 239:265 `hash_scalar` is not allowed inside a `fn` body in S1
+== bad_fn_random.mb@secp256k1 6c307466cea2ddbcbb5c02c778929fe5dd2bd0a1499b330419f4e9eed360c63e
+M0107 225:239 `random` is not allowed inside a `fn` body in S1
+== bad_fn_recursion.mb@secp256k1 ef7cf5ce5f14d48f271a4dbd12aeeceb4ba9cba2d3877fcee360fdfe74434369
+M0305 154:210 recursive `fn` call cycle: `ping -> pong -> ping`
+== groups/commit_reveal_secp256k1.mb@secp256k1 0c40b603a0ed5bf9c64a6d68175f9cbeb7b3b588fc8698bc2df44d66c496e2fe
+M0104 166:219 duplicate `group` declaration without a generator name
+== examples/groups/commit_reveal_secp256k1.mb@secp256k1 1707799873e8e7e39476d7c6645ce1f2476002b9360eb536e4b86ee828dda45a
+M0104 166:219 duplicate `group` declaration without a generator name
+== input e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+M0101 0:0 expected `protocol`, found end of file
+== input dc0693433f178a97aab3eccfc544bd6362efb22630913de02e5b65f29f946a9d
+M0304 83:84 free identifier `x` in `fn` body; only parameters, local `let`s, and group generators are in scope
+== input 9ca08814b3a567b023ba90656d56b196781e4cdbd0e1106643a1b2b18bc75cf9
+M0101 82:84 expected `{` for role block or `->` for message send, found `==`
+== input a89186930b57654cc7002a5fd26c03baaf7e136ad79afb229f24d426477fed32
+M0305 50:84 recursive `fn` call cycle: `f -> f`
+== input 463d6693afc3d662372b64237a8e4c6f98c6d350cb27b731fafbfd3926da4e62
+M0305 50:84 recursive `fn` call cycle: `a -> b -> a`
+== input e74bd07aa17cb542b85ed88d098925edc485681becc31dc52c515a199e9944a3
+M0107 159:169 `fn` calls are not supported inside `goal never` in S1
+help: bind the result in a step block (e.g. `let ok = my_fn(...);`) first; `goal never` only accepts expressions over declared bindings
+== input 99cba09cf2a47eddc6a97b042cc7ee503296efde6d20b5159c2572da65ca977d
+M0107 169:188 `hash_scalar(...)` is not allowed inside a `fn` argument within an `assert` in S1
+== input 082a57b9f6943171105bcc0c79fd5f5412f2c9b69fd2065a532eeb7e80d7e723
+M0107 164:172 `fn` calls are not supported inside `verify` in S1
+help: bind the result in a step block (e.g. `let ok = my_fn(...);`) and assert `ok` in `verify`
+== input 7df90e375da2f59c41697042fae829662bf95243178578573bef125eb745d8eb
+M0504 154:168 bare `random(...)` is only allowed as the direct RHS of a binding, not as an argument to `fn`
+== input 15fdf43a1a302b0a257979bbd815c845f0180c1864187a715dceed9a22681175
+M0303 94:95 local binding `x` shadows an earlier parameter or local in `fn f`
+== input bd3951566f1fc740dc8c9183f2edd717fd7fb7796587b38992e6948bcc4840a4
+M0303 106:107 binding `f` shadows `fn f`
+== input da7eb76202fd679881bdef2035342fa8977910e632c5eaf4621b8fb8d65dfffe
+M0504 114:128 bare `random(...)` is only allowed as the direct RHS of a binding, not as an argument to `fn`
+== input b79819c0f3faeafb9a5adaeb029b7079759aacf33b08e741de9191bce4fa03ab
+M0303 85:86 `fn` name `G` collides with a group generator
+== input 2aa8b24fc20f242d2c01181765803fc0dba233a72899bf3b6bd0f83bd225e0b3
+M0103 51:56 macro expansion exceeded limit of 8192 AST nodes; factor or simplify `fn` calls
+== input 6440cb04f598eab9240359a27925afeb529d680374dd8647902fed5f12a1bcdd
+M0102 209:214 `fn` call nesting depth exceeded 32
+== input e3adaaef468b90e81d2810654e6e230442189e23b1e46f3a84a00186cb5e8a96
+M0304 53:54 free identifier `x` in `fn` body; only parameters, local `let`s, and group generators are in scope
+== input f7bbf8096f88c4562a3f50422164c596f675148b934c21f95727ce2546b62439
+M0101 13:14 unexpected token integer `7` inside protocol `P`
+help: expected `group`, `hash`, `mac`, `kdf`, `aead`, `sig`, `kem`, `psk`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`
+== input 51968d6a5aa152af81b93126f7fd842294b06ded4c6c0287e6db07510d406699
+M0401 43:47 `fn bad` declared return type `Scalar` but body has type `Bool`
+== input 3eff70391c48d6b732f4b2bddf5c15883421cbf0b1ebce05596ebbd9231e374f
+M0107 41:44 qualified `Role.var` references are not allowed inside a `fn` body
+== input 0d4d4f6a99c4f83041902dc4c914294250c96927bd2e49e47ddf70c74260ab3b
+M0107 41:47 `assert` is not allowed inside a `fn` body in S1
+== input b6c8fa0081a91d8bd2a10e2078463b1b9f2930c67f8c59fc09b02799e6b23d2f
+M0107 41:60 `hash_scalar` is not allowed inside a `fn` body in S1
+== input 55124ee37fb5e90003451ab4da3862ffa25d9ea24427711f120573a7ec04ac7e
+M0405 45:46 inv(0) is not allowed (division by zero in the group)
+== input 9200ae7712a2ad587f20b603fdb65e4119139a20b0fac37158bd119170864924
+M0107 41:46 `secret`, `public`, and `nonce` bindings are not allowed inside a `fn` body in S1; only `let` is allowed
+== input 0eca3df42d7aa873327123f065e2666d79138f2f1e11ed8cccb875e1a5086dfd
+M0107 41:47 `secret`, `public`, and `nonce` bindings are not allowed inside a `fn` body in S1; only `let` is allowed
+== input 06f1d6bdf0494b8593349d4878f71cd6941ac32b8254a7937515a5f5d06c1479
+M0107 41:55 `random` is not allowed inside a `fn` body in S1
+== input 5e52871cf11eaf691cb693e85a1dbb48ac4ce055eaf79cae8d9c526862f829a5
+M0107 41:47 `reveal` is not allowed inside a `fn` body in S1
+== input c7645ee7fd492d16cf4fff676cd400fb19041b5896f37e63f7f20b68f2e71957
+M0107 41:47 `secret`, `public`, and `nonce` bindings are not allowed inside a `fn` body in S1; only `let` is allowed
+== input 6517fb4be32578bb9cc9c790b1e912188a3e5ca336aad0b4911562012c75c148
+M0101 57:58 expected `hash`
+== input 0bf909cc2efa14a5c66bec94cf8055c5f92af5307acd0a023df1c987f8c4745f
+M0101 36:40 expected `;`, found identifier `hash`
+== input f840ca167a66c634d2d88b0efaa635e7323757c66bbb6fbb228f78388082088a
+M0104 67:120 duplicate `group` declaration without a generator name
+== input 1fa19acf8c975e770d88ab737482745ef403d0cd8f298b5b14039ab1f6f6b6e9
+M0101 31:32 expected `=` or `encoding` after `group Ristretto255`
+help: write `group G = Ristretto255;` or `group Ristretto255 encoding <id> hash <id>;`
+== input dad55a2c3c09bf2777779b23ea912e79737507d04a3cd8a40e4f6ae6d2e023ec
+M0101 32:33 expected `;`, found `}`
+== input 83ce7000c0f57e63ab06fbb1256a6189ec49c3105be756c72b5a22929a8cff2c
+M0102 30:1055 nesting exceeds the limit of 256 levels
+help: split the expression into `let` bindings
+== input 34fbeb11692a3c79fda26c128ab1345a028a1831885c9cfb2b13282b3cf0356d
+M0101 81:86 a timed secrecy goal is `forward after step <name>` or `healing after step <name>`
+== input 807e387afae7bb7e4b2a72e5f8f419eb470f5f45f569c4fddc46e5bc8b7303ad
+M0101 88:89 a timed secrecy goal is `forward after step <name>` or `healing after step <name>`
+== input d085cce40ed4ddc2ca1900ca19f1a3b0ffd57ef78293378c69e2468b6df0b40f
+M0105 26:31 the only `rom` setting is `programmable`

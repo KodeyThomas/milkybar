@@ -1,7 +1,10 @@
+#[path = "common/legacy_trees.rs"]
+mod legacy_trees;
+
+use legacy_trees::legacy_tree;
 use milkybar_core::ast::{Expr, GoalDecl, GoalKind};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_core::parser;
 use milkybar_lang::{Diagnostic, module};
 use milkybar_proto::plan::{Plan, compile};
 
@@ -133,7 +136,7 @@ fn every_setting_and_goal_reaches_the_engine_as_it_is_written() {
     .map(|goals| changed(SECRECY, goals));
     let without = changed(THREAT, "");
     for source in threats.iter().chain(&goals).chain([&without]) {
-        let legacy = parser::parse_str(source).unwrap_or_else(|d| panic!("{source}: {d:?}"));
+        let legacy = legacy_tree(source);
         let input = plan(source).engine_input;
         assert_eq!(input.threat, legacy.threat, "{source}");
         assert_eq!(
@@ -156,7 +159,7 @@ fn goals_over_bytes_reach_the_engine_as_they_are_written() {
         goal agreement B accepts with A on { m };
         goal never { A.m[0..2] ++ B.m[2..4] == B.m };
     }";
-    let legacy = parser::parse_str(source).unwrap();
+    let legacy = legacy_tree(source);
     let input = plan(source).engine_input;
     assert_eq!(input.threat, legacy.threat);
     assert_eq!(described(&input.goals), described(&legacy.goals));

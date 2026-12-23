@@ -296,7 +296,6 @@ dependencies = [
 name = "milkybar-lang"
 version = "0.1.0"
 dependencies = [
- "milkybar-core",
  "milkybar-source",
 ]
 
