@@ -46,3 +46,7 @@ To write programs in the part that already works, follow the [tutorials](../tuto
 | Developer tools | [Project file](11a-project.md) · [Formatter](11b-formatter.md) · [Language server (LSP)](11c-language-server.md) · [Incremental builds](11d-incremental.md) · [Diagnostics](11e-diagnostics.md) · [Manifests](11f-manifests.md) |
 
 The numbers correspond to the design topics. Use the [dependency order](09-migration.md) to schedule implementation. No proposed feature is considered shipped by the presence of a design document. Pages 12 and 12a describe what is available.
+
+## After the migration
+
+[13 · Phase 2 proposal](13-phase-two.md) suggests what to build next, starting from what users can and cannot do today. [13a · Work items](13a-phase-two-work.md) has the evidence and acceptance criteria, and [13b · Standard library](13b-standard-library.md) covers the library in the same way. All three are drafts for the maintainer. They are not normative and schedule nothing before R8.
