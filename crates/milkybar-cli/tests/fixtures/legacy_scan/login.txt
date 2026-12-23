@@ -1,0 +1,18 @@
+protocol Login
+  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with
+  threat: sessions 2, network active, corrupt none (default), leaks none (default)
+  line 27: secrecy Prover.x  HOLDS
+      no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive), 33333333 work units (100000000 split across 3 active goal(s)), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals), and every scalar the attacker observes carries a fresh draw of its own, so no choice of deliveries reveals the target; assumes independent random draws of at least 128 bits are uniform and unguessable
+  line 28: soundness Verifier accepts => knows Prover.x  HOLDS
+      special soundness: two accepting transcripts of {s*G == R + c*X} with one commitment and distinct challenges determine Prover.x, and the challenge c is the verifier's fresh `random(Scalar)`, drawn after every commitment arrived (reset lemma); bounds: none, as a proof rule rather than a search; assumes independent random draws of at least 128 bits are uniform and unguessable
+  line 29: agreement Verifier accepts with Prover on {X, R, c, s}  VIOLATED
+      Verifier (session 0) accepted with {X = Point(127be62e09741cc05efdc3929f8a0224ffd25004c4f1495c6f501c373488d368), R = Point(46251e896abc136f04395ce49dfd5fbb11bff5ffa126cb81ffcf4b2c03186560), c = Scalar(d5ee9b613b3d8bdebc3129fcaf8a600329a363cb680913bbd2fbb2ff6c9ff70a), s = Scalar(1a976bfcaaa86f66a39294dc89dd4e0197310bfb059fb7aa212e844106518c03)} but no Prover session ran with those values; a derivation search independently confirmed a forgery for the same goal: R' = R + Prover.X, c' = c + 1
+      vm: confirmed on vm-isa-2 (artifact sha256=f644f380c0396f93bedc50eff6d1168fe625b248b2fd22d7fc6e767e0dd510b5, gas=3091298)
+        attacker derivation: R' = R + Prover.X
+        attacker derivation: c' = c + 1
+        session 0 [commit] Prover -> Verifier: R  <TAMPERED (+1 / +G)>
+        session 0 [challenge] Verifier -> Prover: c  <honest>
+        session 0 [respond] Prover -> Verifier: s  <TAMPERED (+1 / +G)>
+        session 1 [commit] Prover -> Verifier: R  <honest>
+        session 1 [challenge] Verifier -> Prover: c  <honest>
+        session 1 [respond] Prover -> Verifier: s  <honest>

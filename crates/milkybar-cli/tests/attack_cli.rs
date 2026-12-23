@@ -148,26 +148,20 @@ fn json_matches_the_text_report() {
 #[test]
 fn every_subcommand_has_help() {
     for path in [
-        &["lex"][..],
-        &["parse"],
-        &["check"],
+        &["check"][..],
+        &["test"],
         &["run"],
-        &["vm-run"],
+        &["build"],
         &["scan"],
-        &["explain"],
-        &["lang"],
-        &["lang", "check"],
-        &["lang", "run"],
-        &["lang", "ir"],
-        &["lang", "audit"],
-        &["compile"],
         &["fuzz"],
+        &["audit"],
+        &["inspect"],
+        &["fmt"],
+        &["lsp"],
+        &["explain"],
         &["lower"],
-        &["lower", "compile"],
-        &["lower", "run"],
         &["lower", "exec"],
         &["lower", "ct"],
-        &["lower", "run-tests"],
     ] {
         let name = path.join(" ");
         for flag in ["--help", "-h"] {
@@ -175,7 +169,7 @@ fn every_subcommand_has_help() {
             assert_eq!(code(&out), 0, "{name} {flag}");
             let text = String::from_utf8(out.stdout).unwrap();
             assert!(
-                text.starts_with(&format!("Usage: milkybar {name} ")),
+                text.starts_with(&format!("Usage: milkybar {name}")),
                 "{name}: {text}"
             );
         }

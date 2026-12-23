@@ -58,9 +58,9 @@ fn c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads() {
     fs::create_dir_all(dir).unwrap();
     let (field, _) = SOURCE.split_once("field Bool").unwrap();
     fs::write(dir.join("draws.mb"), format!("{field}{DRAWS}")).unwrap();
-    let out = milkybar(dir, "build draws.mb --unified --out o");
+    let out = milkybar(dir, "build draws.mb --out o");
     assert!(out.status.success(), "{}", text(&out));
-    let seed = format!("--unified --seed 0x{}", "00".repeat(32));
+    let seed = format!("--seed 0x{}", "00".repeat(32));
     for root in ["draws.mb", "o/Draws"] {
         let out = milkybar(dir, &format!("run {root} {seed}"));
         assert!(out.status.success(), "{root}: {}", text(&out));
@@ -75,9 +75,9 @@ fn a_build_knows_the_length_of_each_field_draw() {
     let dir = dir.0.as_path();
     fs::create_dir_all(dir).unwrap();
     fs::write(dir.join("wide.mb"), SOURCE).unwrap();
-    let out = milkybar(dir, "check wide.mb --unified --all");
+    let out = milkybar(dir, "check wide.mb --all");
     assert!(out.status.success(), "{}", text(&out));
-    let out = milkybar(dir, "build wide.mb --unified --out o");
+    let out = milkybar(dir, "build wide.mb --out o");
     assert!(out.status.success(), "{}", text(&out));
 
     let sent = |byte: u8, last: &str| format!("{}{last}", format!("{byte:02x}").repeat(63));
@@ -88,7 +88,7 @@ fn a_build_knows_the_length_of_each_field_draw() {
         "00".repeat(127),
         sent(0xff, "f6"),
     );
-    let seed = format!("--unified --seed 0x{}", "00".repeat(32));
+    let seed = format!("--seed 0x{}", "00".repeat(32));
     for root in ["wide.mb", "o/Wide"] {
         let out = milkybar(dir, &format!("run {root} {seed}"));
         assert!(out.status.success(), "{root}: {}", text(&out));
@@ -114,7 +114,7 @@ fn a_build_knows_the_length_of_each_field_draw() {
         let digest = |text: &str| sha256_hex(text.as_bytes());
         let outer = manifest.replace(&digest(&nested), &digest(&changed));
         fs::write(copy.join("build.json"), outer).unwrap();
-        let out = milkybar(dir, "run copy --unified");
+        let out = milkybar(dir, "run copy");
         assert!(!out.status.success(), "{edits:?}");
         assert!(out.stdout.is_empty(), "{edits:?}: {}", text(&out));
         assert!(text(&out).contains(reason), "{edits:?}: {}", text(&out));

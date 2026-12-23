@@ -37,6 +37,7 @@ fn sha256_hex(digest: &[u8; 32]) -> String {
     hex_of(digest).split_off(2)
 }
 
+#[cfg(test)]
 fn sorted_lines(sources: &SourceMap, source_map: &[SourcePos]) -> Vec<(u32, u64)> {
     LINE_TABLES_BUILT.fetch_add(1, Ordering::Relaxed);
     let mut rows: Vec<(u32, usize, u64)> = source_map
@@ -68,12 +69,14 @@ fn function_row(artifact: &VerifiedArtifact, f: &LoweredFunction) -> Vec<Json> {
     ]
 }
 
+#[cfg(test)]
 fn function_table(code: Sites) -> Json {
     (code.functions.iter())
         .map(|f| Json::Arr(function_row(code.artifact, f)))
         .collect()
 }
 
+#[cfg(test)]
 fn line_table(sources: &SourceMap, source_map: &[SourcePos]) -> Json {
     sorted_lines(sources, source_map)
         .into_iter()
@@ -142,6 +145,8 @@ pub(crate) struct ArtifactSidecar<'a> {
 }
 
 impl<'a> ArtifactSidecar<'a> {
+    /// The oldest manifest, which `lower exec` still reads.
+    #[cfg(test)]
     pub(crate) fn inline(sources: &'a SourceMap, code: Sites) -> Self {
         Self {
             sources,
@@ -158,6 +163,8 @@ impl<'a> ArtifactSidecar<'a> {
         }
     }
 
+    /// The manifest and line map of older builds, which are still read.
+    #[cfg(test)]
     pub(crate) fn with_shared_map(sources: &'a SourceMap, code: Sites) -> (Self, String) {
         let map = [
             ("functions", function_table(code)),
@@ -733,7 +740,7 @@ fn fail(message: String) -> ! {
 fn read_manifest(path: &str) -> Result<Json, String> {
     let text = fs::read_to_string(path).map_err(|err| {
         format!(
-            "failed to read manifest {path}: {err} (re-run `lower compile` to write it; an artifact with several entries needs --entry NAME)"
+            "failed to read manifest {path}: {err} (`build` writes it next to the artifact; an artifact with several entries needs --entry NAME)"
         )
     })?;
     Json::parse(&text).map_err(|err| format!("malformed manifest {path}: {err}"))
@@ -742,9 +749,7 @@ fn read_manifest(path: &str) -> Result<Json, String> {
 fn read_map(artifact: &str, link: &MapLink) -> Result<MapFile, String> {
     let path = map_path(artifact);
     let bytes = fs::read(&path).map_err(|err| {
-        format!(
-            "failed to read source map {path}: {err} (`compile` and `build` write it next to the artifact)"
-        )
+        format!("failed to read source map {path}: {err} (`build` writes it next to the artifact)")
     })?;
     MapFile::read(&bytes, link).map_err(|err| format!("invalid source map {path}: {}", err.message))
 }

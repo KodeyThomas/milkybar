@@ -2,7 +2,8 @@ use std::process::{Command, Output};
 
 const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
-const DASHED: &str = "crates/milkybar-cli/tests/conversion/bad_fn_nonce_hash_revealed.mb";
+/// Its secrecy error has a dash in the message.
+const DASHED: &str = "examples/bad_fn_nonce_hash_revealed.mb";
 
 fn milkybar(args: &[&str], tty: bool, locale: &str) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));

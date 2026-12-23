@@ -437,7 +437,7 @@ corrections. `DIV`, `SDIV`, `MOD` and `SMOD` are **variable-time on the host
 and for public operands only**: they keep the early-exit Knuth division, whose
 time depends on the operand lengths, and a secret operand leaks through host
 time. WS14 decision 3 makes both operands of `/` and `%` secret sinks:
-since WS14 M5, `milkybar lang check`, `lower` and `compile` reject a `secret`
+`milkybar check`, `build` and `lower ct` reject a `secret`
 value reaching them (L0404). That covers values the source marks `secret`
 (every `lib/lang` entry secret is); `lower ct` (VM traces) does not see host
 time.
@@ -884,7 +884,7 @@ Language and lowering, which own the selection by target ISA:
   body is the pure-bytecode reference with exactly the precompile's
   semantics, including the status and normalisation rules. The interpreter
   runs the bodies, so it remains the semantic oracle.
-- `milkybar lower` and `milkybar compile` lower for `vm-isa-2`, where a call
+- The CLI lowers for `vm-isa-2`, where a call
   to a `prim_*` function lowers to the operand stores plus `XOP`; the
   manifest records the ISA. A front-end constant `target_isa()` still guards
   the pure-bytecode fallback arms in `ed25519.mb` and `secp256k1.mb`.

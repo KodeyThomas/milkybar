@@ -34,7 +34,7 @@ D4 and D5 had no design until most of their work was done by other stages. Each 
 | No tool gives a protocol verdict, and none shows or stores one. | [O2](SPEC.md#outcomes) |
 | Each tool reads source through the parser and the checks of the commands. None has a grammar or a list of names of its own. | [G2](SPEC.md#grammar), [N4](SPEC.md#names) |
 | No tool needs a new dependency. | — |
-| The legacy syntax gets none of them. During the preview each needs `--unified`. | [G2](SPEC.md#grammar) |
+| The legacy syntax gets none of them. | [G2](SPEC.md#grammar) |
 
 ## Approved choices
 

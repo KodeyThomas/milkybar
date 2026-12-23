@@ -43,9 +43,11 @@ use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
 use crate::lower::hex_of;
+use crate::options::{faults, named_profile};
 use crate::timing::{phase, work_counts};
-use crate::vm_run::{faults, named_profile, print_gas};
+use crate::tty::print_gas;
 pub use fuzz::fuzz;
+pub use scan::scan;
 
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
@@ -120,43 +122,6 @@ impl Action<'_> {
     }
 }
 
-pub fn requested(cmd: &str, args: &Args) -> bool {
-    let unified = args.has("--unified");
-    let (misplaced, why): (&[&str], _) = match (cmd, unified) {
-        ("check", false) => (
-            &["--all", "--profile", "--gas", "--contracts", "--project"],
-            "needs --unified",
-        ),
-        ("run", false) => (
-            &[
-                "--json",
-                "--stdin-filename",
-                "--contracts",
-                "--project",
-                "--events",
-                "--event-limit",
-                "--policy",
-            ],
-            "needs --unified",
-        ),
-        ("run", true) => (
-            &["--unchecked", "--engine"],
-            "is not available with --unified",
-        ),
-        ("test" | "build" | "audit" | "inspect", false) => {
-            usage(
-                cmd,
-                &format!("`{cmd}` is a preview command and needs --unified"),
-            );
-        }
-        _ => (&[], ""),
-    };
-    if let Some((flag, _)) = args.flags().find(|(flag, _)| misplaced.contains(flag)) {
-        usage(cmd, &format!("`{flag}` {why}"));
-    }
-    unified
-}
-
 fn refuse_profile(cmd: &str, args: &Args, why: &str) {
     if args.has("--profile") || args.has("--gas") {
         usage(cmd, &format!("`--profile` and `--gas` {why}"));
@@ -213,10 +178,9 @@ impl<'a> Request<'a> {
         if args.has("--stdin-filename") && path != "-" {
             usage(cmd, "--stdin-filename can only be used with `-`");
         }
-        let (name, gas) = (args.value("--profile"), args.value("--gas"));
         let out = args.value("--out").map(Path::new);
         Self::new(cmd, args, path, args.value("--entry"), out, || {
-            named_profile(cmd, name, gas, None)
+            named_profile(cmd, args)
         })
     }
 
@@ -301,7 +265,7 @@ impl<'a> Request<'a> {
             "audit" => Action::Audit,
             "inspect" if args.has("--ir") => Action::Inspect,
             "inspect" => usage(cmd, "missing --ir"),
-            _ => unreachable!("`requested` knows every unified command"),
+            _ => unreachable!("`flags` knows every command"),
         };
         Self {
             command: cmd,
@@ -356,9 +320,6 @@ fn load(
 }
 
 pub fn main(cmd: &str, args: &Args) -> ! {
-    if cmd == "scan" {
-        scan::main(args);
-    }
     if let Some(file) = args.value("--project") {
         project::main(cmd, args, file);
     }

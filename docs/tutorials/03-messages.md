@@ -39,10 +39,10 @@ test "the total is the sum of the prices" {
 ```
 
 ```console
-$ milkybar test purchase.mb --unified
+$ milkybar test purchase.mb
 ok: the total is the sum of the prices (gas …)
 summary: 1 test(s) passed, 0 failed
-$ milkybar run purchase.mb --unified
+$ milkybar run purchase.mb
 protocol Purchase
   [bill] Shop -> Customer send invoice: 0102000001f4000000fa00
   [bill] Customer -> Shop send payment: 000002ee
@@ -73,7 +73,7 @@ Raise the first price to the largest `u32`:
 ```
 
 ```console fails
-$ milkybar run purchase.mb --unified
+$ milkybar run purchase.mb
 protocol Purchase
 error[V0001]: `Customer_step_bill_0` trapped: ArithmeticOverflow
   --> purchase.mb:4:12
@@ -100,10 +100,10 @@ Widen the prices before you add them:
 ```
 
 ```console
-$ milkybar test purchase.mb --unified
+$ milkybar test purchase.mb
 ok: the total is the sum of the prices (gas …)
 summary: 1 test(s) passed, 0 failed
-$ milkybar run purchase.mb --unified
+$ milkybar run purchase.mb
 protocol Purchase
   [bill] Shop -> Customer send invoice: 0102ffffffff000000fa00
   [bill] Customer -> Shop send payment: 00000001000000f9

@@ -35,7 +35,7 @@ Open P1 and P2 independently. P1 captures the current behaviour before touching 
 
 ## How to back out
 
-Until the default switch, `--unified` selects the new frontend once per invocation. Never retry rejected input through the other one. A converted example is [compared](01c-legacy-retirement.md#convert-an-example) with its old version for as long as the old frontend exists.
+The commands have one frontend. Never retry rejected input in another way. A converted example is [compared](01c-legacy-retirement.md#convert-an-example) with the recorded results of its old version.
 
 If a converted example loses its meaning or a verdict gets weaker, revert its conversion, keep the failing pair as a test and report the construct as unsupported until it is fixed. Delete old internals in a separate change, after everything that uses them has moved, so that a revert restores them whole. After the switch, the way back is to revert the change. No old path is kept as a fallback.
 

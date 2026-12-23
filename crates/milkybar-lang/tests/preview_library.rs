@@ -62,7 +62,7 @@ fn a_module_with_traits_is_read_by_the_unified_frontend_alone() {
             errors[0]
                 .help
                 .as_ref()
-                .is_some_and(|help| help.contains("unified"))
+                .is_some_and(|help| help.contains("`check` accepts"))
         );
         let checked = preview::check(&root, module::std_file).checked;
         let checked = checked.unwrap_or_else(|errors| panic!("{root}: {errors:?}"));

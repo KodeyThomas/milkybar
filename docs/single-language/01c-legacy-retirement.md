@@ -138,9 +138,9 @@ While the old parser exists, the first part has an exact test. A converted root 
 
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because generated code and the `lang` commands still read it with the old parser. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
+Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because generated code still reads it with the old parser. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
 
-A protocol root is converted in place by the change that lands the last family it needs. All 177 are converted, and 82 of them needed no change. The legacy parser cannot read a function outside a protocol, so the tests and scripts of the legacy tools read the old text of the 21 that have one. `unified_roots.rs` in `milkybar-cli` converts each root that still waits in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
+A protocol root is converted in place by the change that lands the last family it needs. All 177 are converted, and 82 of them needed no change. The legacy parser cannot read a function outside a protocol, so the tests of that parser read the old text of the 21 that have one. `unified_roots.rs` in `milkybar-cli` converts each root that still waits in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
 
 `conversion.rs` in `milkybar-cli` checks every root that is converted in place:
 
@@ -148,36 +148,35 @@ A protocol root is converted in place by the change that lands the last family i
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.
 3. **Secrecy.** The same M05xx errors and warnings, and the same M0801 and M0803, in the same order, for the same names at the corresponding statements. Parentheses that a name does not need do not count, since a converted text has only those that it needs. If the unified frontend stops at an earlier error, only that error is compared.
 4. **Run.** With one seed, the same outcome, the same failing assertion, and the same step, sender, receiver, name and value for each delivery. This is repeated with a changed bit in each message, so that assertions fail, and without each message, so that its receiver waits. The unified side runs on the interpreter and on the VM, each against the old session.
-5. **Scan.** The same engine input. The input includes the threat block and the goals. With one seed, `scan` on the old text and `scan --unified` on the converted one also give the same exit code and the same report for each goal, apart from its line and the gas and identity of the replayed program. A `HOLDS` or `VIOLATED` that becomes `UNKNOWN` fails as well. A root with a secrecy error has no accepted program, so only its reports are compared.
+5. **Scan.** The same engine input. The input includes the threat block and the goals. With one seed, `scan` on the converted text also gives the exit code and the report for each goal that the legacy `scan` gave for the old one, apart from its line and the gas and identity of the replayed program. A `HOLDS` or `VIOLATED` that becomes `UNKNOWN` fails as well. A root with a secrecy error has no accepted program, so only its reports are compared.
 6. Change a sent value and a `reveal` in a copy, and show that each one fails with the root and the stage. Do the same with a setting of the threat block and a goal, if it has them.
 
-Rows in `compatibility_baseline.rs` may change position, but not code or outcome. The files `expected*.txt` do not change. `examples/checks/paired_echo.mb` is pinned by a [certificate](../../certs/README.md). It needed no change.
+The legacy results of `scan`, `run`, `fuzz` and `compile` are kept in [tests/frozen](../../crates/milkybar-cli/tests/frozen/provenance.txt), since no command gives them any more. Do not write them again. The files `expected*.txt` do not change. `examples/checks/paired_echo.mb` is pinned by a [certificate](../../certs/README.md). It needed no change.
 
 ## What can be deleted
+
+The commands `compile`, `vm-run`, `lex`, `parse`, `lang`, `lower compile`, `lower run` and `lower run-tests`, the option `--unified` and check JSON v1 are gone since the [default switch](10-release.md#retired-commands). What is left are libraries.
 
 Delete a part once everything in the second column has moved. The last column names the final family it waits for.
 
 | Part | Still used by | After |
 |---|---|---|
-| Protocol lexer and parser, `milkybar-core` `lexer.rs`, `token.rs`, `parser.rs` | `check`, `run`, `scan`, `compile`, `vm-run`, `fuzz`, `lex`, `parse`, `milkybar-record`, and the tests below | All protocol families and Tools |
+| Protocol lexer and parser, `milkybar-core` `lexer.rs`, `token.rs`, `parser.rs` | `milkybar-convert`, the generator, and the tests below | Those tests |
 | Helper expansion, `expand.rs` | The parser. Its inlining moves into the code that builds the engine input. | Helpers |
-| Generator, `milkybar-proto` `generate.rs`, `emit.rs`, `prims.rs`, `gaps.rs`, and the text path in `artifact.rs` and `drive.rs` | `compile`, `run`, `vm-run`, `fuzz`, attack replay, `--engine vm`, `milkybar-host`, `milkybar-symvm` | All protocol families, with Tools |
+| Generator, `milkybar-proto` `generate.rs`, `emit.rs`, `prims.rs`, `gaps.rs`, and the text path in `artifact.rs` and `drive.rs` | Tests of `milkybar-host`, `milkybar-symvm`, `milkybar-fuzz` and the comparisons with direct lowering | Those tests |
 | Plan translation, `plan/legacy.rs` | `milkybar-proto/tests/plan.rs` and the conversion checks in `milkybar-cli` | With the generator |
-| Implementation lexer and parser, `milkybar-lang` `lexer.rs`, `token.rs`, `parser.rs` | `lang`, `lower`, `lib/lang`, generated code, `schemes.rs`, `audit.rs`. The unified parser already calls it for types and numbers, so keep those parts. | All module families and the generator |
+| Implementation lexer and parser, `milkybar-lang` `lexer.rs`, `token.rs`, `parser.rs` | Generated code, `schemes.rs`, `audit.rs` and tests. The unified parser already calls it for types and numbers, so keep those parts. | All module families and the generator |
 | Loader, `module.rs` `compile_root` and `compile_bundle` | The same. Path handling stays. | With that parser |
-| Commands `compile`, `vm-run`, `lex`, `parse`, `lang ...`, `lower compile`, `run`, `run-tests`, and the wrong-dialect hint in `diag.rs` | Scripts in `scripts/`, CI, CLI tests | Tools |
-| `--unified` and the check JSON v1 writer | The same | Last, with the [default switch](10-release.md#default-switch) |
-| Reader and writer of artifacts outside a build directory | `compile`, `lower exec` | Decision on O7 |
 
-`milkybar-lower-manifest-4`, `milkybar-lower-map-2` and `milkybar-proto-manifest-5` stay, because unified builds contain them. The readers of `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` and `milkybar-lower-map-1` stay for older builds ([O7](SPEC.md#persistent-artifact-compatibility)). Their writers go with `compile` and `lower compile`. [Artifacts that earlier compilers wrote](../../crates/milkybar-cli/tests/fixtures/artifacts) are kept as files, so their tests need no writer. Do not regenerate them.
+`milkybar-lower-manifest-4`, `milkybar-lower-map-2` and `milkybar-proto-manifest-5` stay, because unified builds contain them. The readers of `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` and `milkybar-lower-map-1` stay for older builds ([O7](SPEC.md#persistent-artifact-compatibility)). Their writers went with `compile` and `lower compile`, and unit tests of the readers keep a copy. [Artifacts that earlier compilers wrote](../../crates/milkybar-cli/tests/fixtures/artifacts) are kept as files, so their tests need no writer. Do not regenerate them.
 
 These tests and tools read or write old syntax and must be converted with the family they exercise, not dropped:
 
 - Protocols written inside Rust tests. List them with `grep -rlE 'protocol [A-Za-z]+ *\{' crates conformance --include='*.rs'`. Most are in the attack engine, `expand.rs` and `analyzer.rs`. [`core_inputs.rs`](../../crates/milkybar-proto/tests/core_inputs.rs) compares the engine input and the verdicts of each protocol in the tests of `milkybar-core`, and of each that `false_holds_gen.rs` writes, with those of its converted text.
 - `false_holds_gen.rs`, which writes random protocols, and `measure-scaling.sh`, which writes large ones.
 - `conformance/tests/support/protocol.rs`. The vectors themselves do not change.
-- `shared_expressions.rs`, `frontend_smoke.rs` and `check_json_cli.rs`. Keep their malformed inputs as unified cases.
-- `compatibility_baseline.rs`, which becomes the inventory of the one frontend, and `legacy_families.rs`, `unified_roots.rs` and `conversion.rs` with the old texts, which go with the parsers.
+- `shared_expressions.rs` and `frontend_smoke.rs`. Keep their malformed inputs as unified cases.
+- `legacy_families.rs`, `unified_roots.rs` and `conversion.rs` with the old texts, which go with the parsers.
 
 ### Keep as an independent reference
 

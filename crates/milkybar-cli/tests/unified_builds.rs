@@ -33,7 +33,7 @@ const PROFILE: [&str; 2] = ["--profile", "default"];
 
 type Place = (u64, u64);
 
-/// What `compile` does with the old text of a root.
+/// What the legacy `compile` did with the old text of a root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Compiled {
     Published,
@@ -42,7 +42,7 @@ enum Compiled {
     Unavailable,
 }
 
-/// What `build --unified` does with the converted root.
+/// What `build` does with the converted root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Built {
     Published,
@@ -72,7 +72,7 @@ const UNAVAILABLE: [(&str, Place); 2] = [
 
 const DEPENDS_ON_A_SECRET: &str = "the `public` value depends on a secret";
 
-/// E3: `compile` refuses the code generated for these roots at the operations that
+/// E3: `compile` refused the code generated for these roots at the operations that
 /// `only_a_sent_nonce_or_a_signed_product_stopped_compile` names, whose operands E3 makes public.
 const RELEASED: [(&str, &str); 6] = [
     ("primitives/kdf_confusion.mb", DEPENDS_ON_A_SECRET),
@@ -140,7 +140,7 @@ fn ensure(holds: bool, what: impl FnOnce() -> String) -> Result<(), String> {
 
 /// The records of a unified command, and what it prints beside them.
 fn stream(command: &[&str]) -> Result<(Stream, String), String> {
-    let out = run_at_repo_root(&[command, &["--unified", "--json"]].concat());
+    let out = run_at_repo_root(&[command, &["--json"]].concat());
     let failed = |e: String| format!("{}: {e}: {}", command.join(" "), text(&out));
     let stream = stream::read(&String::from_utf8_lossy(&out.stdout)).map_err(failed)?;
     ensure(out.status.code() == Some(i32::from(!stream.ok)), || {
@@ -155,55 +155,6 @@ fn passes(command: &[&str]) -> Result<String, String> {
         format!("{} did not pass: {stream:?}", command.join(" "))
     })?;
     Ok(printed)
-}
-
-/// What `compile` does with a root. The first line names the outcome, and those after it are what
-/// the manifest of a published protocol records.
-fn compile(file: &str, out: &str) -> Result<Record, String> {
-    let output = run_at_repo_root(&[&["compile", file, "--out", out], &PROFILE[..]].concat());
-    let exists = Path::new(out).exists();
-    if output.status.success() {
-        ensure(exists, || "compile wrote nothing".into())?;
-        return Ok(Record {
-            exit: 0,
-            lines: legacy_manifest(out)?,
-        });
-    }
-    let errors = String::from_utf8_lossy(&output.stderr);
-    ensure(output.status.code() == Some(1) && !exists, || {
-        format!("compile failed with files or another exit: {errors}")
-    })?;
-    let leak = "error: generated source fails the secrecy check: ";
-    let code = (errors.lines())
-        .find_map(|line| line.strip_prefix("error[")?.split_once(']'))
-        .map(|(code, _)| code);
-    let outcome = match (errors.lines().find_map(|l| l.strip_prefix(leak)), code) {
-        (Some(reason), _) => format!("leaks {reason}"),
-        (None, Some("M1001")) => "unavailable".into(),
-        (None, Some(_)) => "rejected".into(),
-        (None, None) => return Err(format!("compile gave no reason: {errors}")),
-    };
-    Ok(Record {
-        exit: 1,
-        lines: vec![outcome],
-    })
-}
-
-fn legacy_manifest(out: &str) -> Result<Vec<String>, String> {
-    let entries = fs::read_dir(out).map_err(|e| format!("{out}: {e}"))?;
-    let names = entries.map(|entry| {
-        let name = entry.map_err(|e| e.to_string())?.file_name();
-        Ok(name.to_string_lossy().into_owned())
-    });
-    let names = names.collect::<Result<Vec<_>, String>>()?;
-    let mut protocols = (names.iter())
-        .filter_map(|name| name.strip_suffix(".manifest.json"))
-        .filter(|protocol| !protocol.contains('.'));
-    let (Some(protocol), None) = (protocols.next(), protocols.next()) else {
-        return Err(format!("not one manifest of a protocol: {names:?}"));
-    };
-    let path = Path::new(out).join(format!("{protocol}.manifest.json"));
-    recorded(protocol, &read_json(&path)?)
 }
 
 fn outcome(record: &Record) -> Result<Compiled, String> {
@@ -380,15 +331,14 @@ fn same_rejection(plain: &Stream, other: &Stream, analysis: usize) -> Result<(),
 
 fn inspect(frozen: &Frozen, name: &str) -> Result<(), String> {
     let scratch = Scratch::new();
-    let (old, new) = (scratch.path("old"), scratch.path("new"));
+    let new = scratch.path("new");
     let file = format!("examples/{name}");
-    let old = compile(&format!("{OLD_TEXTS}/{name}"), &old)?;
-    let old = frozen.check(name, &old)?;
+    let old = frozen.get(name)?;
     let compiled = outcome(old)?;
     let (built, stream) = build(&file, &new)?;
     ensure(is_expected(name, &compiled, &built), || {
         format!(
-            "expected {}, but `compile` gives {compiled:?} and `build` {built:?}",
+            "expected {}, but `compile` gave {compiled:?} and `build` gives {built:?}",
             listed(name).map_or("one outcome for both".into(), |both| format!("{both:?}")),
         )
     })?;

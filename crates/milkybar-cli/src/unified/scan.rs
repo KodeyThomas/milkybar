@@ -8,11 +8,10 @@ use milkybar_source::Stage;
 
 use super::report::{Finding, Status};
 use super::{Findings, analyse, refuse, role_entries, unread};
-use crate::confirm_vm::NotCompiled;
 use crate::flags::Args;
 use crate::scan::{Request, Subject};
 
-pub fn main(args: &Args) -> ! {
+pub fn scan(args: &Args) -> ! {
     let request = Request::from_flags(args);
     let (root, loaded) = super::load(&args.operands[0], None, DEFAULT_INTEGER_BITS);
     let refuse =
@@ -70,10 +69,9 @@ pub fn main(args: &Args) -> ! {
         source,
         protocol: &plan.engine_input,
         errors: errors.collect(),
-        check: "milkybar check --unified",
         unsupported: unsupported(plan, sources),
         as_written,
-        compile: &|profile| program.for_replay(profile).map_err(NotCompiled::Lowered),
+        compile: &|profile| program.for_replay(profile),
     })
 }
 

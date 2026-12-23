@@ -20,6 +20,6 @@ The [protocol span](../../crates/milkybar-core/src/span.rs) reports byte columns
 
 Place a multibyte character before an error on the same line and verify the byte and character column difference. Repeat with CRLF, no trailing newline, an imported file, stdin with a logical filename and an empty final line. Include a role helper originating at two call sites.
 
-Run [JSON CLI](../../crates/milkybar-cli/tests/check_json_cli.rs), [diagnostics](../../crates/milkybar-lang/tests/diagnostics.rs) and [terminal output](../../crates/milkybar-cli/tests/tty_cli.rs) tests. Existing JSON bytes remain unchanged. Show one new diagnostic with a primary and related site from different files.
+Run [JSON CLI](../../crates/milkybar-cli/tests/unified_check_cli.rs), [diagnostics](../../crates/milkybar-lang/tests/diagnostics.rs) and [terminal output](../../crates/milkybar-cli/tests/tty_cli.rs) tests. Existing JSON bytes remain unchanged. Show one new diagnostic with a primary and related site from different files.
 
 Keep the shared crate free of language semantics, VM dependencies and command-line rendering. The independent certificate checker does not need this dependency.

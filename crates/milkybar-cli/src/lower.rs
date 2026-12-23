@@ -1,13 +1,11 @@
-use std::fs;
 use std::process;
 
 use milkybar_lang::integer::Integer;
 use milkybar_lang::value::Value;
-use milkybar_lang::{IntType, InterpOptions, SourceMap, Span, Type, U256, Wide};
+use milkybar_lang::{IntType, SourceMap, Span, Type, U256, Wide};
 use milkybar_lower::{
-    ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
-    LowerError, LowerErrorKind, Lowered, Manifest, ResultLayout, Sites, ceil_words,
-    run_tests_differential,
+    ArgLayout, ArgSpec, EntryShape, LowerError, LowerErrorKind, Lowered, Manifest, ResultLayout,
+    Sites, ceil_words,
 };
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
@@ -25,10 +23,6 @@ pub(crate) struct Parsed {
     bytes_args: Vec<(String, u64)>,
     bytes_result: Option<u64>,
     pub(crate) values: Vec<String>,
-    out: Option<String>,
-    fuel: Option<u64>,
-    interp_mem: Option<u64>,
-    interp_depth: Option<u32>,
     pub(crate) secret_args: Vec<String>,
     pub(crate) samples: Option<usize>,
     pub(crate) seed: Option<u64>,
@@ -73,10 +67,6 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
         bytes_args: Vec::new(),
         bytes_result: None,
         values: Vec::new(),
-        out: None,
-        fuel: None,
-        interp_mem: None,
-        interp_depth: None,
         secret_args: Vec::new(),
         samples: None,
         seed: None,
@@ -115,31 +105,13 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
             }
             "--bytes-result" => parsed.bytes_result = Some(parse_u64(action, flag, value)),
             "--arg" => parsed.values.push(value.to_string()),
-            "--out" => parsed.out = Some(value.to_string()),
-            "--fuel" => parsed.fuel = Some(parse_positive_u64(action, flag, value)),
-            "--interp-mem" => parsed.interp_mem = Some(parse_positive_u64(action, flag, value)),
-            "--interp-depth" => {
-                let v = parse_positive_u64(action, flag, value);
-                parsed.interp_depth = Some(v.min(u32::MAX as u64) as u32);
-            }
             "--secret-arg" => parsed.secret_args.push(value.to_string()),
             "--samples" => parsed.samples = Some(parse_positive_u64(action, flag, value) as usize),
             "--seed" => parsed.seed = Some(parse_u64(action, flag, value)),
-            "--unified" => {}
             _ => unreachable!("`flags` enforces per-action `lower` flags"),
         }
     }
     parsed
-}
-
-fn validate_action(parsed: &Parsed) {
-    let action = parsed.action.as_str();
-    if matches!(action, "compile" | "run" | "ct") && parsed.entry.is_none() {
-        fail_usage(action, &format!("`lower {action}` needs --entry NAME"));
-    }
-    if action == "compile" && parsed.out.is_none() {
-        fail_usage(action, "`lower compile` needs --out PATH");
-    }
 }
 
 fn named_profile(parsed: &Parsed) -> Profile {
@@ -380,79 +352,24 @@ fn format_value(layout: &ResultLayout, value: &Value) -> String {
     }
 }
 
-pub(crate) fn check_secrecy(
-    sources: &milkybar_lang::SourceMap,
-    program: &milkybar_lang::ir::Program,
-    deny_warnings: bool,
-) -> Result<(), usize> {
-    let diags = milkybar_lang::secrecy::check(program);
-    let errors = diags
-        .iter()
-        .filter(|d| d.severity == milkybar_lang::Severity::Error)
-        .count();
-    for d in &diags {
-        eprint!("{}", crate::diag::render_lang(d, sources));
-    }
-    if errors > 0 || deny_warnings && !diags.is_empty() {
-        eprintln!(
-            "\nsecrecy: {errors} error(s), {} warning(s)",
-            diags.len() - errors
-        );
-        return Err(errors);
-    }
-    Ok(())
-}
-
-pub(crate) fn enforce_secrecy(
-    sources: &milkybar_lang::SourceMap,
-    program: &milkybar_lang::ir::Program,
-    deny_warnings: bool,
-) {
-    if check_secrecy(sources, program, deny_warnings).is_err() {
-        process::exit(1);
-    }
-}
-
 pub fn lower_main(args: &crate::flags::Args) {
     let parsed = parse_args(args);
-    validate_action(&parsed);
-    let profile = named_profile(&parsed);
-    if parsed.action == "exec" {
-        crate::exec::lower_exec(&parsed, &profile);
-        return;
-    }
-
-    if args.has("--unified") {
-        let program = crate::unified::functions(&parsed.path, profile.max_integer_bits());
-        lower_ct(
-            &parsed,
-            &program.checked().program,
-            program.sources(),
-            &profile,
-        );
-        return;
-    }
-    let (program, sources) = crate::root::compile(&parsed.path, profile.max_integer_bits());
-    enforce_secrecy(&sources, &program, false);
-
     match parsed.action.as_str() {
-        "compile" => lower_compile(&parsed, &sources, &program, &profile),
-        "run" => lower_run(&parsed, &sources, &program, &profile),
-        "run-tests" => lower_run_tests(&parsed, &sources, &program, &profile),
-        "ct" => lower_ct(&parsed, &program, &sources, &profile),
-        _ => unreachable!(),
+        "exec" => crate::exec::lower_exec(&parsed, &named_profile(&parsed)),
+        "ct" => lower_ct(&parsed),
+        _ => unreachable!("`flags` knows every `lower` action"),
     }
 }
 
-fn lower_ct(
-    parsed: &Parsed,
-    program: &milkybar_lang::ir::Program,
-    sources: &SourceMap,
-    profile: &Profile,
-) {
-    let entry = parsed.entry.as_deref().expect("validated entry");
-    let lowered = run_lower(program, sources, entry, parsed, profile);
-    crate::ct::lower_ct(parsed, program, sources, &lowered, profile);
+fn lower_ct(parsed: &Parsed) {
+    let Some(entry) = parsed.entry.as_deref() else {
+        fail_usage("ct", "`lower ct` needs --entry NAME");
+    };
+    let profile = named_profile(parsed);
+    let checked = crate::unified::functions(&parsed.path, profile.max_integer_bits());
+    let (program, sources) = (&checked.checked().program, checked.sources());
+    let lowered = run_lower(program, sources, entry, parsed, &profile);
+    crate::ct::lower_ct(parsed, program, sources, &lowered, &profile);
 }
 
 fn run_lower(
@@ -472,81 +389,6 @@ fn run_lower(
     match milkybar_lower::lower_program_with_shape(program, entry, profile, &shape) {
         Ok(lowered) => lowered,
         Err(errors) => report_lower_errors(&errors, sources),
-    }
-}
-
-fn lower_compile(
-    parsed: &Parsed,
-    sources: &SourceMap,
-    program: &milkybar_lang::ir::Program,
-    profile: &Profile,
-) {
-    let entry = parsed.entry.as_deref().expect("validated entry");
-    let lowered = run_lower(program, sources, entry, parsed, profile);
-    match milkybar_vm::verify(&lowered.bytes, profile, Some(lowered.entry)) {
-        Ok(verified) => {
-            if verified.artifact_hash() != lowered.artifact.artifact_hash() {
-                eprintln!("error: re-verified artifact hash differs from the lowered artifact");
-                process::exit(1);
-            }
-        }
-        Err(reason) => {
-            eprintln!("error: serialized artifact failed verification: {reason}");
-            process::exit(1);
-        }
-    }
-    let out = parsed.out.as_deref().expect("validated --out");
-    if let Err(err) = fs::write(out, &lowered.bytes) {
-        eprintln!("error: failed to write artifact {out}: {err}");
-        process::exit(1);
-    }
-    let manifest_path = crate::exec::sidecar_path(out, None);
-    let shared = crate::exec::ArtifactSidecar::inline(sources, lowered.sites());
-    let manifest = crate::exec::sidecar_json(&shared, &lowered.manifest, &parsed.path, &[]);
-    if let Err(err) = fs::write(&manifest_path, manifest) {
-        eprintln!("error: failed to write manifest {manifest_path}: {err}");
-        process::exit(1);
-    }
-    println!("{}", summary_header(&lowered, entry, profile));
-    println!("wrote: {out}");
-    println!("wrote: {manifest_path}");
-}
-
-fn summary_header(lowered: &Lowered, entry: &str, profile: &Profile) -> String {
-    format!(
-        "profile: {}\nentry: {entry} (nargs {}, source function {})\nartifact: {} bytes sha256={}",
-        profile.record(),
-        lowered.manifest.nargs,
-        lowered.source_entry,
-        lowered.bytes.len(),
-        &hex_of(&lowered.artifact.artifact_hash())[2..]
-    )
-}
-
-fn lower_run(
-    parsed: &Parsed,
-    sources: &SourceMap,
-    program: &milkybar_lang::ir::Program,
-    profile: &Profile,
-) {
-    let entry = parsed.entry.as_deref().expect("validated entry");
-    let lowered = run_lower(program, sources, entry, parsed, profile);
-    let args = encode_cli_args(&lowered.manifest, entry, &parsed.values);
-    println!("{}", summary_header(&lowered, entry, profile));
-    let outcome = match lowered.artifact.execute(lowered.entry, &args, profile) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            eprintln!("error: VM host refused execution: {error}");
-            process::exit(1);
-        }
-    };
-    let sites = ReportSites {
-        code: lowered.sites(),
-        sources,
-    };
-    let code = report_outcome(outcome, &lowered.manifest, &sites, profile);
-    if code != 0 {
-        process::exit(code);
     }
 }
 
@@ -666,148 +508,4 @@ pub(crate) fn report_outcome(
         println!("{}", bar[0]);
     }
     exit_code
-}
-
-fn describe_compiled(outcome: &CompiledTestOutcome, sources: &SourceMap) -> String {
-    let line = |span| crate::root::site(sources, span).line();
-    match outcome {
-        CompiledTestOutcome::Return => "RETURN".to_string(),
-        CompiledTestOutcome::Reject { tag, .. } => match tag {
-            Some(tag) => format!(
-                "REVERT (assert in {} at line {}, tag {})",
-                tag.function,
-                line(tag.span),
-                tag.tag
-            ),
-            None => "REVERT".to_string(),
-        },
-        CompiledTestOutcome::Trap { kind, pc, span, .. } => match span {
-            Some(span) => format!("TRAP {kind} at pc {pc} (line {})", line(*span)),
-            None => format!("TRAP {kind} at pc {pc}"),
-        },
-        CompiledTestOutcome::OutOfGas => "OutOfGas".to_string(),
-        CompiledTestOutcome::Malformed { detail } => format!("malformed RETURN: {detail}"),
-        CompiledTestOutcome::LowerRejected { errors } => {
-            format!("lowering failed ({} error(s))", errors.len())
-        }
-        CompiledTestOutcome::HostError { message } => format!("host error: {message}"),
-    }
-}
-
-fn describe_interp(outcome: &InterpTestOutcome, sources: &SourceMap) -> String {
-    let line = |span| crate::root::site(sources, span).line();
-    match outcome {
-        InterpTestOutcome::Ok { .. } => "Ok".to_string(),
-        InterpTestOutcome::Reject { span, .. } => {
-            format!("Reject (assert failed at line {})", line(*span))
-        }
-        InterpTestOutcome::Trap { kind, span, .. } => {
-            format!("Trap {kind:?} at line {}", line(*span))
-        }
-        InterpTestOutcome::OutOfGas { .. } => "OutOfGas".to_string(),
-    }
-}
-
-fn lower_run_tests(
-    parsed: &Parsed,
-    sources: &SourceMap,
-    program: &milkybar_lang::ir::Program,
-    profile: &Profile,
-) {
-    let defaults = InterpOptions::default();
-    let interp_options = InterpOptions {
-        fuel: parsed.fuel.unwrap_or(defaults.fuel),
-        mem_bytes: parsed.interp_mem.unwrap_or(defaults.mem_bytes),
-        call_depth: parsed.interp_depth.unwrap_or(defaults.call_depth),
-        isa: milkybar_vm::verifier::ISA_VERSION,
-    };
-    println!("profile: {}", profile.record());
-    println!(
-        "interpreter profile: fuel={} mem_bytes={} call_depth={}",
-        interp_options.fuel, interp_options.mem_bytes, interp_options.call_depth
-    );
-    if program.tests.is_empty() {
-        println!("ok: no `test` blocks to run");
-        return;
-    }
-    let report = run_tests_differential(program, profile, &interp_options);
-    let mut lowering_errors = 0usize;
-    for run in &report.tests {
-        let interp_desc = run
-            .interpreter
-            .as_ref()
-            .map_or_else(|| "no outcome".to_string(), |o| describe_interp(o, sources));
-        let compiled_desc = describe_compiled(&run.compiled, sources);
-        let fuel = run
-            .interpreter
-            .as_ref()
-            .map_or(0, milkybar_lower::InterpTestOutcome::fuel_used);
-        let mem = run
-            .interpreter
-            .as_ref()
-            .map_or(0, milkybar_lower::InterpTestOutcome::mem_used);
-        match &run.verdict {
-            DifferentialVerdict::Agree if run.compiled.is_return() => {
-                println!(
-                    "ok: {} (class RETURN; interpreter fuel {fuel}, mem {mem} B; compiled gas {})",
-                    run.name, run.gas_used
-                );
-            }
-            DifferentialVerdict::Agree => {
-                let class = match &run.compiled {
-                    CompiledTestOutcome::Reject { .. } => "REJECTION",
-                    CompiledTestOutcome::Trap { .. } | CompiledTestOutcome::OutOfGas => "UNKNOWN",
-                    _ => "RETURN",
-                };
-                let label = if class == "REJECTION" {
-                    "FAIL"
-                } else {
-                    "UNKNOWN"
-                };
-                println!(
-                    "{label} {} (class {class}; agree: interpreter {interp_desc}, compiled {compiled_desc}; interpreter fuel {fuel}, mem {mem} B; compiled gas {})",
-                    run.name, run.gas_used
-                );
-            }
-            DifferentialVerdict::Disagree { detail } => {
-                if matches!(run.compiled, CompiledTestOutcome::LowerRejected { .. }) {
-                    lowering_errors += 1;
-                    println!("UNSUPPORTED {} (compiled lowering failed)", run.name);
-                } else {
-                    println!(
-                        "DIFF {} (differential mismatch: {detail}; interpreter {interp_desc}; compiled {compiled_desc}; interpreter fuel {fuel}, mem {mem} B; compiled gas {})",
-                        run.name, run.gas_used
-                    );
-                }
-            }
-        }
-        if let CompiledTestOutcome::LowerRejected { errors } = &run.compiled {
-            for error in errors {
-                println!("  lowering error {}", located(error, sources));
-            }
-        }
-    }
-    let total = report.tests.len();
-    let passed = report.passed_count();
-    println!(
-        "differential: {total} test(s), {} agree, {} disagree, {lowering_errors} lowering error(s); {passed} passed",
-        report.agree_count(),
-        report.disagree_count()
-    );
-    let gas: Vec<_> = report
-        .tests
-        .iter()
-        .filter(|run| !matches!(run.compiled, CompiledTestOutcome::LowerRejected { .. }))
-        .map(|run| (run.name.as_str(), run.gas_used))
-        .collect();
-    if crate::tty::stdout_is_tty() && !gas.is_empty() {
-        println!("compiled gas:");
-        for bar in crate::tty::gas_bars(&gas, None) {
-            println!("  {bar}");
-        }
-    }
-    if passed != total || report.disagree_count() != 0 {
-        eprintln!("{} test(s) did not pass or did not agree", total - passed);
-        process::exit(1);
-    }
 }

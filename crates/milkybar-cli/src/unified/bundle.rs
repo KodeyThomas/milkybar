@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process;
 use std::rc::Rc;
 
 use milkybar_lang::module::relative;
@@ -24,7 +25,6 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use super::events;
 use super::report::Status;
 use super::session::{Entries, Entry as RunEntry, Runnable};
-use crate::compile::{same_file, staging_directory};
 use crate::exec::{
     Code, MapFile, MapLink, SharedCode, Sidecar, map_path, sidecar_path, verify_artifact,
 };
@@ -85,6 +85,38 @@ pub struct Draft<'a> {
     pub sources: &'a SourceMap,
     pub files: Vec<Payload>,
     pub manifest: String,
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (a, b) = (fs::metadata(a), fs::metadata(b));
+    a.and_then(|x| b.map(|y| x.dev() == y.dev() && x.ino() == y.ino()))
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
+}
+
+fn staging_directory(parent: &Path, purpose: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    let mut attempt = 0;
+    loop {
+        let candidate = parent.join(format!(".milkybar-{purpose}-{}-{attempt}", process::id()));
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+            Err(e) => {
+                return Err(format!(
+                    "failed to create staging directory {}: {e}",
+                    candidate.display()
+                ));
+            }
+        }
+    }
 }
 
 fn profile_json(profile: &Profile) -> Json {

@@ -66,7 +66,7 @@ impl Scan {
         let path = temp_path("scan", "root.mb");
         std::fs::write(&path, source).expect("write a root");
         let file = path.to_str().expect("a utf-8 path");
-        let scan = Self::of(&[&[file, "--unified"], extra].concat());
+        let scan = Self::of(&[&[file], extra].concat());
         std::fs::remove_file(&path).expect("remove the root");
         scan
     }
@@ -184,11 +184,14 @@ fn c119_login_and_its_changes_have_the_verdicts_of_j7() {
     }
 }
 
+/// What `scan` of the legacy frontend printed at commit `8ae37164`, with the seed `SEED`.
+fn legacy_scan(name: &str) -> String {
+    let path = common::repo_root().join("crates/milkybar-cli/tests/fixtures/legacy_scan");
+    std::fs::read_to_string(path.join(name)).expect("a recorded scan")
+}
+
 #[test]
-fn a_unified_scan_prints_what_a_legacy_scan_prints() {
-    let path = temp_path("scan", "both.mb");
-    std::fs::write(&path, LOGIN).unwrap();
-    let file = path.to_str().unwrap();
+fn a_scan_prints_what_the_legacy_scan_printed() {
     let without_artifact = |text: &str| -> String {
         let line = |line: &str| match line.split_once(" (artifact sha256=") {
             Some((head, _)) => format!("{head}\n"),
@@ -196,23 +199,30 @@ fn a_unified_scan_prints_what_a_legacy_scan_prints() {
         };
         text.lines().map(line).collect()
     };
-    for extra in [
-        &[][..],
-        &["--no-confirm-vm"],
-        &["--budget", "50"],
-        &["--no-confirm-vm", "--json"],
+    let seed = format!("seed: {SEED}\n");
+    let model = legacy_scan("login.txt");
+    let notes: String = (model.lines().skip(1).take(2))
+        .map(|line| format!("note: {}\n", line.trim_start()))
+        .collect();
+    for (extra, recorded, notes) in [
+        (&[][..], "login.txt", ""),
+        (&["--no-confirm-vm"], "login_no_replay.txt", ""),
+        (&["--budget", "50"], "login_budget.txt", ""),
+        (
+            &["--no-confirm-vm", "--json"],
+            "login.jsonl",
+            notes.as_str(),
+        ),
     ] {
-        let legacy = Scan::of(&[&[file], extra].concat());
-        let unified = Scan::of(&[&[file, "--unified"], extra].concat());
-        assert_eq!(unified.code, legacy.code, "{extra:?}");
-        assert_eq!(unified.stderr, legacy.stderr, "{extra:?}");
+        let scan = Scan::unified(LOGIN, extra);
+        assert_eq!(scan.code, Some(2), "{extra:?}");
+        assert_eq!(scan.stderr, format!("{seed}{notes}"), "{extra:?}");
         assert_eq!(
-            without_artifact(&unified.stdout),
-            without_artifact(&legacy.stdout),
+            without_artifact(&scan.stdout),
+            without_artifact(&legacy_scan(recorded)),
             "{extra:?}"
         );
     }
-    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]
@@ -232,7 +242,7 @@ fn c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent() {
     assert_eq!(scan.code, Some(2));
     let path = temp_path("scan", "secrecy.mb");
     std::fs::write(&path, source).unwrap();
-    let check = run_at_repo_root(&["check", path.to_str().unwrap(), "--unified"]);
+    let check = run_at_repo_root(&["check", path.to_str().unwrap()]);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(check.status.code(), Some(0), "{}", text(&check));
     assert_eq!(text(&check).matches("warning[M0803]").count(), 1);
@@ -399,8 +409,7 @@ fn a_secrecy_error_does_not_hide_the_attack() {
         scan.confirmed(),
         scan.kinds().iter().filter(|k| **k == "VIOLATED").count()
     );
-    let note =
-        "note: the static analyzer reports 1 error(s); run `milkybar check --unified` for details";
+    let note = "note: the static analyzer reports 1 error(s); run `milkybar check` for details";
     assert!(scan.stdout.contains(note), "{}", scan.stdout);
     assert!(!scan.stderr.contains("error["), "{}", scan.stderr);
 }
@@ -422,6 +431,8 @@ fn c105_a_misplaced_draw_is_analysed_where_it_is_written() {
     };
     const GOAL: &str = "threat { sessions A = 2, B = 2; } goal secrecy A.x;";
     let checked = format!("verify A {{ assert random(Scalar) == r; }} {GOAL}");
+    let recorded = legacy_scan("draws.jsonl");
+    let mut recorded = recorded.lines();
     for (source, verdict) in [
         (protocol("", "random(Scalar)", GOAL), "HOLDS"),
         (protocol("", "random(Scalar)", &checked), "HOLDS"),
@@ -433,15 +444,14 @@ fn c105_a_misplaced_draw_is_analysed_where_it_is_written() {
         let path = temp_path("scan", "draw.mb");
         std::fs::write(&path, &source).unwrap();
         let file = path.to_str().unwrap();
-        let options = ["--json", "--no-confirm-vm", "--unified"];
-        let legacy = Scan::of(&[&[file], &options[..2]].concat());
-        let unified = Scan::of(&[&[file], &options[..]].concat());
-        let on_the_vm = Scan::of(&[file, "--unified", "--engine", "vm"]);
+        let scan = Scan::of(&[file, "--json", "--no-confirm-vm"]);
+        let on_the_vm = Scan::of(&[file, "--engine", "vm"]);
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(unified.stdout, legacy.stdout, "{source}");
-        assert_eq!(unified.code, legacy.code, "{source}");
+        assert_eq!(scan.stdout.trim_end(), recorded.next().unwrap(), "{source}");
+        let exit = if verdict == "HOLDS" { 0 } else { 2 };
+        assert_eq!(scan.code, Some(exit), "{source}");
         let shown = format!("\"verdict\":\"{verdict}\"");
-        assert!(unified.stdout.contains(&shown), "{}", unified.stdout);
+        assert!(scan.stdout.contains(&shown), "{}", scan.stdout);
         let lowers = !source.contains("verify");
         assert_eq!(
             on_the_vm.kinds(),
@@ -465,7 +475,7 @@ fn c105_a_misplaced_draw_is_analysed_where_it_is_written() {
 
 #[test]
 fn a_root_that_does_not_check_gets_no_verdict() {
-    let missing = Scan::of(&["examples/unified/absent.mb", "--unified"]);
+    let missing = Scan::of(&["examples/unified/absent.mb"]);
     assert_eq!((missing.code, &missing.stdout[..]), (Some(1), ""));
     for (source, code) in [
         ("protocol P {".to_string(), "error[L0101]"),
@@ -513,11 +523,11 @@ fn c113_c114_the_converted_shapes_keep_their_verdicts() {
         ("corpus/vacuous_corrupt_goal.mb", &["VACUOUS"; 2], 0),
     ] {
         let file = format!("examples/{file}");
-        let check = run_at_repo_root(&["check", &file, "--unified"]);
+        let check = run_at_repo_root(&["check", &file]);
         assert_eq!(check.status.code(), Some(0), "{file}: {}", text(&check));
-        let run = run_at_repo_root(&["run", &file, "--unified", "--seed", SEED]);
+        let run = run_at_repo_root(&["run", &file, "--seed", SEED]);
         assert_eq!(run.status.code(), Some(0), "{file}: {}", text(&run));
-        let scan = Scan::of(&[&file, "--unified"]);
+        let scan = Scan::of(&[&file]);
         assert_eq!(scan.kinds(), expected, "{file}: {}", scan.stderr);
         assert_eq!(scan.code, Some(exit), "{file}");
     }
@@ -532,7 +542,7 @@ fn c113_c114_the_converted_shapes_keep_their_verdicts() {
 }
 
 fn example(name: &str, expected: &[&str], exit: i32) {
-    let scan = Scan::of(&[&format!("examples/{name}.mb"), "--unified"]);
+    let scan = Scan::of(&[&format!("examples/{name}.mb")]);
     assert_eq!(scan.kinds(), expected, "{name}: {}", scan.stderr);
     assert_eq!(scan.code, Some(exit), "{name}");
 }

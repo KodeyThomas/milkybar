@@ -1,20 +1,12 @@
-fixture     frontend  size  line-tables  reachability-traversals  primitive-scans  artifact-passes  files  generated-bytes  sidecar-bytes  map-bytes  artifact-bytes  total-bytes
-steps       legacy    5     2            10                       1                4                16     6562             3871           2906       6475            34488
-steps       legacy    10    2            20                       1                4                26     13849            7849           5802       13963           69159
-steps       legacy    20    2            40                       1                4                46     33824            15789          12023      30253           145849
-steps       legacy    40    2            80                       1                4                86     94297            31669          25015      69705           327285
-steps       legacy    80    2            160                      1                4                166    296857           63549          52185      173497          798324
-steps       unified   5     2            10                       1                8                17     0                3926           2683       6115            28970
-steps       unified   10    2            20                       1                8                27     0                7959           5178       13223           55971
-steps       unified   20    2            40                       1                8                47     0                16019          10674      28753           111978
-steps       unified   40    2            80                       1                8                87     0                32139          22002      66685           231198
-steps       unified   80    2            160                      1                8                167    0                64499          44978      167437          495206
-assertions  legacy    100   0            100                      1                200              0      0                0              0          0               0
-assertions  legacy    400   0            400                      1                800              0      0                0              0          0               0
-assertions  legacy    1600  0            1600                     1                3200             0      0                0              0          0               0
-assertions  unified   100   0            100                      1                300              0      0                0              0          0               0
-assertions  unified   400   0            400                      1                1200             0      0                0              0          0               0
-assertions  unified   1600  0            1600                     1                4800             0      0                0              0          0               0
-functions   unified   100   0            200                      1                600              0      0                0              0          0               0
-functions   unified   400   0            800                      1                2400             0      0                0              0          0               0
-functions   unified   1600  0            3200                     1                9600             0      0                0              0          0               0
+fixture     size  line-tables  reachability-traversals  primitive-scans  artifact-passes  files  generated-bytes  sidecar-bytes  map-bytes  artifact-bytes  total-bytes
+steps       5     2            10                       1                8                17     0                3926           2683       6115            28970
+steps       10    2            20                       1                8                27     0                7959           5178       13223           55971
+steps       20    2            40                       1                8                47     0                16019          10674      28753           111978
+steps       40    2            80                       1                8                87     0                32139          22002      66685           231198
+steps       80    2            160                      1                8                167    0                64499          44978      167437          495206
+assertions  100   0            100                      1                300              0      0                0              0          0               0
+assertions  400   0            400                      1                1200             0      0                0              0          0               0
+assertions  1600  0            1600                     1                4800             0      0                0              0          0               0
+functions   100   0            200                      1                600              0      0                0              0          0               0
+functions   400   0            800                      1                2400             0      0                0              0          0               0
+functions   1600  0            3200                     1                9600             0      0                0              0          0               0

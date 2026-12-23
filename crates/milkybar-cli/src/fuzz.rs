@@ -8,8 +8,8 @@ use milkybar_proto::Generated;
 use milkybar_proto::artifact::Artifacts;
 use milkybar_vm::Profile;
 
+use crate::options::{fail, named_profile};
 use crate::style::{ALERT, BOLD, CYAN, DIM, GREEN, RED, Style};
-use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
 pub(crate) const ERROR: i32 = 1;
 const FINDINGS: i32 = 2;
@@ -24,7 +24,7 @@ pub fn fuzz_main(args: &crate::flags::Args) {
     let role = args.value("--role").map(str::to_string);
     let replay = args.value("--replay");
     let unchecked = args.has("--unchecked");
-    let profile = named_profile("fuzz", args.value("--profile"), args.value("--gas"), None);
+    let profile = named_profile("fuzz", args);
     let seed = args.value("--seed").map(|value| {
         u64::from_str_radix(value.trim_start_matches("0x"), 16)
             .unwrap_or_else(|_| usage(&format!("bad --seed `{value}`")))
@@ -56,22 +56,7 @@ pub fn fuzz_main(args: &crate::flags::Args) {
         iterations,
         profile,
     };
-    if args.has("--unified") {
-        return crate::unified::fuzz(path, unchecked, request);
-    }
-    let check = if unchecked {
-        CheckPolicy::Skip
-    } else {
-        CheckPolicy::ErrorsOnly
-    };
-    let (source, proto) = load_protocol(path, check);
-    let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| {
-        eprint!("{}", crate::diag::render(&d, path, &source));
-        process::exit(ERROR);
-    });
-    let artifacts = milkybar_proto::artifact::lower(&g, &request.profile)
-        .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), CANNOT_FUZZ));
-    request.fulfil(&proto, &g, &artifacts, |_| {});
+    crate::unified::fuzz(path, unchecked, request);
 }
 
 pub(crate) struct Request {

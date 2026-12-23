@@ -11,7 +11,7 @@ use milkybar_source::Stage;
 use super::report::{Finding, Status};
 use super::{analyse, load, refuse, role_entries, unread};
 use crate::fuzz::{CANNOT_FUZZ, ERROR, Request};
-use crate::vm_run::fail;
+use crate::options::fail;
 
 /// Whether `role` is a role of `protocol` to which no step sends anything.
 fn is_idle(protocol: &Protocol, role: &str) -> bool {

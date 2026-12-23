@@ -2,9 +2,7 @@
 # Advisory cross-check of Milkybar verdicts against Tamarin via
 # examples/crosscheck/manifest-tamarin.tsv (attack README §7.3, WS15 M15.10).
 # Tamarin covers what ProVerif cannot express: interleaved sessions and
-# time-indexed corruption. Each source is scanned through the legacy frontend,
-# whose verdicts fill the table, and again with --unified. Any goal or verdict
-# that the two do not share fails the check.
+# time-indexed corruption.
 #
 # CROSSCHECK_CI=1 requires live verdicts from both tools and fails on a
 # faithful-row Milkybar-HOLDS-vs-Tamarin-VIOLATED contradiction, on a Milkybar
@@ -103,15 +101,15 @@ while IFS= read -r model; do
 done < "$tmp/models"
 
 # --- Milkybar --------------------------------------------------------------
-# scan_source SOURCE RESULT [--unified]
+# scan_source SOURCE RESULT
 scan_source() {
-    local src=$1 res=$2 option=${3:-} rc
+    local src=$1 res=$2 rc
     set +e
-    "$mb_bin" scan "$src" ${option:+"$option"} > "$res.out" 2>&1
+    "$mb_bin" scan "$src" > "$res.out" 2>&1
     rc=$?
     set -e
     if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
-        echo "error: milkybar scan ${option:+$option }exited $rc on $src" >&2
+        echo "error: milkybar scan exited $rc on $src" >&2
         head -5 "$res.out" >&2 || true
         exit 2
     fi
@@ -120,18 +118,11 @@ scan_source() {
 }
 
 rows | awk -F'\t' '{print $1}' | LC_ALL=C sort -u > "$tmp/sources"
-: > "$tmp/frontends.txt"
 while IFS= read -r src; do
     [ -n "$src" ] || continue
     res="$tmp/mb/$(safe_name "$src").res"
     scan_source "$src" "$res"
-    scan_source "$src" "$res.unified" --unified
-    if ! diff "$res" "$res.unified" > "$tmp/frontends.diff"; then
-        sed -n -e "s|^< |$src: only legacy: |p" -e "s|^> |$src: only unified: |p" \
-            "$tmp/frontends.diff" >> "$tmp/frontends.txt"
-    fi
 done < "$tmp/sources"
-frontends_differ=$(wc -l < "$tmp/frontends.txt" | tr -d ' ')
 
 # --- Rows ------------------------------------------------------------------
 : > "$tmp/rows.tsv"
@@ -271,11 +262,6 @@ if [ -s "$tmp/warnings.txt" ]; then
     cat "$tmp/warnings.txt"
     echo
 fi
-if [ "$frontends_differ" -gt 0 ]; then
-    echo "### Legacy and unified verdicts differ"
-    cat "$tmp/frontends.txt"
-    echo
-fi
 cat "$table"
 echo
 if [ "$ci_mode" -eq 1 ] && [ "$table_changed" -eq 1 ]; then
@@ -291,7 +277,6 @@ echo "  Faithful-row Milkybar HOLDS vs Tamarin VIOLATED: $contradictions"
 echo "  Tamarin faithful rows: $faithful_agree/$faithful_total agree with ground truth; $faithful_disagree disagree"
 unknown_rows=$(awk -F'\t' '$4 == "UNKNOWN" { n++ } END { print n+0 }' "$tmp/rows.tsv")
 echo "  Tamarin UNKNOWN rows (timeout or incomplete analysis): $unknown_rows"
-echo "  Legacy and unified frontends: $frontends_differ differing line(s) over $(wc -l < "$tmp/sources" | tr -d ' ') sources"
 if [ "$tool_errors" -gt 0 ]; then
     echo "  Tamarin models it could not analyse: $tool_errors"
 fi
@@ -312,7 +297,7 @@ if [ "$ci_mode" -eq 1 ]; then
         echo "  Result: FAIL"
         exit 2
     fi
-    if [ "$contradictions" -gt 0 ] || [ "$p0_count" -gt 0 ] || [ "$table_changed" -eq 1 ] || [ "$frontends_differ" -gt 0 ]; then
+    if [ "$contradictions" -gt 0 ] || [ "$p0_count" -gt 0 ] || [ "$table_changed" -eq 1 ]; then
         echo "  Result: FAIL"
         exit 1
     fi
@@ -322,7 +307,7 @@ fi
 if [ "$tool_errors" -gt 0 ] || [ "$missing" -gt 0 ]; then
     exit 2
 fi
-if [ "$p0_count" -gt 0 ] || [ "$contradictions" -gt 0 ] || [ "$faithful_disagree" -gt 0 ] || [ "$frontends_differ" -gt 0 ]; then
+if [ "$p0_count" -gt 0 ] || [ "$contradictions" -gt 0 ] || [ "$faithful_disagree" -gt 0 ]; then
     exit 1
 fi
 exit 0

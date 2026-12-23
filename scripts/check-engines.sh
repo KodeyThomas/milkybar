@@ -3,10 +3,6 @@
 # twice on every protocol of examples/ but those of crosscheck, lang and unified: a reference
 # engine and a candidate, then classifies each goal.
 #
-# All of it runs through the legacy frontend and again with --unified, with a report for each. A
-# goal, a verdict of either engine or a class that the two frontends do not share is
-# FRONTENDS-DIFFER.
-#
 # Until the VM engine lands (WS18 M8-M11, which adds its column here), the one candidate is the
 # AST engine with the schedule flipped: `interleave;` added to a sequential multi-session threat
 # block, or removed from an interleaved one. The interleaved attacker includes the sequential one
@@ -33,7 +29,7 @@
 # theories its protocol uses and its written schedule; the summary has one row per theory and per
 # schedule, and a census of the reference verdicts by theory.
 #
-# Exits 1 on a CONFLICT, a VM-CONFLICT or a FRONTENDS-DIFFER, a VIOLATED the VM does not reproduce
+# Exits 1 on a CONFLICT, a VM-CONFLICT, a VIOLATED the VM does not reproduce
 # (scan exit 4), an engine error, a goal only one engine reports or a flip that did not change the
 # model line. Without --soundness-only, a VIOLATED without a VM confirmation fails too (printed as
 # ADVISORY with it).
@@ -103,23 +99,12 @@ theories() {
     ' "$1"
 }
 
-# The text of example $1 that the legacy frontend reads, which has no function outside a protocol.
-legacy_form() {
-    local old=crates/milkybar-cli/tests/conversion/${1#examples/}
-    if [ -f "$old" ] && grep -q '^fn ' "$1"; then
-        echo "$old"
-    else
-        echo "$1"
-    fi
-}
-
-# Runs `scan` on $3 (reported as $2, in set $1) through the frontend of $option with any further
-# arguments, writing its output to $4 and "rc seconds" to $4.rc, and its time to $times_file.
+# Runs `scan` on $3 (reported as $2, in set $1) with any further arguments, writing its output to $4 and "rc seconds" to $4.rc, and its time to $times_file.
 run_attack() {
     local start rc
     start=$(now)
     set +e
-    "$bin" scan "$3" ${option:+"$option"} --seed "$seed" "${@:5}" >"$4" 2>&1
+    "$bin" scan "$3" --seed "$seed" "${@:5}" >"$4" 2>&1
     rc=$?
     set -e
     echo "$rc $(perl -e "printf '%.3f', $(now) - $start")" >"$4.rc"
@@ -149,23 +134,16 @@ engine_ok() {
     return 1
 }
 
-# Classifies file $3 of set $2 through frontend $4, writing its rows, times and reports to the
-# directory $1.
+# Classifies file $3 of set $2, writing its rows, times and reports to the directory $1.
 check_file() {
     set -euo pipefail
-    local tmp=$1 set=$2 file=$3 option='' source
+    local tmp=$1 set=$2 file=$3
     local times_file=$tmp/times ref=$tmp/ref.out vm=$tmp/vm.out cand=$tmp/cand.out
     local th sched sessions cand_src want goal v
-    if [ "$4" = unified ]; then
-        option=--unified
-        source=$file
-    else
-        source=$(legacy_form "$file")
-    fi
     mkdir "$tmp"
     : >"$tmp/report"
-    th=$(theories "$source")
-    run_attack "$set" "$file" "$source" "$ref"
+    th=$(theories "$file")
+    run_attack "$set" "$file" "$file" "$ref"
     if [ "$(cut -d' ' -f1 "$ref.rc")" -eq 1 ] && ! grep -qE '^ +line [0-9]+: ' "$ref"; then
         echo "SKIP $file: scan exits 1 ($(grep -m1 'error' "$ref" || echo 'no goals'))" >>"$tmp/skips"
         return
@@ -177,7 +155,7 @@ check_file() {
     verdicts "$ref" >"$tmp/ref.v"
     if [ "$vm_engine" -eq 1 ]; then
         times_file=$tmp/vmtimes
-        run_attack "$set" "$file (vm engine)" "$source" "$vm" --engine vm
+        run_attack "$set" "$file (vm engine)" "$file" "$vm" --engine vm
         times_file=$tmp/times
         if engine_ok "$file (vm engine)" "$vm"; then
             check_vm "$file (vm engine)" "$vm"
@@ -209,10 +187,10 @@ check_file() {
     # The candidate: the same protocol with the schedule flipped, on the same lines.
     cand_src=$tmp/$(basename "$file")
     if [ "$sched" = int ]; then
-        perl -pe 's/\binterleave\s*;\s*// unless m{^\s*//}' "$source" >"$cand_src"
+        perl -pe 's/\binterleave\s*;\s*// unless m{^\s*//}' "$file" >"$cand_src"
         want='never interleaved'
     else
-        perl -pe '$d ||= s/^([^\/]*?)\bthreat\s*\{/${1}threat { interleave;/' "$source" >"$cand_src"
+        perl -pe '$d ||= s/^([^\/]*?)\bthreat\s*\{/${1}threat { interleave;/' "$file" >"$cand_src"
         want='sessions interleave'
     fi
     run_attack "$set" "$file (schedule flipped)" "$cand_src" "$cand"
@@ -242,8 +220,8 @@ check_file() {
 }
 
 export bin seed vm_engine
-export -f now theories legacy_form run_attack verdicts check_vm engine_ok check_file
-mkdir "$work/legacy" "$work/unified"
+export -f now theories run_attack verdicts check_vm engine_ok check_file
+mkdir "$work/files"
 n=0
 for set in $sets; do
     dir=examples/$set
@@ -252,138 +230,113 @@ for set in $sets; do
     fi
     for file in "$dir"/*.mb; do
         n=$((n + 1))
-        for frontend in legacy unified; do
-            printf '%s\0%s\0%s\0%s\0' "$work/$frontend/$(printf '%04d' "$n")" "$set" "$file" "$frontend"
-        done
+        printf '%s\0%s\0%s\0' "$work/files/$(printf '%04d' "$n")" "$set" "$file"
     done
-done | xargs -0 -n 4 -P "$jobs" "$BASH" -c 'check_file "$@"' check_file
+done | xargs -0 -n 3 -P "$jobs" "$BASH" -c 'check_file "$@"' check_file
 
-# Prints the report of frontend $1 and adds its totals to $goals, $conflicts, $hard and $unconfirmed.
-report_frontend() {
-    local tmp=$work/all-$1 part vm_conflicts
-    echo "== $1 frontend =="
-    mkdir "$tmp"
-    for part in rows report times vmrows vmtimes skips; do
-        find "$work/$1" -mindepth 2 -name "$part" | sort | xargs cat >"$tmp/$part"
-    done
+tmp=$work/all
+mkdir "$tmp"
+for part in rows report times vmrows vmtimes skips; do
+    find "$work/files" -mindepth 2 -name "$part" | sort | xargs cat >"$tmp/$part"
+done
 
-    # The goal rows that are not `same` or single-engine, then the reasons any file was skipped.
-    awk -F'|' '$7 != "same" && $7 != "single" {
-        printf "%s %s \"%s\" [%s, %s]: reference %s, schedule flipped %s\n", ($7 == "missing" ? "ERROR" : $7), $1, $2, $3, $4, $5, $6
-    }' "$tmp/rows"
-    cat "$tmp/skips"
-    if [ "$soundness_only" -eq 1 ]; then
-        sed 's/^UNCONFIRMED /ADVISORY UNCONFIRMED /' "$tmp/report"
-    else
-        cat "$tmp/report"
-    fi
-
-    echo
-    echo "differential, AST engine against itself with the schedule flipped (goals per class):"
-    awk -F'|' '$7 != "single" {
-        n = split($3, t, "+")
-        for (i = 1; i <= n; i++) { row["theory " t[i]]; c["theory " t[i], $7]++ }
-        row["schedule " $4]; c["schedule " $4, $7]++
-    }
-    END {
-        split("same INT-VIOLATED INT-WEAKER INT-STRONGER DIFFER CONFLICT missing", k, " ")
-        printf "  %-18s", ""; for (j = 1; j <= 7; j++) printf " %12s", k[j]; print ""
-        for (r in row) {
-            line = sprintf("  %-18s", r)
-            for (j = 1; j <= 7; j++) line = line sprintf(" %12d", c[r, k[j]])
-            print line | "sort"
-        }
-    }' "$tmp/rows"
-    echo "reference verdicts by theory (every goal):"
-    awk -F'|' '{
-        n = split($3, t, "+")
-        for (i = 1; i <= n; i++) { row[t[i]]; c[t[i], $5]++ }
-    }
-    END {
-        split("HOLDS VIOLATED UNKNOWN UNSUPPORTED VACUOUS", k, " ")
-        printf "  %-18s", ""; for (j = 1; j <= 5; j++) printf " %12s", k[j]; print ""
-        for (r in row) {
-            line = sprintf("  %-18s", r)
-            for (j = 1; j <= 5; j++) line = line sprintf(" %12d", c[r, k[j]])
-            print line | "sort"
-        }
-    }' "$tmp/rows"
-
-    echo
-    if [ "$vm_engine" -eq 1 ]; then
-        awk -F'|' '$7 != "same" {
-            printf "%s %s \"%s\" [%s]: ast %s, vm %s\n", ($7 == "missing" ? "ERROR" : $7), $1, $2, $4, $5, $6
-        }' "$tmp/vmrows"
-        echo "differential, VM engine against the AST engine (goals per class):"
-        awk -F'|' '{ row["set " $4]; c["set " $4, $7]++; row["all"]; c["all", $7]++ }
-        END {
-            split("same VM-STRONGER VM-WEAKER VM-DIFFER VM-CONFLICT missing", k, " ")
-            printf "  %-18s", ""; for (j = 1; j <= 6; j++) printf " %12s", k[j]; print ""
-            for (r in row) {
-                line = sprintf("  %-18s", r)
-                for (j = 1; j <= 6; j++) line = line sprintf(" %12d", c[r, k[j]])
-                print line | "sort"
-            }
-        }' "$tmp/vmrows"
-    else
-        echo "differential, VM engine against the AST engine: blocked ($bin has no \`scan --engine\`, or MILKYBAR_VM_ENGINE=0)"
-    fi
-
-    if [ "$time_mode" -eq 1 ]; then
-        echo
-        echo "wall clock per scan run, by set (seconds; attack README §8.1):"
-        for sched in seq int; do
-            awk -F'|' -v s="$sched" '$3 == s { print $1, $2 }' "$tmp/times" | sort -k1,1 -k2,2n | awk -v s="$sched" '
-                { n[$1]++; v[$1, n[$1]] = $2; tot[$1] += $2; all[++N] = $2; T += $2 }
-                function q(set, cnt, p,   i) { i = int(cnt * p + 0.999999); if (i < 1) i = 1; return v[set, i] }
-                END {
-                    if (N == 0) exit
-                    printf "  %-11s %-12s %6s %9s %8s %8s %8s\n", (s == "seq" ? "sequential" : "interleaved"), "set", "runs", "total", "median", "p90", "max"
-                    for (set in n) printf "  %-11s %-12s %6d %9.1f %8.2f %8.2f %8.2f\n", "", set, n[set], tot[set], q(set, n[set], 0.5), q(set, n[set], 0.9), v[set, n[set]] | "sort"
-                    close("sort")
-                    printf "  %-11s %-12s %6d %9.1f\n", "", "all", N, T
-                }'
-        done
-        if [ "$vm_engine" -eq 1 ]; then
-            ast_total=$(awk -F'|' '$4 !~ /schedule flipped/ { t += $2 } END { printf "%.1f", t }' "$tmp/times")
-            vm_total=$(awk -F'|' '{ t += $2 } END { printf "%.1f", t }' "$tmp/vmtimes")
-            awk -v a="$ast_total" -v v="$vm_total" 'BEGIN {
-                printf "  VM engine: %.1f s against the AST reference runs %.1f s: %.2fx (gate 1.5x at the default flip)\n", v, a, (a > 0 ? v / a : 0)
-            }'
-        fi
-        awk -F'|' '($3 == "seq" && $2 > 30) || ($3 == "int" && $2 > 20) {
-            printf "OVER-BUDGET %s (%s): %.1f s, over the §8.2 budget of %d s\n", $4, ($3 == "seq" ? "sequential" : "interleaved"), $2, ($3 == "seq" ? 30 : 20)
-        }' "$tmp/times"
-    fi
-
-    vm_conflicts=$(awk -F'|' '$7 == "CONFLICT" || $7 == "VM-CONFLICT" || $7 == "missing"' "$tmp/rows" "$tmp/vmrows" | wc -l | tr -d ' ')
-    conflicts=$((conflicts + vm_conflicts))
-    hard=$((hard + $(grep -cE '^(ERROR|VM-NOT-REPRODUCED) ' "$tmp/report" || true)))
-    unconfirmed=$((unconfirmed + $(grep -c '^UNCONFIRMED ' "$tmp/report" || true)))
-    goals=$((goals + $(wc -l <"$tmp/rows")))
-    echo
-}
-
-goals=0 conflicts=0 hard=0 unconfirmed=0
-report_frontend legacy
-report_frontend unified
-
-# Every goal of an example with its verdicts and classes, without its line, which another text of
-# the example may change.
-without_lines() {
-    sed -E 's/^([^|]*\|)line [0-9]+: /\1/' "$1/rows" "$1/vmrows" | sort
-}
-without_lines "$work/all-legacy" >"$work/legacy.goals"
-without_lines "$work/all-unified" >"$work/unified.goals"
-differ=0
-if ! diff "$work/legacy.goals" "$work/unified.goals" >"$work/frontends"; then
-    sed -n -e 's/^< /FRONTENDS-DIFFER only legacy: /p' -e 's/^> /FRONTENDS-DIFFER only unified: /p' "$work/frontends"
-    differ=$(grep -c '^[<>] ' "$work/frontends")
+# The goal rows that are not `same` or single-engine, then the reasons any file was skipped.
+awk -F'|' '$7 != "same" && $7 != "single" {
+    printf "%s %s \"%s\" [%s, %s]: reference %s, schedule flipped %s\n", ($7 == "missing" ? "ERROR" : $7), $1, $2, $3, $4, $5, $6
+}' "$tmp/rows"
+cat "$tmp/skips"
+if [ "$soundness_only" -eq 1 ]; then
+    sed 's/^UNCONFIRMED /ADVISORY UNCONFIRMED /' "$tmp/report"
+else
+    cat "$tmp/report"
 fi
 
-echo "engines: $goals goal(s) over both frontends; conflicts: $conflicts, engine errors: $hard, unconfirmed VIOLATED files: $unconfirmed, lines on which the frontends differ: $differ"
-if [ "$soundness_only" -eq 1 ]; then
-    [ $((conflicts + hard + differ)) -eq 0 ]
+echo
+echo "differential, AST engine against itself with the schedule flipped (goals per class):"
+awk -F'|' '$7 != "single" {
+    n = split($3, t, "+")
+    for (i = 1; i <= n; i++) { row["theory " t[i]]; c["theory " t[i], $7]++ }
+    row["schedule " $4]; c["schedule " $4, $7]++
+}
+END {
+    split("same INT-VIOLATED INT-WEAKER INT-STRONGER DIFFER CONFLICT missing", k, " ")
+    printf "  %-18s", ""; for (j = 1; j <= 7; j++) printf " %12s", k[j]; print ""
+    for (r in row) {
+        line = sprintf("  %-18s", r)
+        for (j = 1; j <= 7; j++) line = line sprintf(" %12d", c[r, k[j]])
+        print line | "sort"
+    }
+}' "$tmp/rows"
+echo "reference verdicts by theory (every goal):"
+awk -F'|' '{
+    n = split($3, t, "+")
+    for (i = 1; i <= n; i++) { row[t[i]]; c[t[i], $5]++ }
+}
+END {
+    split("HOLDS VIOLATED UNKNOWN UNSUPPORTED VACUOUS", k, " ")
+    printf "  %-18s", ""; for (j = 1; j <= 5; j++) printf " %12s", k[j]; print ""
+    for (r in row) {
+        line = sprintf("  %-18s", r)
+        for (j = 1; j <= 5; j++) line = line sprintf(" %12d", c[r, k[j]])
+        print line | "sort"
+    }
+}' "$tmp/rows"
+
+echo
+if [ "$vm_engine" -eq 1 ]; then
+    awk -F'|' '$7 != "same" {
+        printf "%s %s \"%s\" [%s]: ast %s, vm %s\n", ($7 == "missing" ? "ERROR" : $7), $1, $2, $4, $5, $6
+    }' "$tmp/vmrows"
+    echo "differential, VM engine against the AST engine (goals per class):"
+    awk -F'|' '{ row["set " $4]; c["set " $4, $7]++; row["all"]; c["all", $7]++ }
+    END {
+        split("same VM-STRONGER VM-WEAKER VM-DIFFER VM-CONFLICT missing", k, " ")
+        printf "  %-18s", ""; for (j = 1; j <= 6; j++) printf " %12s", k[j]; print ""
+        for (r in row) {
+            line = sprintf("  %-18s", r)
+            for (j = 1; j <= 6; j++) line = line sprintf(" %12d", c[r, k[j]])
+            print line | "sort"
+        }
+    }' "$tmp/vmrows"
 else
-    [ $((conflicts + hard + unconfirmed + differ)) -eq 0 ]
+    echo "differential, VM engine against the AST engine: blocked ($bin has no \`scan --engine\`, or MILKYBAR_VM_ENGINE=0)"
+fi
+
+if [ "$time_mode" -eq 1 ]; then
+    echo
+    echo "wall clock per scan run, by set (seconds; attack README §8.1):"
+    for sched in seq int; do
+        awk -F'|' -v s="$sched" '$3 == s { print $1, $2 }' "$tmp/times" | sort -k1,1 -k2,2n | awk -v s="$sched" '
+            { n[$1]++; v[$1, n[$1]] = $2; tot[$1] += $2; all[++N] = $2; T += $2 }
+            function q(set, cnt, p,   i) { i = int(cnt * p + 0.999999); if (i < 1) i = 1; return v[set, i] }
+            END {
+                if (N == 0) exit
+                printf "  %-11s %-12s %6s %9s %8s %8s %8s\n", (s == "seq" ? "sequential" : "interleaved"), "set", "runs", "total", "median", "p90", "max"
+                for (set in n) printf "  %-11s %-12s %6d %9.1f %8.2f %8.2f %8.2f\n", "", set, n[set], tot[set], q(set, n[set], 0.5), q(set, n[set], 0.9), v[set, n[set]] | "sort"
+                close("sort")
+                printf "  %-11s %-12s %6d %9.1f\n", "", "all", N, T
+            }'
+    done
+    if [ "$vm_engine" -eq 1 ]; then
+        ast_total=$(awk -F'|' '$4 !~ /schedule flipped/ { t += $2 } END { printf "%.1f", t }' "$tmp/times")
+        vm_total=$(awk -F'|' '{ t += $2 } END { printf "%.1f", t }' "$tmp/vmtimes")
+        awk -v a="$ast_total" -v v="$vm_total" 'BEGIN {
+            printf "  VM engine: %.1f s against the AST reference runs %.1f s: %.2fx (gate 1.5x at the default flip)\n", v, a, (a > 0 ? v / a : 0)
+        }'
+    fi
+    awk -F'|' '($3 == "seq" && $2 > 30) || ($3 == "int" && $2 > 20) {
+        printf "OVER-BUDGET %s (%s): %.1f s, over the §8.2 budget of %d s\n", $4, ($3 == "seq" ? "sequential" : "interleaved"), $2, ($3 == "seq" ? 30 : 20)
+    }' "$tmp/times"
+fi
+
+conflicts=$(awk -F'|' '$7 == "CONFLICT" || $7 == "VM-CONFLICT" || $7 == "missing"' "$tmp/rows" "$tmp/vmrows" | wc -l | tr -d ' ')
+hard=$(grep -cE '^(ERROR|VM-NOT-REPRODUCED) ' "$tmp/report" || true)
+unconfirmed=$(grep -c '^UNCONFIRMED ' "$tmp/report" || true)
+goals=$(wc -l <"$tmp/rows" | tr -d ' ')
+echo
+echo "engines: $goals goal(s); conflicts: $conflicts, engine errors: $hard, unconfirmed VIOLATED files: $unconfirmed"
+if [ "$soundness_only" -eq 1 ]; then
+    [ $((conflicts + hard)) -eq 0 ]
+else
+    [ $((conflicts + hard + unconfirmed)) -eq 0 ]
 fi

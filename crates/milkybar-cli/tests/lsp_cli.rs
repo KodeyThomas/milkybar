@@ -22,7 +22,7 @@ struct Server {
 impl Server {
     fn start(folder: Option<&str>) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_milkybar"))
-            .args(["lsp", "--unified"])
+            .args(["lsp"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -141,7 +141,7 @@ fn string(record: &Json, key: &str) -> String {
 }
 
 fn checked(path: &str) -> Vec<Finding> {
-    let out = milkybar(&["check", path, "--unified", "--json"]);
+    let out = milkybar(&["check", path, "--json"]);
     let stdout = String::from_utf8(out.stdout.clone()).unwrap();
     let records = stdout.lines().map(|line| Json::parse(line).unwrap());
     let site = |site: &Json| {
@@ -329,7 +329,7 @@ fn d8_1_every_target_of_a_project_shows_what_check_reports() {
 fn d8_7_a_malformed_header_ends_the_process() {
     for (input, status) in [("Content-Type: x\r\n\r\n{}", 2), ("", 1)] {
         let mut process = Command::new(env!("CARGO_BIN_EXE_milkybar"))
-            .args(["lsp", "--unified"])
+            .args(["lsp"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -345,24 +345,20 @@ fn d8_7_a_malformed_header_ends_the_process() {
 }
 
 #[test]
-fn the_server_needs_the_preview_flag_and_no_file() {
+fn the_server_takes_no_file_and_no_option() {
     for (args, message) in [
-        (
-            &["lsp"][..],
-            "`lsp` is a preview command and needs --unified",
-        ),
-        (&["lsp", "--unified", "a.mb"], "unexpected argument 'a.mb'"),
-        (&["lsp", "--unified", "--json"], "unknown flag '--json'"),
+        (&["lsp", "a.mb"][..], "unexpected argument 'a.mb'"),
+        (&["lsp", "--json"], "unknown flag '--json'"),
     ] {
         let out = milkybar(args);
         assert_eq!(out.status.code(), Some(1));
         let err = String::from_utf8(out.stderr).unwrap();
-        let expected = format!("error: {message}\nUsage: milkybar lsp [options]\n");
+        let expected = format!("error: {message}\nUsage: milkybar lsp\n");
         assert_eq!(err, expected);
     }
     let help = milkybar(&["help", "lsp"]);
     let help = String::from_utf8(help.stdout).unwrap();
-    for needle in ["--unified", "no protocol verdict", "no file is written"] {
+    for needle in ["no protocol verdict", "no file is written"] {
         assert!(help.contains(needle), "{needle}\n{help}");
     }
 }

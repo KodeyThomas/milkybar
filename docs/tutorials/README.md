@@ -29,13 +29,13 @@ Use an empty directory for each page.
 - `…` stands for text that can differ on your machine or in another release, such as an amount of gas.
 - The pages show output as it looks in a pipe. A terminal draws the same errors with slightly different spacing and one more note.
 
-## What the preview cannot do
+## What does not work yet
 
-The language is a preview. Every command that reads a program needs `--unified`, and only a part of the specification works so far. A construct that is not available yet is reported as `unsupported`, never ignored.
+Only a part of the specification works so far. A construct that is not available yet is reported as `unsupported`, never ignored.
 
-No command on these pages gives a security verdict. `check` finds mistakes in a program and `run` plays one honest session. The search for attacks, `milkybar scan`, reads only the older [protocol syntax](../../README.md#example) so far.
+No command on these pages gives a security verdict. `check` finds mistakes in a program and `run` plays one honest session. The search for attacks is `milkybar scan`, which the [root page](../../README.md#example) shows.
 
-The [CLI reference](../../crates/milkybar-cli/README.md#unified-language-preview---unified) lists every option, type and stage.
+The [CLI reference](../../crates/milkybar-cli/README.md#programs) lists every option, type and stage.
 
 ## Edit a page
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Measure and gate the performance fixtures of docs/single-language/01b-scaling.md on the legacy
-# and the unified frontend. The report gives wall time, peak RSS, phase medians, work counts and
+# Measure and gate the performance fixtures of docs/single-language/01b-scaling.md. The report gives wall time, peak RSS, phase medians, work counts and
 # output sizes. --check compares work counts and output sizes with scripts/scaling-baseline.txt,
 # requires repeated runs to agree byte for byte, and exits 1 on any difference. --bless records the
 # current figures instead; explain the change in its review.
@@ -115,7 +114,6 @@ baseline_path = os.path.abspath(baseline_path)
 revision = subprocess.run(
     ["git", "rev-parse", "HEAD"], capture_output=True, text=True
 ).stdout.strip() or "unknown"
-# Legacy sidecars record the output path, so a relative one keeps their size independent of $TMPDIR.
 os.chdir(tmp)
 
 WORK = [
@@ -167,17 +165,15 @@ def tested_functions(n):
 
 
 CASES = {
-    ("steps", "legacy"): (protocol_steps, ["compile"], ["--profile", "default", "--out", "out"]),
-    ("steps", "unified"): (protocol_steps, ["build"], ["--unified", "--out", "out"]),
-    ("assertions", "legacy"): (constant_assertions, ["lang", "test"], []),
-    ("assertions", "unified"): (constant_assertions, ["test"], ["--unified"]),
-    ("functions", "unified"): (tested_functions, ["check"], ["--unified", "--all"]),
+    "steps": (protocol_steps, ["build"], ["--out", "out"]),
+    "assertions": (constant_assertions, ["test"], []),
+    "functions": (tested_functions, ["check"], ["--all"]),
 }
 
 
 class Run:
-    def __init__(self, fixture, frontend, n):
-        source, command, options = CASES[fixture, frontend]
+    def __init__(self, fixture, n):
+        source, command, options = CASES[fixture]
         with open("input.mb", "w", encoding="utf-8") as f:
             f.write(source(n))
         shutil.rmtree("out", ignore_errors=True)
@@ -192,7 +188,7 @@ class Run:
         with open("stderr", encoding="utf-8") as f:
             stderr = f.read()
         if child.returncode != 0:
-            sys.exit(f"FAIL {fixture} {frontend} {n}: exit {child.returncode}\n{stderr}")
+            sys.exit(f"FAIL {fixture} {n}: exit {child.returncode}\n{stderr}")
         self.peak_kib = usage.ru_maxrss // (1024 if platform.system() == "Darwin" else 1)
         self.phases, counts = {}, {}
         for line in stderr.splitlines():
@@ -224,7 +220,7 @@ class Run:
         self.figures = [counts.get(name, -1) for name in WORK] + list(sizes.values())
 
 
-def broken_invariants(fixture, frontend, n, run):
+def broken_invariants(fixture, n, run):
     tables, traversals, scans, passes = run.figures[: len(WORK)]
     found = {
         "line tables": tables,
@@ -234,13 +230,12 @@ def broken_invariants(fixture, frontend, n, run):
         "sidecars": run.sidecars,
         "source maps": run.maps,
     }
-    lowered = 3 if frontend == "unified" else 2
     if fixture == "steps":
-        want = [2, 2 * n, 1, 2 * (lowered + (frontend == "unified")), 2 * n, 2]
+        want = [2, 2 * n, 1, 8, 2 * n, 2]
     elif fixture == "assertions":
-        want = [0, n, 1, n * lowered, 0, 0]
+        want = [0, n, 1, 3 * n, 0, 0]
     else:
-        want = [0, 2 * n, 1, 2 * n * lowered, 0, 0]
+        want = [0, 2 * n, 1, 6 * n, 0, 0]
     for (what, count), expected in zip(found.items(), want):
         if count != expected:
             yield f"{count} {what}, want {expected}"
@@ -250,23 +245,23 @@ def read_baseline():
     rows = {}
     with open(baseline_path, encoding="utf-8") as f:
         header, *lines = [line.split() for line in f if not line.startswith("#")]
-    if header != ["fixture", "frontend", "size", *COLUMNS]:
+    if header != ["fixture", "size", *COLUMNS]:
         sys.exit(f"FAIL {baseline_path}: unexpected columns")
-    for fixture, frontend, n, *figures in lines:
-        rows[fixture, frontend, int(n)] = [int(figure) for figure in figures]
+    for fixture, n, *figures in lines:
+        rows[fixture, int(n)] = [int(figure) for figure in figures]
     return rows
 
 
 def gate():
     failures, measured = [], {}
-    for fixture, frontend in CASES:
+    for fixture in CASES:
         for n in GATED[fixture]:
-            label = f"{fixture} {frontend} {n}"
-            first, second = (Run(fixture, frontend, n) for _ in range(2))
-            measured[fixture, frontend, n] = first.figures
+            label = f"{fixture} {n}"
+            first, second = (Run(fixture, n) for _ in range(2))
+            measured[fixture, n] = first.figures
             if (first.files, first.figures) != (second.files, second.figures):
                 failures.append(f"{label}: repeated runs differ")
-            for broken in broken_invariants(fixture, frontend, n, first):
+            for broken in broken_invariants(fixture, n, first):
                 failures.append(f"{label}: {broken}")
     if mode == "check":
         recorded = read_baseline()
@@ -287,7 +282,7 @@ def gate():
             print(f"{hint} and explain it in its review", file=sys.stderr)
         sys.exit(1)
     if mode == "bless":
-        rows = [["fixture", "frontend", "size", *COLUMNS]]
+        rows = [["fixture", "size", *COLUMNS]]
         rows += [[*map(str, key), *map(str, figures)] for key, figures in measured.items()]
         widths = [max(map(len, column)) for column in zip(*rows)]
         with open(baseline_path, "w", encoding="utf-8") as f:
@@ -314,27 +309,26 @@ def report():
     ):
         titles = [name for name in COLUMNS if fixture == "steps" or name in WORK]
         print()
-        print(f"| {fixture.capitalize()} | Frontend | Median | Min | Max | Peak RSS |", end="")
+        print(f"| {fixture.capitalize()} | Median | Min | Max | Peak RSS |", end="")
         print("".join(f" {title} |" for title in titles))
-        print("|---:|---|" + "---:|" * (4 + len(titles)))
+        print("|---:|" + "---:|" * (4 + len(titles)))
         for n in sizes:
-            for frontend in (frontend for kind, frontend in CASES if kind == fixture):
-                for _ in range(warmup):
-                    Run(fixture, frontend, n)
-                measured = [Run(fixture, frontend, n) for _ in range(runs)]
-                times = [run.elapsed * 1000 for run in measured]
-                peak = statistics.median(run.peak_kib for run in measured)
-                print(
-                    f"| {n} | {frontend} | {statistics.median(times):.1f} ms | "
-                    f"{min(times):.1f} ms | {max(times):.1f} ms | {peak:.0f} KiB |",
-                    end="",
-                )
-                print("".join(f" {figure} |" for figure in measured[-1].figures[: len(titles)]))
-                phases = (
-                    f"{phase} {statistics.median(run.phases[phase] for run in measured):.0f} ms"
-                    for phase in measured[-1].phases
-                )
-                phase_lines.append(f"  {fixture} {n} {frontend}: {', '.join(phases)}")
+            for _ in range(warmup):
+                Run(fixture, n)
+            measured = [Run(fixture, n) for _ in range(runs)]
+            times = [run.elapsed * 1000 for run in measured]
+            peak = statistics.median(run.peak_kib for run in measured)
+            print(
+                f"| {n} | {statistics.median(times):.1f} ms | "
+                f"{min(times):.1f} ms | {max(times):.1f} ms | {peak:.0f} KiB |",
+                end="",
+            )
+            print("".join(f" {figure} |" for figure in measured[-1].figures[: len(titles)]))
+            phases = (
+                f"{phase} {statistics.median(run.phases[phase] for run in measured):.0f} ms"
+                for phase in measured[-1].phases
+            )
+            phase_lines.append(f"  {fixture} {n}: {', '.join(phases)}")
     print("\nphase medians:")
     print(*phase_lines, sep="\n")
 

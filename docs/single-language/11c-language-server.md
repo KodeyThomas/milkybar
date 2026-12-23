@@ -6,7 +6,7 @@
 
 ## Approach
 
-`milkybar lsp --unified` speaks the [Language Server Protocol (LSP) 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/) on standard input and output. It is a second front end to `check`, not a second checker: for the text on screen it shows the diagnostics that `check` would print for that text.
+`milkybar lsp` speaks the [Language Server Protocol (LSP) 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/) on standard input and output. It is a second front end to `check`, not a second checker: for the text on screen it shows the diagnostics that `check` would print for that text.
 
 `preview::check` already takes its sources from a function. The server passes one that returns the open document if there is one, and the file on disk otherwise. Checking the slowest library module takes [about 40 ms](11d-incremental.md#measurements), a new process included, so each change can be answered with a full check. The server needs no incremental analysis.
 
@@ -48,7 +48,7 @@ The server selects `utf-8` if the client offers it, because this is the byte off
 
 | Decision | Rule | Cases |
 |---|---|---|
-| For each root, the diagnostics equal those of `check --unified --json` on the same text: code, severity, message, site and related sites. Help is added to the message, because the protocol has no field for it. | [O3, O4](SPEC.md#outcomes), C03, C42 | D8-1 |
+| For each root, the diagnostics equal those of `check --json` on the same text: code, severity, message, site and related sites. Help is added to the message, because the protocol has no field for it. | [O3, O4](SPEC.md#outcomes), C03, C42 | D8-1 |
 | Related sites keep their own file. A failure in an imported module is shown in that module and relates the caller. | [L2](SPEC.md#source), [O3](SPEC.md#required-diagnostics), C03 | D8-2 |
 | Positions follow the negotiated encoding. | [L2](SPEC.md#source), C06 | D8-3 |
 | The server never runs a test, a property, a session or `scan`, and shows no verdict. A root without errors passes `check`, and no message says more. | [O1, O2](SPEC.md#outcomes) | D8-4 |
@@ -80,7 +80,7 @@ Test the server in process with recorded messages, and once as a real process. U
 
 | Case | Input | Expected observation |
 |---|---|---|
-| D8-1 | Open every tracked unified root, valid and invalid. Compare with `check --unified --json`. | The same findings for each |
+| D8-1 | Open every tracked unified root, valid and invalid. Compare with `check --json`. | The same findings for each |
 | D8-2 | Open the two files of C02 and ask for the definition of `accepted`. Remove `pub` in the unsaved `rules.mb`. In `quorum.mb`, ask for the definition of `count::count_true`. | The definition is in `rules.mb`. Both callers are then reported as in C03, with the declaration as a related site, while the file on disk still has `pub`. The last answer is empty. |
 | D8-3 | Send the line above, `é`, a tab, CRLF, a lone carriage return and a missing final line break, in both encodings | Each range covers the same characters in the editor |
 | D8-4 | Open a root with a failing test, a false property and a protocol whose verification fails | No diagnostic for any of them, and no verdict |

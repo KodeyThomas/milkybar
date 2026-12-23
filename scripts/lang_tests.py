@@ -5,14 +5,11 @@
 outcome at the same place. A test that fails with V0002, a false assertion, is a `mismatch`; any
 other failure is an `abort`. A warning other than L0428, or output that is not understood, is an
 `error:` line.
---legacy also runs the legacy command. With --gas it must give every test the same outcome, fuel and
-gas. Without, only the same outcome: `lang run` interprets the isa-1 code of the libraries and
-`test --unified` their isa-2 code, so both fuel figures are printed.
 Exit 1 if only tests failed and 2 on any `error:` line.
 
 Usage:
-    scripts/lang_tests.py check BINARY FILE [--legacy]
-    scripts/lang_tests.py test BINARY FILE [--fuel N] [--mem N] [--gas N] [--legacy]
+    scripts/lang_tests.py check BINARY FILE
+    scripts/lang_tests.py test BINARY FILE [--fuel N] [--mem N] [--gas N]
 """
 
 import argparse
@@ -30,26 +27,17 @@ PASSED = re.compile(r"ok: (.*) \((?:fuel|gas) (\d+)\)")
 SUMMARY = re.compile(r"summary: (\d+) test\(s\) passed, (\d+) failed")
 UNCHECKED = "unchecked: contract of "
 
-LEGACY_PASSED = re.compile(r"ok: (.*) \(fuel (\d+), allocated \d+ B\)")
-LEGACY_FAILED = re.compile(r"FAIL (.*) \((assert failed|sticky) .*\)")
-LEGACY_BOTH_PASSED = re.compile(
-    r"ok: (.*) \(class RETURN; interpreter fuel (\d+), mem \d+ B; compiled gas (\d+)\)")
-LEGACY_BOTH_FAILED = re.compile(r"(?:FAIL|UNKNOWN) (.*?) \(class (REJECTION|UNKNOWN); agree: .*\)")
-LEGACY_NOTES = re.compile(
-    r"(profile|interpreter profile|differential): |\d+ test\(s\) ")
-
 
 class Test(NamedTuple):
     name: str
     outcome: str
     fuel: Optional[int] = None
     gas: Optional[int] = None
-    legacy_fuel: Optional[int] = None
     diagnostic: Optional[dict] = None
 
     def line(self):
         if self.outcome == "ok":
-            costs = [("fuel", self.fuel), ("gas", self.gas), ("legacy fuel", self.legacy_fuel)]
+            costs = [("fuel", self.fuel), ("gas", self.gas)]
             note = ", ".join("%s %d" % cost for cost in costs if cost[1] is not None)
             return "ok: %s (%s)" % (self.name, note)
         return "FAIL %s (%s %s)" % (self.name, self.outcome, describe(self.diagnostic))
@@ -72,9 +60,9 @@ def execute(command):
                           text=True, encoding="utf-8")
 
 
-def unified(binary, command, path, options=()):
+def run_command(binary, command, path, options=()):
     """The exit code, the error diagnostics, the lines on stderr and what is wrong with the stream."""
-    proc = execute([binary, command, path, "--unified", "--json", *options])
+    proc = execute([binary, command, path, "--json", *options])
     progress = proc.stderr.splitlines()
     try:
         records = [json.loads(line) for line in proc.stdout.splitlines()]
@@ -100,7 +88,7 @@ def unified(binary, command, path, options=()):
 
 def run_engine(binary, path, options, cost):
     """Runs the tests on one engine. `cost` names the field of `Test` that holds what it reports."""
-    code, failures, progress, errors = unified(binary, "test", path, options)
+    code, failures, progress, errors = run_command(binary, "test", path, options)
     errors += [describe(d) for d in failures if d["stage"] != "test"]
     failed = iter([d for d in failures if d["stage"] == "test"])
     tests = []
@@ -141,8 +129,8 @@ def differences(ours, theirs, label, view):
     return out[:10] + (["%s: %d more" % (label, len(out) - 10)] if len(out) > 10 else [])
 
 
-def limits(fuel, mem, memory_flag="--mem"):
-    given = [("--fuel", fuel), (memory_flag, mem)]
+def limits(fuel, mem):
+    given = [("--fuel", fuel), ("--mem", mem)]
     return [word for flag, value in given if value is not None for word in (flag, str(value))]
 
 
@@ -150,30 +138,7 @@ def researcher(gas):
     return ["--profile", "researcher", "--gas", str(gas)]
 
 
-def run_legacy(binary, path, fuel, mem, gas):
-    if gas is None:
-        command = ["lang", "run", path, *limits(fuel, mem)]
-    else:
-        command = ["lower", "run-tests", path, *researcher(gas),
-                   *limits(fuel, mem, "--interp-mem")]
-    proc = execute([binary, *command])
-    tests, errors = [], []
-    for line in (proc.stdout + proc.stderr).splitlines():
-        if passed := LEGACY_PASSED.fullmatch(line):
-            tests.append(Test(passed[1], "ok", int(passed[2])))
-        elif passed := LEGACY_BOTH_PASSED.fullmatch(line):
-            tests.append(Test(passed[1], "ok", int(passed[2]), int(passed[3])))
-        elif failed := LEGACY_BOTH_FAILED.fullmatch(line) or LEGACY_FAILED.fullmatch(line):
-            is_mismatch = failed[2] in ("assert failed", "REJECTION")
-            tests.append(Test(failed[1], "mismatch" if is_mismatch else "abort"))
-        elif line.strip() and not LEGACY_NOTES.match(line):
-            errors.append("legacy: %s" % line)
-    if (proc.returncode == 0) != all(test.outcome == "ok" for test in tests):
-        errors.append("legacy: exited %d" % proc.returncode)
-    return Run(proc.returncode, tests, errors)
-
-
-def run_tests(binary, path, fuel=None, mem=None, gas=None, legacy=False):
+def run_tests(binary, path, fuel=None, mem=None, gas=None):
     options = ["--interpreter", *limits(fuel, mem)]
     code, tests, errors = run_engine(binary, path, options, "fuel")
     if gas is not None:
@@ -183,25 +148,12 @@ def run_tests(binary, path, fuel=None, mem=None, gas=None, legacy=False):
                               lambda t: (t.name, t.outcome, t.diagnostic))
         code = code or compiled.exit
         tests = [test._replace(gas=other.gas) for test, other in zip(tests, compiled.tests)]
-    if legacy:
-        old = run_legacy(binary, path, fuel, mem, gas)
-        errors += old.errors
-        errors += differences(
-            tests, old.tests, "legacy",
-            lambda t: (t.name, t.outcome) if gas is None else (t.name, t.outcome, t.fuel, t.gas))
-        if gas is None:
-            tests = [test._replace(legacy_fuel=other.fuel) for test, other in zip(tests, old.tests)]
     return Run(code, tests, errors)
 
 
-def check(binary, path, legacy):
-    code, failures, _, errors = unified(binary, "check", path)
+def check(binary, path):
+    code, failures, _, errors = run_command(binary, "check", path)
     errors = [describe(d) for d in failures] + errors
-    if legacy:
-        old = execute([binary, "lang", "check", path, "--secrecy"])
-        if old.returncode != 0:
-            errors.append("legacy: exited %d" % old.returncode)
-            errors += (old.stdout + old.stderr).splitlines()
     return Run(code, [], errors)
 
 
@@ -213,12 +165,11 @@ def main():
     parser.add_argument("--fuel", type=int)
     parser.add_argument("--mem", type=int)
     parser.add_argument("--gas", type=int)
-    parser.add_argument("--legacy", action="store_true")
     args = parser.parse_args()
     if args.command == "check":
-        run = check(args.binary, args.file, args.legacy)
+        run = check(args.binary, args.file)
     else:
-        run = run_tests(args.binary, args.file, args.fuel, args.mem, args.gas, args.legacy)
+        run = run_tests(args.binary, args.file, args.fuel, args.mem, args.gas)
     for test in run.tests:
         print(test.line())
     for error in run.errors:

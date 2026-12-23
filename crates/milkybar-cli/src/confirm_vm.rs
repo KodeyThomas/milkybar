@@ -1,6 +1,5 @@
 use std::process;
 
-use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackClaim, AttackTrace, Verdict};
 use milkybar_core::term::Value;
 use milkybar_host::{Divergence, Host, Run, ScriptedNetwork, TraceDraws, wire_bytes};
@@ -77,10 +76,11 @@ pub struct ConfirmVm {
 
 impl ConfirmVm {
     pub fn from_flags(args: &crate::flags::Args) -> Option<Self> {
-        let name = args.value("--profile");
-        let gas = args.value("--gas");
         if args.has("--no-confirm-vm") {
-            if args.has("--confirm-vm") || name.is_some() || gas.is_some() {
+            if ["--confirm-vm", "--profile", "--gas"]
+                .iter()
+                .any(|flag| args.has(flag))
+            {
                 crate::flags::usage(
                     "scan",
                     "--no-confirm-vm takes no --confirm-vm, --profile or --gas",
@@ -88,7 +88,7 @@ impl ConfirmVm {
             }
             return None;
         }
-        let profile = crate::vm_run::named_profile("scan", name, gas, None);
+        let profile = crate::options::named_profile("scan", args);
         Some(Self {
             profile,
             lowered: None,
@@ -102,17 +102,6 @@ impl ConfirmVm {
 
     pub fn isa(&self) -> u16 {
         milkybar_vm::verifier::ISA_VERSION
-    }
-
-    pub fn ill_formed(&mut self, errors: &[&milkybar_core::span::Diagnostic]) {
-        if let Some(first) = errors.first() {
-            let why = format!(
-                "{} ill-formed error(s), first: {}",
-                errors.len(),
-                first.message
-            );
-            self.lowered = Some(Err(why));
-        }
     }
 
     pub fn confirm(&mut self, compile: &Compile, source: &str, trace: &AttackTrace) -> Replay {
@@ -147,19 +136,7 @@ impl ConfirmVm {
 
 pub type Compiled = (Generated, Artifacts);
 
-pub type Compile<'a> = dyn Fn(&Profile) -> Result<Compiled, NotCompiled> + 'a;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotCompiled {
-    Generated(String),
-    Lowered(String),
-}
-
-pub fn generated(proto: &Protocol, profile: &Profile) -> Result<Compiled, NotCompiled> {
-    let g = milkybar_proto::generate(proto).map_err(|d| NotCompiled::Generated(d.message))?;
-    let artifacts = milkybar_proto::artifact::lower(&g, profile).map_err(NotCompiled::Lowered)?;
-    Ok((g, artifacts))
-}
+pub type Compile<'a> = dyn Fn(&Profile) -> Result<Compiled, String> + 'a;
 
 pub struct Lowered {
     source: String,
@@ -179,10 +156,7 @@ fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
 
 impl Lowered {
     pub fn new(compile: &Compile, source: &str, profile: &Profile) -> Result<Self, String> {
-        let (g, artifacts) = compile(profile).map_err(|refused| match refused {
-            NotCompiled::Generated(why) => format!("generation: {why}"),
-            NotCompiled::Lowered(why) => format!("lowering failed: {why}"),
-        })?;
+        let (g, artifacts) = compile(profile).map_err(|why| format!("lowering failed: {why}"))?;
         Ok(Self {
             source: source.to_string(),
             g,

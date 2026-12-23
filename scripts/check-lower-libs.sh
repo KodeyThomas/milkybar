@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Lower every lib/lang library outside unified/ and every examples/lang program, and run its `test` blocks on the
-# interpreter and on the VM (`milkybar test --unified`), which must agree on each. Then run `milkybar lower ct` on every
+# interpreter and on the VM (`milkybar test`), which must agree on each. Then run `milkybar lower ct` on every
 # lib/lang function with a `secret` parameter (WS14 M6), its secrets taken from the qualifiers.
 # Exit 1 on any disagreement, warning but L0428, lowering error, failing test, or a leak or unknown result in a
 # well-typed entry. Every library imports what it uses (WS17 M7) and runs as a root.
-# --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256,
-# each from a unified build that must do what `lower run` does with the same entry.
+# --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
 # Every test's compiled gas must match lib/lang/test-gas-isa2.txt; MILKYBAR_BLESS=1 rewrites it.
 # Usage: scripts/check-lower-libs.sh [--gas-report] [milkybar-binary]
 set -euo pipefail
@@ -115,7 +114,7 @@ while IFS='|' read -r flags wrapper; do
     entry=$(sed -E 's/.*fn (ct_[a-z_0-9]+)\(.*/\1/' <<<"$wrapper")
     printf '%s\n' "$wrapper" >"$work/$entry.mb"
     read -ra extra <<<"$flags"
-    if out=$("$bin" lower ct "$work/$entry.mb" --unified --entry "$entry" "${budget[@]}" ${extra[@]+"${extra[@]}"} 2>&1); then
+    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" "${budget[@]}" ${extra[@]+"${extra[@]}"} 2>&1); then
         classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
         echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
     else
@@ -132,7 +131,6 @@ if [ "$gas_report" = 1 ]; then
         'pub fn emul_x(k: u256) -> u256 { return ed::emul(k, ed::B).x; }' >"$work/emul.mb"
     # A build takes no `bytes` argument, so its message is an array that the entry copies.
     printf '%s\n' 'import "std/sha256.mb" as sha;' \
-        'fn digest_bytes(m: bytes) -> [u8; 32] { return sha::sha256_final(sha::sha256_update_bytes(sha::sha256_init(), m)); }' \
         'pub fn digest(m: [u8; 64]) -> [u8; 32] {' \
         "    let mut b: bytes = b\"$(printf '\\x00%.0s' {1..64})\";" \
         '    for i in 0..64u64 { b[i] = m[i]; }' \
@@ -140,22 +138,21 @@ if [ "$gas_report" = 1 ]; then
         '}' >"$work/sha.mb"
     scalar=0x$(printf 'f%.0s' {1..63})
     message=0x$(printf '61%.0s' {1..64})
-    outcome() { grep -E '^(outcome|class|result|gas_used|gas_limit): ' "$1"; }
-    gas_of() { awk -v name="$1" '/^gas_used:/ { print "gas " name ": " $2; f = 1 } END { exit !f }' "$2"; }
-    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-byte-array $work/sha.mb digest $message"; do
-        read -r name file entry value <<<"$run"
-        "$bin" build "$file" --unified --entry "$entry" --out "$work/builds" "${budget[@]}" >"$work/build"
+    # The results come from Python: affine additions on edwards25519, and hashlib.
+    emul_x=38408568149790372582884978399847740305637855116916277621079672014300606775847
+    digest=0xffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb
+    for run in "emul $work/emul.mb emul_x $scalar $emul_x" "sha256-64-byte-array $work/sha.mb digest $message $digest"; do
+        read -r name file entry value result <<<"$run"
+        "$bin" build "$file" --entry "$entry" --out "$work/builds" "${budget[@]}" >"$work/build"
         built=$(sed -n "s/^built $entry: //p" "$work/build")
-        "$bin" lower exec "$built/$entry.mbvm" "${budget[@]}" --arg "$value" >"$work/unified"
-        "$bin" lower run "$file" --entry "$entry" "${budget[@]}" --arg "$value" >"$work/legacy"
-        gas_of "$name" "$work/unified"
-        if ! diff -u <(outcome "$work/legacy") <(outcome "$work/unified"); then
-            echo "FAIL $entry: the unified build does not do what \`lower run\` does"
+        "$bin" lower exec "$built/$entry.mbvm" "${budget[@]}" --arg "$value" >"$work/ran"
+        awk -v name="$name" '/^gas_used:/ { print "gas " name ": " $2; f = 1 } END { exit !f }' "$work/ran"
+        if ! grep -qx "result: $result" "$work/ran"; then
+            echo "FAIL $entry: want the result $result"
+            cat "$work/ran"
             failures=$((failures + 1))
         fi
     done
-    "$bin" lower run "$work/sha.mb" --entry digest_bytes "${budget[@]}" --bytes-arg m=2 --arg "$message" >"$work/legacy"
-    gas_of sha256-64-bytes "$work/legacy"
 fi
 
 golden=lib/lang/test-gas-isa2.txt

@@ -324,7 +324,7 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   replay's outcome. With the ideal stand-ins the engine itself reports UNKNOWN,
   naming the attack. Agreement and soundness HOLDS become UNKNOWN: the
   derivation search does not model the theories (it rejects the qualified
-  calls, so it ends NotApplicable today). `milkybar run` and `compile` run the
+  calls, so it ends NotApplicable today). `milkybar run` and `build` run the
   declarations on the VM (WS20 part a M3/M4).
 - **Tests.** `symmetric_tests.rs`, the examples in `examples/primitives/`
   (golden verdicts in `scripts/check-examples.sh`), and five false-HOLDS
@@ -1077,9 +1077,7 @@ Same shape as WS18 §7, so one gate serves both:
 `scripts/check-engines.sh` is the harness WS18 §7 names, built ahead of the VM
 engine it is for. It runs `milkybar scan` at a fixed seed on every protocol
 under `examples/` except `lang` and `unified`, once with a reference engine and
-once with a candidate, and classifies each goal. It does so through the legacy
-frontend and again with `--unified`, and fails if a goal, a verdict or a class
-differs between the two. A CI job (`engines` in `ci.yml`) runs it with
+once with a candidate, and classifies each goal. A CI job (`engines` in `ci.yml`) runs it with
 `--soundness-only --time` and puts the output in the job summary.
 
 - **The candidate, until WS18 M8–M11.** The only other engine today is the AST

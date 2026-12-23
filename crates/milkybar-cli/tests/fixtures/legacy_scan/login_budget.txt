@@ -1,0 +1,19 @@
+protocol Login
+  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with
+  threat: sessions 2, network active, corrupt none (default), leaks none (default)
+  note: the secrecy constant-delivery search hit its budget (50 deliveries); unresolved secrecy goals are reported UNKNOWN rather than HOLDS
+  line 27: secrecy Prover.x  UNKNOWN
+      no attack found, but the secrecy constant-delivery search hit its budget (50 deliveries): 2 session(s), active network, 5 input strategies/slot, 50 configuration(s) (random sample), 33333333 work units (100000000 split across 3 active goal(s))
+  line 28: soundness Verifier accepts => knows Prover.x  HOLDS
+      special soundness: two accepting transcripts of {s*G == R + c*X} with one commitment and distinct challenges determine Prover.x, and the challenge c is the verifier's fresh `random(Scalar)`, drawn after every commitment arrived (reset lemma); bounds: none, as a proof rule rather than a search; assumes independent random draws of at least 128 bits are uniform and unguessable
+  line 29: agreement Verifier accepts with Prover on {X, R, c, s}  VIOLATED
+      Verifier (session 0) accepted with {X = Point(da6ee56e842e7e9d0db30bc96bb1f25e9f4de01c6cc92ea0a49af2fe7535424e), R = Point(866bbdca7f03dca45715db53e2e9768bb09a187597aea8356d31c4d6c4bf3f7d), c = Scalar(b15722f95ee0f5ef16a918b927f9d14dcd13bd4a877b7352612d4b2513b6b80e), s = Scalar(39c223ed846b991658dcb9cbf4d9f2a5a2137784edf60d0292a717fe40fc3e01)} but no Prover session ran with those values
+      vm: confirmed on vm-isa-2 (artifact sha256=f644f380c0396f93bedc50eff6d1168fe625b248b2fd22d7fc6e767e0dd510b5, gas=3091298)
+        attacker derivation: R' = R + Prover.X
+        attacker derivation: c' = c + 1
+        session 0 [commit] Prover -> Verifier: R  <DERIVED R' = R + Prover.X>
+        session 0 [challenge] Verifier -> Prover: c  <DERIVED c' = c + 1>
+        session 0 [respond] Prover -> Verifier: s  <honest>
+        session 1 [commit] Prover -> Verifier: R  <honest>
+        session 1 [challenge] Verifier -> Prover: c  <honest>
+        session 1 [respond] Prover -> Verifier: s  <honest>

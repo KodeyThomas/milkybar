@@ -9,7 +9,7 @@
 A build is described by its options. To build a function under the researcher profile, an author types this each time, and CI holds a second copy:
 
 ```sh
-milkybar build src/small_cap.mb --unified --entry cap --profile researcher --gas 50000000 --out build/cap
+milkybar build src/small_cap.mb --entry cap --profile researcher --gas 50000000 --out build/cap
 ```
 
 A `check` that leaves out the profile tests other limits than the build has. Two roots that select the same entry name also cannot share one `--out`: the second build is refused.
@@ -51,10 +51,10 @@ The [schema](schemas/project-v1.schema.json) gives the shape. The gas limit is a
 ## Commands
 
 ```sh
-milkybar check --project milkybar.json --all --unified    # every target
-milkybar test  --project milkybar.json cap --unified      # one target
-milkybar build --project milkybar.json --unified
-milkybar run   --project milkybar.json approval --unified
+milkybar check --project milkybar.json --all              # every target
+milkybar test  --project milkybar.json cap                # one target
+milkybar build --project milkybar.json
+milkybar run   --project milkybar.json approval
 ```
 
 With `--project`, the operands are target names instead of a file. Each selected target is the same request as an explicit command:

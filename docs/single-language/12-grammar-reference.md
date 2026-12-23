@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Known limitations](12a-known-limitations.md) / [Specification](SPEC.md)
 
-This page lists the syntax that the unified frontend accepts today. The [specification](SPEC.md) says what a program means, and the [CLI reference](../../crates/milkybar-cli/README.md#unified-language-preview---unified) describes the commands. Until the [default switch](10-release.md#default-switch) every command needs `--unified`.
+This page lists the syntax that Milkybar accepts today. The [specification](SPEC.md) says what a program means, and the [CLI reference](../../crates/milkybar-cli/README.md#programs) describes the commands.
 
 A program that fits this grammar can still be rejected by a later check, or be valid and [unsupported](12a-known-limitations.md). The grammar of [G1](SPEC.md#grammar) is the smaller Preview subset. Where the specification has more syntax than this page, the difference is a [listed limitation](12a-known-limitations.md#language).
 

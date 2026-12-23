@@ -2073,6 +2073,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         for error in &mut errors {
             group::name_as_written(error);
+            if error.code == codes::UNKNOWN_NAME {
+                let module = self.sources.file(error.span.start).1;
+                let linked = format!("`{}::", relative(&self.root, module));
+                error.message = error.message.replace(&linked, "`");
+            }
             if matches!(
                 error.code,
                 codes::TYPE_MISMATCH | codes::FIELD_MISMATCH | codes::ARITY

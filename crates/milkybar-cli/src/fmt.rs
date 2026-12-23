@@ -12,9 +12,6 @@ use crate::root::{logical_root, read_input};
 use crate::unified::project;
 
 pub fn main(args: &Args) -> ! {
-    if !args.has("--unified") {
-        usage("fmt", "`fmt` is a preview command and needs --unified");
-    }
     let check = args.has("--check");
     let succeeded = match args.value("--project") {
         Some(file) => format_project(args, file, check),

@@ -1,15 +1,34 @@
 use super::*;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_host::SplitMix64;
+use milkybar_lang::{module, preview};
+use milkybar_proto::plan::Program;
 
-fn example(path: &str) -> (String, Protocol) {
+/// An example and the same text with one piece of it replaced.
+fn example(path: &str, replaced: Option<(&str, &str)>) -> (String, Program) {
     let path = format!("{}/../../examples/{path}", env!("CARGO_MANIFEST_DIR"));
-    let source = std::fs::read_to_string(path).unwrap();
-    let proto = milkybar_core::parser::parse_str(&source).unwrap();
-    (source, proto)
+    let mut source = std::fs::read_to_string(&path).unwrap();
+    if let Some((from, to)) = replaced {
+        assert!(source.contains(from), "{path} has no `{from}`");
+        source = source.replacen(from, to, 1);
+    }
+    let loaded = preview::check(&path, |wanted| {
+        if wanted == path {
+            Some(source.clone())
+        } else {
+            module::std_file(wanted)
+        }
+    });
+    let program = Program::with_leaks(&path, loaded.sources, loaded.checked.unwrap()).unwrap();
+    (source, program)
 }
 
-fn first_attack(proto: &Protocol) -> AttackTrace {
+fn lowered((source, program): &(String, Program), profile: &Profile) -> Lowered {
+    Lowered::new(&|p: &Profile| program.for_replay(p), source, profile).unwrap()
+}
+
+fn first_attack((_, program): &(String, Program)) -> AttackTrace {
+    let proto = &program.plan().unwrap().engine_input;
     let report = attack(proto, &AttackOptions::default(), &mut SplitMix64(7)).unwrap();
     report
         .results
@@ -21,41 +40,34 @@ fn first_attack(proto: &Protocol) -> AttackTrace {
         .expect("an attack")
 }
 
-fn from_text(source: &str, g: Generated, profile: &Profile) -> Lowered {
-    let artifacts = milkybar_proto::artifact::lower(&g, profile).unwrap();
-    Lowered {
-        source: source.to_string(),
-        g,
-        artifacts,
-    }
-}
-
 #[test]
 fn a_role_that_skips_an_assert_is_not_reproduced() {
     let profile = Profile::default_profile();
-    let (source, proto) = example("corpus/reflection_tag_confirmation.mb");
-    let trace = first_attack(&proto);
+    let path = "corpus/reflection_tag_confirmation.mb";
+    let honest = example(path, None);
+    let trace = first_attack(&honest);
     assert!(trace.wires.iter().any(|w| w.injected));
-    let lowered = Lowered::new(&|p: &Profile| generated(&proto, p), &source, &profile).unwrap();
+    let original = lowered(&honest, &profile);
     assert!(matches!(
-        lowered.replay(&profile, &trace),
+        original.replay(&profile, &trace),
         Replay::Confirmed { .. }
     ));
 
-    let mut host = Host::new(&lowered.g, &lowered.artifacts, profile.clone());
+    let mut host = Host::new(&original.g, &original.artifacts, profile.clone());
     host.sessions = trace.sessions;
-    let mut net = ScriptedNetwork::new(&lowered.g, &trace).unwrap();
+    let mut net = ScriptedNetwork::new(&original.g, &trace).unwrap();
     let run = host.run(&mut TraceDraws::new(&trace), &mut net).unwrap();
-    let alice = lowered.role("Alice").unwrap();
-    let Some(Abort::Rejected(site)) = &run.sessions[0].aborted[alice] else {
-        panic!("Alice does not reject")
-    };
-    let mut broken = lowered.g.clone();
-    let mut lines: Vec<&str> = broken.source.lines().collect();
-    assert!(lines[site.line - 1].trim_start().starts_with("assert("));
-    lines[site.line - 1] = "    assert(true);";
-    broken.source = lines.join("\n") + "\n";
-    let broken = from_text(&source, broken, &profile);
+    let alice = original.role("Alice").unwrap();
+    assert!(matches!(
+        run.sessions[0].aborted[alice],
+        Some(Abort::Rejected(_))
+    ));
+
+    let skipped = (
+        r#"assert tB == hash("rt-confirm", cB, K_a);"#,
+        "assert tB == tB;",
+    );
+    let broken = lowered(&example(path, Some(skipped)), &profile);
     let replay = broken.replay(&profile, &trace).line(2);
     assert!(
         replay.starts_with(
@@ -68,9 +80,9 @@ fn a_role_that_skips_an_assert_is_not_reproduced() {
 #[test]
 fn a_wrong_secret_is_not_reproduced() {
     let profile = Profile::default_profile();
-    let (source, proto) = example("goals/bad_mask_cancel.mb");
-    let mut trace = first_attack(&proto);
-    let lowered = Lowered::new(&|p: &Profile| generated(&proto, p), &source, &profile).unwrap();
+    let example = example("goals/bad_mask_cancel.mb", None);
+    let mut trace = first_attack(&example);
+    let lowered = lowered(&example, &profile);
     assert!(matches!(
         lowered.replay(&profile, &trace),
         Replay::Confirmed { .. }

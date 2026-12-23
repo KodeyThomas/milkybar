@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 # Advisory cross-check of Milkybar verdicts against ProVerif via examples/crosscheck/manifest.tsv.
-# Each source is scanned through the legacy frontend, whose verdicts fill the table, and again with
-# --unified. Any goal or verdict that the two do not share fails the check.
 # CROSSCHECK_CI=1 requires live verdicts and fails on drift from the table in results.md or a new
 # faithful-row HOLDS-vs-ProVerif-VIOLATED contradiction.
 set -euo pipefail
@@ -75,15 +73,15 @@ while IFS= read -r pv; do
     ' "$out" > "$tmp/pv/$(safe_name "$pv").res"
 done < "$tmp/pvs"
 
-# scan_source SOURCE RESULT [--unified]
+# scan_source SOURCE RESULT
 scan_source() {
-    local src=$1 res=$2 option=${3:-} rc
+    local src=$1 res=$2 rc
     set +e
-    "$mb_bin" scan "$src" ${option:+"$option"} > "$res.out" 2>&1
+    "$mb_bin" scan "$src" > "$res.out" 2>&1
     rc=$?
     set -e
     if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
-        echo "error: milkybar scan ${option:+$option }exited $rc on $src" >&2
+        echo "error: milkybar scan exited $rc on $src" >&2
         head -5 "$res.out" >&2 || true
         exit 2
     fi
@@ -92,20 +90,13 @@ scan_source() {
 }
 
 awk -F'\t' '!/^[[:space:]]*#/ && NF {print $1}' "$manifest" | LC_ALL=C sort -u > "$tmp/sources"
-: > "$tmp/frontends.txt"
 if [ "$have_mb" -eq 1 ]; then
     while IFS= read -r src; do
         [ -n "$src" ] || continue
         res="$tmp/mb/$(safe_name "$src").res"
         scan_source "$src" "$res"
-        scan_source "$src" "$res.unified" --unified
-        if ! diff "$res" "$res.unified" > "$tmp/frontends.diff"; then
-            sed -n -e "s|^< |$src: only legacy: |p" -e "s|^> |$src: only unified: |p" \
-                "$tmp/frontends.diff" >> "$tmp/frontends.txt"
-        fi
     done < "$tmp/sources"
 fi
-frontends_differ=$(wc -l < "$tmp/frontends.txt" | tr -d ' ')
 
 : > "$tmp/rows.tsv"
 : > "$tmp/contradictions.md"
@@ -260,11 +251,6 @@ if [ "$p0_count" -gt 0 ]; then
     cat "$p0_file"
     echo
 fi
-if [ "$frontends_differ" -gt 0 ]; then
-    echo "### FAIL: legacy and unified verdicts differ"
-    cat "$tmp/frontends.txt"
-    echo
-fi
 cat "$table"
 echo
 if [ "$ci_mode" -eq 1 ] && [ "$table_changed" -eq 1 ]; then
@@ -280,9 +266,6 @@ echo "  P0 false-HOLDS vs ground truth: $p0_count ($p0_confirmed independently c
 echo "  ProVerif faithful/proxy rows: $pv_faithful_agree/$pv_faithful_total agree with ground truth; $pv_faithful_disagree disagree"
 gap_rows=$(awk -F'\t' '$6 == "gap" { n++ } END { print n+0 }' "$tmp/rows.tsv")
 echo "  Modelling-gap rows: $gap_rows (not counted as ProVerif verdicts)"
-if [ "$have_mb" -eq 1 ]; then
-    echo "  Legacy and unified frontends: $frontends_differ differing line(s) over $(wc -l < "$tmp/sources" | tr -d ' ') sources"
-fi
 if [ "$ci_mode" -eq 1 ]; then
     echo "  Milkybar HOLDS vs ProVerif VIOLATED on faithful/proxy rows: $holds_vs_pv_attack_total (known in committed baseline: $known_contradictions; new: $new_contradictions)"
     if [ "$table_changed" -eq 1 ]; then
@@ -293,7 +276,7 @@ if [ "$ci_mode" -eq 1 ]; then
     if [ "$ci_missing" -gt 0 ]; then
         echo "  Live Milkybar verdicts missing: $ci_missing (manifest-snapshot fallback disabled)"
     fi
-    if [ "$ci_missing" -gt 0 ] || [ "$new_contradictions" -gt 0 ] || [ "$table_changed" -eq 1 ] || [ "$frontends_differ" -gt 0 ]; then
+    if [ "$ci_missing" -gt 0 ] || [ "$new_contradictions" -gt 0 ] || [ "$table_changed" -eq 1 ]; then
         echo "  Result: FAIL"
         if [ "$ci_missing" -gt 0 ]; then
             exit 2
@@ -303,7 +286,7 @@ if [ "$ci_mode" -eq 1 ]; then
     echo "  Result: PASS"
     exit 0
 fi
-if [ "$p0_count" -gt 0 ] || [ "$pv_faithful_disagree" -gt 0 ] || [ "$frontends_differ" -gt 0 ]; then
+if [ "$p0_count" -gt 0 ] || [ "$pv_faithful_disagree" -gt 0 ]; then
     exit 1
 fi
 exit 0

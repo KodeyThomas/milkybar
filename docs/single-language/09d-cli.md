@@ -6,9 +6,9 @@
 
 ## Proposed command contract
 
-During preview, expose the new behaviour behind an explicit `--unified` option. The table shows the target interface after the default switch. Keep old invocations and their output contracts covered by integration tests.
+The table shows the interface since the [default switch](10-release.md#default-switch). The last column names the command that did this before.
 
-| Proposed command | Behaviour | Existing interface retained |
+| Command | Behaviour | Before the switch |
 |---|---|---|
 | `milkybar check FILE` | Resolve and check the complete root | `check` and `lang check` |
 | `milkybar check FILE --all --profile default` | Report every requested stage without publishing artifacts | New capability |

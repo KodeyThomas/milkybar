@@ -10,7 +10,7 @@
 
 ## Changes
 
-1. In [compile_cli.rs](../../crates/milkybar-cli/tests/compile_cli.rs) construct temporary fixtures for a source collision and two protocols with roles A and B. Preserve the original bytes for comparison.
+1. In [unified_build_cli.rs](../../crates/milkybar-cli/tests/unified_build_cli.rs) construct temporary fixtures for a source collision and two protocols with roles A and B. Preserve the original bytes for comparison.
 2. Plan every destination before opening files. Check source and import identities, including aliases through symlinks or existing hard links. Reject a conflict with both paths in the diagnostic. Apply the same rule to source-only builds.
 3. Preserve legacy filenames in a dedicated output directory. Refuse an unrelated existing build or unowned files that would be replaced. For the new build command, use a protocol-specific directory and a separate immutable directory per build.
 4. Complete lowering and checks before publication. Stage on the destination filesystem, verify all manifest references and publish the completed directory by rename. Switch the selected build with an atomic pointer file. Clean up only temporary files owned by this invocation.

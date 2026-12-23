@@ -1,6 +1,3 @@
-//! The assertions of `lang_test_cli`, `lang_audit_cli` and `check_vm_run_cli` on the unified
-//! commands, and those of `attack_cli` on each engine for a protocol that calls functions.
-
 mod common;
 
 use std::fs;
@@ -98,7 +95,7 @@ fn every_language_example_passes_its_tests_on_both_engines() {
     for (name, tests) in examples {
         let file = format!("examples/lang/{name}.mb");
         for (engine, unit) in ENGINES.iter().zip(["(gas ", "(fuel "]) {
-            let out = run_at_repo_root(&[&["test", &file, "--unified"], *engine].concat());
+            let out = run_at_repo_root(&[&["test", &file], *engine].concat());
             assert_exit(&out, 0);
             let shown = stdout(&out);
             let summary = format!("summary: {tests} test(s) passed, 0 failed\n");
@@ -124,7 +121,7 @@ fn a_root_without_tests_fails_and_never_runs_those_of_an_import() {
     ]);
     for root in ["empty.mb", "root.mb"] {
         for engine in ENGINES {
-            let out = files.run(&[&["test", root, "--unified"], engine].concat());
+            let out = files.run(&[&["test", root], engine].concat());
             assert_exit(&out, 1);
             let shown = text(&out);
             assert_has(&shown, &["no `test` blocks", "test failed"]);
@@ -155,7 +152,7 @@ fn a_root_that_does_not_check_runs_no_test() {
                 ["error[L0463]", "failed to read absent.mb", "parse failed\n"],
             ),
         ] {
-            let out = files.run(&[&["test", root, "--unified"], engine].concat());
+            let out = files.run(&[&["test", root], engine].concat());
             assert_exit(&out, 1);
             let shown = text(&out);
             assert_has(&shown, &expected);
@@ -187,7 +184,7 @@ fn a_failed_test_names_its_place_and_the_next_one_runs() {
                 ],
             ),
         ] {
-            let out = files.run(&[&["test", root, "--unified"], engine].concat());
+            let out = files.run(&[&["test", root], engine].concat());
             assert_exit(&out, 1);
             assert_has(&text(&out), &expected);
             assert_has(&stdout(&out), &["summary: 1 test(s) passed, 1 failed\n"]);
@@ -217,7 +214,7 @@ fn the_targets_of_a_project_are_tested_in_order_whatever_fails() {
     let mut sources = vec![("milkybar.json", project.as_str())];
     sources.extend((paths.iter().zip(roots)).map(|(path, (_, source))| (path.as_str(), source)));
     let files = Files::new(&sources);
-    let out = files.run(&["test", "--project", "milkybar.json", "--unified"]);
+    let out = files.run(&["test", "--project", "milkybar.json"]);
     assert_exit(&out, 1);
     let shown = stdout(&out);
     let heads: Vec<_> = (shown.lines())
@@ -265,7 +262,7 @@ test \"small\" { assert one(3) == 3 && spin(1) == 0; }
 fn an_interpreter_limit_is_reported_where_a_test_reaches_it() {
     let files = Files::new(&[("limited.mb", LIMITED)]);
     let run = |flag: &str, limit: &str| {
-        let args = ["test", "limited.mb", "--unified", "--interpreter"];
+        let args = ["test", "limited.mb", "--interpreter"];
         let out = files.run(&[&args[..], &[flag, limit]].concat());
         assert_exit(&out, 1);
         let shown = text(&out);
@@ -304,7 +301,7 @@ fn an_interpreter_limit_is_reported_where_a_test_reaches_it() {
 fn options_are_checked_before_a_file_is_read() {
     let researcher = ["--profile", "researcher"];
     let refused = |command: &str, options: &[&str], message: &str| {
-        let out = run_at_repo_root(&[&[command, "absent.mb", "--unified"], options].concat());
+        let out = run_at_repo_root(&[&[command, "absent.mb"], options].concat());
         assert_exit(&out, 1);
         let shown = stderr(&out);
         assert_has(&shown, &[message]);
@@ -354,11 +351,7 @@ fn options_are_checked_before_a_file_is_read() {
         refused("run", &["--seed", seed], message);
     }
     for engine in ["vm", "ast", "runtime"] {
-        refused(
-            "run",
-            &["--engine", engine],
-            "`--engine` is not available with --unified",
-        );
+        refused("run", &["--engine", engine], "unknown flag '--engine'");
     }
 }
 
@@ -376,7 +369,7 @@ fn each_library_module_has_the_releases_of_its_golden_audit() {
         let path = entry.unwrap().path();
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap();
         let golden = fs::read_to_string(&path).unwrap();
-        let out = run_in(&library, &["audit", &format!("{name}.mb"), "--unified"]);
+        let out = run_in(&library, &["audit", &format!("{name}.mb")]);
         assert_exit(&out, 0);
         let shown = stdout(&out);
         let (old_head, old) = golden.split_once('\n').unwrap();
@@ -437,7 +430,7 @@ fn an_audit_follows_a_labelled_argument_into_an_import() {
         ("judged.mb", JUDGED),
         ("lib/rule.mb", RULE),
     ]);
-    let out = files.run(&["audit", "sealed.mb", "--unified"]);
+    let out = files.run(&["audit", "sealed.mb"]);
     assert_exit(&out, 0);
     let shown = stdout(&out);
     assert_has(
@@ -448,7 +441,7 @@ fn an_audit_follows_a_labelled_argument_into_an_import() {
         ],
     );
 
-    let out = files.run(&["audit", "judged.mb", "--unified"]);
+    let out = files.run(&["audit", "judged.mb"]);
     assert_exit(&out, 1);
     assert_eq!(
         stdout(&out),
@@ -465,19 +458,16 @@ fn an_audit_refuses_bad_arguments() {
     let library = repo_root().join("lib/lang");
     for (args, message) in [
         (
-            &["prims.mb", "--unified", "--secret", "nope.k"][..],
+            &["prims.mb", "--secret", "nope.k"][..],
             "unknown flag '--secret'",
         ),
+        (&["prims.mb", "--bogus"], "unknown flag '--bogus'"),
+        (&[], "missing operand"),
         (
-            &["prims.mb", "--unified", "--bogus"],
-            "unknown flag '--bogus'",
-        ),
-        (&["--unified"], "missing operand"),
-        (
-            &["prims.mb", "keccak.mb", "--unified"],
+            &["prims.mb", "keccak.mb"],
             "unexpected argument 'keccak.mb'",
         ),
-        (&["absent.mb", "--unified"], "failed to read absent.mb"),
+        (&["absent.mb"], "failed to read absent.mb"),
     ] {
         let out = run_in(&library, &[&["audit"], args].concat());
         assert_exit(&out, 1);
@@ -509,9 +499,9 @@ fn an_inverse_of_zero_is_reported_in_the_function_that_inverts() {
         ("received.mb", &received),
         ("literal.mb", &literal),
     ]);
-    assert_exit(&files.run(&["run", "five.mb", "--unified"]), 0);
+    assert_exit(&files.run(&["run", "five.mb"]), 0);
 
-    let out = files.run(&["run", "received.mb", "--unified"]);
+    let out = files.run(&["run", "received.mb"]);
     assert_exit(&out, 1);
     assert_has(
         &stderr(&out),
@@ -522,7 +512,7 @@ fn an_inverse_of_zero_is_reported_in_the_function_that_inverts() {
     );
 
     for command in ["check", "run"] {
-        let out = files.run(&[command, "literal.mb", "--unified"]);
+        let out = files.run(&[command, "literal.mb"]);
         assert_exit(&out, 1);
         let shown = text(&out);
         assert_has(&shown, &["error[M0405]: inv(0)", "  --> literal.mb:2:16\n"]);
@@ -544,7 +534,7 @@ fn entry_gas(trace: &str) -> Vec<(String, u64)> {
 #[test]
 fn an_exhausted_gas_limit_exits_3_at_the_entry_that_reaches_it() {
     let files = Files::new(&[("five.mb", INVERSE)]);
-    let out = files.run(&["run", "five.mb", "--unified", "--trace"]);
+    let out = files.run(&["run", "five.mb", "--trace"]);
     assert_exit(&out, 0);
     let gas = entry_gas(&stderr(&out));
     let (last, others) = gas.split_last().unwrap();
@@ -553,15 +543,7 @@ fn an_exhausted_gas_limit_exits_3_at_the_entry_that_reaches_it() {
 
     let limited = |limit: u64| {
         let limit = limit.to_string();
-        files.run(&[
-            "run",
-            "five.mb",
-            "--unified",
-            "--profile",
-            "researcher",
-            "--gas",
-            &limit,
-        ])
+        files.run(&["run", "five.mb", "--profile", "researcher", "--gas", &limit])
     };
     assert_exit(&limited(last.1), 0);
     let out = limited(last.1 - 1);
@@ -573,7 +555,7 @@ fn an_exhausted_gas_limit_exits_3_at_the_entry_that_reaches_it() {
     );
     assert_has(&stderr(&out), &[&message, "execute limited\n"]);
 
-    let schnorr = ["run", "examples/schnorr.mb", "--unified", "--seed", SEED];
+    let schnorr = ["run", "examples/schnorr.mb", "--seed", SEED];
     let limit = ["--profile", "researcher", "--gas", "1"];
     let out = run_at_repo_root(&[&schnorr[..], &limit].concat());
     assert_exit(&out, 3);
@@ -586,9 +568,9 @@ fn an_exhausted_gas_limit_exits_3_at_the_entry_that_reaches_it() {
     );
 }
 
-/// `check --unified` does not print them, so the roles of a traced run do.
+/// `check` does not print them, so the roles of a traced run do.
 #[test]
-fn the_generators_of_a_group_are_those_of_a_legacy_protocol() {
+fn a_traced_run_prints_the_generators_of_a_group() {
     let files = Files::new(&[(
         "generators.mb",
         "protocol Generators {
@@ -598,7 +580,7 @@ fn the_generators_of_a_group_are_those_of_a_legacy_protocol() {
 }
 ",
     )]);
-    let out = files.run(&["run", "generators.mb", "--unified", "--trace"]);
+    let out = files.run(&["run", "generators.mb", "--trace"]);
     assert_exit(&out, 0);
     assert_eq!(
         stdout(&out),
@@ -609,7 +591,7 @@ fn the_generators_of_a_group_are_those_of_a_legacy_protocol() {
 "
     );
     for file in ["checks/paired_echo.mb", "corpus/pedersen_opening.mb"] {
-        let out = run_at_repo_root(&["check", &format!("examples/{file}"), "--unified"]);
+        let out = run_at_repo_root(&["check", &format!("examples/{file}")]);
         assert_exit(&out, 0);
         let shown = text(&out);
         assert!(!shown.contains("warning"), "no new diagnostic: {shown}");
@@ -652,15 +634,7 @@ fn login(from: &str, to: &str) -> String {
 }
 
 fn scan(dir: &Files, engine: &str, options: &[&str]) -> Output {
-    let args = [
-        "scan",
-        "login.mb",
-        "--unified",
-        "--seed",
-        SEED,
-        "--engine",
-        engine,
-    ];
+    let args = ["scan", "login.mb", "--seed", SEED, "--engine", engine];
     dir.run(&[&args[..], options].concat())
 }
 

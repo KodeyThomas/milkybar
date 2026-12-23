@@ -29,7 +29,7 @@ test "a group pays" {
 }
 ```
 
-Before D4, `milkybar test split.mb --unified` printed this:
+Before D4, `milkybar test split.mb` printed this:
 
 ```text
 error[V0001]: the test trapped: DivisionByZero
@@ -104,7 +104,6 @@ C170 and C171 in the [conformance table](SPEC.md#coverage-and-diagnostics) cover
 
 - **New codes or wording.** The specification leaves exact wording open.
 - **Values of arguments and locals.** A property already shows its failing input. More would need a rule for secrets in every position.
-- **Diagnostics of legacy commands.** They keep check JSON v1 until they are [deleted](01c-legacy-retirement.md#what-can-be-deleted).
 - **Quick fixes in the editor.** Help stays text.
 
 ## Acceptance

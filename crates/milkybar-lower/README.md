@@ -355,7 +355,7 @@ Result encoding over `RETURN`:
   output bytes and gas. Only the manifest differs: layout `ByteStruct` names
   the struct and its fields, `decode_result` splits the output into a
   `Value::Struct` of byte arrays, and `ResultSpec::wire_type` is the
-  `[u8; A + B + ..]` the bytes encode. The `lower compile` sidecar records
+  `[u8; A + B + ..]` the bytes encode. The sidecar of a build records
   that wire type, so `lower exec` prints the bytes unsplit. This lets a role's
   result be `RoleOut { state: secret [u8; S], outbox: [u8; O] }`, with a label
   per field, while the host and manifest offsets keep the `[u8; S + O]` ABI
@@ -630,19 +630,16 @@ span, `MemoryLimit` and `CallDepth` traps by kind, and `OutOfGas` against
 outside the slice returns its lowering errors and never counts as agreement or
 pass.
 
-The CLI surface lives in `crates/milkybar-cli` as `milkybar lower compile`,
-`lower run`, `lower exec` and `lower run-tests`: `compile` writes the verified
-`MBVM` container plus a sidecar `<artifact>.manifest.json` (entry index, typed
-argument and result layout, rejection tags with source lines, function regions
-and a pc-to-line source map), `run` lowers and executes a named entry on typed
-arguments under an explicit `--profile` (printing the profile record, outcome
-class and gas), `exec` runs a compiled artifact from its sidecar without the
-source and prints the same outcome block as `run` (it re-verifies the artifact
-under the given profile and refuses a sidecar whose `artifact_sha256` differs;
-for an artifact with several entries, `exec --entry NAME` reads the per-entry
-sidecar `<artifact>.NAME.manifest.json` and refuses one for another entry),
-and `run-tests` prints the per-block differential. The `milkybar lang run`
-interpreter path is unchanged.
+The CLI surface lives in `crates/milkybar-cli`. `milkybar build --entry NAME` writes the
+verified `MBVM` container of a `pub fn` plus a sidecar `<artifact>.manifest.json` (entry
+index, typed argument and result layout and rejection tags) and a source map. `milkybar
+lower exec` runs an artifact from its sidecar without the source, on typed arguments under
+an explicit `--profile`, and prints the profile record, outcome class and gas. It
+re-verifies the artifact under that profile and refuses a sidecar whose `artifact_sha256`
+differs; for an artifact with several entries, `exec --entry NAME` reads the per-entry
+sidecar `<artifact>.NAME.manifest.json` and refuses one for another entry. `milkybar test`
+runs the test blocks on the VM, and with `--interpreter` on the interpreter;
+`scripts/check-lower-libs.sh` compares the two for every library and language example.
 
 `milkybar lower ct <file.mb> --entry NAME --profile P [--secret-arg NAME]...
 [--arg NAME=VALUE]... [--samples N] [--seed N]` is a dynamic leak checker.
@@ -675,9 +672,9 @@ masked one shows no leak.
 
 |Format|Written by|Function regions and pc-to-line table|
 |---|---|---|
-|`milkybar-lower-manifest-2`|`lower compile`, `compile --legacy-sidecars`|In the sidecar|
-|`milkybar-lower-manifest-3`|`compile`|In `<artifact>.map.json`, one per artifact|
-|`milkybar-lower-manifest-4`|`build --unified`|In `<artifact>.map.json`, one per artifact|
+|`milkybar-lower-manifest-2`|Earlier compilers|In the sidecar|
+|`milkybar-lower-manifest-3`|Earlier compilers|In `<artifact>.map.json`, one per artifact|
+|`milkybar-lower-manifest-4`|`build`|In `<artifact>.map.json`, one per artifact|
 
 The tables describe the whole artifact, so with one sidecar per entry a copy in
 each makes their total size grow with entries times code. A
@@ -738,5 +735,5 @@ the exposed bytes, and `tests/drivers.rs` test-block drivers: zero-argument
 artifacts, passing/failing/trapping agreement, exhaustion disagreement when
 only one side exhausts, unsupported-block reporting, per-block function
 isolation and the flat Keccak example. CLI checks in
-`crates/milkybar-cli/tests/lower_cli.rs` cover `compile`, `run`, `run-tests`,
-profiles, arguments, outcome classes and artifact determinism.
+`crates/milkybar-cli/tests/unified_build_cli.rs` and `lower_exec_cli.rs` cover builds,
+`lower exec`, profiles, arguments, outcome classes and artifact determinism.

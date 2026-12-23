@@ -1,3 +1,6 @@
+mod common;
+
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 const EXAMPLE: &str = concat!(
@@ -113,7 +116,7 @@ fn a_goal_of_a_protocol_with_handlers_gets_a_badge() {
     let source = "protocol P { role A { state public x: u8 = 0u8; on timeout {} } role B {}
         goal zero_knowledge A.x; }";
     std::fs::write(path, source).unwrap();
-    let out = milkybar(&["scan", path, "--unified"], &[TTY, ("NO_COLOR", "1")]);
+    let out = milkybar(&["scan", path], &[TTY, ("NO_COLOR", "1")]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
     assert!(stdout.starts_with("protocol P\n"), "{stdout}");
@@ -280,33 +283,33 @@ const MODMUL: &str = concat!(
     "/../../examples/lang/modmul256.mb"
 );
 
-#[test]
-fn terminal_lower_gets_gas_bars() {
-    let tests = ["lower", "run-tests", MODMUL, "--profile", "default"];
-    let piped = milkybar(&tests, &[]);
-    let tty = milkybar(&tests, &[TTY, ("NO_COLOR", "1")]);
-    assert_eq!(piped.status.code(), tty.status.code());
-    let (piped, tty) = (text(&piped.stdout), text(&tty.stdout));
-    assert!(!piped.contains("compiled gas:"), "{piped}");
-    let (head, bars) = tty.split_once("compiled gas:\n").expect("bars");
-    assert_eq!(head, piped);
-    let bars: Vec<&str> = bars.lines().collect();
-    assert_eq!(bars.len(), 5, "{bars:#?}");
-    assert!(is_bar(
-        bars[0],
-        "  ",
-        "mulmod matches reference (p-1)^2 mod p = 1"
-    ));
-    assert!(is_bar(bars[1], "  ", "mulmod identity and small cases"));
+/// The functions of the example are private, and only a `pub fn` can be built.
+fn public_mulmod() -> PathBuf {
+    let dir = common::temp_path("tty", "mulmod");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = std::fs::read_to_string(MODMUL).unwrap();
+    let public = source.replace("\nfn mulmod(", "\npub fn mulmod(");
+    assert_ne!(public, source);
+    std::fs::write(dir.join("mulmod.mb"), public).unwrap();
+    dir
+}
 
+#[test]
+fn terminal_lower_exec_gets_a_gas_bar() {
+    let dir = public_mulmod();
+    let source = dir.join("mulmod.mb");
+    let out = dir.join("o");
+    let (source, out) = (source.to_str().unwrap(), out.to_str().unwrap());
+    let built = milkybar(&["build", source, "--entry", "mulmod", "--out", out], &[]);
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let id = std::fs::read_to_string(dir.join("o/mulmod/current")).unwrap();
+    let artifact = dir.join(format!("o/mulmod/builds/{}/mulmod.mbvm", id.trim_end()));
     let run = [
         "lower",
-        "run",
-        MODMUL,
+        "exec",
+        artifact.to_str().unwrap(),
         "--profile",
         "default",
-        "--entry",
-        "mulmod",
         "--arg",
         "3",
         "--arg",
@@ -316,45 +319,35 @@ fn terminal_lower_gets_gas_bars() {
     ];
     let piped = text(&milkybar(&run, &[]).stdout);
     let tty = text(&milkybar(&run, &[TTY, ("NO_COLOR", "1")]).stdout);
+    let color = text(&milkybar(&run, &[TTY]).stdout);
+    std::fs::remove_dir_all(&dir).unwrap();
     let bar = tty.strip_prefix(&piped).expect("the piped text first");
     assert!(
         bar.starts_with(&format!("gas [#{}] ", ".".repeat(23))),
         "{bar:?}"
     );
     assert!(bar.ends_with("  <0.01% of the limit\n"), "{bar:?}");
-    let color = text(&milkybar(&run, &[TTY]).stdout);
     assert!(color.contains("gas [\x1b[36m#\x1b[0m......."), "{color:?}");
 }
 
 #[test]
-fn terminal_vm_run_trace_gets_gas_bars() {
+fn terminal_run_trace_gets_gas_bars() {
     let schnorr = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/schnorr.mb");
-    let args = [
-        "vm-run",
-        schnorr,
-        "--profile",
-        "default",
-        "--trace",
-        "--seed",
-        SEED,
-    ];
+    let args = ["run", schnorr, "--trace", "--seed", SEED];
     let piped = milkybar(&args, &[]);
     let tty = milkybar(&args, &[TTY, ("NO_COLOR", "1"), ("TERM", "dumb")]);
     assert_eq!(piped.status.code(), tty.status.code());
     let (plain, table) = (text(&piped.stdout), text(&tty.stdout));
     assert!(
-        plain.contains("  [commit] Prover -> Verifier send R: Point("),
+        plain.contains("  [commit] Prover -> Verifier send R: "),
         "{plain}"
     );
     assert!(
-        table.contains("  commit     Prover   -> Verifier  R  Point("),
+        table.contains("  commit     Prover   -> Verifier  R  "),
         "{table}"
     );
-    assert!(table.contains("\n  role Prover\n    R  Point("), "{table}");
-    assert!(
-        table.contains("\n  ok verify Verifier line 37  PASS\n"),
-        "{table}"
-    );
+    assert!(table.contains("\n  role Prover\n    R  "), "{table}");
+    assert!(table.contains("\n  ok verify Verifier  PASS\n"), "{table}");
     let full = milkybar(
         &[&args[..], &["--full-values"]].concat(),
         &[TTY, ("NO_COLOR", "1"), ("TERM", "dumb")],
@@ -443,35 +436,9 @@ fn terminal_attack_shortens_values_unless_asked() {
 }
 
 #[test]
-fn terminal_lang_test_reads_like_a_test_runner() {
-    let args = ["lang", "test", MODMUL];
-    let piped = text(&milkybar(&args, &[]).stdout);
-    assert!(
-        piped.starts_with(&format!("== {MODMUL} ==\nok: mulmod matches")),
-        "{piped}"
-    );
-    assert!(piped.ends_with("summary: 1/1 file(s) passed, 5 test(s) passed, 0 failed\n"));
-    let tty = text(&milkybar(&args, &[TTY, ("NO_COLOR", "1")]).stdout);
-    assert!(
-        tty.starts_with(&format!("\n{MODMUL}\n  ok mulmod matches")),
-        "{tty}"
-    );
-    assert!(
-        tty.contains("  5 passed - 0 failed - 1 file(s) ok - 0 file(s) failed  in "),
-        "{tty}"
-    );
-    let color = text(&milkybar(&args, &[TTY, ("LC_ALL", "en_US.UTF-8")]).stdout);
-    assert!(
-        color.contains("  \x1b[32m✓\x1b[0m mulmod is not constant  \x1b[2mgas "),
-        "{color}"
-    );
-    assert!(color.contains("\x1b[32m5 passed\x1b[0m"), "{color}");
-}
-
-#[test]
-fn terminal_unified_run_and_test_draw_values_and_gas() {
+fn terminal_run_and_test_draw_values_and_gas() {
     let schnorr = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/schnorr.mb");
-    let run = ["run", schnorr, "--unified", "--trace", "--seed", SEED];
+    let run = ["run", schnorr, "--trace", "--seed", SEED];
     let run = [&run[..], &["--tamper", "s"]].concat();
     let plain = [TTY, ("NO_COLOR", "1")];
     let out = milkybar(&run, &plain);
@@ -498,13 +465,18 @@ fn terminal_unified_run_and_test_draw_values_and_gas() {
     let full = milkybar(&[&run[..], &["--full-values"]].concat(), &plain);
     assert_eq!(longest(&text(&full.stdout)), Some(64));
 
-    let tests = text(&milkybar(&["test", MODMUL, "--unified"], &plain).stdout);
+    let piped = text(&milkybar(&["test", MODMUL], &[]).stdout);
+    assert!(!piped.contains("compiled gas:"), "{piped}");
+    let tests = text(&milkybar(&["test", MODMUL], &plain).stdout);
     let (_, bars) = tests.split_once("\ncompiled gas:\n").expect("bars");
-    assert_eq!(
-        bars.lines().filter(|l| l.contains(" [#")).count(),
-        5,
-        "{bars}"
-    );
+    let bars: Vec<&str> = bars.lines().filter(|l| l.contains(" [#")).collect();
+    assert_eq!(bars.len(), 5, "{bars:#?}");
+    assert!(is_bar(
+        bars[0],
+        "  ",
+        "mulmod matches reference (p-1)^2 mod p = 1"
+    ));
+    assert!(is_bar(bars[1], "  ", "mulmod identity and small cases"));
 }
 
 #[test]
@@ -514,7 +486,7 @@ fn terminal_help_is_colored_and_piped_help_is_not() {
     assert_eq!(piped, plain);
     assert!(!piped.contains('\x1b'));
     let color = text(&milkybar(&["--help"], &[TTY]).stdout);
-    assert!(color.contains("\x1b[1mProtocols:\x1b[0m"), "{color}");
+    assert!(color.contains("\x1b[1mPrograms:\x1b[0m"), "{color}");
     assert!(
         color.contains("  \x1b[36mscan\x1b[0m \x1b[2m<file.mb>\x1b[0m"),
         "{color}"
@@ -532,12 +504,12 @@ fn terminal_help_is_colored_and_piped_help_is_not() {
 }
 
 #[test]
-fn terminal_lang_errors_use_the_shared_renderer() {
+fn terminal_errors_use_the_shared_renderer() {
     let dir = std::env::temp_dir().join(format!("milkybar-tty-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("bad.mb");
     std::fs::write(&file, "fn f(a: u256) -> u256 {\n    return a + nope;\n}\n").unwrap();
-    let args = ["lang", "check", file.to_str().unwrap()];
+    let args = ["check", file.to_str().unwrap()];
     let piped = text(&milkybar(&args, &[]).stderr);
     let tty = text(&milkybar(&args, &[TTY, ("NO_COLOR", "1")]).stderr);
     let color = text(&milkybar(&args, &[TTY]).stderr);

@@ -40,19 +40,6 @@ impl Frozen {
         let missing = || format!("{} has no section `{key}`", self.path);
         self.records.get(key).ok_or_else(missing)
     }
-
-    /// The record of `key`, which `legacy` has to equal for as long as that frontend exists.
-    pub fn check(&self, key: &str, legacy: &Record) -> Result<&Record, String> {
-        let kept = self.get(key)?;
-        if kept == legacy {
-            Ok(kept)
-        } else {
-            let path = &self.path;
-            Err(format!(
-                "{path} has for `{key}`: {kept}\nbut the legacy frontend gives: {legacy}"
-            ))
-        }
-    }
 }
 
 fn parse(text: &str) -> Result<BTreeMap<String, Record>, String> {

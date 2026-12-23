@@ -155,7 +155,7 @@ impl<'t> Parser<'t> {
                     "an implementation file has no traits"
                 };
                 let error = Diagnostic::error(codes::SYNTAX, message, self.peek_span());
-                self.error(error.with_help("a file that `check --unified` accepts may have them"));
+                self.error(error.with_help("a file that `check` accepts may have them"));
                 self.recover_item();
                 continue;
             }

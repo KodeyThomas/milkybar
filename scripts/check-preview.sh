@@ -82,47 +82,47 @@ accept() {
     mkdir "$copy"
     cp "$fixtures"/*.mb "$copy"
 
-    mb 0 check "$root" --unified --all --profile default
+    mb 0 check "$root" --all --profile default
     prints "${stages[@]/%/: passed}"
-    mb 0 test "$root" --unified
+    mb 0 test "$root"
     prints_line '^ok: enabled requests pass \('
     prints_line '^summary: 1 test\(s\) passed, 0 failed$'
-    mb 0 build "$root" --unified --out "$out"
+    mb 0 build "$root" --out "$out"
     prints_line "^built Approval: $out/Approval/builds/[0-9a-f]{64}$"
-    mb 0 run "$root" --unified
+    mb 0 run "$root"
     prints "${transcript[@]}" "  verify Server: PASS"
-    mb 0 run "$out/Approval" --unified
+    mb 0 run "$out/Approval"
     prints "${transcript[@]}" "  verify Server: PASS"
-    mb 0 build "$copy/$name" --unified --out "$out"
+    mb 0 build "$copy/$name" --out "$out"
     if [ ! -f "$out/Approval/current" ]; then
         return
     fi
     cp -R "$out" "$out.saved"
 
     change "$helper" 's/return enabled;/return false;/'
-    mb 1 test "$copy/$name" --unified
+    mb 1 test "$copy/$name"
     prints_line '^FAIL enabled requests pass \('
     prints_line '^summary: 0 test\(s\) passed, 1 failed$'
     reports 'error[V0002]: the assertion is false' "$copy/$name:$test_site"
-    mb 1 run "$copy/$name" --unified
+    mb 1 run "$copy/$name"
     prints "${transcript[@]}" "  verify Server: FAIL"
     # shellcheck disable=SC2016
     reports 'error[V0002]: `Server_verify` rejected' "$copy/$name:$verify_site"
 
     change "$helper" 's/enabled: bool/enabled: u8/'
-    mb 1 build "$copy/$name" --unified --out "$out"
+    mb 1 build "$copy/$name" --out "$out"
     prints
     reports 'error[L0204]: type mismatch' "$copy/$name:$test_argument"
     reports 'error[L0204]: type mismatch' "$copy/$name:$role_argument"
     if ! diff -r "$out.saved" "$out"; then
         fail "$ran: the failed build changed the previous one"
     fi
-    mb 0 run "$out/Approval" --unified
+    mb 0 run "$out/Approval"
     prints "${transcript[@]}" "  verify Server: PASS"
 
     if [ "$helper" != "$name" ]; then
         change "$helper" 's/^pub fn/fn/'
-        mb 1 check "$copy/$name" --unified
+        mb 1 check "$copy/$name"
         # shellcheck disable=SC2016
         reports 'error[L0445]: `accepted` is private' "$copy/$name:$7"
         # shellcheck disable=SC2016
@@ -147,24 +147,24 @@ if ! diff -u <(printf '%s\n' "$targets" rules | sort) \
     fail "$fixtures/milkybar.json: every file but rules.mb is the root of a target"
 fi
 for command in check test build; do
-    options=(--unified)
+    options=()
     if [ "$command" = check ]; then
         options+=(--all)
     fi
     : >"$work/explicit"
     for target in $targets; do
-        explicit=("${options[@]}")
+        explicit=(${options[@]+"${options[@]}"})
         if [ "$command" = build ]; then
             explicit+=(--out "$work/builds/$target")
             if [ "$target" = small_cap ]; then
                 explicit+=(--entry cap)
             fi
         fi
-        mb 0 "$command" "$project/$target.mb" "${explicit[@]}"
+        mb 0 "$command" "$project/$target.mb" ${explicit[@]+"${explicit[@]}"}
         echo "target $target: $project/$target.mb" >>"$work/explicit"
         sed "s|$work/builds/|$project/build/|" "$work/stdout" >>"$work/explicit"
     done
-    mb 0 "$command" --project "$project/milkybar.json" "${options[@]}"
+    mb 0 "$command" --project "$project/milkybar.json" ${options[@]+"${options[@]}"}
     if ! diff -u "$work/explicit" "$work/stdout"; then
         fail "$ran: not the output of the explicit commands"
     fi

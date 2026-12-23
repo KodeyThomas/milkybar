@@ -14,28 +14,57 @@ fn assert_usage_error(args: &[&str], message: &str) {
     assert!(out.stdout.is_empty(), "{args:?}");
 }
 
-const COMMANDS: [&[&str]; 14] = [
-    &["lex", "missing.mb"],
-    &["parse", "missing.mb"],
+const COMMANDS: [&[&str]; 12] = [
     &["check", "missing.mb"],
+    &["test", "missing.mb"],
     &["run", "missing.mb"],
-    &["vm-run", "missing.mb"],
+    &["build", "missing.mb"],
     &["scan", "missing.mb"],
-    &["explain", "M0004"],
-    &["lang", "check", "missing.mb"],
-    &["lang", "test", "missing.mb"],
-    &["lang", "audit", "missing.mb"],
-    &["compile", "missing.mb"],
     &["fuzz", "missing.mb"],
-    &["lower", "run", "missing.mb"],
+    &["audit", "missing.mb"],
+    &["inspect", "missing.mb"],
+    &["fmt", "missing.mb"],
     &["lower", "exec", "missing.mbvm"],
+    &["lower", "ct", "missing.mb"],
+    &["explain", "M0004"],
 ];
+
+/// Nothing falls back to the language that these belonged to.
+#[test]
+fn the_retired_commands_and_flags_are_refused_before_any_file_is_read() {
+    for command in ["lex", "parse", "compile", "vm-run", "lang"] {
+        let unknown = format!("unknown command '{command}'");
+        assert_usage_error(&[command, "missing.mb"], &unknown);
+        assert_usage_error(
+            &["help", command],
+            &format!("unknown help topic '{command}'"),
+        );
+    }
+    for action in ["compile", "run", "run-tests"] {
+        let unknown = format!("unknown `lower` action '{action}'");
+        assert_usage_error(&["lower", action, "missing.mb"], &unknown);
+    }
+    for command in COMMANDS {
+        let args = [command, &["--unified"]].concat();
+        assert_usage_error(&args, "unknown flag '--unified'");
+    }
+    for (command, flag) in [
+        ("run", "--unchecked"),
+        ("run", "--engine"),
+        ("audit", "--secret"),
+        ("check", "--secrecy"),
+        ("build", "--mem"),
+    ] {
+        let unknown = format!("unknown flag '{flag}'");
+        assert_usage_error(&[command, "missing.mb", flag], &unknown);
+    }
+}
 
 #[test]
 fn an_unknown_flag_is_refused_before_any_file_is_read() {
     for args in COMMANDS {
         assert_usage_error(&[args, &["--bogus"]].concat(), "unknown flag '--bogus'");
-        if !matches!(args[1], "audit" | "test") {
+        if args[0] != "fmt" {
             let extra = [args, &["extra"]].concat();
             assert_usage_error(&extra, "unexpected argument 'extra'");
         }
@@ -54,8 +83,8 @@ fn an_unknown_command_is_refused_before_its_file_is_read() {
 fn a_flag_without_its_value_and_a_missing_operand_are_usage_errors() {
     assert_usage_error(&["run", "missing.mb", "--seed"], "--seed needs a value");
     assert_usage_error(&["check"], "missing operand");
-    assert_usage_error(&["lang", "audit"], "missing operand");
-    assert_usage_error(&["lang", "test"], "missing operand");
+    assert_usage_error(&["audit"], "missing operand");
+    assert_usage_error(&["test"], "missing operand");
 }
 
 #[test]
@@ -65,18 +94,13 @@ fn flag_values_are_checked_before_any_file_is_read() {
     assert_usage_error(&["scan", "missing.mb", "--seed", "5"], seed);
     assert_usage_error(&["scan", "missing.mb", "--budget", "0"], "--budget needs");
     assert_usage_error(
-        &["lang", "ir", "missing.mb", "--fuel", "5"],
-        "`--fuel` can only apply to `lang run`, `lang test`",
-    );
-    assert_usage_error(
-        &["lower", "compile", "missing.mb", "--arg", "1"],
-        "`--arg` can only apply to `lower run`, `lower exec`, `lower ct`",
-    );
-    assert_usage_error(
-        &["lower", "run", "missing.mb", "--seed", "1"],
+        &["lower", "exec", "missing.mbvm", "--seed", "1"],
         "`--seed` can only apply to `lower ct`",
     );
-    assert_usage_error(&["lang", "frob", "missing.mb"], "unknown `lang` action");
+    assert_usage_error(
+        &["lower", "frob", "missing.mb"],
+        "unknown `lower` action 'frob'",
+    );
 }
 
 #[test]
@@ -93,8 +117,7 @@ fn version_and_grouped_help() {
         String::from_utf8(milkybar(&["help"]).stdout).unwrap()
     );
     for section in [
-        "Protocols:",
-        "Implementations:",
+        "Programs:",
         "VM tools:",
         "Diagnostics:",
         "Global options:",
@@ -104,14 +127,15 @@ fn version_and_grouped_help() {
     }
     for needle in [
         "check <file.mb>",
-        "lang check <file.mb>",
-        "lang test <file.mb>...",
+        "test <file.mb>",
+        "build <file.mb>",
+        "fmt <file.mb>...",
         "lower exec <artifact.mbvm>",
         "explain <CODE>",
         "--color <auto|always|never>",
         "--version",
         "milkybar check examples/goals/schnorr.mb",
-        "milkybar lang check examples/lang/modmul256.mb",
+        "milkybar test examples/lang/modmul256.mb",
     ] {
         assert!(usage.contains(needle), "missing {needle}:\n{usage}");
     }
@@ -121,18 +145,7 @@ fn version_and_grouped_help() {
 
 #[test]
 fn nested_and_group_help_are_contextual() {
-    for (group, actions, excluded) in [
-        (
-            "lower",
-            &["compile", "run", "exec", "ct", "run-tests"][..],
-            "Protocols:",
-        ),
-        (
-            "lang",
-            &["check", "run", "test", "ir", "audit"][..],
-            "VM tools:",
-        ),
-    ] {
+    for (group, actions, excluded) in [("lower", ["exec", "ct"], "Programs:")] {
         let by_flag = milkybar(&[group, "--help"]);
         let by_short = milkybar(&[group, "-h"]);
         let by_help = milkybar(&["help", group]);
@@ -172,32 +185,26 @@ fn nested_and_group_help_are_contextual() {
     assert!(!text.contains("--bytes-arg"), "{text}");
     assert!(!text.contains("--out ARTIFACT"), "{text}");
 
-    let lang_check = milkybar(&["lang", "check", "--help"]);
-    assert!(lang_check.status.success());
-    assert_eq!(
-        lang_check.stdout,
-        milkybar(&["help", "lang", "check"]).stdout
-    );
-    assert_eq!(lang_check.stdout, milkybar(&["lang", "check", "-h"]).stdout);
-    let text = String::from_utf8(lang_check.stdout).unwrap();
+    let check = milkybar(&["check", "--help"]);
+    assert!(check.status.success());
+    assert_eq!(check.stdout, milkybar(&["help", "check"]).stdout);
+    assert_eq!(check.stdout, milkybar(&["check", "-h"]).stdout);
+    let text = String::from_utf8(check.stdout).unwrap();
     assert!(
-        text.starts_with("Usage: milkybar lang check <file.mb>"),
+        text.starts_with("Usage: milkybar check <file.mb>"),
         "{text}"
     );
-    assert!(text.contains("--secrecy"), "{text}");
+    assert!(text.contains("--all"), "{text}");
     assert!(!text.contains("--fuel"), "{text}");
 
-    let lang_test = milkybar(&["lang", "test", "--help"]);
-    assert!(lang_test.status.success());
-    let text = String::from_utf8(lang_test.stdout).unwrap();
-    assert!(
-        text.starts_with("Usage: milkybar lang test <file.mb>..."),
-        "{text}"
-    );
-    assert!(text.contains("--fuel N"), "{text}");
-    assert!(text.contains("--mem N"), "{text}");
-    assert!(text.contains("--depth N"), "{text}");
-    assert!(!text.contains("--secrecy"), "{text}");
+    let test = milkybar(&["test", "--help"]);
+    assert!(test.status.success());
+    let text = String::from_utf8(test.stdout).unwrap();
+    assert!(text.starts_with("Usage: milkybar test <file.mb>"), "{text}");
+    for flag in ["--fuel N", "--mem N", "--depth N"] {
+        assert!(text.contains(flag), "{flag}: {text}");
+    }
+    assert!(!text.contains("--all"), "{text}");
 }
 
 #[test]
@@ -251,8 +258,8 @@ fn unknown_help_topics_and_typo_suggestions() {
 fn option_values_are_not_misread_as_help_or_color() {
     let out = milkybar(&[
         "lower",
-        "run",
-        "missing.mb",
+        "exec",
+        "missing.mbvm",
         "--entry",
         "f",
         "--profile",

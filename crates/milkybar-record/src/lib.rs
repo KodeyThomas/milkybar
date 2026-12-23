@@ -58,7 +58,6 @@ fn err(msg: impl Into<String>) -> RecordError {
 pub struct RecordOptions {
     pub root: PathBuf,
     pub source_rel: String,
-    pub unified: bool,
     pub goal_index: usize,
     pub budget: usize,
     pub master: [u8; 32],
@@ -151,18 +150,9 @@ struct SettingsInfo {
     leaks: Vec<String>,
 }
 
-fn legacy_protocol(source: &str) -> Result<Protocol, RecordError> {
-    milkybar_core::parser::parse_str(source).map_err(|diags| {
-        err(format!(
-            "source parse failed: {} diagnostic(s)",
-            diags.len()
-        ))
-    })
-}
-
-/// The engine input of a unified root. A certificate binds one source file, so the root can import
+/// The engine input of a root. A certificate binds one source file, so the root can import
 /// nothing.
-fn unified_protocol(path: &str, source: &str) -> Result<Protocol, RecordError> {
+fn engine_input(path: &str, source: &str) -> Result<Protocol, RecordError> {
     if preview::imports(source).is_ok_and(|imports| !imports.is_empty()) {
         return Err(err(
             "the source imports a module, which a certificate does not bind",
@@ -331,11 +321,7 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
     let source_digest = sha256_bytes(&source_bytes);
     let source_sha256 = hex_of_digest(&source_digest);
 
-    let ast = if options.unified {
-        unified_protocol(&options.source_rel, &source)?
-    } else {
-        legacy_protocol(&source)?
-    };
+    let ast = engine_input(&options.source_rel, &source)?;
     if ast.groupless() {
         return Err(err("a protocol without a group cannot be recorded"));
     }

@@ -147,3 +147,68 @@ fn malformed_and_duplicate_items_are_rejected() {
     .unwrap_err();
     assert_eq!(errors[0].code, "L0201");
 }
+
+#[test]
+fn an_unknown_name_of_a_module_reads_as_written_and_takes_no_item_of_the_root() {
+    let root = "import \"lib/rates.mb\" as rates;
+const missing: u8 = 1;
+pub fn total() -> u8 { return rates::shared() + missing; }
+";
+    for (body, message, at) in [
+        (
+            "return missing;",
+            "unknown variable or constant `missing`",
+            "missing",
+        ),
+        (
+            "missing = 2; return 1;",
+            "unknown variable `missing`",
+            "missing",
+        ),
+    ] {
+        let module = format!("pub fn shared() -> u8 {{ {body} }}\n");
+        let loaded = check("app/main.mb", |path| match path {
+            "app/main.mb" => Some(root.to_string()),
+            "app/lib/rates.mb" => Some(module.clone()),
+            _ => None,
+        });
+        let errors = loaded.checked.expect_err("the module has no such name");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].message, message);
+        let (start, path, text) = loaded.sources.file(errors[0].span.start);
+        assert_eq!(path, "app/lib/rates.mb");
+        let site = &text[errors[0].span.start - start..errors[0].span.end - start];
+        assert!(site.starts_with(at), "{site}");
+    }
+}
+
+/// Two files are two modules even if their texts are equal, so no value passes between them. Two
+/// spellings of one path are one module.
+#[test]
+fn the_types_of_equal_files_do_not_mix() {
+    let key = "pub struct Key { id: u8 }
+pub fn made() -> Key { return Key { id: 1 }; }
+pub fn id(key: Key) -> u8 { return key.id; }
+";
+    let root = |second: &str| {
+        format!(
+            "import \"a/key.mb\" as one;
+import \"{second}\" as two;
+pub fn mixed() -> u8 {{ return one::id(two::made()); }}
+"
+        )
+    };
+    let load = |second: &str| {
+        let root = root(second);
+        check("main.mb", |path| match path {
+            "main.mb" => Some(root.clone()),
+            "a/key.mb" | "b/key.mb" => Some(key.to_string()),
+            _ => None,
+        })
+        .checked
+    };
+    let errors = load("b/key.mb").expect_err("two types");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, milkybar_lang::codes::TYPE_MISMATCH);
+    load("./b/../a/key.mb").expect("one module");
+}

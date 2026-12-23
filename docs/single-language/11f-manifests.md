@@ -12,8 +12,8 @@ A protocol that runs from source and from its build should fail in the same way.
 
 | Command | Output |
 |---|---|
-| `milkybar run split.mb --unified` | ``error[V0001]: `Group_step_bill_0` trapped: DivisionByZero`` at `rates.mb:2:12` |
-| `milkybar run o/Split --unified` | ``error[V0001]: `Group_step_bill_0` trapped: DivisionByZero`` without a file, function or line |
+| `milkybar run split.mb` | ``error[V0001]: `Group_step_bill_0` trapped: DivisionByZero`` at `rates.mb:2:12` |
+| `milkybar run o/Split` | ``error[V0001]: `Group_step_bill_0` trapped: DivisionByZero`` without a file, function or line |
 
 [V2](SPEC.md#execution) asks for the original site of an executed failure, also in a called function. The build cannot give one, because its manifests record too little:
 
@@ -37,7 +37,7 @@ A protocol that runs from source and from its build should fail in the same way.
 | The contract mode | [O7](SPEC.md#persistent-artifact-compatibility), [F2](SPEC.md#properties) | `0630c20c` | The same file, `a_false_contract_rejects_an_entry_of_a_run_and_of_its_build` |
 | Threats and goals. What the format cannot record is unsupported. | [O9](SPEC.md#persistent-artifact-compatibility), C124 | `a495c637` | The same file, `c124_goals_change_no_run_and_a_build_records_them`, `a_build_refuses_a_declaration_that_its_manifest_cannot_record` |
 | An unknown format of an entry manifest or a map is `unsupported` | [O7](SPEC.md#persistent-artifact-compatibility), [S2](SPEC.md#status), C62, D5-5 | [#441](https://github.com/KodeyThomas/milkybar/pull/441) | The same file, `d5_5_an_unknown_entry_manifest_format_is_unsupported`, `d5_5_an_unknown_source_map_format_is_unsupported` |
-| Readers for legacy artifacts | [O7](SPEC.md#persistent-artifact-compatibility), C60 | `68bfbd65` | The same file, `c60_legacy_artifacts_keep_their_reader` |
+| Readers for legacy artifacts | [O7](SPEC.md#persistent-artifact-compatibility), C60 | `68bfbd65` | [builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs) `c60_entries_from_earlier_compilers_run_outside_a_build` |
 | The [library manifest](08-library.md#scope), from which the compiler embeds `std/` | [N1](SPEC.md#names) | `840ba7de`, `b5ebc2b4` | [stdlib_manifest.rs](../../crates/milkybar-lang/tests/stdlib_manifest.rs) `the_manifest_lists_every_library_file`, `a_bad_entry_is_rejected_by_name` |
 | The [project file](11a-project.md), stage D6 | [O10–O12](SPEC.md#project-files), C151–C159 | `ce7158ba` | [project.rs](../../crates/milkybar-cli/tests/unified/project.rs) |
 | Sites of failures in a build, with the calls that led to them | [V2, V3](SPEC.md#execution), [O7–O9](SPEC.md#persistent-artifact-compatibility), C172–C176 | [#449](https://github.com/KodeyThomas/milkybar/pull/449) | [builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs) `d5_1_…` to `d5_8_…` |
@@ -86,7 +86,7 @@ D5 implements every row, with the related sites of calls that [D4](11e-diagnosti
 | A build that fails reports the code, status, message, site and related sites of a run from source with the same seed. | [V2, V3](SPEC.md#execution), [O1, O3](SPEC.md#outcomes), C08 | D5-1, D5-2 |
 | A path in a site is the one in `sources`, relative to the directory of the root. A run from source names the same file as the command found it. | [L2](SPEC.md#source), [O8](SPEC.md#persistent-artifact-compatibility) | D5-2 |
 | A build records positions and no source text. `run` does not look for the sources, which can be absent or changed. The terminal shows path, line and column without the line of code. | [O8](SPEC.md#persistent-artifact-compatibility) | D5-3 |
-| Unified builds write the new formats. `compile` and `lower compile` keep theirs until they are [deleted](01c-legacy-retirement.md#what-can-be-deleted), and `lower exec` reads both. | [O7, O9](SPEC.md#persistent-artifact-compatibility), C60 | D5-4 |
+| Builds write the new formats. No command writes the older ones, and `run` and `lower exec` read both. | [O7, O9](SPEC.md#persistent-artifact-compatibility), C60 | D5-4 |
 | A build with versions 2 or 3 and map 1 still runs and reports what it records. It is never rewritten. | [O7](SPEC.md#persistent-artifact-compatibility), C60 | D5-4 |
 | An unknown format of an entry manifest or a map is `unsupported`, as it is for the other two manifests. | [O7](SPEC.md#persistent-artifact-compatibility), [S2](SPEC.md#status), C62 | D5-5 |
 | A map that contradicts itself or the build is rejected before execution: a source that `build.json` does not list, an index outside its list, an end before its start, a line or column 0, or a position out of order or outside its function. | [O8, O9](SPEC.md#persistent-artifact-compatibility), C61 | D5-6 |
