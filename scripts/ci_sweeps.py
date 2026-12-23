@@ -45,7 +45,6 @@ FALLBACK_SECONDS = {
     "milkybar-symvm::direct": 170,
     "milkybar-symvm::runs": 160,
     "milkybar-cli::unified_tools": 110,
-    "milkybar-cli::unified_roots": 70,
     "milkybar-cli::unified_check_cli": 60,
     "milkybar-proto::group": 60,
     "milkybar-proto::families": 50,
