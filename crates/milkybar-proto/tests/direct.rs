@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 
 use common::expected::{self, Expected, without_code};
 use common::{APPROVAL, RULES, imported};
-use milkybar_lang::{InterpOptions, Span, codes, ir, lexer};
-use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
+use milkybar_lang::{InterpOptions, Span, codes, ir, lexer, module};
+use milkybar_lower::{
+    DifferentialVerdict, EntryShape, InterpTestOutcome, LoweredSet, Lowerer, run_tests_differential,
+};
 use milkybar_proto::artifact::{Artifacts, Vm};
 use milkybar_proto::drive::{self, Abort, Session, Stop};
 use milkybar_proto::plan::{Direct, Program, Site, compile};
@@ -130,6 +132,145 @@ fn rejection<'p>(program: &'p Program, run: &Run, role: usize) -> (&'p str, Asse
 const CLIENT: usize = 0;
 const SERVER: usize = 1;
 
+/// The implementation text that the generator gave for a protocol.
+struct Kept {
+    text: String,
+    program: ir::Program,
+    /// The first and the last line of a part of `text`, and the statement that it comes from.
+    statements: Vec<(usize, usize, Span)>,
+}
+
+impl Kept {
+    fn read(expected: &Expected, case: usize) -> Self {
+        let number = |text: &str| text.parse::<usize>().unwrap();
+        let statements = (expected.section(&format!("{case} statements")).lines())
+            .map(|line| {
+                let (lines, at) = line.split_once(" at ").unwrap();
+                let (first, last) = lines.split_once('-').unwrap();
+                let (start, end) = at.split_once("..").unwrap();
+                let span = Span::new(number(start), number(end));
+                (number(first), number(last), span)
+            })
+            .collect();
+        let text = expected.section(&format!("{case} program"));
+        let loaded = milkybar_lang::compile_root(module::SOURCE, |path| match path {
+            module::SOURCE => Some(text.clone()),
+            _ => module::std_file(path),
+        });
+        let program = loaded.program.unwrap();
+        Self {
+            text,
+            program,
+            statements,
+        }
+    }
+
+    /// The code of the kept text, for the entries of `direct`.
+    fn lower(&self, direct: &Direct, profile: &Profile) -> Artifacts {
+        let lowerer = Lowerer::new(&self.program);
+        let lower = |symbols: Vec<&str>| {
+            let entries: Vec<_> = (symbols.into_iter())
+                .map(|symbol| (symbol, EntryShape::new()))
+                .collect();
+            (!entries.is_empty()).then(|| lowerer.entries(&entries, profile).unwrap())
+        };
+        let mut artifacts = direct.lower(profile).unwrap();
+        artifacts.roles = (direct.roles.iter())
+            .map(|role| lower(role.entries.iter().map(|e| e.symbol.as_str()).collect()))
+            .collect();
+        artifacts.global_verify =
+            lower((direct.global_verify.iter().map(|v| v.symbol.as_str())).collect());
+        artifacts
+    }
+
+    /// The statement that a place of the kept text comes from, if it comes from one.
+    fn statement(&self, at: Span) -> Option<Span> {
+        if at.start > self.text.len() {
+            return None;
+        }
+        let (line, _) = at.line_col(&self.text);
+        let mut statements = self.statements.iter();
+        let found = statements.find(|(first, last, _)| (*first..=*last).contains(&line));
+        found.map(|(.., statement)| *statement)
+    }
+
+    fn assert_same_code(&self, source: &str, old: &LoweredSet, new: &LoweredSet) {
+        assert_eq!(old.bytes, new.bytes, "{source}");
+        assert_eq!(old.entries.len(), new.entries.len(), "{source}");
+        for (old, new) in old.entries.iter().zip(&new.entries) {
+            assert_eq!(
+                (
+                    &old.symbol,
+                    old.function_index,
+                    old.nargs,
+                    old.nrets,
+                    &old.args
+                ),
+                (
+                    &new.symbol,
+                    new.function_index,
+                    new.nargs,
+                    new.nrets,
+                    &new.args
+                )
+            );
+            assert_eq!(old.result.layout, new.result.layout, "{source}");
+            assert_eq!(old.artifact_hash, new.artifact_hash, "{source}");
+            let [old, new] = [old, new].map(|entry| -> Vec<_> {
+                let tags = entry.rejection_tags.iter();
+                tags.map(|t| (t.tag, &t.function, t.scope)).collect()
+            });
+            assert_eq!(old, new, "{source}");
+        }
+        let [functions, others] = [old, new].map(|set| -> Vec<_> {
+            let hash = |index| set.artifact.function_hash(index);
+            let functions = set.functions.iter();
+            functions
+                .map(|f| (&f.name, f.vm_index, f.nargs, f.nrets, hash(f.vm_index)))
+                .collect()
+        });
+        assert_eq!(functions, others, "{source}");
+        let mut attributed = 0;
+        for pos in &old.source_map {
+            let Some(statement) = self.statement(pos.span) else {
+                continue;
+            };
+            attributed += 1;
+            let mut spans = (new.source_map.iter())
+                .filter(|p| (p.function, p.pc) == (pos.function, pos.pc))
+                .map(|p| p.span)
+                .peekable();
+            assert!(spans.peek().is_some(), "{source}: pc {}", pos.pc);
+            for span in spans {
+                assert!(
+                    is_in(span, statement),
+                    "{source}: pc {} at {span:?}",
+                    pos.pc
+                );
+            }
+        }
+        assert!(attributed > 0, "{source}");
+    }
+
+    /// Requires that an entry of the kept text ended as the entry of the unified role did.
+    fn assert_same_end(&self, old: &Ended, new: &Ended) {
+        match (old, new) {
+            (Ok(old), Ok(new)) => assert_eq!(old, new),
+            (Err(Stop::Reject(old)), Err(Stop::Reject(new))) => {
+                let statement = self.statement(*old).unwrap();
+                assert!(is_in(*new, statement), "{new:?} is not in {statement:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+type Ended = Result<Vec<u8>, Stop<Span>>;
+
+fn is_in(span: Span, statement: Span) -> bool {
+    statement.start <= span.start && span.end <= statement.end
+}
+
 /// Requires that each instruction of an entry belongs to a statement of the protocol, or to the
 /// block of an entry without statements, that each statement and message has an instruction, and
 /// that each rejection tag names its function.
@@ -157,7 +298,7 @@ fn assert_attributed(source: &str, program: &Program, artifacts: &Artifacts) {
         for pos in positions {
             let mut is_inside = empty.contains(&pos.span);
             for (statement, found) in statements.iter().zip(&mut attributed) {
-                if statement.start <= pos.span.start && pos.span.end <= statement.end {
+                if is_in(pos.span, *statement) {
                     (*found, is_inside) = (true, true);
                 }
             }
@@ -221,6 +362,7 @@ fn entries_have_the_kept_layouts_manifests_and_sessions() {
         ),
     ];
     let expected = Expected::read("direct", "case");
+    let programs = Expected::read("programs", "case");
     for (case, (body, verify)) in cases.into_iter().enumerate() {
         let source = format!(
             "protocol P {{ role Client {{}} role Server {{}} step s {{ {body} }} {verify} }}"
@@ -242,19 +384,35 @@ fn entries_have_the_kept_layouts_manifests_and_sessions() {
         let (manifest, _) = manifest.split_once("\"source_map\"").unwrap();
         expected.same(&format!("{case} manifest"), &without_code(manifest));
         assert_attributed(&source, &program, &artifacts);
-        let again = direct.lower(&profile).unwrap();
-        for (first, second) in artifacts.all().zip(again.all()) {
-            assert_eq!(first.bytes, second.bytes, "{source}");
+        let kept = Kept::read(&programs, case);
+        let compiled = kept.lower(&direct, &profile);
+        assert_eq!(compiled.all().count(), artifacts.all().count(), "{source}");
+        for (old, new) in compiled.all().zip(artifacts.all()) {
+            kept.assert_same_code(&source, old, new);
         }
 
         let bytes: [Option<&[u8]>; 4] = [Some(&[0]), Some(&[1]), Some(&[2]), None];
         let changed = (0..direct.messages.len()).flat_map(|m| bytes.map(|b| vec![(m, b)]));
         let scripts = std::iter::once(Vec::new()).chain(changed);
-        let sessions: String = scripts
-            .map(|script| run_text(&script, &on_both(&direct, &script)))
-            .collect();
+        let mut sessions = String::new();
+        for script in scripts {
+            sessions += &run_text(&script, &on_both(&direct, &script));
+            let options = InterpOptions::default();
+            let mut vm = Vm::new(&artifacts, profile.clone());
+            let mut kept_vm = Vm::new(&compiled, profile.clone());
+            let compared = |symbol: &str, args: &[&[u8]]| {
+                let ended = vm.execute(symbol, args);
+                kept.assert_same_end(&kept_vm.execute(symbol, args), &ended);
+                let interpreted = drive::interpret(&kept.program, &options, symbol, args);
+                kept.assert_same_end(&interpreted, &ended);
+                ended
+            };
+            direct_run(&direct, &script, compared).unwrap();
+            assert_eq!(vm.gas, kept_vm.gas, "{source} {script:?}");
+        }
         expected.same(&format!("{case} sessions"), &sessions);
     }
+    programs.finish();
     expected.finish();
 }
 
