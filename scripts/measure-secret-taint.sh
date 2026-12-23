@@ -935,7 +935,7 @@ fn main() {
         ("SAR m (key & 255)", Pass, bytecode(SAR, &profile), U256::ZERO),
         ("ADDMOD key key m", Pass, bytecode(ADDMOD, &profile), one),
         ("MULMOD key key m", Pass, bytecode(MULMOD, &profile), one),
-        ("key * m (control)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return key * m; }"), one),
+        ("key * m (control)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return key *% m; }"), one),
         ("key ^ m (control)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return key ^ m; }"), one),
     ];
     // One run of the probe: class 0 is the fixed input, or with `fixed` None a second random
