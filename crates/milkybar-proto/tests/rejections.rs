@@ -9,6 +9,7 @@ fn rejects(body: &str, message: &str, at: &str) {
     let proto = milkybar_core::parser::parse_str(&src).expect("parses");
     let d = milkybar_proto::generate(&proto).expect_err(body);
     assert!(d.message.contains(message), "{body}: {}", d.message);
+    record(std::thread::current().name().unwrap(), &src, &d);
     let spanned = &src[d.span.start..d.span.end];
     assert!(
         spanned.contains(at),
@@ -129,6 +130,7 @@ fn unsupported_group() {
     let src = "protocol T { group G = Secp256k1; role A { } }";
     let proto = milkybar_core::parser::parse_str(src).unwrap();
     let d = milkybar_proto::generate(&proto).unwrap_err();
+    record("unsupported_group", src, &d);
     assert!(d.message.contains("needs an explicit encoding and hash"));
     assert_eq!(&src[d.span.start..d.span.end], "Secp256k1");
 
@@ -164,7 +166,17 @@ fn analyzer_rejects_what_the_generator_cannot_encode() {
     ] {
         let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
         let proto = milkybar_core::parser::parse_str(&src).expect("parses");
-        let rejected = milkybar_proto::generate(&proto).expect_err(body).span;
+        let refused = milkybar_proto::generate(&proto).expect_err(body);
+        let name = match body {
+            b if b.contains("\"t\", \"s\"") => "string_hash_item",
+            b if b.contains("A -> B: s") => "string_sent",
+            b if b.contains("assert \"x\"") => "string_in_an_assertion",
+            _ => "",
+        };
+        if !name.is_empty() {
+            record(name, &src, &refused);
+        }
+        let rejected = refused.span;
         let errors = milkybar_core::analyzer::analyze(&proto)
             .into_iter()
             .filter(milkybar_core::span::Diagnostic::is_ill_formed);
@@ -348,4 +360,14 @@ fn generated_code_imports_the_adapter_and_its_curve() {
             .ends_with("import \"std/mb_wire.mb\" as wire;\n\n")
     );
     assert!(g.source.contains("g::mb_scalar_decode(wire::mb_bytes32("));
+}
+
+fn record(name: &str, src: &str, d: &milkybar_core::span::Diagnostic) {
+    let path = std::env::var("RECORDS").unwrap();
+    let (start, end, text) = (d.span.start, d.span.end, &src[d.span.start..d.span.end]);
+    let text = format!(
+        "== refused {name}\n{src}\n{} at {start}..{end}, `{text}`: {}\n",
+        d.code, d.message
+    );
+    std::fs::write(format!("{path}/refused-{name}"), text).unwrap();
 }

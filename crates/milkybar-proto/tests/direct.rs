@@ -301,6 +301,19 @@ fn direct_entries_are_the_generated_ones() {
             ),
         );
 
+        let mut statements = String::new();
+        for range in &g.source_map {
+            let [first, last] = [range.first, range.last].map(|line| g.program_line(line));
+            statements += &format!(
+                "{first}-{last} at {}..{}\n",
+                range.span.start, range.span.end
+            );
+        }
+        record(&format!(
+            "== case {case} statements\n{statements}== case {case} program\n{}\n",
+            g.program().trim_end()
+        ));
+
         let old = artifact::lower(&g, &profile).unwrap();
         let new = direct.lower(&profile).unwrap();
         let manifests = [
@@ -663,4 +676,15 @@ fn exhaustion_is_an_error_and_not_a_rejection() {
 #[test]
 fn a_module_without_a_protocol_has_no_entries() {
     assert!(single(RULES).direct().unwrap().is_none());
+}
+
+fn record(text: &str) {
+    use std::io::Write;
+    let path = std::env::var("RECORDS").unwrap() + "/programs.txt";
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    file.write_all(text.as_bytes()).unwrap();
 }

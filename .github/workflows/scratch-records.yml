@@ -1,0 +1,26 @@
+name: Scratch records
+
+on:
+  push:
+    branches: [scratch/r7-records]
+
+permissions:
+  contents: read
+
+jobs:
+  records:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RECORDS: ${{ github.workspace }}/records
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: mkdir records
+      - run: cargo test --release --locked -p milkybar-proto --test direct --test rejections -- --test-threads 1
+      - run: cat records/refused-* > records/refusals.txt && rm records/refused-* && sha256sum records/* && cat records/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: records
+          path: records
