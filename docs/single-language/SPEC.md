@@ -1,28 +1,106 @@
 # Milkybar unified language specification
 
-**Draft 0.3 · Proposed future behaviour · Source files `.mb`**
+**Draft 0.3 · Pending maintainer signoff · Source files `.mb`**
 
-This is the reference for implementing the unified language. It defines what a program means. The [migration plan](09-migration.md) defines when to implement each part. For behaviour available today, see the [current language and commands](../../README.md).
+This page says what a Milkybar program means. Come here when you need the exact rule: why a program is rejected, what survives a failed entry or what a verdict covers. To write your first program, start with the [tutorials](../tutorials/README.md). To look up a spelling, use the [grammar reference](12-grammar-reference.md).
 
-| If you are implementing… | Start with | Required example or check |
+Some valid constructs aren't available yet. [Known limitations](12a-known-limitations.md) lists them. Places where this draft still needs a decision are under [questions for signoff](#questions-for-signoff).
+
+## Find your answer
+
+| Your question | Read | Rules |
 |---|---|---|
-| P3–P4, diagnostics and parsing | [Source](#source), [grammar](#grammar), [expressions](#expressions) | C01, C05, C06, C161 |
-| P5–P6, resolution and checking | [Names](#names), [types](#types), [effects](#effects) | C02–C04, C07 |
-| P7–P8, protocol plans and lowering | [Protocols](#protocols), [execution](#execution) | C01, C08–C09 |
-| P9–P10, user-visible results | [Outcomes](#outcomes), [conformance](#conformance) | Both versions of Approval |
-| Later language features | [Algebra](#algebra), [events](#events), [properties](#properties) | C10–C18 and [the complete target example](#quota) |
-| Role helpers and communication | [Effect vocabulary](#effect-vocabulary), [stateful helpers](#stateful-helpers), [messages](#message-and-storage-lifetimes) | C19–C26 |
-| Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
-| Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
-| Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160, C162, C163, C170, C171 |
-| Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62, C150, C172–C176 |
-| Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79, C148, C149, C166 and [the three complete programs](#three-complete-programs) |
-| Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
-| Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
-| Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
-| Threat models, goals and timed compromise | [Threats and goals](#threats-and-goals) | C115–C129 |
-| Project files | [Project files](#project-files) | C151–C159, C167 |
-| Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
+| Why doesn't this parse? | [Source](#source), [grammar](#grammar), [expressions](#expressions) | L, G, X1–X6 |
+| Which definition does this name refer to? | [Names](#names) | N |
+| Why is this value the wrong type? | [Types](#types), [wide integers](#wide-integers) | T |
+| What do `len`, `select` or a `bytes` slice do? | [Built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | X7–X12 |
+| Can this function change state or draw? | [Effects](#effects) | E1–E8 |
+| Why is a secret rejected here? | [Secrecy labels](#secrecy-labels) | E9–E12 |
+| Why does this send need `reveal`? | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | E3, K |
+| What does a role receive, and in which bytes? | [Protocols](#protocols), [messages](#message-and-storage-lifetimes) | R |
+| What happens to state when an entry fails? | [Execution](#execution) | V |
+| What does this verdict mean? | [Threats and goals](#threats-and-goals), [verdicts](#verdicts) | J |
+| How do handlers and role families behave? | [Events](#events) | H |
+| How do I check every input? | [Properties](#properties) | F |
+| How do I write generic or algebraic code? | [Algebra](#algebra) | M |
+| What bytes do hashes and primitives use? | [Primitives](#primitives) | Y |
+| What did a command report, and what is in a build? | [Outcomes](#outcomes), [project files](#project-files) | O |
+
+If you change the compiler, each rule has test cases under [conformance](#conformance), and [draft 0.3 decisions](#draft-03-decisions) maps the larger design choices to them.
+
+## From source to result
+
+Each `.mb` file is a module. You name one file, the root, and the compiler loads what it imports. Importing runs nothing: only the root's tests, properties and protocol can run ([N1, N2](#names)).
+
+```mermaid
+flowchart TD
+    accTitle: What each command does with a root module
+    accDescr: check parses and checks the root and its imports. scan builds on the check and gives a verdict per goal. test, run and build also lower and verify the program before they execute or publish it. Either part can stop as failed, or as unsupported or limited.
+    source(["Root and its imports"]) --> check["<b>check</b><br/>parse, resolve, type,<br/>effects, secrecy"]
+    check --> scan["<b>scan</b><br/>a verdict per goal"]
+    check --> more["<b>test, run, build</b><br/>lower, verify, then<br/>execute or publish"]
+    check -.-> failed["Stops: failed"]
+    check -.-> limit["Stops: unsupported<br/>or limited"]
+    more -.-> failed
+    more -.-> limit
+    classDef action fill:#ddf4ff,stroke:#0969da,color:#0a3069
+    classDef supported fill:#d2f4ea,stroke:#0f766e,color:#134e4a
+    classDef amber fill:#fff1c2,stroke:#9a6700,color:#4d2d00
+    classDef red fill:#ffebe9,stroke:#cf222e,color:#67060c
+    class check,scan,more action
+    class source supported
+    class limit amber
+    class failed red
+```
+
+`check --all` also goes on to `lower` and `verify`. The `verify` stage checks compiled artifacts. It isn't a `verify` block. A secrecy error stops `check`, `test`, `run` and `build`, but `scan` still analyses a protocol with steps so it can show you the attack (E3). `test --interpreter` skips `lower` and `verify` ([O5](#unified-diagnostic-stream)).
+
+### Run it
+
+The [Approval](#approval) program below is tracked as [examples/unified/approval.mb](../../examples/unified/approval.mb). From the root of a checkout, with `milkybar` on your path:
+
+```console
+$ milkybar run examples/unified/approval.mb
+protocol Approval
+  [submit] Client -> Server send enabled: 01
+  verify Server: PASS
+$ milkybar test examples/unified/approval.mb
+ok: enabled requests pass (gas …)
+summary: 1 test(s) passed, 0 failed
+```
+
+`run` played one session and `test` ran one example. Neither is a verdict ([O2](#outcomes)). To check a goal, declare it and use `scan`.
+
+### When it fails
+
+Make one of these changes to see where an error lands.
+
+| Change to Approval | Command | Report | What to do |
+|---|---|---|---|
+| Delete `Client -> Server: enabled;` | `check` | `resolve` fails with L0203, unknown `enabled` | Send the value. A role knows only what it binds or receives (N3). |
+| Make `accepted` return `false` | `test`, `run` | V0002, the assertion is false | Follow the site. The test and `verify Server` call the same function (A3, V1). |
+| In the [two-file version](#approval), remove `pub` | `check` | `resolve` fails with L0445, `accepted` is private | Export the function (N2). |
+
+The tutorials show the complete output for a [missing send](../tutorials/01-first-program.md#send-what-a-role-needs), a [broken rule](../tutorials/01-first-program.md#break-the-rule) and a [private function](../tutorials/02-modules.md#keep-a-function-private).
+
+### When it hits a limit
+
+A program can be valid and still need more than a profile allows. This one uses a 4,352-bit integer.
+
+```milkybar
+fn f(x: UInt<4352>) -> UInt<4352> { return x * x; }
+test "t" { assert f(3) == 9; }
+```
+
+Under the default profile, `check` reports L0214, `` `UInt<4352>` needs 4352 bits, over the limit of 4096 bits ``, and the stage is `limited`, not `failed`. Use a narrower type, or select a larger profile with `--profile researcher --gas 1000000000` ([T8](#wide-integers)).
+
+| Stage status | Meaning | Your next step |
+|---|---|---|
+| `failed` | The program breaks a rule, or an assertion or trap ran | Fix it at the reported site |
+| `unsupported` | Valid, but not available here | Look it up in [known limitations](12a-known-limitations.md) |
+| `limited` | Over a bound of the profile or compiler | Reduce the program or raise the limit |
+| `incomplete` | A property didn't run every input, or a handler run reached its event limit | Raise `--max-cases` or `--event-limit`, or [sample](#reproducible-sampling) |
+| `skipped` | An earlier stage stopped | Fix that stage first |
 
 ## Status
 
@@ -35,13 +113,15 @@ This is the reference for implementing the unified language. It defines what a p
 | **Legacy** | Existing protocol-only and implementation-only syntax, accepted only until its roots are [converted](01c-legacy-retirement.md). Its accepted forms, output bytes, gas and artifact identities are not guaranteed. A converted root is accepted or rejected for the same reason, with the same secrecy result, run outcome, delivered values and verdicts. |
 | **Excluded** | Outside this language version. Do not silently substitute an approximation or a backend-specific extension. |
 
+The compiler now implements Target as well as Preview, apart from the [known limitations](12a-known-limitations.md), and no command accepts the Legacy syntax. The labels stay because rules and conformance cases use them.
+
 **S2.** Unmarked rules apply to Preview and Target wherever the construct exists. Feature availability is separate from program validity. An implementation must distinguish invalid source, unsupported features, profile limits and an incomplete check. It must never silently discard an item, property, role, effect or goal.
 
 **S3.** For a language change, cite the rule and case IDs in the change description. Add a regression test at the first stage that can observe the behaviour. Changes to meaning must update the rule, the example and the expected observation together. Keep implementation status in the [release checklist](10-release.md).
 
 ### How to use a rule
 
-For a proposed `increment` helper, resolve the field under N5, check its type under T1–T4, verify permission under E4–E7, then check commit and rollback under V1. A type-correct helper can still fail the effect check. A permitted call can still roll back. Preserve these as separate observations.
+For an `increment` helper, resolve the field under N5, check its type under T1–T4, verify permission under E4–E7, then check commit and rollback under V1. A type-correct helper can still fail the effect check. A permitted call can still roll back. Preserve these as separate observations.
 
 | Question | Authority |
 |---|---|
@@ -157,6 +237,8 @@ call       = id, [ "::", id ], "(", [ args ], ")" ;
 args       = expr, { ",", expr } ;
 ```
 
+The [grammar reference](12-grammar-reference.md) lists all the syntax the compiler accepts today.
+
 **G2.** `assert(x);` and `assert x;` are the same statement. The first uses a parenthesized expression. The arrow following a function's closing parameter list introduces a return type. An arrow between role names introduces a send. A syntax error does not authorize a retry under a different language.
 
 **G3. Target.** Modules additionally admit the existing implementation declarations `const`, `table`, `field` and `struct`, plus types, traits, implementations and properties defined below. Functions and role computations share expressions, typed bindings, local mutation, assertions, `if` and bounded `for`. Ordinary functions use explicit `return` for values. Preserve tail expressions in legacy protocol helpers. Existing protocol declarations, verification forms, threat declarations and goals remain scoped to protocols. A function cannot contain a role, step or protocol declaration.
@@ -241,7 +323,7 @@ type CustomerId = distinct u64;
 | `u8`, `u16`, `u32`, `u64`, `u128`, `u256` | Fixed-width unsigned integers. The corresponding `iN` types use signed two's-complement ranges. |
 | `field F = 97u256;` | Named field using the existing validated field declaration rules. A second declaration has a different identity even with the same modulus. |
 | `[T; N]` | Exactly N values of T, including zero elements when N is zero. The array length is part of the type. |
-| `Bytes<N>`, `bytes` | Fixed protocol bytes and a variable buffer respectively. Legacy `Bytes` means `Bytes<32>`. Check lengths before conversion. Arrays and buffers never convert implicitly. |
+| `Bytes<N>`, `bytes` | Fixed protocol bytes and a variable buffer respectively. A bare `Bytes` is not a type, so write its width. The retired syntax read it as `Bytes<32>`. Check lengths before conversion. Arrays and buffers never convert implicitly. |
 | `struct`, `enum` | Named products and tagged alternatives. Construct every required field exactly once. A match must cover every variant and all arms must agree on result type. |
 | `Option<T>`, `Result<T, E>` | Library variants with explicit presence and success cases, declared in the order `None`, `Some(T)` and `Ok(T)`, `Err(E)`. Their indices in R6 are therefore 0 and 1. A returned error value does not automatically reject the caller. |
 | `()` | Unit, the sole result of a function that returns no value. |
@@ -265,7 +347,7 @@ fn was_accepted(d: Decision) -> bool {
 }
 ```
 
-| Proposed operation | Result |
+| Operation | Result |
 |---|---|
 | `Order { id: OrderId(7u64), quantity: 2u8 }` | A complete order |
 | `Decision::Accepted(OrderId(7u64))` | An accepted decision carrying the same nominal type |
@@ -1739,7 +1821,7 @@ For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, 
 | A later `group` line with another name | A further generator, derived from its line index and name exactly as today. Its curve, encoding and hash must match. |
 | `group C encoding E hash H;` | The two types, with no generator name |
 | `hash H` | The function behind `hash` and `hash_scalar` (Y1–Y4). It is a property of the protocol and no part of the group type. |
-| No `group` line | The existing legacy rules |
+| No `group` line | `Scalar`, `Point` and `hash_scalar` are unsupported. Digests take the domain that [Y1](#hashes) gives for such a protocol. |
 
 | Pair | Library module | `Scalar` on the wire | `Point` on the wire |
 |---|---|---|---|
@@ -3142,7 +3224,7 @@ Preserve secrecy labels in reports. Redact secret values in ordinary diagnostic 
 
 ### Unified diagnostic stream
 
-**O4.** Unified `check`, `build`, `run` and `test` with `--json` use UTF-8 JSON Lines v2. The [record schema](schemas/unified-jsonl-v2.schema.json) determines object shapes. O4–O6 determine stream validity. Existing CLI paths retain their documented output, including check v1. Human progress belongs on stderr. A usage error before a valid invocation produces no stream and exits nonzero.
+**O4.** Unified `check`, `build`, `run` and `test` with `--json` use UTF-8 JSON Lines v2. The [record schema](schemas/unified-jsonl-v2.schema.json) determines object shapes. O4–O6 determine stream validity. `scan --json` is not part of this stream and keeps its [documented output](../../crates/milkybar-cli/README.md#milkybar-scan---json). Check JSON v1 is retired, and no command writes it. Human progress belongs on stderr. A usage error before a valid invocation produces no stream and exits nonzero.
 
 | Record | Number and order | Required interpretation |
 |---|---|---|
@@ -3180,20 +3262,20 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 | Consumer input | Decision |
 |---|---|
-| Existing `milkybar-proto-manifest-5`, `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` or `milkybar-lower-map-1` | Keep the legacy reader and validation rules. Never rewrite on read. |
+| `milkybar-proto-manifest-5`, or the older `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` or `milkybar-lower-map-1` | Keep the reader and validation rules. Never rewrite on read. |
 | `milkybar-build-1` with supported nested formats | Validate the complete bundle before selecting its entry |
 | `milkybar-event-manifest-1` without the fields for role families, or without `fifo-v1` in `policies` | Refuse before execution. Rebuild from source. |
 | Unknown format, unsupported language revision, ISA or gas schedule | Report unsupported before execution. Never fall back to a legacy parser. |
 | Missing file, duplicate path, digest mismatch or incompatible profile | Reject without executing or replacing a previously selected build |
 | New producer with a different compiler version | Compiler identity alone does not determine compatibility. Validate the declared formats and limits. |
 
-The first row covers standalone entries and nested files alike. A standalone entry is bytecode with its entry manifest and, for `milkybar-lower-manifest-3`, its map. `lower exec` reads one wherever it is, also in a directory that `compile` wrote. Such a directory holds a `milkybar-proto-manifest-5` but no `build.json`, so it is a set of standalone entries and not a build. No command has run one as a session, and `run` reports that it holds no build. The same protocol manifest is read inside a `milkybar-build-1`, also one from an earlier compiler with older entry manifests.
+The first row covers standalone entries and nested files alike. A standalone entry is bytecode with its entry manifest and, for `milkybar-lower-manifest-3`, its map. `lower exec` reads one wherever it is, also in a directory that the retired `compile` command wrote. Such a directory holds a `milkybar-proto-manifest-5` but no `build.json`, so it is a set of standalone entries and not a build. No command has run one as a session, and `run` reports that it holds no build. The same protocol manifest is read inside a `milkybar-build-1`, also one from an earlier compiler with older entry manifests.
 
 Builds of protocols with handlers are the one exception to keeping old readers. Preview compilers wrote two earlier layouts of `milkybar-event-manifest-1`, one before role families (H7) and one before `fifo-v1` (H8). Neither is retained. Never fill in a missing field or policy with a default.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a declared primitive, a threat or a goal. A unified build uses `milkybar-lower-manifest-4` for each entry and `milkybar-lower-map-2` for the source map that the entries of an artifact share. They record the site of every place in the code that can fail, of every rejection, of every handler and of every message that an entry of a step receives, so that a failure in a build has the site and the related sites of a run from source. They hold no source text. The build lists the map as a `source_map` file. Reject a missing or mismatched map and one that contradicts itself or the build. The legacy `compile` writes `milkybar-lower-manifest-3` with `milkybar-lower-map-1`, and `compile --legacy-sidecars` and `lower compile` write `milkybar-lower-manifest-2`. These record only lines of the root. A build that contains them still runs and reports those lines. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a declared primitive, a threat or a goal. A unified build uses `milkybar-lower-manifest-4` for each entry and `milkybar-lower-map-2` for the source map that the entries of an artifact share. They record the site of every place in the code that can fail, of every rejection, of every handler and of every message that an entry of a step receives, so that a failure in a build has the site and the related sites of a run from source. They hold no source text. The build lists the map as a `source_map` file. Reject a missing or mismatched map and one that contradicts itself or the build. Two older layouts remain readable, and no command writes them now. The retired `compile` command wrote `milkybar-lower-manifest-3` with `milkybar-lower-map-1`. Its `--legacy-sidecars` flag and the retired `lower compile` command wrote `milkybar-lower-manifest-2`. Both layouts record only lines of the root. A build that contains them still runs and reports those lines. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ### Project files
 
@@ -3457,4 +3539,14 @@ Verdicts are those of `scan`. Where a case expects `UNKNOWN`, a better analysis 
 | Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79, C148, C149, C166 |
 | Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89, C100 |
 
-These decisions define the proposed language and formats. The [implementation plan](README.md) tracks delivery separately.
+These decisions are part of draft 0.3 and await signoff. The [release criteria](10-release.md) track what is left.
+
+## Questions for signoff
+
+These are places where the text of a rule no longer matches the compiler or the rest of this draft. This section isn't normative, and it changes none of the rules it names.
+
+| Rule | What the text says | What needs a decision |
+|---|---|---|
+| [R3](#protocols) | Calls the global verification block "legacy". | R7 defines it as part of the current language. Drop the word? |
+| [S1](#status), [L1, L3](#source), [G3](#grammar), [E6, E7](#stateful-helpers) | Give legacy roots and paths their own tests, identifiers, spellings, tail expressions, update rules or draw order. | The legacy syntax is no longer accepted. Which of these still describe observable behaviour? Remove the rest. |
+| [M21](#legacy-group-declarations) | Calls the `group` line and its types legacy forms. | They are current syntax, while the status table says legacy syntax is accepted only until conversion. Rename them? |
