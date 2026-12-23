@@ -14,10 +14,11 @@ fn assert_usage_error(args: &[&str], message: &str) {
     assert!(out.stdout.is_empty(), "{args:?}");
 }
 
-const COMMANDS: [&[&str]; 12] = [
+const COMMANDS: [&[&str]; 13] = [
     &["check", "missing.mb"],
     &["test", "missing.mb"],
     &["run", "missing.mb"],
+    &["debug", "missing.mb"],
     &["build", "missing.mb"],
     &["scan", "missing.mb"],
     &["fuzz", "missing.mb"],
@@ -85,6 +86,9 @@ fn a_flag_without_its_value_and_a_missing_operand_are_usage_errors() {
     assert_usage_error(&["check"], "missing operand");
     assert_usage_error(&["audit"], "missing operand");
     assert_usage_error(&["test"], "missing operand");
+    assert_usage_error(&["debug", "--out", "trace.json"], "missing operand");
+    assert_usage_error(&["debug", "missing.mb", "--out"], "--out needs a value");
+    assert_usage_error(&["debug", "missing.mb"], "missing --out TRACE.json");
 }
 
 #[test]
@@ -93,6 +97,14 @@ fn flag_values_are_checked_before_any_file_is_read() {
     assert_usage_error(&["run", "missing.mb", "--seed", "5"], seed);
     assert_usage_error(&["scan", "missing.mb", "--seed", "5"], seed);
     assert_usage_error(&["scan", "missing.mb", "--budget", "0"], "--budget needs");
+    assert_usage_error(
+        &["debug", "-", "--out", "trace.json"],
+        "`debug` needs a file, not standard input",
+    );
+    assert_usage_error(
+        &["debug", "missing.mb", "--out", "-"],
+        "--out needs a file, not standard output",
+    );
     assert_usage_error(
         &["lower", "exec", "missing.mbvm", "--seed", "1"],
         "`--seed` can only apply to `lower ct`",
@@ -128,6 +140,7 @@ fn version_and_grouped_help() {
     for needle in [
         "check <file.mb>",
         "test <file.mb>",
+        "debug <file.mb>",
         "build <file.mb>",
         "fmt <file.mb>...",
         "lower exec <artifact.mbvm>",

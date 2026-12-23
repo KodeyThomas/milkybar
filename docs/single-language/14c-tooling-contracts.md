@@ -23,6 +23,7 @@ To gate a script or CI job on `check`, `test`, `build` or `run`, add `--json` an
 | `test FILE` | `--interpreter`, `--fuel N`, `--mem N`, `--depth N`, `--max-cases N`, `--samples N`, `--sampler ID`, `--seed HEX`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `build FILE --out DIR` | `--entry NAME`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 and a [build directory](#publish-and-load-a-build) |
 | `run FILE` or `run BUILD` | `--seed HEX`, `--tamper VAR`, `--drop VAR`, `--trace`, `--full-values`, `--events FILE`, `--event-limit N`, `--policy P`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
+| `debug FILE --out TRACE.json` | None | [`milkybar-debug-1`](../../crates/milkybar-cli/README.md#milkybar-debug) in `TRACE.json` |
 | `scan FILE` | `--json`, `--engine ast\|vm\|both`, `--budget N`, `--seed HEX`, `--no-confirm-vm`, `--full-values`, `--gas-detail`, `--profile P`, `--gas N` | [One object for each goal](#read-scan-results) |
 | `audit FILE` | `--stdin-filename PATH`, `--project FILE` | None |
 | `inspect FILE --ir` | `--stdin-filename PATH`, `--project FILE` | None |
@@ -46,6 +47,7 @@ A usage error always exits 1 for `milkybar`, prints `error: ...` to stderr and w
 | `check`, `test`, `build`, `audit`, `inspect` | Every required stage passed | 1 |
 | `run` | Every required stage passed | 3 if the `execute` stage is `limited`, for example out of gas. 1 for anything else. |
 | Any command with `--project` | Every target passed | The highest status of any target |
+| `debug` | The trace was written, even if an entry in it failed | 1, without a new file |
 | `scan` | Every goal is `HOLDS` or `VACUOUS` | 1 no verdicts, 2 a goal is `VIOLATED`, 3 `UNKNOWN`, `UNSUPPORTED` or no goals, 4 the VM could not reproduce an attack, 5 the two engines conflict |
 | `fuzz` | No finding | 1 error, 2 finding, 3 the protocol cannot be fuzzed |
 | `lower exec` | The entry returned | 1 for a rejection, a trap, out of gas or any error |

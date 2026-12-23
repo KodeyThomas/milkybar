@@ -305,6 +305,20 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         group: Group::Programs,
+        path: &["debug"],
+        summary: "Record one session for the debugger",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[opt(
+            "--out",
+            "TRACE.json",
+            "file to create for the trace (required); an existing file is never replaced",
+        )],
+        shared: &[],
+        notes: "Check and lower the protocol as `run` does, run one session on the VM under the default\nprofile, and write the entries that ran to a new file as `milkybar-debug-1` JSON. The trace\nholds names, opcodes, source positions and message sizes. It holds no values, stack words,\nseed or source text, and no flag adds them. Exits 0 once the trace is written, even if an\nentry in it failed, and 1 on any error, which leaves no file. Nothing is opened, served or\nsent.",
+    },
+    Command {
+        group: Group::Programs,
         path: &["build"],
         summary: "Build the protocol or a `pub fn` into an output directory",
         operands_syntax: "<file.mb>",

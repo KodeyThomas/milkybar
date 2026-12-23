@@ -151,6 +151,7 @@ fn every_subcommand_has_help() {
         &["check"][..],
         &["test"],
         &["run"],
+        &["debug"],
         &["build"],
         &["scan"],
         &["fuzz"],

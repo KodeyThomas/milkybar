@@ -9,6 +9,8 @@ mod attack_view;
 mod chart;
 mod confirm_vm;
 mod ct;
+mod debug;
+mod debug_trace;
 mod diag;
 mod engine;
 mod exec;
@@ -31,6 +33,7 @@ fn main() {
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
     match cmd {
+        "debug" => debug::main(&args),
         "explain" => diag::explain_main(&args.operands[0]),
         "fmt" => fmt::main(&args),
         "fuzz" => fuzz::fuzz_main(&args),
