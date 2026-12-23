@@ -4,7 +4,7 @@ mod inputs;
 use std::fs;
 use std::path::Path;
 
-use inputs::parse_str;
+use inputs::saved_tree;
 use milkybar_core::analyzer::{alias_notes, analyze};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
@@ -24,7 +24,7 @@ fn schnorr(group_line: &str) -> (String, Protocol) {
     let src = fs::read_to_string(root().join("examples/schnorr.mb")).unwrap();
     assert!(src.contains(FULL));
     let src = src.replace(FULL, group_line);
-    let proto = parse_str(&src).expect("parses");
+    let proto = saved_tree(&src).expect("parses");
     (src, proto)
 }
 
@@ -50,7 +50,7 @@ fn legacy_form_is_an_exact_alias() {
     );
     assert_eq!(alias_notes(&legacy).len(), 1);
     assert!(alias_notes(&full).is_empty());
-    let none = parse_str("protocol P { role A { secret x = random(Scalar); } }").unwrap();
+    let none = saved_tree("protocol P { role A { secret x = random(Scalar); } }").unwrap();
     assert_eq!(none.group_profile(), Ok(Profile::LEGACY));
 }
 
@@ -115,7 +115,7 @@ fn hash_choice_cannot_change_a_verdict() {
                 continue;
             }
             let verdicts = |src: &str| -> Vec<&'static str> {
-                let proto = parse_str(src).expect("parses");
+                let proto = saved_tree(src).expect("parses");
                 let report = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("runs");
                 report.results.iter().map(|r| kind(&r.verdict)).collect()
             };

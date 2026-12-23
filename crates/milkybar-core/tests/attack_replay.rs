@@ -1,14 +1,18 @@
+#[path = "common/inputs.rs"]
+mod inputs;
+
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use inputs::saved_tree;
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{
     AttackClaim, AttackOptions, AttackReport, AttackTrace, Verdict, attack,
 };
 use milkybar_core::group::{Fq, Profile, twin};
-use milkybar_core::parser::parse_str;
 use milkybar_core::runtime::{OsRng, Replay, ReplayReport, replay};
 use milkybar_core::term::Value;
+use milkybar_core::{ast, group, parser, span};
 
 const UNKNOWN_ON_SECP: &[(&str, &str, &str)] = &[
     (
@@ -168,7 +172,7 @@ fn replay_all(name: &str, proto: &Protocol, report: &AttackReport) -> (usize, us
 #[test]
 fn every_reported_attack_replays_on_the_runtime() {
     let runs = each(|name, source| {
-        let proto = parse_str(source).ok()?;
+        let proto = saved_tree(source).ok()?;
         let report = attack(&proto, &AttackOptions::default(), &mut OsRng).ok()?;
         Some(replay_all(name, &proto, &report))
     });
@@ -196,9 +200,9 @@ fn kind(v: &Verdict) -> &'static str {
 #[test]
 fn secp256k1_twins_get_the_same_verdicts_and_their_attacks_replay() {
     let runs = each(|name, source| {
-        let proto = parse_str(source).ok()?;
+        let proto = saved_tree(source).ok()?;
         let base = attack(&proto, &AttackOptions::default(), &mut OsRng).ok()?;
-        let twin = parse_str(&twin(source, Profile::SECP256K1).unwrap()).expect("the twin parses");
+        let twin = saved_tree(&twin(source, Profile::SECP256K1).unwrap()).expect("the twin parses");
         let secp = attack(&twin, &AttackOptions::default(), &mut OsRng)
             .unwrap_or_else(|d| panic!("{name}: {}", d.message));
         let mut differ = Vec::new();
@@ -235,7 +239,7 @@ fn a_corrupted_trace_does_not_replay() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/goals/bad_nonce_reuse.mb"
     );
-    let proto = parse_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let proto = saved_tree(&std::fs::read_to_string(path).unwrap()).unwrap();
     let report = attack(&proto, &AttackOptions::default(), &mut OsRng).unwrap();
     let mut trace = report
         .results

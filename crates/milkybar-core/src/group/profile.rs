@@ -200,11 +200,11 @@ fn catalog_names(what: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inputs::parse_str;
+    use crate::inputs::saved_tree;
 
     fn profile(groups: &str) -> Result<Profile, String> {
         let src = format!("protocol P {{ {groups} role A {{}} }}");
-        let proto = parse_str(&src).map_err(|d| format!("parse: {}", d[0].message))?;
+        let proto = saved_tree(&src).map_err(|d| format!("parse: {}", d[0].message))?;
         proto.group_profile().map_err(|d| d.message)
     }
 
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn refusal_reasons_reach_the_diagnostic() {
-        let proto = parse_str(
+        let proto = saved_tree(
             "protocol P { group G = Secp256k1 encoding bip340_xonly hash sha256; role A {} }",
         )
         .unwrap();
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn layers_refuse_other_profiles_with_a_span() {
         let src = "protocol P {\n  group G = Secp256k1 encoding sec1_compressed hash sha256;\n  role A {}\n}";
-        let proto = parse_str(src).unwrap();
+        let proto = saved_tree(src).unwrap();
         let d = require_legacy(&proto, "runtime").unwrap_err();
         assert_eq!(
             d.message,
@@ -304,7 +304,7 @@ mod tests {
             &src[d.span.start..d.span.end],
             "group G = Secp256k1 encoding sec1_compressed hash sha256;"
         );
-        let legacy = parse_str("protocol P { group G = Ristretto255; role A {} }").unwrap();
+        let legacy = saved_tree("protocol P { group G = Ristretto255; role A {} }").unwrap();
         assert!(require_legacy(&legacy, "runtime").is_ok());
     }
 
@@ -317,7 +317,7 @@ mod tests {
         let spec = "protocol P { group Ristretto255 encoding ristretto255 hash sha256; role A {} }";
         for src in [declared, bare, explicit, spec] {
             let twin = twin(src, Profile::SECP256K1).unwrap();
-            let proto = parse_str(&twin).unwrap();
+            let proto = saved_tree(&twin).unwrap();
             assert_eq!(proto.group_profile().unwrap(), Profile::SECP256K1, "{twin}");
         }
         assert_eq!(

@@ -3528,13 +3528,13 @@ fn negate_affine(
 #[cfg(test)]
 mod tests {
     use super::{analyze, old_text};
-    use crate::inputs::parse_str;
+    use crate::inputs::saved_tree;
     use crate::span::Severity;
 
     fn diags_for(file: &str) -> Vec<crate::span::Diagnostic> {
         let path = format!("{}/../../examples/{}", env!("CARGO_MANIFEST_DIR"), file);
         let source = std::fs::read_to_string(old_text::legacy_form(path.as_ref())).unwrap();
-        let ast = parse_str(&source).unwrap();
+        let ast = saved_tree(&source).unwrap();
         analyze(&ast)
     }
 
@@ -3587,7 +3587,7 @@ mod tests {
 
     fn ill_formed(body: &str) -> Vec<String> {
         let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
-        let diags = analyze(&parse_str(&src).unwrap());
+        let diags = analyze(&saved_tree(&src).unwrap());
         diags
             .into_iter()
             .filter(super::super::span::Diagnostic::is_ill_formed)
@@ -3640,7 +3640,7 @@ mod tests {
             goal secrecy A.nope; goal agreement B accepts with C on {X}; goal secrecy A.X; \
             goal secrecy B.X; goal soundness D accepts => knows A.x; goal secrecy A.x; \
             goal never { A.y == hash(x) * G + Z.q }; goal never { typo(A.x) == hash(A.x) }; goal never { A.x * G == B.X }; }";
-        let diags = analyze(&parse_str(src).unwrap());
+        let diags = analyze(&saved_tree(src).unwrap());
         let found: Vec<_> = diags
             .iter()
             .map(|d| {
@@ -3694,7 +3694,7 @@ mod tests {
                 "protocol P {{ group G = Ristretto255; role A {{ secret x = random(Scalar); public X = x * G; }} \
                  role B {{}} step s {{ A -> B: X; }} threat {{ {body} }} }}"
             );
-            let diags = analyze(&parse_str(&src).unwrap());
+            let diags = analyze(&saved_tree(&src).unwrap());
             (diags.into_iter().filter(|d| d.severity == Severity::Error))
                 .map(|d| (d.code, d.message, src[d.span.start..d.span.end].to_string()))
                 .collect::<Vec<_>>()
@@ -3743,7 +3743,7 @@ mod tests {
             (schnorr("1", nonce, ""), false),
             (schnorr("2", "", nonce), false),
         ] {
-            let errors = analyze(&parse_str(&src).unwrap())
+            let errors = analyze(&saved_tree(&src).unwrap())
                 .into_iter()
                 .filter(|d| d.severity == Severity::Error)
                 .count();
@@ -3809,7 +3809,7 @@ mod tests {
                 A -> C: y; A -> C: z;
             }
         }";
-        let diags = analyze(&parse_str(src).unwrap());
+        let diags = analyze(&saved_tree(src).unwrap());
         let got: Vec<_> = diags.iter().map(|d| (d.code, d.message.as_str())).collect();
         assert_eq!(
             got,
@@ -3848,7 +3848,7 @@ mod tests {
         let threat = |counts: &str| {
             let src =
                 format!("protocol T {{ role A {{}} role B {{}} threat {{ sessions {counts}; }} }}");
-            analyze(&parse_str(&src).unwrap())
+            analyze(&saved_tree(&src).unwrap())
         };
         let diags = threat("A = 1, B = 2");
         assert!(
@@ -3862,7 +3862,7 @@ mod tests {
     #[test]
     fn public_rejects_affine_masked_rhs() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    public X = x * G;\n  }\n  role Bob {}\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags.iter().all(|d| !d.message.contains("strictly public")),
@@ -3870,7 +3870,7 @@ mod tests {
         );
 
         let src2 = "protocol T2 {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    public bad = x + 1;\n  }\n  role Bob {}\n}\n";
-        let ast2 = parse_str(src2).unwrap();
+        let ast2 = saved_tree(src2).unwrap();
         let diags2 = analyze(&ast2);
         assert!(
             diags2.iter().any(|d| d.message.contains("strictly public")),
@@ -3881,7 +3881,7 @@ mod tests {
     #[test]
     fn qualified_ref_in_local_verify_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n  }\n  role Bob {}\n  verify Bob {\n    assert Alice.x == Alice.x;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags
@@ -3894,7 +3894,7 @@ mod tests {
     #[test]
     fn bare_random_in_compound_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar) + 1;\n  }\n  role Bob {}\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags.iter().any(|d| d.message.contains("direct RHS")),
@@ -3905,7 +3905,7 @@ mod tests {
     #[test]
     fn global_verify_qualified_refs_and_generators() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    public X = x * G;\n  }\n  role Bob {\n    knows Alice.X;\n  }\n  verify {\n    assert Alice.X == Bob.X;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         let errors: Vec<_> = diags
             .into_iter()
@@ -3920,7 +3920,7 @@ mod tests {
     #[test]
     fn inv_of_zero_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n  }\n  role Bob {}\n  step run {\n    Alice {\n      let y = inv(0);\n    }\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags.iter().any(|d| d.message.contains("inv(0)")),
@@ -3931,7 +3931,7 @@ mod tests {
     #[test]
     fn known_benign_multi_party_protocols() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    public X = x * G;\n  }\n  role Bob {}\n  role Charlie {}\n  step run {\n    Alice -> Bob: X;\n    Alice -> Charlie: X;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         let errors: Vec<_> = diags
             .into_iter()
@@ -3946,7 +3946,7 @@ mod tests {
     #[test]
     fn nonce_reuse_via_alias_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n  }\n  role Bob {}\n  step run {\n    Alice {\n      nonce k = random(Scalar);\n      let m1 = k + x;\n      let m2 = k + 2 * x;\n    }\n    Alice -> Bob: m1, m2;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags
@@ -3959,7 +3959,7 @@ mod tests {
     #[test]
     fn imp1_transitive_cancellation_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n  }\n  role Bob {}\n  step leak {\n    Alice {\n      nonce k = random(Scalar);\n      secret y = x - k;\n      let leak = k + y;\n    }\n    Alice -> Bob: leak;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags
@@ -3972,7 +3972,7 @@ mod tests {
     #[test]
     fn imp1_secret_bound_nonce_reveal_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n  }\n  role Bob {}\n  step leak {\n    Alice {\n      nonce k = random(Scalar);\n      secret y = k;\n    }\n    reveal Alice -> Bob: y;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags.iter().any(|d| d.message.contains("contains nonce")),
@@ -3983,14 +3983,14 @@ mod tests {
     #[test]
     fn imp2_inv_of_nonce_does_not_panic() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    nonce k = random(Scalar);\n    let ik = inv(k);\n  }\n  role Bob {}\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let _ = analyze(&ast);
     }
 
     #[test]
     fn imp2_inv_of_nonce_reveal_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    nonce k = random(Scalar);\n    let ik = inv(k);\n  }\n  role Bob {}\n  step boom {\n    reveal Alice -> Bob: ik;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags.iter().any(|d| d.message.contains("contains nonce")),
@@ -4001,7 +4001,7 @@ mod tests {
     #[test]
     fn imp3_hash_of_nonce_without_secret_reveal_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    nonce k = random(Scalar);\n    let h = hash(\"t\", k);\n  }\n  role Bob {}\n  step boom {\n    reveal Alice -> Bob: h;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags.iter().any(|d| d.message.contains("contains nonce")),
@@ -4012,7 +4012,7 @@ mod tests {
     #[test]
     fn imp4_compound_secret_hash_masks() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    nonce blind = random(Scalar);\n  }\n  role Bob {}\n  step commit {\n    Alice {\n      let c = hash(\"commit-v1\", x + 1, blind);\n    }\n    Alice -> Bob: c;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         let errors: Vec<_> = diags
             .into_iter()
@@ -4027,7 +4027,7 @@ mod tests {
     #[test]
     fn imp5_type_annotations_checked() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x: Point = random(Scalar);\n    let tag: String = 1;\n  }\n  role Bob {}\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags
@@ -4046,7 +4046,7 @@ mod tests {
     #[test]
     fn imp6_unary_minus_type_check() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    let b = -true;\n  }\n  role Bob {}\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags
@@ -4059,7 +4059,7 @@ mod tests {
     #[test]
     fn imp7_failed_binding_propagates_poison() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n  }\n  role Bob {}\n  step boom {\n    Alice {\n      let y = nope * G;\n    }\n    Alice -> Bob: y;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             !diags
@@ -4072,7 +4072,7 @@ mod tests {
     #[test]
     fn new1_hash_with_linearly_consumed_direct_nonce_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    secret dummy = random(Scalar);\n  }\n  role Bob {}\n  step s1 {\n    Alice {\n      nonce k1 = random(Scalar);\n      nonce blind = random(Scalar);\n      let sig = k1 + x;\n    }\n    Alice -> Bob: sig;\n  }\n  step s2 {\n    Alice {\n      let c = hash(\"t\", k1, dummy, blind);\n    }\n    Alice -> Bob: c;\n    reveal Alice -> Bob: dummy, blind;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags
@@ -4085,7 +4085,7 @@ mod tests {
     #[test]
     fn new1_hash_with_residual_nonce_reveal_errors() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    secret dummy = random(Scalar);\n  }\n  role Bob {}\n  step attack {\n    Alice {\n      nonce k1 = random(Scalar);\n      nonce blind = random(Scalar);\n      let sig = k1 + x;\n      let c = hash(\"t\", k1 + 0, dummy, blind);\n    }\n    Alice -> Bob: c;\n    Alice -> Bob: sig;\n    reveal Alice -> Bob: dummy, blind;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         assert!(
             diags.iter().any(|d| d.message.contains("de-blind")
@@ -4098,7 +4098,7 @@ mod tests {
     #[test]
     fn new2_recursive_committed_secrets_warnings() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    nonce blind = random(Scalar);\n  }\n  role Bob {}\n  step commit {\n    Alice {\n      let c = hash(\"commit-v1\", x + 1, blind);\n    }\n    Alice -> Bob: c;\n  }\n  step open {\n    reveal Alice -> Bob: x, blind;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         let warnings: Vec<_> = diags
             .into_iter()
@@ -4113,7 +4113,7 @@ mod tests {
     #[test]
     fn new4_public_resend_different_reveal_mode_allowed() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    public X = x * G;\n  }\n  role Bob {}\n  step run {\n    Alice -> Bob: X;\n    reveal Alice -> Bob: X;\n  }\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         let errors: Vec<_> = diags
             .into_iter()
@@ -4128,7 +4128,7 @@ mod tests {
     #[test]
     fn new5_role_level_binding_references_knows_import() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret a = random(Scalar);\n    public A = a * G;\n  }\n  role Bob {\n    knows Alice.A;\n    secret b = random(Scalar);\n    let shared = b * A;\n  }\n  role Charlie {}\n}\n";
-        let ast = parse_str(src).unwrap();
+        let ast = saved_tree(src).unwrap();
         let diags = analyze(&ast);
         let errors: Vec<_> = diags
             .into_iter()
@@ -4200,7 +4200,7 @@ mod tests {
             ("hash non-reveal then reveal", hash_a),
             ("hash reveal then non-reveal", hash_b),
         ] {
-            let diags = analyze(&parse_str(src).unwrap());
+            let diags = analyze(&saved_tree(src).unwrap());
             let errors: Vec<_> = diags
                 .iter()
                 .filter(|d| d.severity == Severity::Error)
@@ -4233,7 +4233,7 @@ mod tests {
     reveal Alice -> Bob: X;
   }
 }";
-        let diags = analyze(&parse_str(src).unwrap());
+        let diags = analyze(&saved_tree(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -4269,7 +4269,7 @@ mod tests {
     assert (Alice.x + 1) * G == Alice.X + G;
   }
 }";
-        let diags = analyze(&parse_str(src).unwrap());
+        let diags = analyze(&saved_tree(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -4298,7 +4298,7 @@ mod tests {
   }
   role Bob {}
 }";
-        let diags = analyze(&parse_str(src).unwrap());
+        let diags = analyze(&saved_tree(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -4324,7 +4324,7 @@ mod tests {
   }
   role Charlie {}
 }";
-        let knows_diags = analyze(&parse_str(knows_src).unwrap());
+        let knows_diags = analyze(&saved_tree(knows_src).unwrap());
         let knows_errors: Vec<_> = knows_diags
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -4375,7 +4375,7 @@ mod tests {
   }
 }"#;
         for (label, src) in [("reveal x", reveal_x), ("reveal y", reveal_y)] {
-            let diags = analyze(&parse_str(src).unwrap());
+            let diags = analyze(&saved_tree(src).unwrap());
             let errors: Vec<_> = diags
                 .iter()
                 .filter(|d| d.severity == Severity::Error)
@@ -4419,7 +4419,7 @@ mod tests {
   }}
 }}"#
             );
-            let diags = analyze(&parse_str(&src).unwrap());
+            let diags = analyze(&saved_tree(&src).unwrap());
             let errors: Vec<_> = diags
                 .iter()
                 .filter(|d| d.severity == Severity::Error)
@@ -4457,7 +4457,7 @@ mod tests {
     reveal Alice -> Bob: y, blind;
   }
 }"#;
-        let diags = analyze(&parse_str(negated).unwrap());
+        let diags = analyze(&saved_tree(negated).unwrap());
         assert!(
             diags.iter().any(|d| {
                 d.severity == Severity::Warning && d.message.contains("blinded alongside secrets")
@@ -4482,7 +4482,7 @@ mod tests {
   role Bob {{}}
 }}"
             );
-            let diags = analyze(&parse_str(&src).unwrap());
+            let diags = analyze(&saved_tree(&src).unwrap());
             let errors: Vec<_> = diags
                 .iter()
                 .filter(|d| d.severity == Severity::Error)
@@ -4549,7 +4549,7 @@ mod tests {
                 "x",
             ),
         ] {
-            let diags = analyze(&parse_str(src).unwrap());
+            let diags = analyze(&saved_tree(src).unwrap());
             let errors: Vec<_> = diags
                 .iter()
                 .filter(|d| d.severity == Severity::Error)
@@ -4591,7 +4591,7 @@ mod tests {
     Alice -> Bob: x;
   }
 }";
-        let diags = analyze(&parse_str(secret_src).unwrap());
+        let diags = analyze(&saved_tree(secret_src).unwrap());
         assert!(
             diags.iter().any(|d| {
                 d.severity == Severity::Error && d.message.contains("must use the same reveal mode")
@@ -4618,7 +4618,7 @@ mod tests {
     Alice -> Bob: m2;
   }
 }";
-        let diags = analyze(&parse_str(masked_src).unwrap());
+        let diags = analyze(&saved_tree(masked_src).unwrap());
         assert!(
             diags.iter().any(|d| {
                 d.severity == Severity::Error && d.message.contains("already linearly consumed")
@@ -4648,7 +4648,7 @@ mod tests {
     reveal Alice -> Bob: x, blind;
   }
 }"#;
-        let diags = analyze(&parse_str(src).unwrap());
+        let diags = analyze(&saved_tree(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -4686,7 +4686,7 @@ mod tests {
     reveal Alice -> Bob: z, blind;
   }
 }"#;
-        let diags = analyze(&parse_str(src).unwrap());
+        let diags = analyze(&saved_tree(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -4723,7 +4723,7 @@ mod tests {
         );
         for path in files {
             let source = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
-            let diags = match parse_str(&source) {
+            let diags = match saved_tree(&source) {
                 Ok(ast) => analyze(&ast),
                 Err(errs) => errs,
             };
@@ -4756,7 +4756,7 @@ mod tests {
         for path in files {
             let source = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
             let ast =
-                parse_str(&source).unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
+                saved_tree(&source).unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
             let diags = analyze(&ast);
             let errors: Vec<_> = diags
                 .iter()

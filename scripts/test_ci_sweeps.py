@@ -1,5 +1,4 @@
 import unittest
-from collections import Counter
 from io import StringIO
 
 import ci_sweeps as sweeps
@@ -7,8 +6,9 @@ import ci_sweeps as sweeps
 
 def report(*tests):
     cases = (
-        f'<testcase classname="{binary}" name="{name}" time="{time}"/>'
-        for binary, name, time in tests
+        f'<testcase classname="{binary}" name="{name}" time="{time}"'
+        f' timestamp="2000-01-01T00:00:{(*start, 0)[0]:02}.000+00:00"/>'
+        for binary, name, time, *start in tests
     )
     return StringIO("<testsuites><testsuite>" + "".join(cases) + "</testsuite></testsuites>")
 
@@ -63,11 +63,34 @@ class Plan(unittest.TestCase):
                 ],
             )
 
+    def test_the_build_has_every_target_that_no_shard_builds(self):
+        self.assertEqual(sweeps.build_flags(METADATA), "--bins --example measure --lib")
+        later = [
+            package("later", ("proc-macro", "macros"), ("bench", "speed"), ("custom-build", "b")),
+            package("more", ("cdylib", "more"), ("bench", "size"), ("test", "manual")),
+        ]
+        later[1]["targets"][-1]["test"] = False
+        self.assertEqual(
+            sweeps.plan({"packages": METADATA["packages"] + later}, {})["build"],
+            "--bench size --bench speed --bins --example measure --lib --test manual",
+        )
+
+    def test_a_target_of_an_unknown_kind_is_refused(self):
+        for tested in [True, False]:
+            unknown = package("later", ("novel", "x"))
+            unknown["targets"][0]["test"] = tested
+            for check in [
+                lambda metadata: sweeps.plan(metadata, {}),
+                lambda metadata: sweeps.coverage(metadata, [], []),
+            ]:
+                with self.assertRaisesRegex(ValueError, "later: .* kind novel"):
+                    check({"packages": [unknown]})
+
     def test_every_sweep_unit_is_in_one_shard(self):
         slow = f"{sweeps.PROTO} {sweeps.ISOLATED[-1]}"
         for seconds in [{}, {slow: 9000}, dict.fromkeys(sweeps.SWEEP_UNITS, 0)]:
             jobs = sweeps.plan(METADATA, seconds)["sweeps"]["include"]
-            self.assertEqual([job["shard"] for job in jobs], ["A", "B"])
+            self.assertEqual([job["shard"] for job in jobs], sweeps.SWEEP_SHARDS)
             filters = [part for job in jobs for part in job["filter"].split(" | ")]
             for binary in sweeps.SWEEP_BINARIES[1:]:
                 self.assertEqual(filters.count(f"binary_id({binary})"), 1)
@@ -82,6 +105,19 @@ class Plan(unittest.TestCase):
         jobs = sweeps.plan(METADATA, history)["workspace"]["include"]
         self.assertIn(["--test brand_new"], [flags(job) for job in jobs])
 
+    def test_tests_that_run_at_once_share_the_time(self):
+        slow, isolated = sweeps.PROTO, sweeps.ISOLATED[0]
+        history = sweeps.durations(
+            [
+                report(("one", "a", 10), ("one", "b", 4), ("two", "a", 4), ("two", "b", 0, 7)),
+                report((slow, isolated, 5), (slow, "other", 5, 5), ("one", "c", 1, 10)),
+            ]
+        )
+        want = {"one": 4 * 2 / 3 + 6 + 1, "two": 4 / 3, f"{slow} {isolated}": 5, slow: 5}
+        self.assertEqual(history.keys(), want.keys())
+        for unit, seconds in want.items():
+            self.assertAlmostEqual(history[unit], seconds)
+
     def test_unusable_history_is_ignored(self):
         valid = ("milkybar-core", "a", 1)
         for reports in [
@@ -94,20 +130,19 @@ class Plan(unittest.TestCase):
 
 
 class Coverage(unittest.TestCase):
-    LISTING = {
-        "rust-suites": {
-            "one": {
-                "testcases": {
-                    "a": {"filter-match": {"status": "matches"}},
-                    "b": {"filter-match": {"status": "mismatch", "reason": "ignored"}},
-                }
-            },
-            "two": {"testcases": {"a": {"filter-match": {"status": "matches"}}}},
+    METADATA = {"packages": [package("one", ("lib", "one")), package("two", ("lib", "two"))]}
+    ONE = {
+        "testcases": {
+            "a": {"filter-match": {"status": "matches"}},
+            "b": {"filter-match": {"status": "mismatch", "reason": "ignored"}},
         }
     }
+    TWO = {"testcases": {"a": {"filter-match": {"status": "matches"}}}}
+    # Two shards can build the same binary.
+    LISTINGS = [{"rust-suites": {"one": ONE, "two": TWO}}, {"rust-suites": {"two": TWO}}]
 
-    def differences(self, *reports):
-        return sweeps.coverage(self.LISTING, reports)[1]
+    def differences(self, *reports, listings=LISTINGS):
+        return sweeps.coverage(self.METADATA, listings, reports)[1]
 
     def test_each_listed_test_runs_once(self):
         one, two = ("one", "a", 1), ("two", "a", 1)
@@ -120,6 +155,18 @@ class Coverage(unittest.TestCase):
         self.assertEqual(
             self.differences(report(one, two, ("three", "a", 1))),
             ["run again or not listed: three a"],
+        )
+
+    def test_each_target_is_built(self):
+        one, two = ("one", "a", 1), ("two", "a", 1)
+        self.assertEqual(
+            self.differences(report(one), listings=[{"rust-suites": {"one": self.ONE}}]),
+            ["not built: two"],
+        )
+        three = {"rust-suites": {"three": {"testcases": {}}}}
+        self.assertEqual(
+            self.differences(report(one, two), listings=[*self.LISTINGS, three]),
+            ["not a target: three"],
         )
 
 

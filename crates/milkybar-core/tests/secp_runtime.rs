@@ -4,7 +4,7 @@ mod inputs;
 use std::fs;
 use std::path::Path;
 
-use inputs::parse_str;
+use inputs::saved_tree;
 use milkybar_core::analyzer::analyze;
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{Elem, GroupId};
@@ -21,7 +21,7 @@ fn twin(name: &str) -> Protocol {
         "/../../examples/groups"
     ));
     let src = fs::read_to_string(path.join(format!("{name}_secp256k1.mb"))).unwrap();
-    parse_str(&src).expect("parses")
+    saved_tree(&src).expect("parses")
 }
 
 fn exec(proto: &Protocol, faults: Vec<Fault>) -> Result<RunReport, Diagnostic> {
@@ -82,7 +82,7 @@ fn the_identity_cannot_be_sent_or_hashed() {
     let send = format!(
         "protocol T {{ {SECP} role A {{ let Z = 0 * G; }} role B {{}} step s {{ A -> B: Z; }} }}"
     );
-    let proto = parse_str(&send).unwrap();
+    let proto = saved_tree(&send).unwrap();
     let err = exec(&proto, vec![]).unwrap_err();
     assert_eq!(
         err.message,
@@ -100,7 +100,7 @@ fn the_identity_cannot_be_sent_or_hashed() {
         "protocol T {{ {SECP} role A {{ let Z = G; }} role B {{}} step s {{ A -> B: Z; }} \
          verify B {{ assert Z == G; }} }}"
     );
-    let ok = parse_str(&ok).unwrap();
+    let ok = saved_tree(&ok).unwrap();
     let identity = Value::Point(Elem::identity(GroupId::Secp256k1));
     let plan = Replay {
         sessions: 1,
@@ -112,7 +112,7 @@ fn the_identity_cannot_be_sent_or_hashed() {
     assert!(!r.sessions[0]["B"].contains_key("Z"));
 
     let hash = format!("protocol T {{ {SECP} role A {{ let h = hash(\"t\", G - G); }} }}");
-    let err = exec(&parse_str(&hash).unwrap(), vec![]).unwrap_err();
+    let err = exec(&saved_tree(&hash).unwrap(), vec![]).unwrap_err();
     assert!(
         err.message
             .starts_with("a hash input is the identity point")
@@ -125,7 +125,7 @@ fn derived_generators() {
         "protocol T {{ {SECP} group H = Secp256k1 encoding sec1_compressed hash sha256; \
          role A {{ let g = G; let h = H; }} }}"
     );
-    let proto = parse_str(&src).unwrap();
+    let proto = saved_tree(&src).unwrap();
     let roles = |r: RunReport| r.roles["A"].clone();
     let a = roles(exec(&proto, vec![]).unwrap());
     assert_eq!(a, roles(exec(&proto, vec![]).unwrap()));

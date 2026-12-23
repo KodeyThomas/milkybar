@@ -2,9 +2,10 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use common::passing::passing;
-use common::replay::{self, Frontend, Root, on_both};
+use common::replay::{self, Frontend, Root, in_parallel, on_both};
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{self, Elem, Fq, GroupId};
 use milkybar_core::runtime::{self, Fault, Replay};
@@ -518,30 +519,78 @@ fn compiled_secp256k1_roles_match_the_runtime_on_vm_isa_2() {
     sweep(common::secp256k1(), Some(&isa_2()));
 }
 
-/// Checks the roles of every unified root over `group` on the interpreter and on both ISAs.
-fn sweep_unified(examples: &[(String, String)], group: group::Profile) {
+/// Checks the roles of every unified root over `group` on the interpreter and on both ISAs, and
+/// returns the number of those roots.
+fn sweep_unified(examples: &[(String, String)], group: group::Profile) -> usize {
     let engines = [None, Some(Profile::default_profile()), Some(isa_2())];
-    let checked = sweep_over(examples, |(name, source), flips| {
+    sweep_over(examples, |(name, source), flips| {
+        let start = Instant::now();
         let root = passing(Frontend::Unified, source, group)?;
         let failure = engines.iter().find_map(|vm| {
             let error = check(name, &root, vm.as_ref(), flips).err()?;
             let isa = vm.as_ref().map(|profile| profile.gas_schedule_id);
             Some(format!("{name}, VM ISA {isa:?}: {error}"))
         });
+        println!("checked {name} in {:.1}s", start.elapsed().as_secs_f64());
         Some(failure.map_or(Ok(()), Err))
-    });
+    })
+}
+
+fn assert_most_run(checked: usize) {
     assert!(checked >= 90, "only {checked} examples run");
 }
 
 #[test]
 fn unified_roles_match_the_runtime() {
-    sweep_unified(&replay::examples(), group::Profile::LEGACY);
+    assert_most_run(sweep_unified(&replay::examples(), group::Profile::LEGACY));
+}
+
+fn secp256k1_examples() -> Vec<(String, String)> {
+    [replay::examples(), replay::twins()].concat()
+}
+
+/// The examples that the test named `part` in `SECP256K1_PARTS` checks.
+fn secp256k1_part(part: &str) -> Vec<(String, String)> {
+    let first = SECP256K1_PARTS.iter().position(|name| *name == part);
+    (secp256k1_examples().into_iter())
+        .skip(first.expect("a listed part"))
+        .step_by(SECP256K1_PARTS.len())
+        .collect()
+}
+
+/// Splits the sweep over secp256k1 into tests that can run on different machines. Its examples are
+/// shared out over however many names are listed. `scripts/ci_sweeps.py` balances them by name.
+macro_rules! secp256k1_parts {
+    ($($part:ident)*) => {
+        const SECP256K1_PARTS: &[&str] = &[$(stringify!($part)),*];
+        $(
+            #[test]
+            fn $part() {
+                sweep_unified(&secp256k1_part(stringify!($part)), group::Profile::SECP256K1);
+            }
+        )*
+    };
+}
+
+secp256k1_parts! {
+    unified_secp256k1_roles_match_the_runtime_part_1
+    unified_secp256k1_roles_match_the_runtime_part_2
+    unified_secp256k1_roles_match_the_runtime_part_3
+    unified_secp256k1_roles_match_the_runtime_part_4
 }
 
 #[test]
-fn unified_secp256k1_roles_match_the_runtime() {
-    let examples = [replay::examples(), replay::twins()].concat();
-    sweep_unified(&examples, group::Profile::SECP256K1);
+fn every_unified_secp256k1_example_is_in_one_part() {
+    let mut examples = secp256k1_examples();
+    let parts = SECP256K1_PARTS.iter().flat_map(|part| secp256k1_part(part));
+    let mut shared_out: Vec<_> = parts.collect();
+    examples.sort_unstable();
+    shared_out.sort_unstable();
+    assert_eq!(shared_out, examples);
+    let runs = in_parallel(&examples, |(_, source)| {
+        passing(Frontend::Unified, source, group::Profile::SECP256K1).is_some()
+    });
+    assert_most_run(runs.into_iter().filter(|runs| *runs).count());
 }
 
 #[test]

@@ -488,13 +488,13 @@ fn enc_nonces(proto: &ast::Protocol, e: &Expr) -> Vec<(String, Span)> {
 #[cfg(test)]
 mod tests {
     use crate::analyzer::analyze;
-    use crate::inputs::parse_str;
+    use crate::inputs::saved_tree;
     use crate::span::Severity;
 
     fn diags(decls: &str, body: &str) -> Vec<(Severity, String)> {
         let src =
             format!("protocol P {{ {decls} role A {{}} role B {{}} {body} goal secrecy A.x; }}");
-        let proto = parse_str(&src).unwrap_or_else(|e| panic!("parse: {e:?}"));
+        let proto = saved_tree(&src).unwrap_or_else(|e| panic!("parse: {e:?}"));
         analyze(&proto)
             .into_iter()
             .map(|d| (d.severity, d.message))
@@ -591,7 +591,7 @@ mod tests {
     }
 
     fn codes(src: &str) -> Vec<&'static str> {
-        let proto = parse_str(src).unwrap_or_else(|e| panic!("parse: {e:?}"));
+        let proto = saved_tree(src).unwrap_or_else(|e| panic!("parse: {e:?}"));
         analyze(&proto).into_iter().map(|d| d.code).collect()
     }
 
@@ -621,13 +621,13 @@ mod tests {
             !codes(&p("group G = Ristretto255; hash H = sha256;", scalar))
                 .contains(&NO_GROUP_VALUE)
         );
-        let legacy = parse_str(&p("", scalar)).unwrap();
+        let legacy = saved_tree(&p("", scalar)).unwrap();
         assert!(!legacy.groupless());
         assert_eq!(
             crate::analyzer::default_group_warning(&legacy).map(|d| d.code),
             Some(DEFAULT_GROUP)
         );
-        let declared = parse_str(&p("hash H = sha256;", commit)).unwrap();
+        let declared = saved_tree(&p("hash H = sha256;", commit)).unwrap();
         assert!(
             declared.groupless() && crate::analyzer::default_group_warning(&declared).is_none()
         );

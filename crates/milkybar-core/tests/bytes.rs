@@ -1,7 +1,7 @@
 #[path = "common/inputs.rs"]
 mod inputs;
 
-use inputs::parse_str;
+use inputs::saved_tree;
 use milkybar_core::analyzer::{Ty, analyze, wire_types};
 use milkybar_core::ast::{BinaryOp, ExprKind, LocalStmt, StepItem};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
@@ -20,7 +20,7 @@ fn proto(body: &str) -> String {
 }
 
 fn errors(src: &str) -> Vec<Diagnostic> {
-    match parse_str(src) {
+    match saved_tree(src) {
         Ok(p) => analyze(&p)
             .into_iter()
             .filter(|d| d.severity == Severity::Error)
@@ -70,7 +70,7 @@ fn lexes_byte_literals_and_operators() {
 
 #[test]
 fn parses_widths_slices_and_concat() {
-    let p = parse_str(&proto(
+    let p = saved_tree(&proto(
         "let n: Bytes<16> = random(Bytes<16>); let k: Bytes<32> = s; let c = n ++ n[0..8] ++ 0x01;",
     ))
     .unwrap();
@@ -157,7 +157,7 @@ fn runtime_concatenates_and_slices() {
     let src = "protocol P { group G = Ristretto255; role A { let x = random(Bytes<4>); } role B {} \
                step go { A { let y = b\"ab\" ++ x ++ 0xff; let z = y[2..6]; } A -> B: y; } \
                verify B { assert y[0..2] == b\"ab\"; assert y[6..7] == 0xff; } }";
-    let p = parse_str(src).unwrap();
+    let p = saved_tree(src).unwrap();
     assert!(errors(src).is_empty(), "{:?}", errors(src));
     let report = run(&p, &RunOptions::default(), &mut OsRng).unwrap();
     assert!(report.all_passed());
@@ -173,7 +173,7 @@ fn runtime_concatenates_and_slices() {
 
 fn verdicts(src: &str) -> Vec<Verdict> {
     let report = attack(
-        &parse_str(src).unwrap(),
+        &saved_tree(src).unwrap(),
         &AttackOptions::default(),
         &mut OsRng,
     )
@@ -231,7 +231,7 @@ fn wire_types_follow_the_send_order() {
     let src = "protocol P { group G = Ristretto255; role A { secret a = random(Scalar); } role B {} \
                step go { A { let n = random(Bytes<16>); let p = a * G; } A -> B: n, p; \
                A { let t = b\"tag\"; } A -> B: t; } }";
-    let types = wire_types(&parse_str(src).unwrap());
+    let types = wire_types(&saved_tree(src).unwrap());
     assert_eq!(
         types,
         [Some(Ty::Bytes(16)), Some(Ty::Point), Some(Ty::Bytes(3))]
@@ -242,7 +242,7 @@ fn wire_types_follow_the_send_order() {
 fn a_delivery_of_another_width_aborts_its_receiver() {
     let src = "protocol P { role A {} role B {} step go { A { let n = random(Bytes<16>); } \
                A -> B: n; B { let m = n ++ 0x00; } } }";
-    let p = parse_str(src).unwrap();
+    let p = saved_tree(src).unwrap();
     let plan = |v: Vec<u8>| Replay {
         sessions: 1,
         draws: vec![("A.n#0".into(), Value::Bytes(vec![7; 16]))],
