@@ -4,7 +4,7 @@
 
 Before you sign off the [draft](SPEC.md), check where it and the compiler disagree. This page lists those places, the behaviour I found no test for, and what no command lets you ask for yet.
 
-The audit read source and tests at `a8cd3ced`. It ran no compiler and no tests, so it says nothing new about soundness. It isn't complete either: a rule with no row here hasn't been proved correct. For the test behind each case, use the [conformance page](10a-conformance.md#covered).
+The audit read source, tests and CI scripts at `a8cd3ced`, and `main` again at `29d9812b` for the conformance cases. It ran no compiler and no tests, so it says nothing new about soundness. It isn't complete either: a rule with no row here hasn't been proved correct. For the test behind each case, use the [conformance page](10a-conformance.md#covered).
 
 | Status | What it means | What closes it |
 |---|---|---|
@@ -21,11 +21,11 @@ The audit read source and tests at `a8cd3ced`. It ran no compiler and no tests, 
 | [Types and algebra](#types-and-algebra) | Bare `Bytes`; custom integer limits |
 | [Effects and labels](#effects-and-labels) | Only the legacy clauses above |
 | [Protocols and execution](#protocols-and-execution) | One session per `run` |
-| [Threats, goals, verdicts](#threats-goals-and-verdicts) | Persistent state is never decided, and two pages don't say so |
-| [Primitives](#primitives) | Ed25519 rejection cases |
+| [Threats, goals, verdicts](#threats-goals-and-verdicts) | Persistent state is never decided; two pages and `scan --help` need corrections |
+| [Primitives](#primitives) | Nothing divergent found |
 | [Events](#events) | No replay from recorded draw slots |
-| [Outcomes, builds, projects](#outcomes-builds-and-projects) | Retired behaviour in O4, O7 and O9; a stale conformance note |
-| [Conformance cases](#conformance-cases) | Parts of seven cases have no assertion |
+| [Outcomes, builds, projects](#outcomes-builds-and-projects) | Retired behaviour in O4, O7 and O9 |
+| [Conformance cases](#conformance-cases) | Parts of six cases have no assertion |
 | [Library and CI](#library-and-ci-findings) | Found while writing the library reference |
 
 [#510](https://github.com/KodeyThomas/milkybar/pull/510) is a draft that rewrites some of the rules below. A row marked "fixed in #510" stays open until it merges.
@@ -71,6 +71,7 @@ A protocol that uses `state`, `set`, a `Counter`, an ordering comparison or `be_
 | J7 | Unsupported | Built bytes together with a primitive or `psk` are not analysed. Not in known limitations. | [bytes.rs](../../crates/milkybar-core/src/attack/bytes.rs), [`short_kdf_output_has_eight_bits_even_from_a_wide_input`](../../crates/milkybar-core/src/attack/low_entropy_tests.rs) |
 | J7 | Divergent | The [CLI reference](../../crates/milkybar-cli/README.md#what-scan-reads) says the engines read `Counter` and persistent fields. They reach the engine input, but no goal is decided. | The two rows above |
 | J7, [K2](SPEC.md#values-outside-the-engine-input) | Divergent | The verdict table in the [root README](../../README.md) gives `UNSUPPORTED` only for `zero_knowledge` and `never`. Protocols with handlers and constructs outside the engine input get it too. | [`j7_every_goal_of_a_protocol_with_handlers_is_unsupported`](../../crates/milkybar-cli/tests/unified/events.rs), [`c109_a_construct_without_an_engine_input_is_named_and_decides_no_goal`](../../crates/milkybar-cli/tests/scan_cli.rs) |
+| J7 | Divergent | `milkybar scan --help` says a protocol that doesn't compile keeps its verdict, marked unconfirmed. With a declared primitive or a `psk`, a `VIOLATED` becomes `UNKNOWN` unless the VM confirms it, including under `--no-confirm-vm`. The help needs that exception. | [flags.rs](../../crates/milkybar-cli/src/flags.rs), [confirm_vm.rs](../../crates/milkybar-cli/src/confirm_vm.rs), [`c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well`](../../crates/milkybar-cli/tests/unified_cli.rs) |
 | J7 | Untested | Soundness is `VACUOUS` when the verifier is corrupted `after step` | [driver.rs](../../crates/milkybar-core/src/attack/driver.rs) |
 | [R9](SPEC.md#protocols-without-steps-or-assertions) | Untested | The correct Schnorr equation followed by `assert R == R;` gives `UNKNOWN` | — |
 
@@ -78,9 +79,7 @@ Two things to know when you read a result. `scan` exits 0 when every goal is `HO
 
 ## Primitives
 
-| Rules | Status | Finding | Evidence |
-|---|---|---|---|
-| [Y9](SPEC.md#declared-primitives) | Untested | Ed25519 rejection of a non-canonical point encoding, and of a small-order key or R other than the identity key. The identity key and an out-of-range S are tested. | [ed25519_sig.mb](../../lib/lang/ed25519_sig.mb) |
+No divergence found. The Ed25519 rejection rules of [Y9](SPEC.md#declared-primitives) are checked by the Wycheproof vectors that CI runs through [check-lang-signatures.py](../../scripts/check-lang-signatures.py).
 
 ECDSA and ML-KEM are unsupported on purpose and reported as such ([Y11](SPEC.md#declared-primitives), [known limitations](12a-known-limitations.md#language)).
 
@@ -97,21 +96,10 @@ ECDSA and ML-KEM are unsupported on purpose and reported as such ([Y11](SPEC.md#
 | [O4](SPEC.md#unified-diagnostic-stream) | Divergent, fixed in #510 | It promises that existing paths keep "check v1". Check JSON v1 is [retired](10-release.md#retired-commands). | [unified_check_cli.rs](../../crates/milkybar-cli/tests/unified_check_cli.rs) |
 | [O7, O9](SPEC.md#persistent-artifact-compatibility) | Divergent, fixed in #510 | They describe `compile` and `lower compile` in the present tense. Both are refused. Their old artifacts are still read. | [`the_retired_commands_and_flags_are_refused_before_any_file_is_read`](../../crates/milkybar-cli/tests/usage_cli.rs) |
 | [O4–O6](SPEC.md#unified-diagnostic-stream) | Future | The rules for a reader of the stream have no reader in the product. The tests bring their own. | [`c57_c58_a_reader_rejects_truncated_and_unknown_records`](../../crates/milkybar-cli/tests/unified_cli.rs) |
-| [C09, C19](SPEC.md#conformance) | Divergent | The [conformance page](10a-conformance.md#covered) says `run` has no option to change a delivery. `--drop` withholds one and `--tamper` delivers another value of the same type. Only C09's invalid byte still needs a test harness. | [flags.rs](../../crates/milkybar-cli/src/flags.rs), [`a_converted_root_traces_and_takes_faults_as_its_old_text`](../../crates/milkybar-cli/tests/unified_tools.rs) |
 
 ## Conformance cases
 
-The conformance page leaves "Not covered yet" empty for every case. I couldn't find assertions for these parts.
-
-| Case | Missing assertion |
-|---|---|
-| [C91](SPEC.md#labels-built-ins-and-buffers) | The subject of a `match` as a sink reached through an imported function |
-| [C129](SPEC.md#protocol-goals) | A build of Rekey itself. The refusal is tested on a Schnorr root. |
-| [C143](SPEC.md#primitives) | `scan` of a protocol that declares ECDSA and never uses it |
-| [C147](SPEC.md#mathematical-domains) | Some values in some containers: −2 is never sent inside a structure or an array |
-| [C166](SPEC.md#mathematical-domains) | The case's values passed to `F::new` as `u16`, `u32`, `u64` or `u128` |
-| [C167](SPEC.md#project-file-cases) | A valid project file that turns invalid while the language server runs. The opposite order is tested. |
-| [C170](SPEC.md#coverage-and-diagnostics) | A rejection, a broken contract or running out of memory, reached from a step or a `verify` block. Traps there, and running out of gas in a step, are tested. |
+C91, C143, C147, C166, C167 and C170 each have a part that I found no assertion for. None is confirmed unimplemented. The conformance page lists the [parts without an assertion](10a-conformance.md#parts-without-an-assertion).
 
 ## Library and CI findings
 
