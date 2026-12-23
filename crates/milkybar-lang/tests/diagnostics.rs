@@ -118,6 +118,44 @@ fn a_single_mistake_is_one_error_with_its_code() {
 }
 
 #[test]
+fn a_name_without_a_constant_value_is_one_error_that_says_what_it_is() {
+    let unknown = |name: &str| format!("unknown constant `{name}`");
+    let function = |name: &str| format!("`{name}` is a function, not a constant");
+    let ty = |name: &str| format!("`{name}` is a type, not a constant");
+    for (source, message) in [
+        ("const A: u64 = «N»;", unknown("N")),
+        ("const A: u64 = 1 + «N»;", unknown("N")),
+        ("const A: usize = «N»;", unknown("N")),
+        ("const A: u8 = «N»[0];", unknown("N")),
+        ("table A: [u64; 2] = [1, «N»];", unknown("N")),
+        ("const A: u64 = B; const B: u64 = «N»;", unknown("N")),
+        ("const A: u64 = «P»; protocol P { role R {} }", unknown("P")),
+        (
+            "import \"std/prims.mb\" as p; const A: u64 = «p»;",
+            unknown("p"),
+        ),
+        (
+            "const A: u64 = «f»; fn f() -> u64 { return 1; }",
+            function("f"),
+        ),
+        ("const A: u64 = «S»; struct S { a: u8 }", ty("S")),
+        (
+            "const A: u64 = «S»; struct S<const N: usize> { a: [u8; N] }",
+            ty("S"),
+        ),
+        ("const A: u64 = «E»; enum E { X }", ty("E")),
+        ("const A: u64 = «T»; type T = u8;", ty("T")),
+        ("const A: u64 = «F»; field F = 97;", ty("F")),
+        ("const A: u64 = «u8»;", ty("u8")),
+    ] {
+        let found = compile(&unmarked(source)).expect_err(source);
+        assert_places(source, &found);
+        let found: Vec<_> = found.into_iter().map(|d| (d.code, d.message)).collect();
+        assert_eq!(found, [(codes::NOT_CONSTANT, message)], "{source}");
+    }
+}
+
+#[test]
 fn every_diagnostic_has_a_code() {
     for src in [
         "fn f() -> u64 { return «nope»; }",

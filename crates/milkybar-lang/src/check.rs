@@ -770,6 +770,18 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
+    /// Why `name`, which is no constant, has no value in one.
+    fn without_a_value(&self, name: &str) -> String {
+        let written = name.rsplit("::").next().unwrap_or(name);
+        if self.ast.funcs.iter().any(|f| f.name == name) {
+            format!("`{written}` is a function, not a constant")
+        } else if self.is_type(name) || crate::IntType::from_name(written).is_some() {
+            format!("`{written}` is a type, not a constant")
+        } else {
+            format!("unknown constant `{written}`")
+        }
+    }
+
     fn is_type(&self, name: &str) -> bool {
         self.struct_ids.contains_key(name)
             || self.generic_structs.contains_key(name)
@@ -1682,15 +1694,10 @@ impl<'a, N: Size> Checker<'a, N> {
                     return self.eval_member(name, expected, *span);
                 }
                 let Some(value) = self.constant(name).map(|c| c.value.clone()) else {
-                    if self.const_ids.contains_key(name) {
-                        return None;
+                    if !self.const_ids.contains_key(name) {
+                        let message = self.without_a_value(name);
+                        (self.errors).push(Diagnostic::error(codes::NOT_CONSTANT, message, *span));
                     }
-                    self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
-                        format!(
-                            "`{name}` is not a constant in scope here (constants may only reference constants declared earlier)"
-                        ),
-                        *span,
-                    ));
                     return None;
                 };
                 self.charge_const_size(const_words(&value), *span)?;
