@@ -1,0 +1,37 @@
+What the legacy parser of implementation modules reads as a type, from texts that never change.
+
+  types.txt  a summary for each group of texts in `fixed` of
+             src/preview/parse/types/tests/kept.rs, which writes the texts and the summaries: the
+             number of texts and the SHA-256 of the texts, the number of types and of errors that
+             they begin with and the SHA-256 of what was read, and the SHA-256 of the wording of the
+             errors
+
+The 333 groups have 237,747 texts: every sequence of up to four of 20 words, every sequence of up to
+three of them in six surroundings, every edit of eight types by a word, and 19 ways to nest around the
+limit. Each text is read outside and inside a protocol, and again after a `>>` or `>=` that ends the
+type is split, which gives 89,067 types and 391,123 errors.
+
+Written by CI run 51414797640 from ba96170ced1ff04657f2d7db7788e625071a9f1f, the head of the branch
+scratch/r7-type-records, which adds only the writing to the tests of
+  d57b6e6c1b0392cabeb2e7164378fc637cac05b0
+The writer calls the legacy parser alone. That run wrote the file twice with the same result, and the
+unified parser gave the same types, places and errors for every text. The parser is lexer.rs and
+token.rs of milkybar-lang as last changed in 1128b5ba35a3604551b6b5d1f59c25a376ee6401, and parser.rs as
+last changed on main in
+  603a7ef7ff23fc8317460714a6b10775364ec85b
+without the function `place`, which moved to ast.rs.
+
+The corpus changes, so nothing of it is kept here. In that run both parsers also read the same at every
+token of its 467 files. The numbers of the legacy one, with the SHA-256 of the files and of what it read:
+
+  crates: 233 files b2f20d05ec706064a511df1d147110237d3c25774b315712ce2d72ec3ceb8af3, 40664 types, 0 of them end inside a token, and 42498 errors 7c0c8e79ed2cd2d3eb738051b5d5b6ae3dba4b4c48e3affc59af4be7092c6e24
+  examples: 198 files 2e42d7727a6db9b5aac8c1c14246682f87d0ef5000634d5ea94ac9a0d49df8a7, 31832 types, 0 of them end inside a token, and 35688 errors bca29916738d2bc5c90af13a1438f2958735fec669618b752f3e9483b958147c
+  lib: 36 files db49b655806433763fad3330d07c1b20453b6e40befba7e68f8e9bbea828dcfe, 60023 types, 22 of them end inside a token, and 112053 errors 2865dffc2d38933a3f83c5aa70b67b33711add613a611fb39fffb78cb7841bcd
+
+`a_type_in_the_corpus_reads_the_same_without_what_follows_it` tests the corpus without that parser.
+
+An entry is never written again to remove a difference. If the wording of an error changes on purpose,
+only the last digest of a line may change, and the change says why.
+
+SHA-256 of the file
+  73823cd375c491c6260f4ac7ba57c9113d0be4b113b31c9a124a401aacfd8a3c  types.txt

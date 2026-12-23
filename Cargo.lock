@@ -288,6 +288,7 @@ name = "milkybar-lang"
 version = "0.1.0"
 dependencies = [
  "milkybar-source",
+ "sha2",
 ]
 
 [[package]]

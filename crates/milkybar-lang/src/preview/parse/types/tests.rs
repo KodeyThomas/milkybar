@@ -1,4 +1,7 @@
+mod kept;
+
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use milkybar_source::scan;
@@ -212,93 +215,135 @@ fn every_place_in_the_corpus_reads_as_the_legacy_parser_reads_it() {
 }
 
 #[test]
-fn every_short_sequence_reads_as_the_legacy_parser_reads_it() {
-    for len in 1..=4 {
-        for source in sequences(len) {
-            compare_first(&source);
-        }
+fn a_type_in_the_corpus_reads_the_same_without_what_follows_it() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (mut types, mut splits) = (0, 0);
+    let mut found = Vec::new();
+    for dir in ["crates", "examples", "lib"] {
+        sources(&root.join(dir), &mut found);
     }
-    for (open, close) in [
-        ("[u8; ", "]"),
-        ("[u8; T as ", "]"),
-        ("[u8; f::<", ">(1)]"),
-        ("T<", ">"),
-        ("UInt<", ">>"),
-        ("Checked<", ">="),
-    ] {
-        for len in 0..=3 {
-            for source in sequences(len) {
-                compare_first(&format!("{open}{source}{close}"));
+    for source in &found {
+        let mut parser = scanned(source);
+        for in_protocol in [false, true] {
+            parser.in_protocol = in_protocol;
+            for start in 0..parser.tokens.len() {
+                let Ok(read) = parser.type_prefix(start) else {
+                    continue;
+                };
+                let from = read.span.start;
+                let end = if read.splits {
+                    parser.tokens[read.next].span.start + 1
+                } else {
+                    read.span.end
+                };
+                let text = &source[from..end];
+                let mut alone = scanned(text);
+                alone.in_protocol = in_protocol;
+                let prefix = alone.type_prefix(0);
+                let prefix = prefix.unwrap_or_else(|error| panic!("{text}: {error:?}"));
+                let [whole, expected] =
+                    [(&prefix.ty, 0), (&read.ty, from)].map(|(ty, from)| kept::show_type(ty, from));
+                assert_eq!(whole, expected, "{text}");
+                let extent = (prefix.span, prefix.next, prefix.splits);
+                let all = Span::new(0, text.len());
+                assert_eq!(extent, (all, alone.tokens.len() - 1, false), "{text}");
+                types += 1;
+                splits += usize::from(read.splits);
             }
         }
     }
+    assert!(types > 0 && splits > 0);
+}
+
+/// What surrounds each short sequence of words.
+const AROUND: [(&str, &str); 6] = [
+    ("[u8; ", "]"),
+    ("[u8; T as ", "]"),
+    ("[u8; f::<", ">(1)]"),
+    ("T<", ">"),
+    ("UInt<", ">>"),
+    ("Checked<", ">="),
+];
+
+const EDITED: [&str; 8] = [
+    "secret [Checked<Map<K, [u8; N * 2 + 1]>>; len(T) as u64]",
+    "Table<secret u8, [u16; 4], (N + 1) * word_bits(M), a::b::T<u8>, ()>",
+    "UInt<word_bits(M) * 2>> 1",
+    "Checked<Sum<S.Sk, 0x10u8, 5 % 3 -% 1>>= 1",
+    "[[u8; f::<T<u8>>(1, -2, ~3,)[0]]; [[1, 2], [3; 4]][0][1]]",
+    "[u8; a < b | c ^ d & e << 1 >> 2 +% 3 *% 4 / 5 >= 6 > 7]",
+    "[u8; g::h(()) as Checked<Int<8>> as T<u8> - [][x.y]]",
+    "[u8; declassify(x, \"r\")]",
+];
+
+/// `source` cut before each token, and with that token left out, replaced or after another word.
+fn edits(source: &str) -> Vec<Vec<String>> {
+    let tokens = scan::scan(source).unwrap();
+    let words: Vec<_> = (tokens[..tokens.len() - 1].iter())
+        .map(|token| token.text)
+        .collect();
+    let edited = |at: usize| {
+        let (before, rest) = (words[..at].join(" "), &words[at..]);
+        let mut texts = vec![before.clone(), format!("{before} {}", rest[1..].join(" "))];
+        for word in WORDS.into_iter().chain(MORE_WORDS).chain([rest[0]]) {
+            texts.push(format!("{before} {word} {}", rest[1..].join(" ")));
+            texts.push(format!("{before} {word} {}", rest.join(" ")));
+        }
+        texts
+    };
+    (0..words.len()).map(edited).collect()
+}
+
+/// The levels of one repetition, what is before the repetitions, what each one opens, the middle,
+/// what each one closes and what is after them.
+type Nest = (
+    usize,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+const NESTS: [Nest; 19] = [
+    (1, "", "Checked<", "u8", ">", ""),
+    (1, "", "T<", "u8", ">", ""),
+    (1, "", "secret ", "u8", "", ""),
+    (1, "", "[", "u8", "; 1]", ""),
+    (1, "[u8; ", "(", "1", ")", "]"),
+    (1, "[u8; ", "- ", "1", "", "]"),
+    (1, "[u8; ", "", "1", " + 1", "]"),
+    (1, "[u8; ", "", "1", " as u8", "]"),
+    (1, "[u8; ", "", "x", "[0]", "]"),
+    (1, "[u8; ", "f(", "1", ")", " + 1]"),
+    (1, "[u8; ", "len(", "1", ")", " + 1]"),
+    (1, "[u8; ", "[", "1", "]", " + 1]"),
+    (1, "[u8; ", "[", "1", "; 1]", " + 1]"),
+    (1, "[u8; ", "[1; ", "2 + 1", "]", " + 1]"),
+    (1, "[u8; 1 as ", "Checked<", "u8", ">", "]"),
+    (1, "[u8; 1 as ", "secret ", "u8", "", "]"),
+    (1, "[u8; 1 as ", "T<", "u8", ">", "]"),
+    (2, "", "[u8; f::<", "T", ">(1)]", ""),
+    (2, "[u8; ", "1 as [u8; ", "1 + 1", "]", "]"),
+];
+
+fn counts((levels, ..): Nest) -> RangeInclusive<usize> {
+    let limit = MAX_DEPTH / levels;
+    limit - 6..=limit + 4
+}
+
+fn nested((_, before, open, core, close, after): Nest, count: usize) -> String {
+    let (open, close) = (open.repeat(count), close.repeat(count));
+    format!("{before}{open}{core}{close}{after}")
 }
 
 #[test]
-fn every_edit_of_a_type_reads_as_the_legacy_parser_reads_it() {
-    for source in [
-        "secret [Checked<Map<K, [u8; N * 2 + 1]>>; len(T) as u64]",
-        "Table<secret u8, [u16; 4], (N + 1) * word_bits(M), a::b::T<u8>, ()>",
-        "UInt<word_bits(M) * 2>> 1",
-        "Checked<Sum<S.Sk, 0x10u8, 5 % 3 -% 1>>= 1",
-        "[[u8; f::<T<u8>>(1, -2, ~3,)[0]]; [[1, 2], [3; 4]][0][1]]",
-        "[u8; a < b | c ^ d & e << 1 >> 2 +% 3 *% 4 / 5 >= 6 > 7]",
-        "[u8; g::h(()) as Checked<Int<8>> as T<u8> - [][x.y]]",
-        "[u8; declassify(x, \"r\")]",
-    ] {
-        compare_first(source);
-        let tokens = scan::scan(source).unwrap();
-        let words: Vec<_> = (tokens[..tokens.len() - 1].iter())
-            .map(|token| token.text)
-            .collect();
-        for at in 0..words.len() {
-            let (before, rest) = (words[..at].join(" "), &words[at..]);
-            compare_first(&before);
-            compare_first(&format!("{before} {}", rest[1..].join(" ")));
-            for word in WORDS.into_iter().chain(MORE_WORDS).chain([rest[0]]) {
-                compare_first(&format!("{before} {word} {}", rest[1..].join(" ")));
-                compare_first(&format!("{before} {word} {}", rest.join(" ")));
-            }
-        }
-    }
-}
-
-#[test]
-fn nesting_ends_where_the_legacy_parser_ends_it() {
-    for (levels, before, open, core, close, after) in [
-        (1, "", "Checked<", "u8", ">", ""),
-        (1, "", "T<", "u8", ">", ""),
-        (1, "", "secret ", "u8", "", ""),
-        (1, "", "[", "u8", "; 1]", ""),
-        (1, "[u8; ", "(", "1", ")", "]"),
-        (1, "[u8; ", "- ", "1", "", "]"),
-        (1, "[u8; ", "", "1", " + 1", "]"),
-        (1, "[u8; ", "", "1", " as u8", "]"),
-        (1, "[u8; ", "", "x", "[0]", "]"),
-        (1, "[u8; ", "f(", "1", ")", " + 1]"),
-        (1, "[u8; ", "len(", "1", ")", " + 1]"),
-        (1, "[u8; ", "[", "1", "]", " + 1]"),
-        (1, "[u8; ", "[", "1", "; 1]", " + 1]"),
-        (1, "[u8; ", "[1; ", "2 + 1", "]", " + 1]"),
-        (1, "[u8; 1 as ", "Checked<", "u8", ">", "]"),
-        (1, "[u8; 1 as ", "secret ", "u8", "", "]"),
-        (1, "[u8; 1 as ", "T<", "u8", ">", "]"),
-        (2, "", "[u8; f::<", "T", ">(1)]", ""),
-        (2, "[u8; ", "1 as [u8; ", "1 + 1", "]", "]"),
-    ] {
-        let read = |count: usize| {
-            let (open, close) = (open.repeat(count), close.repeat(count));
-            compared(&scanned(&format!("{before}{open}{core}{close}{after}")), 0)
-        };
-        let limit = MAX_DEPTH / levels;
-        for count in limit - 6..=limit + 4 {
-            let result = read(count);
-            if count == limit - 6 {
-                assert!(result.is_ok(), "{open}{close}: {result:?}");
-            } else if count == limit + 4 {
-                assert_eq!(result.unwrap_err().code, codes::TOO_DEEP, "{open}{close}");
-            }
-        }
+fn nesting_has_a_limit_in_every_part_of_a_type() {
+    for nest in NESTS {
+        let read = |count: usize| scanned(&nested(nest, count)).type_prefix(0);
+        let (shallow, deep) = counts(nest).into_inner();
+        assert!(read(shallow).is_ok(), "{nest:?}: {:?}", read(shallow));
+        assert_eq!(read(deep).unwrap_err().code, codes::TOO_DEEP, "{nest:?}");
     }
 }
 
