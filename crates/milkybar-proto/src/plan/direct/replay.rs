@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use milkybar_core::ast::{GroupDecl, Ident};
 use milkybar_lang::ast::{Block, Contract, FuncDef, Generics, Stmt};
+use milkybar_lang::preview::counter::is_increment;
 use milkybar_lang::preview::{Curve, encodes_operand, failing_operation, is_misplaced_draw};
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::visit::expr_children;
@@ -110,7 +111,7 @@ fn checking<'a>(e: &'a ir::Expr, found: &mut Vec<&'a str>) {
         checking(operand, found);
     }
     if let ir::Expr::Call { name, .. } = e
-        && (encodes_operand(name) || failing_operation(name).is_some())
+        && (encodes_operand(name) || failing_operation(name).is_some() || is_increment(name))
     {
         found.push(name);
     }

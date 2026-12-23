@@ -337,7 +337,8 @@ pub enum AssertKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssertSite {
     pub entry: String,
-    /// The function that rejects with `tag`: the entry, or one that checks an operand of its hash.
+    /// The function that rejects with `tag`: the entry, or one that it calls to encode an operand
+    /// of a hash, to compute with a primitive or to increment a `Counter`.
     pub function: String,
     pub tag: u64,
     pub line: usize,
