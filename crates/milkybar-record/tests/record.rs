@@ -34,7 +34,6 @@ fn options(out: PathBuf, master: [u8; 32]) -> RecordOptions {
     RecordOptions {
         root: repo_root(),
         source_rel: PAIRED_ECHO.to_string(),
-        unified: false,
         goal_index: 0,
         budget: 20000,
         master,
@@ -56,14 +55,13 @@ fn refusal(opts: &RecordOptions) -> String {
     refused.0
 }
 
-fn refusal_of(source: &str, unified: bool) -> String {
+fn refusal_of(source: &str) -> String {
     let root = temp_file("refused-root");
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("p.mb"), source).unwrap();
     let refused = refusal(&RecordOptions {
         root: root.clone(),
         source_rel: "p.mb".to_string(),
-        unified,
         ..options(temp_file("refused.cert.json"), default_master_seed())
     });
     fs::remove_dir_all(&root).unwrap();
@@ -218,7 +216,7 @@ fn alternate_seed_changes_only_the_seed_binding() {
 }
 
 #[test]
-fn both_frontends_reproduce_the_committed_certificate() {
+fn the_committed_certificate_is_reproduced() {
     let committed = fs::read(repo_root().join("certs/paired_echo.cert.json")).unwrap();
     let blank_engine_binary = |certificate: &mut Value| {
         let Value::Object(fields) = certificate else {
@@ -232,35 +230,25 @@ fn both_frontends_reproduce_the_committed_certificate() {
     let mut expected = parse_strict_canonical(&committed).unwrap();
     blank_engine_binary(&mut expected);
 
-    let mut recorded = Vec::new();
-    for unified in [false, true] {
-        let out = temp_file("committed.cert.json");
-        let root = repo_root().join("certs/paired_echo.inputs");
-        let output = record(&RecordOptions {
-            root: root.clone(),
-            source_commit: "af04ac8723f4a7e9b9563085072180e72c3b3c74".to_string(),
-            unified,
-            ..options(out.clone(), default_master_seed())
-        })
-        .unwrap_or_else(|e| panic!("unified: {unified}: {e}"));
-        check_certificate(&out, &root, Some(&output.certificate_digest))
-            .expect("recorded certificate accepted by offline checker");
-        let mut found = parse_strict_canonical(&output.certificate_bytes).unwrap();
-        blank_engine_binary(&mut found);
-        assert_eq!(
-            to_canonical_bytes(&found),
-            to_canonical_bytes(&expected),
-            "unified: {unified}"
-        );
-        fs::remove_file(&out).unwrap();
-        fs::remove_file(&output.digest_path).unwrap();
-        recorded.push(output.certificate_bytes);
-    }
-    assert_eq!(recorded[0], recorded[1]);
+    let out = temp_file("committed.cert.json");
+    let root = repo_root().join("certs/paired_echo.inputs");
+    let output = record(&RecordOptions {
+        root: root.clone(),
+        source_commit: "af04ac8723f4a7e9b9563085072180e72c3b3c74".to_string(),
+        ..options(out.clone(), default_master_seed())
+    })
+    .expect("a record of the committed inputs");
+    check_certificate(&out, &root, Some(&output.certificate_digest))
+        .expect("recorded certificate accepted by offline checker");
+    let mut found = parse_strict_canonical(&output.certificate_bytes).unwrap();
+    blank_engine_binary(&mut found);
+    assert_eq!(to_canonical_bytes(&found), to_canonical_bytes(&expected));
+    fs::remove_file(&out).unwrap();
+    fs::remove_file(&output.digest_path).unwrap();
 }
 
 #[test]
-fn a_module_function_is_recorded_through_the_unified_frontend_only() {
+fn a_module_function_is_recorded() {
     let source = paired_echo()
         .replace(
             "protocol PairedEcho",
@@ -268,13 +256,11 @@ fn a_module_function_is_recorded_through_the_unified_frontend_only() {
         )
         .replace("let echoed = N;", "let echoed = same(N);");
     let root = input_root(&source);
-    let mut opts = RecordOptions {
+    let opts = RecordOptions {
         root: root.clone(),
         source_rel: "p.mb".to_string(),
         ..options(temp_file("helper.cert.json"), default_master_seed())
     };
-    assert!(refusal(&opts).starts_with("source parse failed"));
-    opts.unified = true;
     let output = record(&opts).expect("the helper is inlined");
     assert_eq!(output.goal_text, "goal secrecy Initiator.n;");
     assert_eq!((output.slots, output.configs, output.sessions), (2, 1, 1));
@@ -287,29 +273,24 @@ fn a_module_function_is_recorded_through_the_unified_frontend_only() {
 
 #[test]
 fn recorder_refuses_missing_goal_without_writing() {
-    for unified in [false, true] {
-        let mut opts = options(temp_file("refused.cert.json"), default_master_seed());
-        opts.goal_index = 1;
-        opts.unified = unified;
-        assert_eq!(refusal(&opts), "goal index 1 is out of range");
-    }
+    let mut opts = options(temp_file("refused.cert.json"), default_master_seed());
+    opts.goal_index = 1;
+    assert_eq!(refusal(&opts), "goal index 1 is out of range");
 }
 
 #[test]
 fn recorder_refuses_a_non_legacy_group_profile() {
     let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
     let source = paired_echo().replace("group G = Ristretto255;", line);
-    for unified in [false, true] {
-        let refused = refusal_of(&source, unified);
-        assert!(
-            refused.contains("is not yet supported in record"),
-            "{refused}"
-        );
-        assert!(
-            refused.contains(line),
-            "the rendered span shows the declaration"
-        );
-    }
+    let refused = refusal_of(&source);
+    assert!(
+        refused.contains("is not yet supported in record"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(line),
+        "the rendered span shows the declaration"
+    );
 }
 
 #[test]
@@ -320,20 +301,17 @@ fn recorder_refuses_a_protocol_without_a_group() {
         role B {}
         goal secrecy A.x;
     }"#;
-    for unified in [false, true] {
-        assert_eq!(
-            refusal_of(source, unified),
-            "a protocol without a group cannot be recorded"
-        );
-    }
+    assert_eq!(
+        refusal_of(source),
+        "a protocol without a group cannot be recorded"
+    );
 }
 
 #[test]
 fn recorder_refuses_a_source_with_a_secrecy_error() {
     let send = "Initiator -> Responder: N;";
     let source = paired_echo().replace(send, &format!("{send} Initiator -> Responder: n;"));
-    assert!(refusal_of(&source, false).starts_with("static analysis is not clean"));
-    assert!(refusal_of(&source, true).starts_with("source check failed"));
+    assert!(refusal_of(&source).starts_with("source check failed"));
 }
 
 #[test]
@@ -342,20 +320,18 @@ fn recorder_refuses_a_source_with_a_warning() {
         "Initiator -> Responder: N;",
         "reveal Initiator -> Responder: N;",
     );
-    for unified in [false, true] {
-        let refused = refusal_of(&source, unified);
-        assert!(
-            refused.starts_with("static analysis is not clean"),
-            "{refused}"
-        );
-    }
+    let refused = refusal_of(&source);
+    assert!(
+        refused.starts_with("static analysis is not clean"),
+        "{refused}"
+    );
 }
 
 #[test]
-fn a_unified_source_with_an_unbound_or_unanalysed_part_is_refused() {
+fn a_source_with_an_unbound_or_unanalysed_part_is_refused() {
     let import = format!("import \"std/mb_wire.mb\" as wire;\n{}", paired_echo());
     assert_eq!(
-        refusal_of(&import, true),
+        refusal_of(&import),
         "the source imports a module, which a certificate does not bind"
     );
     let negated = paired_echo().replace(
@@ -363,7 +339,7 @@ fn a_unified_source_with_an_unbound_or_unanalysed_part_is_refused() {
         "let echoed = N; let other = !(echoed == N);",
     );
     assert_eq!(
-        refusal_of(&negated, true),
+        refusal_of(&negated),
         "no analysis exists for `!` in this protocol"
     );
     for source in [
@@ -371,7 +347,7 @@ fn a_unified_source_with_an_unbound_or_unanalysed_part_is_refused() {
         "fn one() -> u8 { return 1u8; }".to_string(),
     ] {
         assert_eq!(
-            refusal_of(&source, true),
+            refusal_of(&source),
             "the source has no protocol, or one with handlers"
         );
     }
@@ -400,22 +376,17 @@ fn a_representable_threat_is_recorded_as_declared() {
             ("network", Value::string("passive")),
             ("sessions", Value::string(count)),
         ]);
-        let [legacy, unified] = [false, true].map(|unified| {
-            let opts = RecordOptions {
-                root: root.clone(),
-                source_rel: "p.mb".to_string(),
-                unified,
-                ..options(temp_file("threat.cert.json"), default_master_seed())
-            };
-            let output = record(&opts).unwrap_or_else(|e| panic!("{settings} {unified}: {e}"));
-            check_certificate(&opts.out, &root, Some(&output.certificate_digest))
-                .expect("recorded certificate accepted by offline checker");
-            fs::remove_file(&opts.out).unwrap();
-            fs::remove_file(&output.digest_path).unwrap();
-            output.certificate_bytes
-        });
-        assert_eq!(legacy, unified, "{settings}");
-        let mut found = &parse_strict_canonical(&legacy).unwrap();
+        let opts = RecordOptions {
+            root: root.clone(),
+            source_rel: "p.mb".to_string(),
+            ..options(temp_file("threat.cert.json"), default_master_seed())
+        };
+        let output = record(&opts).unwrap_or_else(|e| panic!("{settings}: {e}"));
+        check_certificate(&opts.out, &root, Some(&output.certificate_digest))
+            .expect("recorded certificate accepted by offline checker");
+        fs::remove_file(&opts.out).unwrap();
+        fs::remove_file(&output.digest_path).unwrap();
+        let mut found = &parse_strict_canonical(&output.certificate_bytes).unwrap();
         for field in ["check", "scope", "threat"] {
             found = &found.as_object().unwrap()[field];
         }
@@ -460,38 +431,32 @@ fn an_unrepresentable_threat_is_refused_and_replaces_no_certificate() {
         ),
     ] {
         let root = input_root(&with_threat(sessions, settings));
-        for unified in [false, true] {
-            let opts = RecordOptions {
-                root: root.clone(),
-                source_rel: "p.mb".to_string(),
-                unified,
-                ..options(temp_file("threat.cert.json"), default_master_seed())
-            };
-            assert_eq!(refusal(&opts), reason, "{settings} {unified}");
+        let opts = RecordOptions {
+            root: root.clone(),
+            source_rel: "p.mb".to_string(),
+            ..options(temp_file("threat.cert.json"), default_master_seed())
+        };
+        assert_eq!(refusal(&opts), reason, "{settings}");
 
-            let digest = PathBuf::from(format!("{}.sha256", opts.out.display()));
-            for file in [&opts.out, &digest] {
-                fs::write(file, "an earlier record").unwrap();
-            }
-            let mut command = Command::new(env!("CARGO_BIN_EXE_milkybar-record"));
-            command.args(["--source", "p.mb", "--commit", &opts.source_commit]);
-            command.arg("--root").arg(&root);
-            command.arg("--out").arg(&opts.out);
-            command.arg("--engine-binary").arg(&opts.engine_binary);
-            if unified {
-                command.arg("--unified");
-            }
-            let run = command.output().unwrap();
-            assert_eq!(run.status.code(), Some(1), "{settings} {unified}");
-            assert_eq!(String::from_utf8(run.stdout).unwrap(), "");
-            assert_eq!(
-                String::from_utf8(run.stderr).unwrap(),
-                format!("refused: {reason}\n")
-            );
-            for file in [&opts.out, &digest] {
-                assert_eq!(fs::read_to_string(file).unwrap(), "an earlier record");
-                fs::remove_file(file).unwrap();
-            }
+        let digest = PathBuf::from(format!("{}.sha256", opts.out.display()));
+        for file in [&opts.out, &digest] {
+            fs::write(file, "an earlier record").unwrap();
+        }
+        let mut command = Command::new(env!("CARGO_BIN_EXE_milkybar-record"));
+        command.args(["--source", "p.mb", "--commit", &opts.source_commit]);
+        command.arg("--root").arg(&root);
+        command.arg("--out").arg(&opts.out);
+        command.arg("--engine-binary").arg(&opts.engine_binary);
+        let run = command.output().unwrap();
+        assert_eq!(run.status.code(), Some(1), "{settings}");
+        assert_eq!(String::from_utf8(run.stdout).unwrap(), "");
+        assert_eq!(
+            String::from_utf8(run.stderr).unwrap(),
+            format!("refused: {reason}\n")
+        );
+        for file in [&opts.out, &digest] {
+            assert_eq!(fs::read_to_string(file).unwrap(), "an earlier record");
+            fs::remove_file(file).unwrap();
         }
         fs::remove_dir_all(&root).unwrap();
     }
