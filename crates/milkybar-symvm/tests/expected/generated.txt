@@ -1,0 +1,1130 @@
+== bad_ecdh_leak.mb
+== bad_ecdh_leak.mb@secp256k1
+no runs
+== bad_fn_nonce_hash_blinded.mb
+== bad_fn_nonce_hash_blinded.mb@secp256k1
+== bad_fn_nonce_hash_double.mb
+== bad_fn_nonce_hash_double.mb@secp256k1
+== bad_fn_nonce_hash_linear.mb
+== bad_fn_nonce_hash_linear.mb@secp256k1
+== bad_fn_nonce_hash_revealed.mb
+== bad_fn_nonce_hash_revealed.mb@secp256k1
+== bad_fn_nonce_reuse.mb
+== bad_fn_nonce_reuse.mb@secp256k1
+no runs
+== bad_mask_cancel.mb
+== bad_mask_cancel.mb@secp256k1
+== bad_nonce_reuse.mb
+== bad_nonce_reuse.mb@secp256k1
+no runs
+== bad_secret_leak.mb
+== bad_secret_leak.mb@secp256k1
+== bad_unblinded_hash.mb
+== bad_unblinded_hash.mb@secp256k1
+== bytes/half_key.mb
+HOLDS secrecy Alice.k
+HOLDS secrecy Alice.okm
+== bytes/half_key.mb@secp256k1
+HOLDS secrecy Alice.k
+HOLDS secrecy Alice.okm
+== bytes/halves.mb
+VIOLATED secrecy Alice.s
+== bytes/halves.mb@secp256k1
+VIOLATED secrecy Alice.s
+== bytes/short_nonce.mb
+VIOLATED agreement Bob accepts with Alice on {n}
+VIOLATED secrecy Bob.framed
+== bytes/short_nonce.mb@secp256k1
+VIOLATED agreement Bob accepts with Alice on {n}
+VIOLATED secrecy Bob.framed
+== bytes/split_key.mb
+no summary
+no runs
+UNKNOWN secrecy Alice.k_enc
+== bytes/split_key.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Alice.k_enc
+== checks/paired_echo.mb
+HOLDS secrecy Initiator.n
+== checks/paired_echo.mb@secp256k1
+no runs
+UNKNOWN secrecy Initiator.n
+== commit_reveal.mb
+== commit_reveal.mb@secp256k1
+== concurrent/blind_schnorr.mb
+UNKNOWN secrecy Signer.x
+UNKNOWN soundness Verifier accepts => knows Signer.x
+VIOLATED agreement Verifier accepts with User on {R2, s2}
+== concurrent/blind_schnorr.mb@secp256k1
+no runs
+UNKNOWN secrecy Signer.x
+UNKNOWN soundness Verifier accepts => knows Signer.x
+UNKNOWN agreement Verifier accepts with User on {R2, s2}
+== concurrent/musig_2of2.mb
+UNKNOWN secrecy A.xa
+UNKNOWN soundness Verifier accepts => knows A.xa
+UNKNOWN soundness A accepts => knows B.xb
+VIOLATED agreement Verifier accepts with A on {R, s}
+== concurrent/musig_2of2.mb@secp256k1
+no runs
+UNKNOWN secrecy A.xa
+UNKNOWN soundness Verifier accepts => knows A.xa
+UNKNOWN soundness A accepts => knows B.xb
+UNKNOWN agreement Verifier accepts with A on {R, s}
+== concurrent/nonce_fold.mb
+HOLDS soundness A accepts => knows B.xb
+== concurrent/nonce_fold.mb@secp256k1
+no runs
+UNKNOWN soundness A accepts => knows B.xb
+== concurrent/response_sum.mb
+UNKNOWN soundness V accepts => knows S.x
+== concurrent/response_sum.mb@secp256k1
+no runs
+UNKNOWN soundness V accepts => knows S.x
+== concurrent/unblind_offset.mb
+HOLDS soundness U accepts => knows S.x
+== concurrent/unblind_offset.mb@secp256k1
+no runs
+UNKNOWN soundness U accepts => knows S.x
+== corpus/blind_otp_secure.mb
+HOLDS secrecy Alice.x
+HOLDS secrecy Alice.r
+== corpus/blind_otp_secure.mb@secp256k1
+HOLDS secrecy Alice.x
+HOLDS secrecy Alice.r
+== corpus/blinding_inv.mb
+HOLDS secrecy Alice.m
+HOLDS secrecy Alice.r
+VIOLATED agreement Alice accepts with Bob on {M, blinded, echoed}
+== corpus/blinding_inv.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.m
+UNKNOWN secrecy Alice.r
+UNKNOWN agreement Alice accepts with Bob on {M, blinded, echoed}
+== corpus/chaum_pedersen.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}
+== corpus/chaum_pedersen.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}
+== corpus/commit_reveal.mb
+VIOLATED secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+VIOLATED agreement Bob accepts with Alice on {commitment, choice, blind}
+== corpus/commit_reveal.mb@secp256k1
+VIOLATED secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+VIOLATED agreement Bob accepts with Alice on {commitment, choice, blind}
+== corpus/commit_reveal_trusted_ok.mb
+VIOLATED secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+HOLDS agreement Bob accepts with Alice on {commitment, choice, blind}
+== corpus/commit_reveal_trusted_ok.mb@secp256k1
+VIOLATED secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+HOLDS agreement Bob accepts with Alice on {commitment, choice, blind}
+== corpus/dh_mac_hash.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.K_a
+HOLDS secrecy Bob.K_b
+HOLDS secrecy Alice.S_a
+HOLDS secrecy Bob.S_b
+HOLDS agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}
+HOLDS agreement Bob accepts with Alice on {EA, EB, tag_a}
+== corpus/dh_mac_hash.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN secrecy Bob.K_b
+UNKNOWN secrecy Alice.S_a
+UNKNOWN secrecy Bob.S_b
+UNKNOWN agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}
+UNKNOWN agreement Bob accepts with Alice on {EA, EB, tag_a}
+== corpus/dh_static_key.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.shared_a
+VIOLATED secrecy Alice.shared_a forward
+== corpus/dh_static_key.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.shared_a
+UNKNOWN secrecy Alice.shared_a forward
+== corpus/dh_unauth.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+VIOLATED secrecy Alice.shared_a
+== corpus/dh_unauth.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.shared_a
+== corpus/elgamal_exchange.mb
+HOLDS secrecy Alice.m
+HOLDS secrecy Alice.r
+HOLDS secrecy Bob.b
+VIOLATED agreement Bob accepts with Alice on {M, C1, C2}
+== corpus/elgamal_exchange.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.m
+UNKNOWN secrecy Alice.r
+UNKNOWN secrecy Bob.b
+UNKNOWN agreement Bob accepts with Alice on {M, C1, C2}
+== corpus/fs_challenge_binds_decoy.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/fs_challenge_binds_decoy.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/generator_basis_difference_leak.mb
+VIOLATED secrecy Alice.D
+== corpus/generator_basis_difference_leak.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Alice.D
+== corpus/generator_basis_sum_leak.mb
+VIOLATED secrecy Alice.D
+== corpus/generator_basis_sum_leak.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.D
+== corpus/interleaving_dual_confirmation.mb
+VIOLATED agreement Bob accepts with Alice on {c, n1, t1, n2, t2}
+== corpus/interleaving_dual_confirmation.mb@secp256k1
+no runs
+UNKNOWN agreement Bob accepts with Alice on {c, n1, t1, n2, t2}
+== corpus/kex_identity_point_attack.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+VIOLATED secrecy Alice.K_a
+VIOLATED secrecy Bob.K_b
+VIOLATED agreement Bob accepts with Alice on {A, B, tA}
+== corpus/kex_identity_point_attack.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN secrecy Bob.K_b
+UNKNOWN agreement Bob accepts with Alice on {A, B, tA}
+== corpus/kex_static_auth_fix_ok.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.K_a
+HOLDS secrecy Bob.K_b
+HOLDS secrecy Alice.S_a
+HOLDS secrecy Bob.S_b
+HOLDS agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}
+HOLDS agreement Bob accepts with Alice on {EA, EB, tag_a}
+== corpus/kex_static_auth_fix_ok.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN secrecy Bob.K_b
+UNKNOWN secrecy Alice.S_a
+UNKNOWN secrecy Bob.S_b
+UNKNOWN agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}
+UNKNOWN agreement Bob accepts with Alice on {EA, EB, tag_a}
+== corpus/key_confusion_unknown_key_share.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.K_a
+VIOLATED secrecy Bob.K_b
+VIOLATED agreement Bob accepts with Alice on {A, B, tA}
+== corpus/key_confusion_unknown_key_share.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN secrecy Bob.K_b
+UNKNOWN agreement Bob accepts with Alice on {A, B, tA}
+== corpus/linear_secret_relation_leak.mb
+VIOLATED secrecy Alice.x
+VIOLATED secrecy Alice.y
+== corpus/linear_secret_relation_leak.mb@secp256k1
+VIOLATED secrecy Alice.x
+VIOLATED secrecy Alice.y
+== corpus/multiple_generators_distinct.mb
+HOLDS agreement Bob accepts with Alice on {X}
+== corpus/multiple_generators_distinct.mb@secp256k1
+no runs
+UNKNOWN agreement Bob accepts with Alice on {X}
+== corpus/multiple_generators_mask_trap.mb
+HOLDS secrecy Alice.x
+== corpus/multiple_generators_mask_trap.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Alice.x
+== corpus/nonce_bias_two_equations.mb
+VIOLATED secrecy Prover.x
+== corpus/nonce_bias_two_equations.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+== corpus/nonce_deterministic_reuse.mb
+VIOLATED secrecy Prover.x
+== corpus/nonce_deterministic_reuse.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+== corpus/nonce_fixed_zero.mb
+VIOLATED secrecy Prover.x
+== corpus/nonce_fixed_zero.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Prover.x
+== corpus/nonce_reuse.mb
+VIOLATED secrecy Prover.x
+== corpus/nonce_reuse.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+== corpus/nonce_reuse_cross_session_role.mb
+VIOLATED secrecy Prover.x
+== corpus/nonce_reuse_cross_session_role.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+== corpus/okamoto.mb
+HOLDS secrecy Prover.x
+HOLDS secrecy Prover.y
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {X, R, c, s1, s2}
+== corpus/okamoto.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN secrecy Prover.y
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {X, R, c, s1, s2}
+== corpus/or_proof.mb
+HOLDS secrecy Prover.x1
+HOLDS secrecy Other.x0
+UNKNOWN soundness Verifier accepts => knows Prover.x1
+== corpus/or_proof.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x1
+UNKNOWN secrecy Other.x0
+UNKNOWN soundness Verifier accepts => knows Prover.x1
+== corpus/or_proof_hvzk_inexpressible.mb
+HOLDS secrecy Prover.x1
+HOLDS secrecy Other.x0
+UNSUPPORTED zero_knowledge Prover.x1
+UNSUPPORTED never { .. }
+== corpus/or_proof_hvzk_inexpressible.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x1
+UNKNOWN secrecy Other.x0
+UNKNOWN zero_knowledge Prover.x1
+UNKNOWN never { .. }
+== corpus/pedersen_commitment_rerandomize.mb
+VIOLATED secrecy Alice.x
+VIOLATED secrecy Alice.r
+VIOLATED agreement Bob accepts with Alice on {C, x, r}
+== corpus/pedersen_commitment_rerandomize.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.x
+UNKNOWN secrecy Alice.r
+UNKNOWN agreement Bob accepts with Alice on {C, x, r}
+== corpus/pedersen_hiding.mb
+HOLDS secrecy Alice.x
+HOLDS secrecy Alice.r
+== corpus/pedersen_hiding.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.x
+UNKNOWN secrecy Alice.r
+== corpus/pedersen_opening.mb
+VIOLATED secrecy Alice.x
+VIOLATED secrecy Alice.r
+HOLDS agreement Bob accepts with Alice on {C, x, r}
+== corpus/pedersen_opening.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.x
+UNKNOWN secrecy Alice.r
+UNKNOWN agreement Bob accepts with Alice on {C, x, r}
+== corpus/prod3_leak.mb
+UNKNOWN secrecy Alice.s
+== corpus/prod3_leak.mb@secp256k1
+UNKNOWN secrecy Alice.s
+== corpus/product_row_single.mb
+UNKNOWN secrecy Alice.a
+== corpus/product_row_single.mb@secp256k1
+UNKNOWN secrecy Alice.a
+== corpus/product_rows_unknown_factor.mb
+UNKNOWN secrecy Alice.a
+== corpus/product_rows_unknown_factor.mb@secp256k1
+UNKNOWN secrecy Alice.a
+== corpus/ratio_composite_divisor.mb
+VIOLATED secrecy Alice.a
+== corpus/ratio_composite_divisor.mb@secp256k1
+VIOLATED secrecy Alice.a
+== corpus/reflection_role_bound_fix_ok.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.K_a
+HOLDS secrecy Bob.K_b
+HOLDS agreement Alice accepts with Bob on {cA, cB, tB}
+HOLDS agreement Bob accepts with Alice on {cA, cB, tA}
+== corpus/reflection_role_bound_fix_ok.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN secrecy Bob.K_b
+UNKNOWN agreement Alice accepts with Bob on {cA, cB, tB}
+UNKNOWN agreement Bob accepts with Alice on {cA, cB, tA}
+== corpus/reflection_symmetric.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.K_a
+VIOLATED agreement Bob accepts with Alice on {cA, rA}
+== corpus/reflection_symmetric.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN agreement Bob accepts with Alice on {cA, rA}
+== corpus/reflection_tag_confirmation.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.K_a
+VIOLATED agreement Bob accepts with Alice on {cB, tA}
+== corpus/reflection_tag_confirmation.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN agreement Bob accepts with Alice on {cB, tA}
+== corpus/replay_fiat_shamir.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {X, R, s}
+== corpus/replay_fiat_shamir.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {X, R, s}
+== corpus/replay_fs_verifier_nonce_ok.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+HOLDS agreement Verifier accepts with Prover on {n, R, s}
+== corpus/replay_fs_verifier_nonce_ok.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {n, R, s}
+== corpus/schnorr_fiat_shamir.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+== corpus/schnorr_fiat_shamir.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/schnorr_interactive.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {X, R, c, s}
+== corpus/schnorr_interactive.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {X, R, c, s}
+== corpus/trap_nonce_point_reuse.mb
+HOLDS secrecy Alice.k
+== corpus/trap_nonce_point_reuse.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.k
+== corpus/trap_point_dlog.mb
+HOLDS secrecy Alice.x
+== corpus/trap_point_dlog.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.x
+== corpus/trap_salted_commit.mb
+HOLDS secrecy Alice.choice
+HOLDS secrecy Alice.salt
+== corpus/trap_salted_commit.mb@secp256k1
+HOLDS secrecy Alice.choice
+HOLDS secrecy Alice.salt
+== corpus/trap_two_fresh_nonces.mb
+HOLDS secrecy Prover.x
+== corpus/trap_two_fresh_nonces.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+== corpus/vacuous_corrupt_goal.mb
+VACUOUS secrecy Prover.x
+VACUOUS agreement Verifier accepts with Prover on {R, s}
+== corpus/vacuous_corrupt_goal.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {R, s}
+== corpus/vacuous_empty_verify.mb
+VIOLATED agreement Bob accepts with Alice on {m}
+== corpus/vacuous_empty_verify.mb@secp256k1
+VIOLATED agreement Bob accepts with Alice on {m}
+== corpus/vacuous_verify_commuted_tautology.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/vacuous_verify_commuted_tautology.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/vacuous_verify_tautology.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/vacuous_verify_tautology.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fiat_shamir.mb
+HOLDS secrecy Prover.x
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/weak_fiat_shamir.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_alias_challenge.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_alias_challenge.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_challenge_before_commit.mb
+HOLDS secrecy Prover.x
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_challenge_before_commit.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_constant_challenge.mb
+HOLDS secrecy Prover.x
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_constant_challenge.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_missing_message_binding.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {m, R, s}
+== corpus/weak_fs_missing_message_binding.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {m, R, s}
+== corpus/weak_fs_random_mask.mb
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_random_mask.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_statement_not_bound_random.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_statement_not_bound_random.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_wrapped_challenge.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== corpus/weak_fs_wrapped_challenge.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== diffie_hellman.mb
+== diffie_hellman.mb@secp256k1
+no runs
+== docs/chaum_pedersen.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}
+== docs/chaum_pedersen.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}
+== docs/constant_challenge.mb
+HOLDS secrecy Prover.x
+VIOLATED soundness Verifier accepts => knows Prover.x
+== docs/constant_challenge.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== docs/corrupt_goal.mb
+VACUOUS secrecy Alice.x
+== docs/corrupt_goal.mb@secp256k1
+VACUOUS secrecy Alice.x
+== docs/dh_mac_hash.mb
+HOLDS secrecy Alice.a
+HOLDS secrecy Bob.b
+HOLDS secrecy Alice.K_a
+HOLDS secrecy Bob.K_b
+HOLDS secrecy Alice.S_a
+HOLDS secrecy Bob.S_b
+HOLDS agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}
+HOLDS agreement Bob accepts with Alice on {EA, EB, tag_a}
+== docs/dh_mac_hash.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Bob.b
+UNKNOWN secrecy Alice.K_a
+UNKNOWN secrecy Bob.K_b
+UNKNOWN secrecy Alice.S_a
+UNKNOWN secrecy Bob.S_b
+UNKNOWN agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}
+UNKNOWN agreement Bob accepts with Alice on {EA, EB, tag_a}
+== docs/elgamal_exchange.mb
+HOLDS secrecy Alice.m
+HOLDS secrecy Alice.r
+HOLDS secrecy Bob.b
+VIOLATED agreement Bob accepts with Alice on {M, C1, C2}
+== docs/elgamal_exchange.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.m
+UNKNOWN secrecy Alice.r
+UNKNOWN secrecy Bob.b
+UNKNOWN agreement Bob accepts with Alice on {M, C1, C2}
+== docs/pedersen_hiding.mb
+HOLDS secrecy Alice.x
+HOLDS secrecy Alice.r
+== docs/pedersen_hiding.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.x
+UNKNOWN secrecy Alice.r
+== docs/pedersen_opening.mb
+VIOLATED secrecy Alice.x
+VIOLATED secrecy Alice.r
+HOLDS agreement Bob accepts with Alice on {C, x, r}
+== docs/pedersen_opening.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.x
+UNKNOWN secrecy Alice.r
+UNKNOWN agreement Bob accepts with Alice on {C, x, r}
+== docs/replay_fiat_shamir.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {X, R, s}
+== docs/replay_fiat_shamir.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {X, R, s}
+== docs/trap_salted_commit.mb
+HOLDS secrecy Alice.choice
+HOLDS secrecy Alice.salt
+== docs/trap_salted_commit.mb@secp256k1
+HOLDS secrecy Alice.choice
+HOLDS secrecy Alice.salt
+== docs/unsupported_goals.mb
+UNSUPPORTED zero_knowledge Prover.x
+UNSUPPORTED never { .. }
+== docs/unsupported_goals.mb@secp256k1
+UNSUPPORTED zero_knowledge Prover.x
+UNSUPPORTED never { .. }
+== docs/vacuous_verify.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== docs/vacuous_verify.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== docs/weak_fiat_shamir.mb
+HOLDS secrecy Prover.x
+VIOLATED soundness Verifier accepts => knows Prover.x
+== docs/weak_fiat_shamir.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== fn_macro.mb
+no summary
+no runs
+== fn_macro.mb@secp256k1
+no summary
+no runs
+== fn_macro_assert_dlog.mb
+no summary
+no runs
+== fn_macro_assert_dlog.mb@secp256k1
+no summary
+no runs
+== fn_macro_combine_alias.mb
+== fn_macro_combine_alias.mb@secp256k1
+== fn_macro_commit_named_arg.mb
+== fn_macro_commit_named_arg.mb@secp256k1
+== fn_macro_hash_dlog_gen.mb
+== fn_macro_hash_dlog_gen.mb@secp256k1
+== fn_macro_hash_secret_tweak.mb
+== fn_macro_hash_secret_tweak.mb@secp256k1
+== fn_macro_named_result_reveal.mb
+== fn_macro_named_result_reveal.mb@secp256k1
+== fn_macro_named_result_unrevealed.mb
+== fn_macro_named_result_unrevealed.mb@secp256k1
+== fn_macro_nonce_hash_blind.mb
+== fn_macro_nonce_hash_blind.mb@secp256k1
+== goals/bad_ecdh_leak.mb
+HOLDS secrecy Alice.a
+VIOLATED secrecy Alice.shared
+== goals/bad_ecdh_leak.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.a
+UNKNOWN secrecy Alice.shared
+== goals/bad_mask_cancel.mb
+VIOLATED secrecy Alice.x
+== goals/bad_mask_cancel.mb@secp256k1
+VIOLATED secrecy Alice.x
+== goals/bad_nonce_reuse.mb
+VIOLATED secrecy Prover.x
+== goals/bad_nonce_reuse.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+== goals/blind_schnorr.mb
+HOLDS secrecy Signer.x
+UNKNOWN soundness Verifier accepts => knows Signer.x
+VIOLATED agreement Verifier accepts with User on {R2, s2}
+== goals/blind_schnorr.mb@secp256k1
+no runs
+UNKNOWN secrecy Signer.x
+UNKNOWN soundness Verifier accepts => knows Signer.x
+UNKNOWN agreement Verifier accepts with User on {R2, s2}
+== goals/commit_reveal.mb
+VIOLATED secrecy Alice.choice
+== goals/commit_reveal.mb@secp256k1
+VIOLATED secrecy Alice.choice
+== goals/diffie_hellman.mb
+VIOLATED secrecy Alice.shared_a
+VIOLATED secrecy Alice.shared_a forward
+== goals/diffie_hellman.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.shared_a
+UNKNOWN secrecy Alice.shared_a forward
+== goals/half_aggregate.mb
+UNKNOWN soundness VA accepts => knows A.xa
+UNKNOWN soundness VB accepts => knows B.xb
+== goals/half_aggregate.mb@secp256k1
+no runs
+UNKNOWN soundness VA accepts => knows A.xa
+UNKNOWN soundness VB accepts => knows B.xb
+== goals/musig_2of2.mb
+HOLDS secrecy A.xa
+UNKNOWN soundness Verifier accepts => knows A.xa
+UNKNOWN soundness A accepts => knows B.xb
+VIOLATED agreement Verifier accepts with A on {R, s}
+== goals/musig_2of2.mb@secp256k1
+no runs
+UNKNOWN secrecy A.xa
+UNKNOWN soundness Verifier accepts => knows A.xa
+UNKNOWN soundness A accepts => knows B.xb
+UNKNOWN agreement Verifier accepts with A on {R, s}
+== goals/schnorr.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+VIOLATED agreement Verifier accepts with Prover on {X, R, c, s}
+== goals/schnorr.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+UNKNOWN agreement Verifier accepts with Prover on {X, R, c, s}
+== goals/schnorr_fiat_shamir.mb
+HOLDS secrecy Prover.x
+HOLDS soundness Verifier accepts => knows Prover.x
+== goals/schnorr_fiat_shamir.mb@secp256k1
+no runs
+UNKNOWN secrecy Prover.x
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== goals/two_signers.mb
+HOLDS secrecy A.xa
+HOLDS secrecy B.xb
+HOLDS soundness VA accepts => knows A.xa
+HOLDS soundness VB accepts => knows B.xb
+== goals/two_signers.mb@secp256k1
+no runs
+UNKNOWN secrecy A.xa
+UNKNOWN secrecy B.xb
+UNKNOWN soundness VA accepts => knows A.xa
+UNKNOWN soundness VB accepts => knows B.xb
+== goals/unbound_echo.mb
+VIOLATED agreement Bob accepts with Alice on {m}
+== goals/unbound_echo.mb@secp256k1
+VIOLATED agreement Bob accepts with Alice on {m}
+== goals/unsound_no_challenge.mb
+VIOLATED soundness Verifier accepts => knows Prover.x
+== goals/unsound_no_challenge.mb@secp256k1
+no runs
+UNKNOWN soundness Verifier accepts => knows Prover.x
+== groups/commit_reveal_secp256k1.mb
+== groups/diffie_hellman_secp256k1.mb
+no runs
+== groups/diffie_hellman_secp256k1.mb@secp256k1
+no runs
+== groups/schnorr_secp256k1.mb
+no runs
+== groups/schnorr_secp256k1.mb@secp256k1
+no runs
+== heldout/p01_inv_mask.mb
+VIOLATED secrecy A.x
+== heldout/p01_inv_mask.mb@secp256k1
+no runs
+UNKNOWN secrecy A.x
+== heldout/p02_product.mb
+VIOLATED secrecy A.x
+== heldout/p02_product.mb@secp256k1
+VIOLATED secrecy A.x
+== heldout/p03_related_nonce.mb
+VIOLATED secrecy A.x
+== heldout/p03_related_nonce.mb@secp256k1
+no runs
+UNKNOWN secrecy A.x
+== heldout/p04_kdf_public.mb
+VIOLATED secrecy A.K
+== heldout/p04_kdf_public.mb@secp256k1
+VIOLATED secrecy A.K
+== heldout/p05_shares.mb
+VIOLATED secrecy D.x
+== heldout/p05_shares.mb@secp256k1
+VIOLATED secrecy D.x
+== heldout/p06_mitm_dh.mb
+VIOLATED secrecy Bob.Kb
+VIOLATED secrecy Alice.Ka
+VIOLATED agreement Bob accepts with Alice on {A, B}
+== heldout/p06_mitm_dh.mb@secp256k1
+no runs
+UNKNOWN secrecy Bob.Kb
+UNKNOWN secrecy Alice.Ka
+UNKNOWN agreement Bob accepts with Alice on {A, B}
+== heldout/p07_hash_of_wire_secret.mb
+VIOLATED secrecy A.x
+== heldout/p07_hash_of_wire_secret.mb@secp256k1
+VIOLATED secrecy A.x
+== heldout/p08_point_secret_scalar_mult.mb
+VIOLATED secrecy A.x
+== heldout/p08_point_secret_scalar_mult.mb@secp256k1
+VIOLATED secrecy A.x
+== heldout/p09_cross_session_nonce.mb
+VIOLATED secrecy A.x
+== heldout/p09_cross_session_nonce.mb@secp256k1
+no runs
+UNKNOWN secrecy A.x
+== heldout/p10_inv_eq.mb
+VIOLATED secrecy A.x
+== heldout/p10_inv_eq.mb@secp256k1
+VIOLATED secrecy A.x
+== heldout/p11_square.mb
+HOLDS secrecy A.x
+VIOLATED secrecy A.y
+== heldout/p11_square.mb@secp256k1
+no runs
+UNKNOWN secrecy A.x
+UNKNOWN secrecy A.y
+== heldout/q01_inv_plus.mb
+VIOLATED secrecy A.x
+== heldout/q01_inv_plus.mb@secp256k1
+VIOLATED secrecy A.x
+== heldout/q02_inv_sum.mb
+VIOLATED secrecy A.x
+== heldout/q02_inv_sum.mb@secp256k1
+VIOLATED secrecy A.x
+== heldout/q03_ecdsa_nonce_reuse.mb
+VIOLATED secrecy A.x
+== heldout/q03_ecdsa_nonce_reuse.mb@secp256k1
+VIOLATED secrecy A.x
+== heldout/q04_seed_reveal.mb
+VIOLATED secrecy A.y
+== heldout/q04_seed_reveal.mb@secp256k1
+VIOLATED secrecy A.y
+== heldout/q05_hash_pad_dh.mb
+VIOLATED secrecy A.m
+== heldout/q05_hash_pad_dh.mb@secp256k1
+no runs
+UNKNOWN secrecy A.m
+== heldout/q06_point_secret.mb
+VIOLATED secrecy A.K
+== heldout/q06_point_secret.mb@secp256k1
+no runs
+UNKNOWN secrecy A.K
+== heldout/q07_double_hash.mb
+VIOLATED secrecy A.K
+== heldout/q07_double_hash.mb@secp256k1
+VIOLATED secrecy A.K
+== heldout/q08_xor_like.mb
+VIOLATED secrecy A.m2
+== heldout/q08_xor_like.mb@secp256k1
+VIOLATED secrecy A.m2
+== heldout/q09_point_dl.mb
+HOLDS secrecy A.x
+== heldout/q09_point_dl.mb@secp256k1
+no runs
+UNKNOWN secrecy A.x
+== heldout/q10_challenge_resp_auth.mb
+HOLDS secrecy A.x
+HOLDS agreement B accepts with A on {n}
+== heldout/q10_challenge_resp_auth.mb@secp256k1
+no runs
+UNKNOWN secrecy A.x
+UNKNOWN agreement B accepts with A on {n}
+== heldout/q11_no_nonce_auth.mb
+VIOLATED agreement B accepts with A on {R, s}
+== heldout/q11_no_nonce_auth.mb@secp256k1
+no runs
+UNKNOWN agreement B accepts with A on {R, s}
+== heldout/r01_public_dh_tag.mb
+VIOLATED agreement B accepts with A on {n, T}
+== heldout/r01_public_dh_tag.mb@secp256k1
+no runs
+UNKNOWN agreement B accepts with A on {n, T}
+== heldout/r02_unbound_field.mb
+VIOLATED agreement B accepts with A on {m, id}
+== heldout/r02_unbound_field.mb@secp256k1
+no runs
+UNKNOWN agreement B accepts with A on {m, id}
+== heldout/r03_linear_tag.mb
+VIOLATED agreement B accepts with A on {m}
+== heldout/r03_linear_tag.mb@secp256k1
+VIOLATED agreement B accepts with A on {m}
+== heldout/r04_point_tag.mb
+VIOLATED agreement B accepts with A on {m}
+== heldout/r04_point_tag.mb@secp256k1
+no runs
+UNKNOWN agreement B accepts with A on {m}
+== heldout/r05_mult_tag.mb
+VIOLATED agreement B accepts with A on {m}
+== heldout/r05_mult_tag.mb@secp256k1
+no runs
+UNKNOWN agreement B accepts with A on {m}
+== heldout/r06_inv_tag.mb
+VIOLATED agreement B accepts with A on {m}
+== heldout/r06_inv_tag.mb@secp256k1
+VIOLATED agreement B accepts with A on {m}
+== heldout/r07_two_step_relay.mb
+VIOLATED agreement B accepts with A on {m}
+== heldout/r07_two_step_relay.mb@secp256k1
+no runs
+UNKNOWN agreement B accepts with A on {m}
+== heldout/r08_dh_mac_bound_tag.mb
+VIOLATED agreement B accepts with A on {m}
+== heldout/r08_dh_mac_bound_tag.mb@secp256k1
+no runs
+UNKNOWN agreement B accepts with A on {m}
+== helped
+no runs
+UNKNOWN secrecy P.x
+UNKNOWN soundness V accepts => knows P.x
+== primitives/hash_commit.mb
+HOLDS secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+== primitives/hash_commit.mb@secp256k1
+HOLDS secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+== primitives/hash_commit_group.mb
+HOLDS secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+== primitives/hash_commit_group.mb@secp256k1
+HOLDS secrecy Alice.choice
+VIOLATED secrecy Alice.blind
+== primitives/kdf_confusion.mb
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.ek
+UNKNOWN secrecy Client.mk
+UNKNOWN agreement Server accepts with Client on {c}
+== primitives/kdf_confusion.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.ek
+UNKNOWN secrecy Client.mk
+UNKNOWN agreement Server accepts with Client on {c}
+== primitives/kdf_labels.mb
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.ek
+UNKNOWN secrecy Client.mk
+UNKNOWN agreement Server accepts with Client on {c}
+== primitives/kdf_labels.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.ek
+UNKNOWN secrecy Client.mk
+UNKNOWN agreement Server accepts with Client on {c}
+== primitives/kem_static.mb
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.sk
+UNKNOWN secrecy Server.k
+== primitives/kem_static.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.sk
+UNKNOWN secrecy Server.k
+== primitives/kem_static_mlkem.mb
+refused
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.sk
+UNKNOWN secrecy Server.k
+== primitives/kem_static_mlkem.mb@secp256k1
+refused
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.sk
+UNKNOWN secrecy Server.k
+== primitives/kem_unsigned.mb
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.esk
+== primitives/kem_unsigned.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.esk
+== primitives/nonce_reuse.mb
+no summary
+no runs
+UNKNOWN secrecy Client.m2
+UNKNOWN secrecy Client.k
+== primitives/nonce_reuse.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.m2
+UNKNOWN secrecy Client.k
+== primitives/psk_channel.mb
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.m
+== primitives/psk_channel.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.m
+== primitives/psk_corrupt.mb
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.k
+== primitives/psk_corrupt.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.m
+UNKNOWN secrecy Client.k
+== primitives/signed_dh.mb
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== primitives/signed_dh.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== primitives/signed_dh_bip340.mb
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== primitives/signed_dh_bip340.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== primitives/signed_kem.mb
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+UNKNOWN secrecy Server.k
+== primitives/signed_kem.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+UNKNOWN secrecy Server.k
+== primitives/signed_kem_ecdsa.mb
+refused
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+UNKNOWN secrecy Server.k
+== primitives/signed_kem_ecdsa.mb@secp256k1
+refused
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+UNKNOWN secrecy Server.k
+== primitives/unbound_dh.mb
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== primitives/unbound_dh.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== primitives/unbound_dh_bip340.mb
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== primitives/unbound_dh_bip340.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Client.k
+UNKNOWN secrecy Server.ssk
+== schnorr.mb
+== schnorr.mb@secp256k1
+no runs
+== secp256k1
+no runs
+UNKNOWN secrecy P.x
+UNKNOWN soundness V accepts => knows P.x
+== state/ratchet.mb
+no summary
+no runs
+UNKNOWN secrecy Alice.ck
+== state/ratchet.mb@secp256k1
+no summary
+no runs
+UNKNOWN secrecy Alice.ck
+== state/sequence.mb
+no summary
+no runs
+UNKNOWN agreement Server accepts with Client on {seq}
+== state/sequence.mb@secp256k1
+no summary
+no runs
+UNKNOWN agreement Server accepts with Client on {seq}
+== state/sequence_unchecked.mb
+no summary
+no runs
+UNKNOWN agreement Server accepts with Client on {seq}
+== state/sequence_unchecked.mb@secp256k1
+no summary
+no runs
+UNKNOWN agreement Server accepts with Client on {seq}
+== timed/corrupt_after.mb
+VIOLATED secrecy Alice.k
+HOLDS secrecy Alice.sa
+HOLDS secrecy Bob.z
+VACUOUS agreement Alice accepts with Bob on {Y}
+== timed/corrupt_after.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.k
+UNKNOWN secrecy Alice.sa
+UNKNOWN secrecy Bob.z
+UNKNOWN agreement Alice accepts with Bob on {Y}
+== timed/forward_secrecy.mb
+HOLDS secrecy Alice.k_eph
+HOLDS secrecy Alice.k_eph forward after step exchange
+VIOLATED secrecy Alice.k_static forward after step exchange
+== timed/forward_secrecy.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.k_eph
+UNKNOWN secrecy Alice.k_eph forward after step exchange
+UNKNOWN secrecy Alice.k_static forward after step exchange
+== timed/healing.mb
+HOLDS secrecy Alice.k_new healing after step old
+VIOLATED secrecy Alice.k_stale healing after step old
+== timed/healing.mb@secp256k1
+no runs
+UNKNOWN secrecy Alice.k_new healing after step old
+UNKNOWN secrecy Alice.k_stale healing after step old
