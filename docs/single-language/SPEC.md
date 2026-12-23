@@ -3224,7 +3224,7 @@ Preserve secrecy labels in reports. Redact secret values in ordinary diagnostic 
 
 ### Unified diagnostic stream
 
-**O4.** Unified `check`, `build`, `run` and `test` with `--json` use UTF-8 JSON Lines v2. The [record schema](schemas/unified-jsonl-v2.schema.json) determines object shapes. O4–O6 determine stream validity. Existing CLI paths retain their documented output, including check v1. Human progress belongs on stderr. A usage error before a valid invocation produces no stream and exits nonzero.
+**O4.** Unified `check`, `build`, `run` and `test` with `--json` use UTF-8 JSON Lines v2. The [record schema](schemas/unified-jsonl-v2.schema.json) determines object shapes. O4–O6 determine stream validity. `scan --json` is not part of this stream and keeps its [documented output](../../crates/milkybar-cli/README.md#milkybar-scan---json). Check JSON v1 is retired, and no command writes it. Human progress belongs on stderr. A usage error before a valid invocation produces no stream and exits nonzero.
 
 | Record | Number and order | Required interpretation |
 |---|---|---|
@@ -3262,20 +3262,20 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 | Consumer input | Decision |
 |---|---|
-| Existing `milkybar-proto-manifest-5`, `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` or `milkybar-lower-map-1` | Keep the legacy reader and validation rules. Never rewrite on read. |
+| `milkybar-proto-manifest-5`, or the older `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` or `milkybar-lower-map-1` | Keep the reader and validation rules. Never rewrite on read. |
 | `milkybar-build-1` with supported nested formats | Validate the complete bundle before selecting its entry |
 | `milkybar-event-manifest-1` without the fields for role families, or without `fifo-v1` in `policies` | Refuse before execution. Rebuild from source. |
 | Unknown format, unsupported language revision, ISA or gas schedule | Report unsupported before execution. Never fall back to a legacy parser. |
 | Missing file, duplicate path, digest mismatch or incompatible profile | Reject without executing or replacing a previously selected build |
 | New producer with a different compiler version | Compiler identity alone does not determine compatibility. Validate the declared formats and limits. |
 
-The first row covers standalone entries and nested files alike. A standalone entry is bytecode with its entry manifest and, for `milkybar-lower-manifest-3`, its map. `lower exec` reads one wherever it is, also in a directory that `compile` wrote. Such a directory holds a `milkybar-proto-manifest-5` but no `build.json`, so it is a set of standalone entries and not a build. No command has run one as a session, and `run` reports that it holds no build. The same protocol manifest is read inside a `milkybar-build-1`, also one from an earlier compiler with older entry manifests.
+The first row covers standalone entries and nested files alike. A standalone entry is bytecode with its entry manifest and, for `milkybar-lower-manifest-3`, its map. `lower exec` reads one wherever it is, also in a directory that the retired `compile` command wrote. Such a directory holds a `milkybar-proto-manifest-5` but no `build.json`, so it is a set of standalone entries and not a build. No command has run one as a session, and `run` reports that it holds no build. The same protocol manifest is read inside a `milkybar-build-1`, also one from an earlier compiler with older entry manifests.
 
 Builds of protocols with handlers are the one exception to keeping old readers. Preview compilers wrote two earlier layouts of `milkybar-event-manifest-1`, one before role families (H7) and one before `fifo-v1` (H8). Neither is retained. Never fill in a missing field or policy with a default.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a declared primitive, a threat or a goal. A unified build uses `milkybar-lower-manifest-4` for each entry and `milkybar-lower-map-2` for the source map that the entries of an artifact share. They record the site of every place in the code that can fail, of every rejection, of every handler and of every message that an entry of a step receives, so that a failure in a build has the site and the related sites of a run from source. They hold no source text. The build lists the map as a `source_map` file. Reject a missing or mismatched map and one that contradicts itself or the build. The legacy `compile` writes `milkybar-lower-manifest-3` with `milkybar-lower-map-1`, and `compile --legacy-sidecars` and `lower compile` write `milkybar-lower-manifest-2`. These record only lines of the root. A build that contains them still runs and reports those lines. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a declared primitive, a threat or a goal. A unified build uses `milkybar-lower-manifest-4` for each entry and `milkybar-lower-map-2` for the source map that the entries of an artifact share. They record the site of every place in the code that can fail, of every rejection, of every handler and of every message that an entry of a step receives, so that a failure in a build has the site and the related sites of a run from source. They hold no source text. The build lists the map as a `source_map` file. Reject a missing or mismatched map and one that contradicts itself or the build. Two older layouts remain readable, and no command writes them now. The retired `compile` command wrote `milkybar-lower-manifest-3` with `milkybar-lower-map-1`. Its `--legacy-sidecars` flag and the retired `lower compile` command wrote `milkybar-lower-manifest-2`. Both layouts record only lines of the root. A build that contains them still runs and reports those lines. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ### Project files
 
@@ -3543,11 +3543,10 @@ These decisions are part of draft 0.3 and await signoff. The [release criteria](
 
 ## Questions for signoff
 
-These are places where the text of a rule no longer matches the compiler or the rest of this draft. This section isn't normative, and the rules above are unchanged.
+These are places where the text of a rule no longer matches the compiler or the rest of this draft. This section isn't normative, and it changes none of the rules it names.
 
 | Rule | What the text says | What needs a decision |
 |---|---|---|
-| [O4](#unified-diagnostic-stream) | Existing CLI paths keep their output, including check JSON v1. | No command writes check v1 now. The [release criteria](10-release.md#retired-commands) list JSONL v2 as its replacement. Delete the sentence? |
 | [R3](#protocols) | Calls the global verification block "legacy". | R7 defines it as part of the current language. Drop the word? |
 | [S1](#status), [L1, L3](#source), [G3](#grammar), [E6, E7](#stateful-helpers) | Give legacy roots and paths their own tests, identifiers, spellings, tail expressions, update rules or draw order. | The legacy syntax is no longer accepted. Which of these still describe observable behaviour? Remove the rest. |
 | [T2](#types), [M21](#legacy-group-declarations) | Call `Bytes`, the `group` line and its types legacy forms. | They are current syntax, while the status table says legacy syntax is accepted only until conversion. Rename them? |
