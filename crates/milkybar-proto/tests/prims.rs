@@ -51,7 +51,7 @@ fn run(root: &Root, g: &Generated, network: &mut Network) -> Session {
         mem_bytes: 1 << 32,
         ..InterpOptions::default()
     };
-    let mut interp = root.interpreter(g, options).unwrap();
+    let mut interp = root.interpreter(options).unwrap();
     drive::run(g, interp.as_mut(), &draws(g), network).unwrap()
 }
 

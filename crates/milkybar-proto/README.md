@@ -378,10 +378,10 @@ returns a plan that fails it.
 root's directory, so two checkouts give the same text.
 
 `plan::legacy::translate` builds the same `Sequence` from a legacy protocol,
-without the generator, so that `tests/plan.rs` can compare the two over
-`examples/`: entries, schedule, messages, draws and state fields. Its
-computations are source spans, not typed statements, and it keeps the goals and
-the threat block by reference. No command routes a legacy file through it.
+without the generator, so that the conversion checks of `milkybar-cli` can
+compare the two. Its computations are source spans, not typed statements, and it
+keeps the goals and the threat block by reference. No command routes a legacy
+file through it.
 
 `Plan::global` corresponds to `Legacy::global`, which holds the spans of the assertions.
 

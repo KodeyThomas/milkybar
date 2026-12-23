@@ -376,7 +376,7 @@ fn check(name: &str, root: &Root, vm: Option<&Profile>, n: &mut Flips) -> Result
         g: &g,
         group: g.backend.profile.group,
         vm: vm.map(|_| Box::new(Vm::new(&artifacts, profile)) as Box<dyn Executor + '_>),
-        interp: root.interpreter(&g, options)?,
+        interp: root.interpreter(options)?,
         artifacts: &artifacts,
         seed,
     };
@@ -570,7 +570,7 @@ fn inverse_of_zero_traps() {
     let profile = Profile::researcher(1 << 40);
     let (g, artifacts) = root.lower(&profile).unwrap();
     let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
-    let mut interp = root.interpreter(&g, InterpOptions::default()).unwrap();
+    let mut interp = root.interpreter(InterpOptions::default()).unwrap();
     let err = drive::run(&g, interp.as_mut(), &[[7; 64]], honest).unwrap_err();
     assert!(err.contains("DivisionByZero"), "{err}");
     let mut vm = Vm::new(&artifacts, profile);
@@ -614,7 +614,7 @@ fn secp256k1_identity_is_the_senders_revert() {
 
         let profile = Profile::researcher(1 << 40);
         let (g, artifacts) = root.lower(&profile).unwrap();
-        let interp = root.interpreter(&g, unlimited()).unwrap();
+        let interp = root.interpreter(unlimited()).unwrap();
         let execs: [Box<dyn Executor>; 2] = [interp, Box::new(Vm::new(&artifacts, profile))];
         let mut draw = [0u8; 64];
         draw[47] = 5;
@@ -655,7 +655,7 @@ fn secp256k1_knows_of_the_identity_aborts_the_owner() {
 
     let profile = Profile::researcher(1 << 40);
     let (g, artifacts) = root.lower(&profile).unwrap();
-    let interp = root.interpreter(&g, unlimited()).unwrap();
+    let interp = root.interpreter(unlimited()).unwrap();
     let execs: [Box<dyn Executor>; 2] = [interp, Box::new(Vm::new(&artifacts, profile))];
     let (mut a, mut c) = ([0u8; 64], [0u8; 64]);
     (a[47], c[47]) = (3, 4);

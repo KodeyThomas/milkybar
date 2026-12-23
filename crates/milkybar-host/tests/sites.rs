@@ -81,7 +81,7 @@ fn stopped(source: &str, deliver: Deliver) -> (Vec<Option<AssertSite>>, Vec<Stri
         ..InterpOptions::default()
     };
     let own = root.interpreted(&g).unwrap();
-    let mut interp = root.interpreter(&own, options).unwrap();
+    let mut interp = root.interpreter(options).unwrap();
     let mut vm = Vm::new(&artifacts, profile.clone());
     let run = |g: &Generated, exec: &mut dyn Executor| {
         let mut network = |message, sent: &[u8]| Some(deliver(message, sent));
