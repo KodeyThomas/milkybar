@@ -1,11 +1,13 @@
 mod common;
+#[path = "common/legacy_trees.rs"]
+mod legacy_trees;
 
 use common::expected::{self, Expected};
 use common::session::agrees_on_malformed;
+use legacy_trees::legacy_tree;
 use milkybar_core::codes::{LOW_ENTROPY_DLOG, SECRET_SENT, UNENCODABLE};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Elem, GroupId};
-use milkybar_core::parser::parse_str;
 use milkybar_core::term::Value;
 use milkybar_host::oracle::{self, RunOptions};
 use milkybar_lang::integer::Integer;
@@ -282,7 +284,7 @@ fn matches_the_kept_text_and_the_oracle(
     let curve = Curve::of(&program.checked().protocol.as_ref().unwrap().groups).unwrap();
     let backend = Backend::of_curve(Some(curve));
     let is_verified = !matches!(new.global, Some(Err(_)));
-    let parsed = parse_str(source).unwrap();
+    let parsed = legacy_tree(source);
     for input in [&parsed, &program.plan().unwrap().engine_input] {
         let mut oracle = Stream::new(fill);
         let report = match oracle::run(input, &RunOptions::default(), &mut oracle) {

@@ -1,0 +1,53 @@
+name: Scratch parser records
+
+on:
+  push:
+    branches: [scratch/r7-parser-record]
+
+permissions:
+  contents: read
+
+jobs:
+  records:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RECORDS: ${{ github.workspace }}/records
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: mkdir records kept
+      - name: Write what the legacy parser gives
+        run: |
+          cargo test --release --locked -p milkybar-proto -p milkybar-core -p milkybar-lang \
+            --test goals --test group --test rejections --test secrecy_messages --test setup \
+            --test saved_trees --test shared_expressions
+      - name: Join the records
+        run: |
+          mv records/errors.txt kept/
+          cat records/expr-* | awk '!seen[$0]++' > kept/expressions.txt
+          declare -A seen
+          for tree in records/tree-*; do
+            sha256=${tree##*-}
+            if [ -n "${seen[$sha256]:-}" ]; then echo "repeated: $tree"; continue; fi
+            seen[$sha256]=1
+            cat "$tree" >> kept/trees.txt
+            cat "${tree/tree-/source-}" >> kept/sources.txt
+          done
+          echo "${#seen[@]} trees"
+          (cd kept && sha256sum errors.txt expressions.txt sources.txt trees.txt && wc -c -- *)
+          cat kept/errors.txt kept/expressions.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kept
+          path: kept
+      - name: The tests that need no record
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --release --locked -p milkybar-cli --bin milkybar attack_json
+          cargo test --release --locked -p milkybar-cli --test frontend_smoke
+          scripts/check-conformance.sh

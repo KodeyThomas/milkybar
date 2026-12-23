@@ -1,9 +1,12 @@
 #[path = "common/expected.rs"]
 mod expected;
+#[path = "common/legacy_trees.rs"]
+mod legacy_trees;
 
 use std::fmt::Write;
 
 use expected::Expected;
+use legacy_trees::legacy_tree;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_host::oracle::{self, RunOptions};
 use milkybar_lang::{InterpOptions, Span, codes};
@@ -183,7 +186,7 @@ const EQUIVALENT: [&str; 7] = [
 fn setup_and_draws_match_the_kept_text_and_the_oracle() {
     let expected = Expected::read("setup", "case");
     for (case, legacy) in EQUIVALENT.into_iter().enumerate() {
-        let parsed = milkybar_core::parser::parse_str(legacy).unwrap();
+        let parsed = legacy_tree(legacy);
         let errors: Vec<_> = (milkybar_core::analyzer::analyze(&parsed).into_iter())
             .filter(|d| d.severity == milkybar_core::span::Severity::Error)
             .collect();

@@ -1,3 +1,5 @@
+#[path = "common/errors.rs"]
+mod errors;
 #[path = "common/trees.rs"]
 mod trees;
 
@@ -95,6 +97,18 @@ fn every_saved_tree_is_the_one_of_the_legacy_parser() {
         differences[..differences.len().min(5)].join("\n")
     );
     assert_eq!(sources.len(), entries.len());
+}
+
+#[test]
+fn write_the_errors_of_each_refused_text() {
+    let mut text = String::new();
+    for (name, source) in sources() {
+        if let Err(errors) = parse_str(&source) {
+            text += &format!("== {name} {}\n{}\n", digest(&source), errors::write(&errors));
+        }
+    }
+    let records = PathBuf::from(std::env::var_os("RECORDS").expect("RECORDS"));
+    fs::write(records.join("errors.txt"), text).unwrap();
 }
 
 #[test]

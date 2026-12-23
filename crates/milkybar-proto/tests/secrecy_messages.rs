@@ -1,8 +1,12 @@
+#[path = "common/legacy_trees.rs"]
+mod legacy_trees;
+
 use std::fmt::Write;
 
+use legacy_trees::legacy_tree;
 use milkybar_core::ast::Protocol;
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_core::{analyzer, parser, span};
+use milkybar_core::{analyzer, span};
 use milkybar_lang::{Diagnostic, Severity, codes, module};
 use milkybar_proto::plan::{Program, compile};
 use rand_core::RngCore;
@@ -42,8 +46,7 @@ fn sites<'s>(source: &'s str, diagnostics: &[Diagnostic]) -> Vec<Found<'s>> {
 }
 
 fn legacy(source: &str) -> (bool, Vec<Found<'_>>) {
-    let protocol = parser::parse_str(source).unwrap_or_else(|d| panic!("{source}: {d:?}"));
-    let diagnostics = analyzer::analyze(&protocol);
+    let diagnostics = analyzer::analyze(&legacy_tree(source));
     let accepted = diagnostics
         .iter()
         .all(|d| d.severity != span::Severity::Error);
@@ -606,7 +609,7 @@ fn the_engine_input_has_every_call_expanded_as_in_the_legacy_protocol() {
     let new = ROUNDS.replace("{INNER}", "").replace("{FNS}", &new);
     let program = load(&new).unwrap_or_else(|d| panic!("{new}: {d:?}"));
     let input = without_spans(&program.plan().unwrap().engine_input);
-    assert_eq!(input, without_spans(&parser::parse_str(&old).unwrap()));
+    assert_eq!(input, without_spans(&legacy_tree(&old)));
     assert_eq!(found(&new), (true, Vec::new()));
 }
 
@@ -1239,7 +1242,7 @@ fn the_engine_input_is_the_legacy_protocol() {
     for source in sources {
         let program = load(&source).unwrap_or_else(|d| panic!("{source}: {d:?}"));
         let input = &program.plan().unwrap().engine_input;
-        let legacy = parser::parse_str(&source).unwrap();
+        let legacy = legacy_tree(&source);
         assert_eq!(without_spans(input), without_spans(&legacy), "{source}");
     }
 }
@@ -1283,7 +1286,7 @@ fn a_part_of_a_byte_string_is_judged_as_in_the_legacy_protocol() {
         both(&source, accepted, expected);
         if let Ok(program) = load(&source) {
             let input = &program.plan().unwrap().engine_input;
-            let legacy = parser::parse_str(&source).unwrap();
+            let legacy = legacy_tree(&source);
             assert_eq!(without_spans(input), without_spans(&legacy), "{source}");
         }
     }

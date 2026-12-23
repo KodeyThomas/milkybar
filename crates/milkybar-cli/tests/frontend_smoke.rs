@@ -59,25 +59,22 @@ fn mutate(rng: &mut SplitMix64, src: &str) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
-fn check_protocol(src: &str) {
-    if let Ok(proto) = milkybar_core::parser::parse_str(src) {
-        milkybar_core::analyzer::analyze(&proto);
-    }
-}
-
 fn check_lang(src: &str) {
     let _ = milkybar_lang::compile(src);
 }
 
-fn check_unified(src: &str) {
+fn program(src: &str) -> Option<Program> {
     let loaded = preview::check("root.mb", |path| match path {
         "root.mb" => Some(src.to_string()),
         _ => module::std_file(path),
     });
-    if let Ok(checked) = loaded.checked {
-        secrecy::check(&checked.audited());
-        let _ = Program::new("root.mb", loaded.sources, checked);
-    }
+    let checked = loaded.checked.ok()?;
+    secrecy::check(&checked.audited());
+    Program::new("root.mb", loaded.sources, checked).ok()
+}
+
+fn check_unified(src: &str) {
+    program(src);
 }
 
 fn on_main_stack(f: fn()) {
@@ -106,7 +103,7 @@ fn mutated_sources() {
     let as_written: fn(&Path) -> PathBuf = Path::to_path_buf;
     for (front_end, dirs, form) in [
         (
-            check_protocol as fn(&str),
+            check_unified as fn(&str),
             &["examples"][..],
             old_text::legacy_form as fn(&Path) -> PathBuf,
         ),
@@ -149,13 +146,7 @@ fn nesting_bombs() {
         protocol(&vec!["G"; n].join("+")),
         protocol(&format!("{}G", "-".repeat(n))),
     ] {
-        let diags = milkybar_core::parser::parse_str(&src).unwrap_err();
         too_deep(&src);
-        assert!(
-            diags[0].message.contains("nesting exceeds"),
-            "{}",
-            diags[0].message
-        );
     }
     let lang = |body: &str| format!("fn f(a: [u8; 1]) -> u8 {{ {body} }}");
     for src in [
@@ -235,7 +226,7 @@ fn at_the_limit() {
         1,
     );
 
-    let n = milkybar_core::parser::MAX_DEPTH - 4;
+    let n = milkybar_source::scan::MAX_DEPTH - 4;
     for e in [
         format!("{}s * G{}", "(".repeat(n), " + G)".repeat(n)),
         vec!["s * G"; n].join(" + "),
@@ -243,8 +234,9 @@ fn at_the_limit() {
         let src = format!(
             "protocol P {{ group G = Ristretto255; role A {{ secret s = random(Scalar); let x = {e}; }} }}"
         );
-        let proto = milkybar_core::parser::parse_str(&src).expect("parses");
-        milkybar_core::analyzer::analyze(&proto);
-        milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut OsRng).expect("runs");
+        let program = program(&src).expect("a program");
+        let input = &program.plan().expect("a plan").engine_input;
+        milkybar_core::analyzer::analyze(input);
+        milkybar_host::oracle::run(input, &RunOptions::default(), &mut OsRng).expect("runs");
     }
 }

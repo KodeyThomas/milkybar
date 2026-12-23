@@ -32,6 +32,33 @@ fn lang_expr(src: &str) -> Result<Expr, Vec<milkybar_lang::Diagnostic>> {
 }
 
 fn core_expr(src: &str) -> Result<milkybar_core::ast::Expr, Vec<milkybar_core::span::Diagnostic>> {
+    let read = read_core_expr(src);
+    let at = |offset: usize| offset - CORE_PREFIX.len();
+    let line = match &read {
+        Ok(expr) => {
+            let (start, end) = (at(expr.span.start), at(expr.span.end));
+            format!("{src} => {} at {start}:{end}\n", core_show(expr))
+        }
+        Err(errors) => {
+            let starts = errors.iter().map(|e| at(e.span.start).to_string());
+            format!("{src} => error at {}\n", starts.collect::<Vec<_>>().join(" "))
+        }
+    };
+    let thread = std::thread::current();
+    let records = std::path::PathBuf::from(std::env::var_os("RECORDS").expect("RECORDS"));
+    let path = records.join(format!("expr-{}", thread.name().unwrap()));
+    let mut file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
+    read
+}
+
+fn read_core_expr(
+    src: &str,
+) -> Result<milkybar_core::ast::Expr, Vec<milkybar_core::span::Diagnostic>> {
     let tokens = milkybar_core::lexer::lex(&format!("{CORE_PREFIX}{src}{CORE_SUFFIX}"))?;
     let protocol = core_parse_raw(&tokens).map_err(|diag| vec![diag])?;
     Ok(protocol.fns[0].body.clone())

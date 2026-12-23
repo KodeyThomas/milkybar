@@ -1,7 +1,10 @@
 mod common;
+#[path = "common/legacy_trees.rs"]
+mod legacy_trees;
 
 use common::expected::Expected;
 use common::replay::Frontend;
+use legacy_trees::legacy_tree;
 use milkybar_core::codes::{
     GENERATED_NAME_CLASH, GROUP_DECL, HASH_ARGS, NOT_ALLOWED_HERE, NOT_COMPILABLE,
 };
@@ -78,8 +81,7 @@ fn the_analyzer_rejects_what_the_generator_could_not_encode() {
             end,
             ..
         } = refusal(&kept, name);
-        let proto = milkybar_core::parser::parse_str(&src).expect("parses");
-        let errors: Vec<_> = (milkybar_core::analyzer::analyze(&proto).iter())
+        let errors: Vec<_> = (milkybar_core::analyzer::analyze(&legacy_tree(&src)).iter())
             .filter(|d| d.is_ill_formed())
             .map(|d| found(&src, d.code, d.span.start, d.span.end))
             .collect();

@@ -1,7 +1,6 @@
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use milkybar_core::ast::{BindingStmt, Expr, ExprKind, Protocol, RoleItem};
-use milkybar_core::parser::parse_str;
 use milkybar_core::runtime::{RunOptions, run};
 use milkybar_core::term::Value;
 use milkybar_lang::module;
@@ -34,10 +33,6 @@ impl RngCore for Tape {
 
 impl CryptoRng for Tape {}
 
-fn legacy(src: &str) -> Protocol {
-    parse_str(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))
-}
-
 fn unified(src: &str) -> Protocol {
     const ROOT: &str = "main.mb";
     let program = compile(ROOT, |path| match path {
@@ -50,15 +45,11 @@ fn unified(src: &str) -> Protocol {
     plan.engine_input.clone()
 }
 
-fn run_role(protos: &[Protocol; 2], tape: &[u8], names: &[String]) -> Vec<Value> {
-    let [old, new] = protos.each_ref().map(|proto| -> Vec<Value> {
-        let mut tape = Tape(tape.to_vec().into_iter());
-        let report = run(proto, &RunOptions::default(), &mut tape)
-            .unwrap_or_else(|e| panic!("{proto:?}: {e:?}"));
-        names.iter().map(|n| report.roles["A"][n].clone()).collect()
-    });
-    assert_eq!(old, new, "the frontends differ on {:?}", protos[1]);
-    new
+fn run_role(proto: &Protocol, tape: &[u8], names: &[String]) -> Vec<Value> {
+    let mut tape = Tape(tape.to_vec().into_iter());
+    let report = run(proto, &RunOptions::default(), &mut tape)
+        .unwrap_or_else(|e| panic!("{proto:?}: {e:?}"));
+    names.iter().map(|n| report.roles["A"][n].clone()).collect()
 }
 
 /// Gives the hash that ends the role this tag and only its first `operands` operands.
@@ -86,8 +77,13 @@ pub(super) fn item(v: &Value) -> String {
     }
 }
 
-pub(super) fn result(v: &Value) -> String {
-    item(v)[2..].to_string()
+/// The bytes of a value of this kind, which a vector does not name.
+fn result(kind: &str, v: &Value) -> String {
+    let item = item(v);
+    let value = item.strip_prefix(kind).and_then(|v| v.strip_prefix(':'));
+    value
+        .unwrap_or_else(|| panic!("{item} is not of the kind {kind}"))
+        .to_string()
 }
 
 fn digest(counter: u8, tag: &str, payload: &str) -> Option<[u8; 32]> {
@@ -175,13 +171,7 @@ pub(super) const RISTRETTO255: Spec = Spec {
     wide: 64,
 };
 
-const LEGACY_DRAWS: [&str; 3] = [
-    "secret v# = random(Scalar);",
-    "secret v# = random(Scalar) * G;",
-    "secret v# = random(Bytes);",
-];
-
-const UNIFIED_DRAWS: [&str; 3] = [
+const DRAWS: [&str; 3] = [
     "secret v# = random(Scalar);",
     "secret s# = random(Scalar); secret v# = s# * G;",
     "secret v# = random(Bytes<32>);",
@@ -190,42 +180,40 @@ const UNIFIED_DRAWS: [&str; 3] = [
 pub(super) fn runtime_lines(rng: &mut SplitMix64, spec: &Spec) -> Vec<String> {
     let decl = spec.decl;
     let mut lines = Vec::new();
-    for op in ["hash", "hash_scalar"] {
+    for (op, kind) in [("hash", "b"), ("hash_scalar", "s")] {
         for i in 0..200 {
             let kinds: Vec<usize> = (0..i % 5).map(|_| (rng.next_u64() % 3) as usize).collect();
             let names: Vec<String> = (0..kinds.len()).map(|k| format!("v{k}")).collect();
             let t = tag(rng);
-            let source = |draws: [&str; 3], tag: &str, operands: &str| {
+            let source = |tag: &str, operands: &str| {
                 let drawn: String = kinds
                     .iter()
                     .enumerate()
-                    .map(|(k, &kind)| draws[kind].replace('#', &k.to_string()))
+                    .map(|(k, &kind)| DRAWS[kind].replace('#', &k.to_string()))
                     .collect();
                 format!(
                     "protocol V {{ group G {decl} role A {{ {drawn} let h = {op}(\"{tag}\"{operands}); }} }}"
                 )
             };
             let operands: String = names.iter().map(|n| format!(", {n}")).collect();
-            let old = legacy(&source(LEGACY_DRAWS, &t, &operands));
             // Unified text needs a tag and an operand, which some vectors do not have.
-            let mut new = unified(&source(
-                UNIFIED_DRAWS,
+            let mut proto = unified(&source(
                 if t.is_empty() { "tag" } else { &t },
                 if names.is_empty() { ", G" } else { &operands },
             ));
             if t.is_empty() || names.is_empty() {
-                set_hash(&mut new, &t, names.len());
+                set_hash(&mut proto, &t, names.len());
             }
             let mut all = names;
             all.push("h".into());
-            let vals = run_role(&[old, new], &bytes(rng, 64 * kinds.len()), &all);
+            let vals = run_role(&proto, &bytes(rng, 64 * kinds.len()), &all);
             let payload: Vec<String> = vals[..kinds.len()].iter().map(item).collect();
             let payload = if payload.is_empty() {
                 "-".into()
             } else {
                 payload.join(",")
             };
-            let h = result(&vals[kinds.len()]);
+            let h = result(kind, &vals[kinds.len()]);
             lines.push(format!("{op} {} {payload} {h}", bytes_token(t.as_bytes())));
         }
     }
@@ -245,27 +233,28 @@ pub(super) fn runtime_lines(rng: &mut SplitMix64, spec: &Spec) -> Vec<String> {
                 .collect::<String>(),
         );
         let gs: Vec<String> = names.iter().map(|n| format!("g{n}")).collect();
-        let protos = [legacy(&src), unified(&src)];
-        for (i, (n, v)) in names.iter().zip(run_role(&protos, &[], &gs)).enumerate() {
+        let values = run_role(&unified(&src), &[], &gs);
+        for (i, (n, v)) in names.iter().zip(values).enumerate() {
             lines.push(format!(
                 "generator {} {} {} {}",
                 i + 1,
                 hex::encode(spec.group),
                 hex::encode(n),
-                result(&v)
+                result("p", &v)
             ));
         }
     }
     let x = ["x".to_string()];
     let draw = format!("protocol V {{ group G {decl} role A {{ secret x = random(Scalar); }} }}");
-    let draw = [legacy(&draw), unified(&draw)];
+    let draw = unified(&draw);
     for i in 0..200u8 {
         let w = match i {
             0 | 1 => vec![i * 0xff; spec.wide],
             _ => bytes(rng, spec.wide),
         };
         let v = run_role(&draw, &w, &x);
-        lines.push(format!("scalar_wide {} {}", hex::encode(w), result(&v[0])));
+        let scalar = result("s", &v[0]);
+        lines.push(format!("scalar_wide {} {scalar}", hex::encode(w)));
     }
     lines
 }
