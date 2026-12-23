@@ -72,7 +72,7 @@ A program can be valid and still have no analysis or no build format. This table
 | `test` | Yes | Runs the file's tests and properties, not the protocol | Same as with steps |
 | `run` | No. There is no session. | Yes, one session | Yes, with `--events` |
 | `build` | With `--entry NAME` for a `pub fn`, run by `lower exec` | Yes, with the [exceptions below](#when-build-refuses) | Yes, unless it has a `threat`, a goal or a declared primitive |
-| `scan` | No. There is no goal. | Within the [engine input](#when-scan-has-no-analysis) | Every goal is `UNSUPPORTED` |
+| `scan` | No. There is no goal. | Yes, with the [limits below](#when-scan-cant-decide) | Every goal is `UNSUPPORTED` |
 | `fuzz` | No | Within the engine input | No, exits 3 |
 
 With handlers, `run` takes an event list and refuses `--tamper`, `--drop` and `--trace`:
@@ -83,14 +83,16 @@ $mb run examples/unified/jobs.mb --events examples/unified/jobs.events.json
 
 The default `replay-v1` policy only prints sent messages. `--policy fifo-v1` also delivers them, in one order. Neither says anything about other events or orders ([H8](SPEC.md#delivery-policies), [H16](SPEC.md#accepting-runs)).
 
-### When `scan` has no analysis
+### When `scan` can't decide
 
 A secrecy error that stops `run` doesn't stop `scan` for a protocol with steps: it searches for the attack the leak permits. Any other `check` error stops it with no verdict.
 
-For a protocol with steps, the search reads scalars, points, `Bytes<N>`, counters, booleans, the operations on them, declared primitives and hashes. If the protocol uses something else, such as an integer, an array, `!`, `&&`, `if`, a loop or a mutable variable, every goal is `UNSUPPORTED`. The reason names the first such construct and its line ([K2](SPEC.md#values-outside-the-engine-input)). `run` and `test` still work.
+For a protocol with steps, the search reads scalars, points, `Bytes<N>`, booleans, the operations on them, declared primitives and hashes. If the protocol uses something else, such as an integer, an array, `!`, `&&`, `if`, a loop or a mutable variable, every goal is `UNSUPPORTED`. The reason names the first such construct and its line ([K2](SPEC.md#values-outside-the-engine-input)). `run` and `test` still work.
 
 | Also restricted | What you get |
 |---|---|
+| `state` or `set`, a `Counter`, an ordering such as `<`, or `be_bytes` | Nothing is searched. Every goal is `UNKNOWN`. `run` still keeps the state. |
+| Byte strings built with a literal, `++` or a slice, in a protocol that declares a primitive or a `psk` | Nothing is searched. Every goal is `UNKNOWN`. |
 | A group that's imported instead of named by the `group` line | Every goal is `UNSUPPORTED` |
 | `zero_knowledge` and `never` goals | `UNSUPPORTED` for that goal. Other goals keep their verdicts. |
 | A goal that depends on ECDSA, or on an ML-KEM decapsulation failure | Never `HOLDS` ([Y11](SPEC.md#declared-primitives)) |
