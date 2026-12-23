@@ -4,9 +4,9 @@ use common::expected::Expected;
 use common::session::{Run, Script, blocked_or_rejected, on_both, program, replayed, text};
 use milkybar_core::attack::{AttackOptions, Schemes, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_proto::manifest::{direct_to_json, to_json};
+use milkybar_proto::AssertKind;
+use milkybar_proto::manifest::direct_to_json;
 use milkybar_proto::schemes::LangSchemes;
-use milkybar_proto::{AssertKind, artifact, generate};
 use milkybar_vm::Profile;
 
 const CHANNEL: &str = r#"protocol Channel { LINES
@@ -333,12 +333,9 @@ fn a_decryption_inside_a_branch_rejects_only_when_it_runs() {
 }
 
 #[test]
-fn the_manifest_records_the_declarations_as_the_generator_does() {
+fn the_manifest_records_the_declarations() {
     let profile = Profile::default_profile();
     let source = SHARED.replace("LINES", GROUPS[1]);
-    let generated = generate(&milkybar_core::parser::parse_str(&source).unwrap()).unwrap();
-    let old = artifact::lower(&generated, &profile).unwrap();
-    let old = to_json(&generated, &old, &profile, "main.mb", &source);
     let program = program(&source);
     let direct = program.direct().unwrap().unwrap();
     let new = direct_to_json(&direct, &direct.lower(&profile).unwrap(), &profile).unwrap();
@@ -347,8 +344,7 @@ fn the_manifest_records_the_declarations_as_the_generator_does() {
         let end = json.find("\"schedule\"").unwrap();
         json[start..end].to_string()
     };
-    assert_eq!(recorded(&new), recorded(&old));
     let expected = Expected::read("manifests", "symmetric");
-    expected.same("declarations", &recorded(&old), &recorded(&new));
+    expected.same("declarations", &recorded(&new));
     expected.finish();
 }

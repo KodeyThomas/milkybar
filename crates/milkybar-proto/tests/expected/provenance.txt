@@ -1,25 +1,40 @@
-What the generator of legacy protocols gives for the protocols inside the tests of this crate.
+What the generator of legacy protocols gave for the protocols inside the tests of this crate.
 
-  direct.txt     the layout, manifest and sessions of each protocol in `direct_entries_are_the_generated_ones`,
-                 without the hashes and indices of the lowered code, and with the group that a unified
-                 protocol without a `group` line has
+  direct.txt     the layout, manifest and sessions of each protocol in
+                 `entries_have_the_kept_layouts_manifests_and_sessions`, without the hashes and indices
+                 of the lowered code, and with the group that a unified protocol without a `group`
+                 line has
   group.txt      the draws, layout and session of each protocol in group.rs, over both curves
   setup.txt      the draws, labels, entries and session of each protocol in setup.rs
-  plan.txt       the entries and bindings of each protocol in `preview_entry_boundaries_match_the_generator`
+  plan.txt       the entries and bindings of each protocol in `preview_entries_have_the_kept_boundaries`
   manifests.txt  the fields of a manifest that group.rs, hash.rs, symmetric.rs and asymmetric.rs compare
   runnable.txt   the examples and secp256k1 twins that the legacy frontend accepts and that pass on the
                  reference runtime
+  programs.txt   the implementation text for each protocol of direct.txt, and the statement of the
+                 protocol, by its offsets, that each range of lines of that text comes from
+  refusals.txt   each protocol in rejections.rs that the generator refused, with the code, the
+                 offsets, the text there and the message
 
-Written by CI run 51340504260 from the tests of b5eb1b23fa4679d6317e42ecd7b760a7c80667b3.
+The first six files were written by CI run 51340504260 from the tests of b5eb1b23fa4679d6317e42ecd7b760a7c80667b3.
 The generator is that of 4583fc4b94a420233ef47ba943068863059d27e0, with the parser of the same commit.
+The last two files were written by CI run 51357706617, whose commit
+38b06d802fedb1b7db806eff9d337a4f92f432b1 only adds the writing to the tests of
+4622153757c3d808e96f2511ec1c9d25168cf4f7. Those tests passed in that run. The generator is the same.
 
-The tests require the generator and the unified frontend to give every section. A difference is a
-finding to explain. Do not write these files again to remove it.
+programs.txt has the text instead of the hashes, indices and gas of its code. The tests compile it with
+the compiler under test and require the same bytes, hashes, indices and gas of the unified roles. A
+change of the compiler moves both sides, so nothing here has to change with it.
+
+The tests of 462215375 required the generator to give every section too. They now require only the
+unified frontend to give it. A difference is a finding to explain. Do not write these files again to
+remove it.
 
 SHA-256 of each file
   d4a8dc0015b4098bcfd62f38e161e1b54da96332e983b34b7c7d65fb7fa66ab6  direct.txt
   e8ef185705d51a746c955168908784835b755c0159894cc8c263da12e30191e2  group.txt
   6143c55c1544dd15611b3c1018c86e18ea9c5994832555a1ab53ca3d523dbcb7  manifests.txt
   5cd4208d7d701da5f2e55960e5698a256988bcb5f45eb137b4c4457db33433f0  plan.txt
+  03641aca4bc9b2e8307a07e9921aea937eff239ad6721022d41caef7834d5a30  programs.txt
+  89f1d048880a8a66f3f75d6941d661f83e464e0794a6fbc5c995361facab29a3  refusals.txt
   6cb85ee438eafea4be77fe08546d33777c451e3d861cd89bf876eee2ca48b521  runnable.txt
   e1e5e4840d13a3f70cbb125977552e592b707cd1bc0f9d9c9ac4f3ae6cda9f49  setup.txt

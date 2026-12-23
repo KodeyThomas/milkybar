@@ -8,9 +8,9 @@ use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_host::oracle::{self, RunOptions};
 use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::Vm;
-use milkybar_proto::drive::{self, Abort, Interp, Session, interpret};
+use milkybar_proto::drive::{Abort, Session, interpret};
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
-use milkybar_proto::{Channel, DRAW_LEN, Draw, EntryKind, Role, generate};
+use milkybar_proto::{Channel, DRAW_LEN, Draw, EntryKind, Role};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 
@@ -180,7 +180,7 @@ const EQUIVALENT: [&str; 7] = [
 ];
 
 #[test]
-fn setup_and_draws_match_the_legacy_protocol() {
+fn setup_and_draws_match_the_kept_text_and_the_oracle() {
     let expected = Expected::read("setup", "case");
     for (case, legacy) in EQUIVALENT.into_iter().enumerate() {
         let parsed = milkybar_core::parser::parse_str(legacy).unwrap();
@@ -188,59 +188,18 @@ fn setup_and_draws_match_the_legacy_protocol() {
             .filter(|d| d.severity == milkybar_core::span::Severity::Error)
             .collect();
         assert!(errors.is_empty(), "{legacy}: {errors:?}");
-        let g = generate(&parsed).unwrap();
-        let mut stream = Stream::new();
-        let slots: Vec<_> = (g.draws.iter().enumerate())
-            .map(|(id, draw)| stream.draw(id, draw))
-            .collect();
-        let mut interp = Interp::new(&g, InterpOptions::default()).unwrap();
-        let old = drive::run(&g, &mut interp, &slots, &mut |_, b| Some(b.to_vec())).unwrap();
-
-        let mut oracle = Recorder(Stream::new());
-        let _ = oracle::run(&parsed, &RunOptions::default(), &mut oracle).unwrap();
-        assert_eq!(oracle.0.taken, stream.taken, "{legacy}");
-
         let source = unified(legacy);
         let program = program(&source);
         let direct = program.direct().unwrap().unwrap();
-        let mut oracle = Recorder(Stream::new());
-        let input = &program.plan().unwrap().engine_input;
-        let _ = oracle::run(input, &RunOptions::default(), &mut oracle).unwrap();
-        assert_eq!(oracle.0.taken, stream.taken, "{legacy}");
-        let (new, taken) = run(&source);
-        let named = |draws: &[Draw]| -> Vec<_> {
-            (draws.iter())
-                .map(|d| (d.role.clone(), d.var.clone(), d.step.clone(), d.len))
-                .collect()
-        };
-        assert_eq!(named(&direct.draws), named(&g.draws), "{legacy}");
-        assert_eq!(taken, stream.taken, "{legacy}");
-        assert_eq!(new.states, old.states, "{legacy}");
-        assert_eq!(new.sent, old.sent, "{legacy}");
-        assert_eq!(new.delivered, old.delivered, "{legacy}");
-        assert_eq!(new.accepted, old.accepted, "{legacy}");
-        assert_eq!(
-            new.aborted.iter().map(Option::is_some).collect::<Vec<_>>(),
-            old.aborted.iter().map(Option::is_some).collect::<Vec<_>>(),
-            "{legacy}"
-        );
-        for (new, old) in direct.roles.iter().zip(&g.roles) {
-            assert_eq!(new.labels, old.labels, "{legacy}");
-            let kinds = |role: &milkybar_proto::Role| -> Vec<_> {
-                role.entries.iter().map(|e| e.kind.clone()).collect()
-            };
-            assert_eq!(kinds(new), kinds(old), "{legacy}");
+        let (session, taken) = run(&source);
+        for input in [&parsed, &program.plan().unwrap().engine_input] {
+            let mut oracle = Recorder(Stream::new());
+            let _ = oracle::run(input, &RunOptions::default(), &mut oracle).unwrap();
+            assert_eq!(oracle.0.taken, taken, "{legacy}");
         }
-        let rejected = "an assertion";
-        let old = [
-            setup_text(&g.roles, &g.draws, &stream.taken),
-            expected::session(&old, |_| rejected.to_string()),
-        ];
-        let new = [
-            setup_text(&direct.roles, &direct.draws, &taken),
-            expected::session(&new, |_| rejected.to_string()),
-        ];
-        expected.same(&case.to_string(), &old.concat(), &new.concat());
+        let text = setup_text(&direct.roles, &direct.draws, &taken)
+            + &expected::session(&session, |_| "an assertion".to_string());
+        expected.same(&case.to_string(), &text);
     }
     expected.finish();
 }

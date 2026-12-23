@@ -1,6 +1,5 @@
-//! What the generator of legacy protocols gave for the protocols inside these tests, kept so that it
-//! outlives the generator. `tests/expected/provenance.txt` says where the files come from. No test
-//! writes them.
+//! What the generator of legacy protocols gave for the protocols inside these tests.
+//! `tests/expected/provenance.txt` says where the files come from. No test writes them.
 
 #![allow(dead_code)]
 
@@ -38,30 +37,21 @@ impl Expected {
         }
     }
 
-    /// The section `name`, which the generator must still give.
-    pub fn kept(&self, name: &str, generated: &str) -> String {
+    pub fn section(&self, name: &str) -> String {
         let section = self.unread.lock().unwrap().remove(name);
-        let kept = section.unwrap_or_else(|| panic!("no section `{} {name}`", self.group));
-        self.compare(name, "the generator", generated, &kept);
-        kept
+        section.unwrap_or_else(|| panic!("no section `{} {name}`", self.group))
     }
 
-    /// Requires the section `name` of the generator and of the unified frontend.
-    pub fn same(&self, name: &str, generated: &str, unified: &str) {
-        let kept = self.kept(name, generated);
-        self.compare(name, "the unified frontend", unified, &kept);
-    }
-
-    fn compare(&self, name: &str, from: &str, found: &str, kept: &str) {
+    /// Requires that `found` is the section `name`.
+    pub fn same(&self, name: &str, found: &str) {
+        let kept = self.section(name);
         let (mut found, mut kept) = (found.trim_end().lines(), kept.lines());
         for line in 1.. {
             match (found.next(), kept.next()) {
                 (None, None) => return,
-                (found, kept) => assert_eq!(
-                    found, kept,
-                    "`{} {name}`, line {line}, from {from}",
-                    self.group
-                ),
+                (found, kept) => {
+                    assert_eq!(found, kept, "`{} {name}`, line {line}", self.group);
+                }
             }
         }
     }
