@@ -17,6 +17,8 @@ To gate a script or CI job on `check`, `test`, `build` or `run`, add `--json` an
 
 `milkybar <command> --help` prints the same list with a description of each flag. Flags and operands can come in any order, and a flag's value is the next argument. `--color auto|always|never` works on every command.
 
+No flag chooses a language revision for a single source file. The compiler reads the file with the rules it implements.
+
 | Command | Flags | Machine-readable output |
 |---|---|---|
 | `check FILE` | `--all`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | [JSONL v2](#jsonl-v2-records) |
@@ -293,6 +295,8 @@ The recorder, `milkybar-record`, refuses a source with imports, handlers, secrec
 **Proposed, not adopted.** Nothing in this section changes a schema or a command. It collects the commitments that exist and suggests answers where there are none.
 
 A change is breaking if a consumer that followed the current contract could now fail, or could read a weaker result as a stronger one. Choose the new version before you change the producer.
+
+This covers formats and commands, not the language. Don't read it as a promise that your source will keep its meaning.
 
 | Surface | Compatible | Breaking | Basis |
 |---|---|---|---|
