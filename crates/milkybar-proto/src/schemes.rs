@@ -1,9 +1,9 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use milkybar_core::attack::Schemes;
 use milkybar_lang::value::Value;
-use milkybar_lang::{U256, ir};
+use milkybar_lang::{U256, ir, module, preview};
 use milkybar_lower::{EntryShape, LoweredSet, ceil_words};
 use milkybar_vm::{Outcome, Profile};
 
@@ -16,6 +16,38 @@ fn s_expand(prk: bytes, info: bytes, l: u64) -> bytes { return hkdf::expand(prk,
 fn s_seal(key: [u8; 32], nonce: [u8; 12], ad: bytes, m: bytes) -> bytes { return aead::enc(key, nonce, ad, m); }
 fn s_open(key: [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> bytes { return aead::dec(key, nonce, ad, c); }
 "#;
+
+const KEM: &str = "dhkem_x25519_hkdf_sha256";
+
+fn compile_wrapper(name: &str, source: &str) -> Result<ir::Program, String> {
+    let loaded = preview::check(name, |path| {
+        if path == name {
+            Some(source.to_string())
+        } else {
+            module::std_file(path)
+        }
+    });
+    let program = loaded.checked.map(|checked| checked.program);
+    program.map_err(|errors| {
+        let errors: Vec<_> = (errors.iter())
+            .map(|e| format!("{}: {}", loaded.sources.locate(e.span), e.message))
+            .collect();
+        invalid(name, &errors.join("; "))
+    })
+}
+
+fn invalid(name: &str, why: &str) -> String {
+    format!("the embedded `{name}` wrapper is invalid: {why}")
+}
+
+fn sig_source(scheme: &str) -> String {
+    format!(
+        "import \"std/mbs_{scheme}.mb\" as s;\n\
+         fn mbs_{scheme}_pk(sk: secret [u8; 32]) -> [u8; 32] {{ return s::mbs_{scheme}_pk(sk); }}\n\
+         fn mbs_{scheme}_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {{ return s::mbs_{scheme}_sign(sk, msg); }}\n\
+         fn mbs_{scheme}_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {{ return s::mbs_{scheme}_verify(pk, msg, sig); }}\n"
+    )
+}
 
 const CACHE: usize = 1 << 14;
 
@@ -65,11 +97,9 @@ impl std::fmt::Debug for LangSchemes {
 
 impl LangSchemes {
     pub fn new() -> Result<Self, String> {
-        static PROGRAM: OnceLock<Result<ir::Program, String>> = OnceLock::new();
-        let program = PROGRAM
-            .get_or_init(|| milkybar_lang::compile(SOURCE).map_err(|d| d[0].message.clone()))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        static PROGRAM: LazyLock<Result<ir::Program, String>> =
+            LazyLock::new(|| compile_wrapper("symmetric", SOURCE));
+        let program = PROGRAM.as_ref().map_err(Clone::clone)?;
         Ok(Self {
             program,
             profile: Profile {
@@ -131,31 +161,25 @@ struct SigVm {
 
 impl SigVm {
     fn of(scheme: &str) -> Option<&'static Self> {
-        static ED25519: OnceLock<Option<SigVm>> = OnceLock::new();
-        static BIP340: OnceLock<Option<SigVm>> = OnceLock::new();
-        let (slot, scheme) = match scheme {
-            "ed25519" => (&ED25519, "ed25519"),
-            "bip340" => (&BIP340, "bip340"),
-            _ => return None,
-        };
-        slot.get_or_init(|| {
-            let src = format!(
-                "import \"std/mbs_{scheme}.mb\" as s;\n\
-                 fn mbs_{scheme}_pk(sk: secret [u8; 32]) -> [u8; 32] {{ return s::mbs_{scheme}_pk(sk); }}\n\
-                 fn mbs_{scheme}_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {{ return s::mbs_{scheme}_sign(sk, msg); }}\n\
-                 fn mbs_{scheme}_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {{ return s::mbs_{scheme}_verify(pk, msg, sig); }}\n"
-            );
-            Some(Self {
-                scheme,
-                program: milkybar_lang::compile(&src).ok()?,
-                profile: Profile {
-                    gas_schedule_id: 2,
-                    ..Profile::researcher(1 << 32)
-                },
-                sets: Mutex::default(),
-            })
-        })
-        .as_ref()
+        static ED25519: LazyLock<SigVm> = LazyLock::new(|| SigVm::new("ed25519"));
+        static BIP340: LazyLock<SigVm> = LazyLock::new(|| SigVm::new("bip340"));
+        match scheme {
+            "ed25519" => Some(&*ED25519),
+            "bip340" => Some(&*BIP340),
+            _ => None,
+        }
+    }
+
+    fn new(scheme: &'static str) -> Self {
+        Self {
+            scheme,
+            program: compile_wrapper(scheme, &sig_source(scheme)).unwrap_or_else(|e| panic!("{e}")),
+            profile: Profile {
+                gas_schedule_id: 2,
+                ..Profile::researcher(1 << 32)
+            },
+            sets: Mutex::default(),
+        }
     }
 
     fn set(&self, words: u64) -> Option<Arc<LoweredSet>> {
@@ -244,7 +268,7 @@ impl LangSchemes {
             .iter()
             .map(|a| array(a, 32))
             .collect::<Option<Vec<_>>>()?;
-        let out = KemVm::get()?.call(name, values).map(|o| match op {
+        let out = KEM_VM.call(name, values).map(|o| match op {
             "key" | "decaps" if o.first() == Some(&1) => o[1..].to_vec(),
             "key" | "decaps" => Vec::new(),
             _ => o,
@@ -258,6 +282,8 @@ struct KemVm {
     set: LoweredSet,
     profile: Profile,
 }
+
+static KEM_VM: LazyLock<KemVm> = LazyLock::new(KemVm::new);
 
 const KEM_SOURCE: &str = r#"import "std/dhkem_x25519_hkdf_sha256.mb" as q;
 
@@ -274,19 +300,16 @@ fn k_decaps(sk: [u8; 32], c: [u8; 32]) -> [u8; 33] { return k_out(q::decaps(sk, 
 "#;
 
 impl KemVm {
-    fn get() -> Option<&'static Self> {
-        static KEM: OnceLock<Option<KemVm>> = OnceLock::new();
-        KEM.get_or_init(|| {
-            let program = milkybar_lang::compile(KEM_SOURCE).ok()?;
-            let profile = Profile {
-                gas_schedule_id: 2,
-                ..Profile::researcher(1 << 32)
-            };
-            let entries = ["k_pk", "k_encaps", "k_key", "k_decaps"].map(|n| (n, EntryShape::new()));
-            let set = milkybar_lower::lower_entries(&program, &entries, &profile).ok()?;
-            Some(Self { set, profile })
-        })
-        .as_ref()
+    fn new() -> Self {
+        let program = compile_wrapper(KEM, KEM_SOURCE).unwrap_or_else(|e| panic!("{e}"));
+        let profile = Profile {
+            gas_schedule_id: 2,
+            ..Profile::researcher(1 << 32)
+        };
+        let entries = ["k_pk", "k_encaps", "k_key", "k_decaps"].map(|n| (n, EntryShape::new()));
+        let set = milkybar_lower::lower_entries(&program, &entries, &profile)
+            .unwrap_or_else(|errors| panic!("{}", invalid(KEM, &errors[0].kind.to_string())));
+        Self { set, profile }
     }
 
     fn call(&self, name: &str, args: Vec<Value>) -> Option<Vec<u8>> {
@@ -353,7 +376,7 @@ impl Schemes for LangSchemes {
     }
 
     fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
-        if scheme == "dhkem_x25519_hkdf_sha256" {
+        if scheme == KEM {
             return self.kem(op, args);
         }
         let vm = SigVm::of(scheme)?;
@@ -380,5 +403,51 @@ impl Schemes for LangSchemes {
         let out = vm.call(name, values, words);
         self.remember(key, out.clone());
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn without_spans(program: &ir::Program) -> String {
+        let text = milkybar_lang::pretty_program(program);
+        let mut parts = text.split(" /* @");
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |text, part| {
+            text + part.split_once(" */").expect("a span ends").1
+        })
+    }
+
+    #[test]
+    fn both_frontends_read_the_same_program_from_each_wrapper() {
+        for (name, source) in [
+            ("symmetric", SOURCE.to_string()),
+            ("ed25519", sig_source("ed25519")),
+            ("bip340", sig_source("bip340")),
+            (KEM, KEM_SOURCE.to_string()),
+        ] {
+            let unified = compile_wrapper(name, &source).unwrap();
+            let legacy = milkybar_lang::compile(&source).unwrap();
+            let [legacy, unified] = [&legacy, &unified].map(without_spans);
+            for (old, new) in legacy.lines().zip(unified.lines()) {
+                assert_eq!(old, new, "{name}");
+            }
+            assert_eq!(legacy.lines().count(), unified.lines().count(), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_wrapper_is_named_with_the_place_of_its_error() {
+        let import = "import \"std/hmac_sha256.mb\" as hmac;\n";
+        for (rest, line) in [
+            ("fn f() -> u8 { return hmac::absent(); }", 2),
+            ("fn f() -> u8 {\n    return true;\n}", 3),
+            ("fn f() -> u8 { return 0u8;", 2),
+        ] {
+            let error = compile_wrapper("broken", &format!("{import}{rest}")).unwrap_err();
+            let place = format!("the embedded `broken` wrapper is invalid: broken:{line}:");
+            assert!(error.starts_with(&place), "{error}");
+        }
     }
 }
