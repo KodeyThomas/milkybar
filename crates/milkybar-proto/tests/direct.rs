@@ -130,14 +130,19 @@ fn rejection<'p>(program: &'p Program, run: &Run, role: usize) -> (&'p str, Asse
 const CLIENT: usize = 0;
 const SERVER: usize = 1;
 
-/// Requires that each instruction of an entry belongs to a statement of the protocol, that each
-/// statement and message has an instruction, and that each rejection tag names its function.
+/// Requires that each instruction of an entry belongs to a statement of the protocol, or to the
+/// block of an entry without statements, that each statement and message has an instruction, and
+/// that each rejection tag names its function.
 fn assert_attributed(source: &str, program: &Program, artifacts: &Artifacts) {
     let plan = program.plan().unwrap();
     let checks = plan.global.iter().flat_map(|global| &global.asserts);
     let computed = plan.sequence.computations.iter().chain(checks);
     let sent = plan.sequence.messages.iter().map(|message| message.span);
     let statements: Vec<_> = computed.map(ir::Stmt::span).chain(sent).collect();
+    let empty: Vec<_> = (plan.sequence.transitions.iter())
+        .filter(|entry| entry.body.is_empty())
+        .map(|entry| entry.span)
+        .collect();
     let mut attributed = vec![false; statements.len()];
     for set in artifacts.all() {
         let entries: BTreeSet<_> = (set.functions.iter())
@@ -150,7 +155,7 @@ fn assert_attributed(source: &str, program: &Program, artifacts: &Artifacts) {
             .peekable();
         assert!(positions.peek().is_some(), "{source}");
         for pos in positions {
-            let mut is_inside = false;
+            let mut is_inside = empty.contains(&pos.span);
             for (statement, found) in statements.iter().zip(&mut attributed) {
                 if statement.start <= pos.span.start && pos.span.end <= statement.end {
                     (*found, is_inside) = (true, true);

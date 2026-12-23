@@ -493,6 +493,24 @@ fn unified_roles_match_the_runtime() {
     assert_most_run(sweep_unified(&replay::examples(), group::Profile::LEGACY));
 }
 
+/// The examples over no group that run. The generator never read them as such, so the kept list of
+/// runnable examples does not have them.
+const GROUPLESS: &[&str] = &["examples/primitives/hash_commit.mb"];
+
+#[test]
+fn unified_groupless_roles_match_the_runtime() {
+    let examples = replay::examples();
+    let runs = in_parallel(&examples, |(name, source)| {
+        let root = passing(Frontend::Unified, source, group::Profile::NONE);
+        root.map(|_| name.clone())
+    });
+    let mut runs: Vec<_> = runs.into_iter().flatten().collect();
+    runs.sort_unstable();
+    assert_eq!(runs, GROUPLESS);
+    let checked = sweep_unified(&examples, group::Profile::NONE);
+    assert_eq!(checked, GROUPLESS.len());
+}
+
 fn secp256k1_examples() -> Vec<(String, String)> {
     [replay::examples(), replay::twins()].concat()
 }
