@@ -4,7 +4,7 @@
 
 **Owner** — frontend, with protocol and engine reviewers. **Depends on** — P11 for integers, arrays, structures and fields.
 
-Nothing outside this repository depends on the old syntax, so it does not have to stay accepted. Convert the examples to the unified syntax, then delete the old frontends. Where another plan page still promises unchanged legacy output or a compatibility wrapper, this page replaces it.
+Nothing outside this repository depends on the old syntax, so it does not have to stay accepted. The examples are converted to the unified syntax, and both old frontends are [deleted](#what-can-be-deleted). Where another plan page still promises unchanged legacy output or a compatibility wrapper, this page replaces it.
 
 | No longer required | Still required |
 |---|---|
@@ -93,7 +93,7 @@ The tool that printed a legacy file in the converted form is deleted. What it ga
 
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because the old parser still reads it. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
+Every module in `lib/lang` and `examples/lang` is converted in place. Until the old parser was deleted, a test required the same typed program of each from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
 
 A protocol root is converted in place by the change that lands the last family it needs. All 177 are converted, and 82 of them needed no change. The legacy parser could not read a function outside a protocol, so the tests of `milkybar-core` use the old text of the 21 that have one.
 
@@ -110,14 +110,19 @@ The legacy results of `scan`, `run`, `fuzz` and `compile` are kept in [tests/fro
 
 ## What can be deleted
 
-The commands `compile`, `vm-run`, `lex`, `parse`, `lang`, `lower compile`, `lower run` and `lower run-tests`, the option `--unified` and check JSON v1 are gone since the [default switch](10-release.md#retired-commands). The generator of `milkybar-proto`, the paths that compiled its text and the translation of a legacy protocol to a plan are gone too, and so are the lexer, the parser and the helper expansion of `milkybar-core`. What is left are the parser and the loader of the implementation language.
+The commands `compile`, `vm-run`, `lex`, `parse`, `lang`, `lower compile`, `lower run` and `lower run-tests`, the option `--unified` and check JSON v1 are gone since the [default switch](10-release.md#retired-commands). The generator of `milkybar-proto`, the paths that compiled its text and the translation of a legacy protocol to a plan are gone too, and so are the lexer, the parser and the helper expansion of `milkybar-core`. The lexer, the parser and the loader of the implementation language in `milkybar-lang` went last. Nothing is left to delete.
 
-Delete a part once everything in the second column has moved. The last column names the final family it waits for.
+These comparisons with that loader passed in [CI run 51430501851](https://github.com/KodeyThomas/milkybar/actions/runs/51430501851) on `8e60fc98c`, a commit on `main` that still has it. Their inputs change with the library and the compiler, so their results are not kept:
 
-| Part | Still used by | After |
-|---|---|---|
-| Implementation lexer and parser, `milkybar-lang` `lexer.rs`, `token.rs`, `parser.rs` | `audit.rs` and tests. One of them, [`direct.rs`](../../crates/milkybar-proto/tests/direct.rs), uses its counter to show that a direct run reads no generated text. The unified parser already calls it for numbers, so keep that part. | All module families and those uses |
-| Loader, `module.rs` `compile_root` and `compile_bundle` | The same. Path handling stays. | With that parser |
+| Comparison of both frontends | What checks its subject now |
+|---|---|
+| `preview_library.rs` `every_module_is_the_same_program_in_both_frontends`: each library module without traits and each file of `examples/lang` | [`check-lower-libs.sh`](../../scripts/check-lower-libs.sh) runs their tests on the interpreter and the VM, and pins the gas. `check-lang-libs.sh` and `check-lang-signatures.py` use public vectors. `every_bundle_lowers_as_its_concatenation` in `milkybar-lower` |
+| `contract.rs` `the_contracts_are_the_same_through_the_legacy_frontend`: the definitions of the precompiles | [`prims.rs`](../../crates/milkybar-lower/tests/prims.rs) in `milkybar-lower`: each definition on the interpreter, the VM and the precompile, and `only_the_contract_definition_is_a_precompile` |
+| `runtime.rs` `the_runtime_is_the_same_through_the_legacy_frontend`: the functions for wide integers and fields | `wide.rs`, `wide_fields.rs` and `wide_fuzz.rs` in `milkybar-lower`, on the interpreter and the VM. `the_runtime_keeps_its_secret_operands_secret` compiles the same widths and moduli |
+
+The parser reads a number with `literal.rs` instead of that lexer. [Run 51431572371](https://github.com/KodeyThomas/milkybar/actions/runs/51431572371) on `292287d49` compared the two before the lexer was deleted. On 1,456,169 texts they gave the same value, or the same code, message and place. The tests of `literal.rs` passed with both.
+
+What the old parser reads as a type is [kept](../../crates/milkybar-lang/tests/kept/provenance.txt) for texts that never change.
 
 `milkybar-lower-manifest-4`, `milkybar-lower-map-2` and `milkybar-proto-manifest-5` stay, because unified builds contain them. The readers of `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` and `milkybar-lower-map-1` stay for older builds ([O7](SPEC.md#persistent-artifact-compatibility)). Their writers went with `compile` and `lower compile`, and unit tests of the readers keep a copy. [Artifacts that earlier compilers wrote](../../crates/milkybar-cli/tests/fixtures/artifacts) are kept as files, so their tests need no writer. Do not regenerate them.
 

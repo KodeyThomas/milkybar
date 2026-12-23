@@ -299,7 +299,7 @@ The analyzer also refuses an acting role without state (`M1001`) and two roles w
 have one name (`M1002`). Both are ignored, since the direct lowering runs a role without state and
 checks the names of its entries itself. Any other error means that the translation is wrong. It is
 reported as `L0460`, so such a mistake refuses a program and never accepts one. `tests/secrecy_messages.rs` compares the tree, the codes and the
-sites with those of the legacy frontend.
+sites with the kept ones of the legacy frontend.
 
 `Plan::validate` checks a plan against its program without trusting the builder:
 indices, owners, initialisation order, one send and one delivery per message,

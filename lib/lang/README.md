@@ -92,7 +92,7 @@ milkybar test lib/lang/ed25519.mb --interpreter --fuel 2000000000 --mem 26843545
 
 No Rust file changes.
 
-1. Write the source file in this directory or a subdirectory. The old parser of the implementation language and the one of the [language](../../docs/single-language/SPEC.md) must read it as the same program, unless it declares a `trait`. Such a file goes into `unified/`, which the scripts for implementation files skip (`cargo test -p milkybar-lang --test preview_library`), so give a local that starts from a byte literal its type: `let b: bytes = b"..";`. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
+1. Write the source file in this directory or a subdirectory. A file that declares a `trait` goes into `unified/`, which the scripts for implementation files skip. Its tests run with `cargo test -p milkybar-lang --test preview_library`. Give a local that starts from a byte literal the type of a buffer, if it is one: `let b: bytes = b"..";`. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
 2. Add a line to `manifest.txt`: the path programs import, then the source file relative to this directory.
 
    ```text

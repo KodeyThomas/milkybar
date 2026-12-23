@@ -176,7 +176,7 @@ impl<N: Size> Checker<'_, N> {
     ) -> Option<ir::Expr<N>> {
         let len = value.len() as u64;
         match expected {
-            Some(ty) if self.is_mixed() && *ty != Type::Bytes => {
+            Some(ty) if *ty != Type::Bytes => {
                 if *ty == Type::bytes(len) {
                     return Some(byte_array(value, span));
                 }
@@ -196,11 +196,11 @@ impl<N: Size> Checker<'_, N> {
                 self.errors.push(self.with_declarations(error, &[ty]));
                 None
             }
-            None if self.is_mixed() => {
+            None => {
                 let id = self.literal_bytes(value, span)?;
                 Some(self.wrapped(id, byte_array(value, span), span))
             }
-            _ => Some(ir::Expr::Bytes {
+            Some(_) => Some(ir::Expr::Bytes {
                 value: value.to_vec(),
                 span,
             }),
@@ -215,17 +215,15 @@ impl<N: Size> Checker<'_, N> {
     ) -> Option<ConstValue> {
         let len = value.len() as u64;
         let literal = match expected {
-            None if self.is_mixed() => {
+            None => {
                 let id = self.literal_bytes(value, span)?;
                 ConstValue::Struct(id, vec![const_bytes(value)])
             }
-            Some(ty) if self.is_mixed() && *ty == Type::bytes(len) => const_bytes(value),
-            Some(ty @ Type::Struct(id))
-                if self.is_mixed() && self.width_of(ty) == Some(&len.into()) =>
-            {
+            Some(ty) if *ty == Type::bytes(len) => const_bytes(value),
+            Some(ty @ Type::Struct(id)) if self.width_of(ty) == Some(&len.into()) => {
                 ConstValue::Struct(*id, vec![const_bytes(value)])
             }
-            _ => ConstValue::Bytes(value.to_vec()),
+            Some(_) => ConstValue::Bytes(value.to_vec()),
         };
         self.charge_const_size(const_words(&literal), span)?;
         Some(literal)
@@ -380,7 +378,7 @@ impl<N: Size> Checker<'_, N> {
 
     fn known_width(&mut self, e: &Expr, scope: &Scope<N>) -> Option<N> {
         match e {
-            Expr::Bytes { value, .. } if self.is_mixed() => Some((value.len() as u64).into()),
+            Expr::Bytes { value, .. } => Some((value.len() as u64).into()),
             _ => {
                 let ty = self.known_type(e, scope)?;
                 self.width_of(&ty).cloned()

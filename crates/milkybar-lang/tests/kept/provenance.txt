@@ -14,12 +14,19 @@ type is split, which gives 89,067 types and 391,123 errors.
 Written by CI run 51414797640 from ba96170ced1ff04657f2d7db7788e625071a9f1f, the head of the branch
 scratch/r7-type-records, which adds only the writing to the tests of
   d57b6e6c1b0392cabeb2e7164378fc637cac05b0
+The run has the conclusion failure. The file was written, written again and compared with the unified
+parser before that, and all of it passed. Only a new test in preview_syntax.rs failed,
+only_a_variable_and_its_parts_can_be_assigned_to, which expected an error at byte 3 that is at byte 15.
+It reads no kept file, and #540 corrected it.
+
 The writer calls the legacy parser alone. That run wrote the file twice with the same result, and the
 unified parser gave the same types, places and errors for every text. The parser is lexer.rs and
 token.rs of milkybar-lang as last changed in 1128b5ba35a3604551b6b5d1f59c25a376ee6401, and parser.rs as
 last changed on main in
   603a7ef7ff23fc8317460714a6b10775364ec85b
-without the function `place`, which moved to ast.rs.
+without the function `place`, which moved to ast.rs. All three files are deleted. This commit on
+main still has them:
+  8e60fc98c196907c93f74daa9b4a13d9b91725ac
 
 The corpus changes, so nothing of it is kept here. In that run both parsers also read the same at every
 token of its 467 files. The numbers of the legacy one, with the SHA-256 of the files and of what it read:

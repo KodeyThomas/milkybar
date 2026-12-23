@@ -25,9 +25,6 @@ impl Group {
 
 impl<N: Size> Checker<'_, N> {
     pub(super) fn find_groups(&mut self) {
-        if !self.is_mixed() {
-            return;
-        }
         let known = Curve::ALL.into_iter().filter_map(|curve| {
             Some(Group {
                 curve,

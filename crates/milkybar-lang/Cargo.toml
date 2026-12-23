@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "VM-independent front end of the Milkybar implementation tier: lexer, parser, type checker, typed IR, pretty-printer, and reference interpreter."
+description = "VM-independent front end of the Milkybar language: parser, type checker, typed IR, pretty-printer, and reference interpreter."
 build = "build/main.rs"
 
 [dependencies]

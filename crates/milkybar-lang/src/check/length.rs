@@ -241,13 +241,6 @@ fn describe(value: &ConstValue) -> &'static str {
 
 impl<'a, N: Size> Checker<'a, N> {
     pub(super) fn constant(&self, name: &str) -> Option<&ir::ConstDef<N>> {
-        if self
-            .const_ids
-            .get(name)
-            .is_some_and(|&k| k >= self.visible_consts)
-        {
-            return None;
-        }
         self.consts.iter().find(|c| c.name == name)
     }
 
@@ -298,23 +291,12 @@ impl<'a, N: Size> Checker<'a, N> {
                     self.define_struct(decl);
                 }
             }
-            Item::Const(k) => {
-                if self.field_slots.is_some() {
-                    self.visible_consts = k;
-                }
-                self.eval_const_decl(&ast.consts[k]);
-            }
-            Item::Field(f) => {
-                if let Some(slots) = self.field_slots {
-                    self.visible_consts = slots[f];
-                }
-                self.check_field_decl(&ast.fields[f]);
-            }
+            Item::Const(k) => self.eval_const_decl(&ast.consts[k]),
+            Item::Field(f) => self.check_field_decl(&ast.fields[f]),
         }
-        self.visible_consts = usize::MAX;
     }
 
-    pub(super) fn eval_consts_by_need(&mut self) {
+    pub(super) fn eval_consts(&mut self) {
         let mut order = Order::default();
         let consts = (0..self.ast.consts.len()).map(Item::Const);
         for item in consts.chain((0..self.ast.fields.len()).map(Item::Field)) {
@@ -392,13 +374,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     out.push(Item::Alias(k));
                 } else if let Some(&decl) = self.generic_structs.get(name) {
                     out.push(Item::Generic(decl));
-                } else if let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
-                    && match (self.field_slots, item) {
-                        (None, _) => true,
-                        (Some(slots), Item::Const(k)) => slots[f] <= k,
-                        (Some(_), _) => false,
-                    }
-                {
+                } else if let Some(f) = self.ast.fields.iter().position(|f| f.name == name) {
                     out.push(Item::Field(f));
                 }
             }
@@ -704,9 +680,8 @@ impl<'a, N: Size> Checker<'a, N> {
         if let Some(&k) = self.const_ids.get(name) {
             if let Some(cycle) = self.arrange(Item::Const(k), &mut Order::default()) {
                 self.cyclic_length(name, &cycle, span);
-                return None;
             }
-            return (k >= self.visible_consts).then_some(());
+            return None;
         }
         let kind = if self.ast.funcs.iter().any(|f| f.name == name) {
             "a function"

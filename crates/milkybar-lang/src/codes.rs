@@ -47,11 +47,9 @@ pub const IMPORT_NOT_FOUND: &str = "L0440";
 pub const IMPORT_CYCLE: &str = "L0441";
 pub const IMPORT_PATH: &str = "L0442";
 pub const IMPORT_ALIAS: &str = "L0443";
-pub const UNRESOLVED_PATH: &str = "L0444";
 pub const PRIVATE_ITEM: &str = "L0445";
 pub const PRIVATE_IN_PUBLIC: &str = "L0446";
 pub const PUB_MISPLACED: &str = "L0447";
-pub const LEGACY_AMBIGUOUS: &str = "L0448";
 pub const IMPORTED_ENTRY: &str = "L0449";
 pub const UNUSED_IMPORT: &str = "L0450";
 pub const UNUSED_ITEM: &str = "L0451";
@@ -148,11 +146,9 @@ pub const ALL: &[&str] = &[
     IMPORT_CYCLE,
     IMPORT_PATH,
     IMPORT_ALIAS,
-    UNRESOLVED_PATH,
     PRIVATE_ITEM,
     PRIVATE_IN_PUBLIC,
     PUB_MISPLACED,
-    LEGACY_AMBIGUOUS,
     IMPORTED_ENTRY,
     UNUSED_IMPORT,
     UNUSED_ITEM,

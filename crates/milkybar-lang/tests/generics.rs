@@ -1550,17 +1550,14 @@ test \"t\" {{
     let files = [("main.mb", source.as_str())];
     let loaded = check("main.mb", |path| find(&files, path));
     let checked = loaded.checked.unwrap();
-    let unified = audit::report(&loaded.sources, &[&*checked.audited()], &[]);
-    let legacy = audit::Bundle::new(files).audit(&[]).unwrap();
-    for report in [unified, legacy] {
-        for release in [
-            "in `unused`: \"never called\"",
-            "in `twice`: \"called twice\"",
-        ] {
-            assert_eq!(report.matches(release).count(), 1, "{report}");
-        }
-        assert!(report.ends_with("2 declassification(s), 0 secrecy error(s), 0 warning(s)\n"));
+    let report = audit::report(&loaded.sources, &[&*checked.audited()], &[]);
+    for release in [
+        "in `unused`: \"never called\"",
+        "in `twice`: \"called twice\"",
+    ] {
+        assert_eq!(report.matches(release).count(), 1, "{report}");
     }
+    assert!(report.ends_with("2 declassification(s), 0 secrecy error(s), 0 warning(s)\n"));
 }
 
 #[test]

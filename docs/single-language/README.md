@@ -12,7 +12,7 @@ To write programs, follow the [tutorials](../tutorials/README.md). The [specific
 
 - One frontend, in `milkybar-lang`, reads every source file. `milkybar-core` holds the protocol analyzer and attack engine. Each semantic rule has one owner.
 - There is one source language and two representations. Typed expressions describe local computation. A protocol plan describes which role runs each computation, when it runs and what it can observe.
-- No command accepts the older protocol and implementation syntaxes. [Legacy retirement](01c-legacy-retirement.md) is the plan for removing what is left of them.
+- No command accepts the older protocol and implementation syntaxes. Their frontends are deleted. [Legacy retirement](01c-legacy-retirement.md) says what was removed and which evidence is kept.
 
 ## Reference pages
 

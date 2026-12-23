@@ -19,7 +19,7 @@ Keep `milkybar-cert` independent. The [existing crate edges](../../crates/milkyb
 
 ## Build it incrementally
 
-1. Extend the [current loader](../../crates/milkybar-lang/src/module.rs) with a resolved-module result. Preserve `compile_root` as a compatibility wrapper. Retain original definition sites and distinguish names from their serialized spellings.
+1. Extend the [current loader](../../crates/milkybar-lang/src/module.rs) with a resolved-module result. Retain original definition sites and distinguish names from their serialized spellings.
 2. Have proto resolve role declarations and provide scoped local bindings to the language expression checker. Protocol-specific names resolve through a narrow interface. Each expression receives one semantic type and one originating site.
 3. Produce a checked program containing typed definitions, tests and protocol plans. A plan records role IDs, storage lifetime, message IDs, ordered entries, source spans and references to typed computations. Retain bindings and effects through lowering.
 4. Provide checked constructors for [executable IR](../../crates/milkybar-lang/src/ir.rs). Validate indices, visibility, layouts, labels and effects before use. Separate validation from emitting code. Never construct a successful checked program from diagnostics containing errors.

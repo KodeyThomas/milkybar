@@ -7,7 +7,7 @@ use frontends::compile;
 use marks::{assert_places, unmarked};
 use milkybar_lang::module::{canonical, check_entry, relative};
 use milkybar_lang::preview::{self, Loaded};
-use milkybar_lang::{codes, compile_bundle, module, pretty_program, stdlib};
+use milkybar_lang::{codes, module, pretty_program, stdlib};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
     preview::check(files[0].0, |p| {
@@ -148,63 +148,6 @@ fn diagnostics_name_an_item_by_the_path_of_another_module() {
     assert!(err.contains("no field `y` on struct `a.mb::P`"), "{err}");
 }
 
-fn bundle(line: &[&str], root: &str, files: &[(&str, &str)]) -> milkybar_lang::Loaded {
-    compile_bundle(line, root, |p| {
-        files
-            .iter()
-            .find(|(n, _)| *n == p)
-            .map(|(_, t)| t.to_string())
-    })
-}
-
-#[test]
-fn a_legacy_line_means_its_concatenation() {
-    let files = [
-        (
-            "root.mb",
-            "fn f() -> u8 { return g() + K; }\ntest \"root\" { assert(f() == 9u8); }",
-        ),
-        (
-            "a.mb",
-            "const K: u8 = 4;\ntest \"dropped\" { assert(false); }",
-        ),
-        ("b.mb", "fn g() -> u8 { return h() + K; }"),
-        ("c.mb", "fn h() -> u8 { return 1u8; }"),
-    ];
-    let program = bundle(&["a.mb", "b.mb", "c.mb"], "root.mb", &files)
-        .program
-        .expect("checks");
-    let names: Vec<&str> = program.funcs.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["b.mb::g", "c.mb::h", "f"]);
-    let run = milkybar_lang::run_tests(&program, &Default::default());
-    assert_eq!(run.len(), 1, "only the root's tests");
-    assert!(
-        matches!(run[0].outcome, milkybar_lang::interpret::Outcome::Ok { .. }),
-        "{run:?}"
-    );
-}
-
-#[test]
-fn a_file_that_imports_sees_only_its_imports() {
-    let files = [
-        ("root.mb", "fn f() -> u8 { return g(); }"),
-        ("a.mb", "pub fn h() -> u8 { return 1u8; }"),
-        (
-            "b.mb",
-            "import \"a.mb\" as a;\npub fn g() -> u8 { return h(); }",
-        ),
-    ];
-    let loaded = bundle(&["a.mb", "b.mb"], "root.mb", &files);
-    let err: String = loaded
-        .program
-        .unwrap_err()
-        .iter()
-        .map(|d| loaded.sources.render(d))
-        .collect();
-    assert!(err.contains("unknown function `h`"), "{err}");
-    assert!(err.contains("--> b.mb:2:"), "{err}");
-}
-
 #[test]
 fn an_imported_module_sees_only_its_own_imports() {
     let root = "import \"a.mb\" as a;\nimport \"b.mb\" as b;\n\
@@ -220,33 +163,6 @@ fn an_imported_module_sees_only_its_own_imports() {
         assert!(err.contains(message), "{err}");
         assert!(err.contains("--> b.mb:2:"), "{err}");
     }
-}
-
-#[test]
-fn l0448_a_legacy_name_from_two_files() {
-    let files = [
-        ("root.mb", "fn f() -> u8 { return g(); }"),
-        ("a.mb", "fn g() -> u8 { return 1u8; }"),
-        ("b.mb", "fn g() -> u8 { return 2u8; }"),
-    ];
-    let loaded = bundle(&["a.mb", "b.mb"], "root.mb", &files);
-    let err: String = loaded
-        .program
-        .unwrap_err()
-        .iter()
-        .map(|d| loaded.sources.render(d))
-        .collect();
-    assert!(err.contains("error[L0448]"), "{err}");
-    assert!(
-        err.contains("`g` is defined in `a.mb` and in `b.mb`"),
-        "{err}"
-    );
-    let files = [
-        ("root.mb", "fn g() -> u8 { return 3u8; }"),
-        files[1],
-        files[2],
-    ];
-    assert!(bundle(&["a.mb", "b.mb"], "root.mb", &files).program.is_ok());
 }
 
 #[test]
@@ -677,25 +593,6 @@ fn a_library_module_has_no_unused_item() {
         found.extend(warnings.map(|w| format!("{root}: {}", w.message)));
     }
     assert_eq!(found, [""; 0]);
-}
-
-#[test]
-fn l0451_not_in_a_transitional_bundle() {
-    let files = [
-        ("m.mb", "fn f() -> u8 { return g(); }"),
-        (
-            "a.mb",
-            "fn g() -> u8 { return 1; }\nfn unused() -> u8 { return 2; }",
-        ),
-    ];
-    let loaded = compile_bundle(&["a.mb"], "m.mb", |p| {
-        files
-            .iter()
-            .find(|(n, _)| *n == p)
-            .map(|(_, t)| t.to_string())
-    });
-    assert!(loaded.program.is_ok());
-    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 }
 
 fn passes(files: &[(&str, &str)]) {

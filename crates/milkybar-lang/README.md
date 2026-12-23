@@ -1,7 +1,7 @@
 # milkybar-lang
 
-The VM-independent front end of the implementation tier: lexer, parser, type
-checker, typed IR (`ir.rs`), pretty-printer and reference interpreter.
+The VM-independent front end: parser, type checker, typed IR (`ir.rs`),
+pretty-printer and reference interpreter.
 `milkybar-lower` compiles the typed IR to `milkybar-vm` bytecode. The libraries
 written in the language are in `lib/lang/` (see its README). The crate has no
 dependencies.
@@ -108,15 +108,14 @@ every value of their parameters. An expression without parameters becomes a
 number. `integer.rs` holds the exact integers and shares its limb loops
 (`limbs.rs`) with `U256`.
 
-The check settles constants on demand only for lengths written as expressions.
-It orders the constants and structs such a length needs with an iterative
-walk, which also finds the cycles, and evaluates everything else in source
-order, so a program with only literal lengths is checked as it always was.
+The check orders constants, structs and fields by what each one needs, with an
+iterative walk that also finds the cycles. A constant may use one that is
+declared later.
 
 ## Wide integers
 
-`UInt<B>` and `Int<B>` are the unsigned and the signed integers of B bits, in
-both frontends (T6 to T8 of the unified language specification):
+`UInt<B>` and `Int<B>` are the unsigned and the signed integers of B bits (T6 to
+T8 of the language specification):
 
 ```text
 const WIDTH: usize = 512;
@@ -154,7 +153,7 @@ A width that is not a constant of an unsigned type has the codes of a bad length
 
 `max_integer_bits` is the most bits that an integer type, a field modulus or a
 `nat` argument may have. A profile sets it, and the caller passes it to
-`preview::check_within` or `compile_within`. The other entry points use
+`preview::check_within`. `preview::check` uses
 `wide::DEFAULT_INTEGER_BITS`, 4,096. No profile allows more than
 `wide::MAX_INTEGER_BITS`, 65,536.
 
@@ -532,12 +531,11 @@ then come:
 Both lists are in source order. The golden lists in `tests/audit/` hold this
 output for every `lib/lang` bundle: the nine of §4, with their entry
 parameters marked `secret`, and `prims`, `keccak`, `sha256` and `sha512` on
-their own. `tests/audit_libs.rs` compares them byte for byte, so a new
-`declassify` or a changed secret flow in `lib/lang` shows up in review as a
-diff. After an intended change, regenerate them all with
-`MILKYBAR_BLESS=1 cargo test -p milkybar-lang --test audit_libs`. The first
-line of each list is also the command that reproduces it, run from
-`lib/lang`.
+their own. `tests/audit_libs.rs` compares every line with them, in any order and
+without the path before an imported name, so a new `declassify` or a changed
+secret flow in `lib/lang` shows up in review as a diff. After an intended
+change, write the lists that differ again with
+`MILKYBAR_BLESS=1 cargo test -p milkybar-lang --test audit_libs`.
 
 The design lives in this crate rather than in `lib/lang/README.md` because the
 rules are part of the type checker. `lib/lang/README.md` will gain one
@@ -1933,14 +1931,14 @@ Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
-**As implemented (M3).** `milkybar_lang::compile_root(root, resolve)` (module
-`module`) loads the root and its imports, resolves names and paths, and checks
-the flattened program; it returns the program, the `SourceMap` and the
-warnings. `compile(source)` is `compile_root` with only `std/` resolving. Only
-the root's `test` blocks are kept; an imported module's tests are neither
-checked nor run. A loader error (L0440–L0443, or a parse error in any module)
-stops before resolution, and a resolution error (L0444–L0446) before the
-checker. L0452 compares file text: two paths whose files have identical text
+The first loader of this design is deleted, and so are the lexer and the parser
+that only it used. `preview::check` does their work.
+
+**As implemented (M3).** `preview::check(root, resolve)` loads the root and its
+imports, resolves names and paths, and checks the flattened program; it returns
+the program with its warnings and the `SourceMap`. The root's `test` blocks run.
+Those of an imported module are checked and do not run. L0452 compares file
+text: two paths whose files have identical text
 warn. `module::check_entry` gives L0449, and `milkybar-lower` rejects an
 imported entry with it. Precompile recognition matches a `prim_*` by the last
 segment of its IR name and drops module prefixes from the contract renderings;
@@ -1960,40 +1958,11 @@ file, the root, so a pc or `assert` tag in an imported module gets line 0
 (unknown) until WS18 M2 adds a `files` table. `lang audit` still takes a list
 of files.
 
-**As implemented (M5).** `compile_bundle(line, root, resolve)` loads `root`
-after the files of a manifest line, each its own module, flattened in line
-order with the root last; `compile_root` is `compile_bundle` with an empty
-line. The root keeps offset 0 and its tests. A legacy file (one with no
-`import`) sees every item of the line's **other** files, not only the earlier
-ones: the protocol lines need it, since `mb_ristretto255.mb` calls
-`mb_protocol.mb`'s framing helpers in the `Protocol` line (§1's cycle), and
-it makes a legacy line mean exactly its concatenation. Its own items come
-first; a name that two other files define is L0448 where it is used, so an
-unused clash is no error. `milkybar lang check/run/ir` and the `lower`
-commands take `--bundle NAME`: the file comes after that bundle's files from
-the embedded `lib/lang`, except the bundle's last file when the root has its
-file name, so `lower run-tests lib/lang/ecdsa_secp256k1.mb --bundle ECDSA` runs
-the line as written. Every bundle lowers through `compile_bundle` to the same
-test-driver bytes and gas as its concatenation at both ISAs
-(`milkybar-lower/tests/modules.rs`). `check-lower-libs.sh` (bundles and
-`--gas-report` roots), `check-lang-libs.sh`'s self-tests, `isa_stability.rs`
-and `constant_time.rs` load bundles this way. Diagnostics show names as the
-module they point into wrote them: an IR name `PATH::item` reads `item` for
-the module's own items (and a legacy file's line) and `alias::item` for an
-import's, so an undefined `y` in `lib/math.mb` reads ``unknown variable or
-constant `y` ``.
-
-Not moved in M5, each for a reason: `milkybar-proto` and `milkybar-fuzz` keep
-the prelude. `milkybar compile` writes the generated program as one
-self-checking `.mb` file, and the manifest's `source_map`, the sidecars and
-the host map pcs to lines of that file; a generated root that only compiles
-inside a bundle would break all three. They move in M7(d), when the
-generator emits imports. `gen-lang-vectors.py` and `check-lang-signatures.py`
-stay on concatenation until their roots can import `pub` items (M7(b) and
-M7(c), §6).
-The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
-analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
-concatenated AST, which is its subject.
+**M5 is removed.** Until every library imported what it uses, a list of files
+without imports could be loaded as one program, a transitional bundle. L0448
+reported a name that two of them define, and is retired.
+`milkybar-lower/tests/modules.rs` still checks that each library lowers to the
+bytes and gas of its concatenated text.
 
 **As implemented (M6).** No lowering change: `emit` already lowers only the
 entries' call graph (§5). Flattening records what each item, and each `test`
@@ -2001,9 +1970,8 @@ block of every module, names. L0450 warns about an import whose alias no path
 of its module uses; an imported module's tests count, though they are neither
 kept nor checked. L0451 warns about a private struct, constant or function of
 an imported module that no `pub` item, `test` block or root item reaches,
-transitively, so a private item that only dead code uses warns too. Root
-modules and the files of a transitional bundle never warn: a bundle's private
-items are its line's, as in the concatenation. `target_isa` and `declassify`
+transitively, so a private item that only dead code uses warns too. A root
+module never warns. `target_isa` and `declassify`
 count as reached. Both warnings are computed only when resolution succeeds.
 Before M7(a) marked items `pub`, importing a `lib/lang` file directly warned
 for the helpers its own tests do not reach: two each in `sha256.mb`,
@@ -2018,12 +1986,10 @@ struct indices move.
 
 **Field types across modules (after WS16 M9).** `pub field F = M;` exports a
 field type: `alias::F` names it, and `alias::F::member(..)` calls its
-associated built-ins (L0445 if `F` is private, L0444 for a member of anything
+associated built-ins (L0445 if `F` is private, L0203 for a member of anything
 else). A `pub` signature that names a private field type, also inside
-`Checked<..>`, is L0446. A field's modulus is checked in its own module's
-order, after the constants of the modules flattened before it, not by global
-offset: an import is loaded at higher offsets than its importer but checked
-first. A single file keeps source order.
+`Checked<..>`, is L0446. A field's modulus is checked after the constants that
+it needs, in any module.
 
 **As implemented (M7(a)).** 214 of the 443 items in `lib/lang` are `pub`:
 every struct, constant, table and function whose name another file uses. The
@@ -2262,12 +2228,9 @@ the root. This replaces every `strip_tests` in §1.
 
 ### 4. Compilation model
 
-- **Loader.** `milkybar-lang` gets `compile_root(path, resolve)`, where
-  `resolve` maps a canonical path to its source text. The CLI resolves `std/`
-  from the embedded copy and other paths from disk. `milkybar-proto` resolves
-  `std/` only. The crate keeps no dependencies, and `compile(source)` stays
-  as it is: a single file, whose `std/` imports resolve and whose relative
-  imports are L0440.
+- **Loader.** `preview::check(path, resolve)` takes a `resolve` that maps a
+  canonical path to its source text. The CLI resolves `std/` from the embedded
+  copy and other paths from disk.
 - **One IR program.** The checker resolves every path and produces one
   `ir::Program`, as today. Root items keep their names. An imported item's IR
   name is `<canonical path>::<item>`, for example `std/ed25519.mb::fe_mul`.
@@ -2431,15 +2394,15 @@ error[L0441]: import cycle
 
 | Code | Error |
 |---|---|
-| L0440 | import not found: no such file, an unknown `std/` file, or a relative import where only `std/` resolves (`compile(source)`) |
+| L0440 | import not found: no such file, an unknown `std/` file, or a relative import where only `std/` resolves |
 | L0441 | import cycle (the note gives the chain) |
 | L0442 | invalid import path: absolute, not ending in `.mb`, or empty |
-| L0443 | an alias clashes with another alias or an item; or an `import` after another item |
-| L0444 | unresolved path: no item `f` in `x`, or `x` is not an alias or type (help: nearest name) |
+| L0443 | an alias is the one of another import |
+| L0444 | retired: an unresolved path is L0203 |
 | L0445 | private item used from another module |
 | L0446 | a private type in a `pub` signature |
 | L0447 | `pub` on a `test` block, a local or an `import` |
-| L0448 | a legacy file in a transitional bundle (§6) sees the same name from two other files of its line |
+| L0448 | retired: a name from two files of a transitional bundle (§6) |
 | L0449 | `--entry` or a generated entry names an imported function |
 | L0450 | (warning) unused import |
 | L0451 | (warning) private item never used (§5) |
@@ -2461,7 +2424,7 @@ can land first.
   M3. Acceptance: every file in `lib/lang`, `examples/lang` and the generated
   protocol programs parses to the same AST as before; parser tests cover each
   new form and the contextual `pub` local.
-- **M3, loader and resolution:** `compile_root`, canonical paths, `std/`,
+- **M3, loader and resolution:** the loader, canonical paths, `std/`,
   cycles, diamonds, `SourceMap`, path resolution, visibility,
   private-in-public, IR naming and order. L0440–L0447, L0449 and L0452. Acceptance:
   one fixture per code; a diamond test (one type through two paths); and a
@@ -3012,8 +2975,8 @@ Types and literals. `bool`, the integers `u8` to `u256` and `i8` to `i256`,
 gives them. `N` is a constant expression. A
 struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
 imported module may not expose a private struct in a `pub` item. Expressions come from
-the shared parser; types are read by `parser.rs` and number spellings by
-`lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
+the shared parser of `milkybar-source`, types are read by `preview/parse/types.rs` and
+number literals by `literal.rs`. A hexadecimal literal needs a type
 suffix (L3): `0x41` alone could also mean a byte. No suffix exists above 256 bits, so the
 help for such a literal asks for decimal.
 
@@ -3062,8 +3025,6 @@ is a `bytes`. Without a context it is a [`Bytes<N>`](#fixed-bytes-in-the-typed-i
 `let b: bytes = b"..";` for a buffer. An empty literal without a context is `L0213`. A literal holds
 printable ASCII and the escapes `\"`, `\\`, `\n`, `\t` and `\xNN` (L3), not `\r` or `\0`. A
 value that contains a `bytes` cannot be sent or drawn (`L0204`, R6 and X10).
-`tests/preview_library.rs` checks that every library module is the same typed program in both
-frontends.
 
 Any other type reports `L0460` at its own site and is still checked, so callers
 of a `[(); 1]` parameter also see their mismatches. Other constructs outside the

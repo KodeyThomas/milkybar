@@ -32,5 +32,5 @@ would otherwise repeat its whole text for each. Plain strings may hold any other
 UTF-8; byte strings are ASCII. Precedence follows SPEC X2. A chain of operators,
 casts or postfix forms counts towards `MAX_DEPTH` like nesting does, because it
 builds a tree of the same height.
-The implementation parser does not use it. Comparison tests in `milkybar-lang` check its
-normalized trees against that parser and against what the deleted protocol parser read.
+`shared_expressions.rs` in `milkybar-lang` checks its normalized trees against stated readings
+and against what the deleted protocol parser read.
