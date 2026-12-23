@@ -139,7 +139,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C56 | cli `c56_a_sampling_request_is_checked_before_the_source_is_read` | |
 | C57, C58 | cli `c57_c58_a_reader_rejects_truncated_and_unknown_records` | |
 | C59 | cli `c59_a_sample_record_needs_its_seed` | |
-| C60 | cli `c60_legacy_artifacts_keep_their_reader` | |
+| C60 | cli `c60_legacy_artifacts_keep_their_reader`, builds `c60_entries_from_earlier_compilers_run_outside_a_build`, builds `damaged_artifacts_from_earlier_compilers_never_run` | |
 | C61 | cli `c61_a_changed_payload_is_rejected_before_execution` | |
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs`, cli `d5_5_an_unknown_entry_manifest_format_is_unsupported`, cli `d5_5_an_unknown_source_map_format_is_unsupported` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context`, residue `c63_a_wide_integer_is_reduced_modulo_two_to_the_sixty_four` | |
@@ -247,7 +247,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C171 | reports `d4_8_a_type_mismatch_relates_the_declaration_of_each_type` | |
 | C172 | builds `d5_1_a_build_fails_like_a_run_from_source`, builds `d5_2_a_build_names_the_places_and_calls_in_other_files`, builds `a_build_of_a_protocol_with_handlers_fails_like_a_run_from_source` | |
 | C173 | builds `d5_3_a_build_reports_without_its_sources` | |
-| C174 | builds `d5_4_builds_with_older_formats_run_and_report_their_lines`, builds `d5_4_a_function_build_runs_an_entry_and_names_other_files` | |
+| C174 | builds `c174_builds_from_earlier_compilers_run_as_they_did`, builds `d5_4_builds_with_older_formats_run_and_report_their_lines`, builds `d5_4_a_function_build_runs_an_entry_and_names_other_files` | |
 | C175 | builds `d5_6_a_map_that_contradicts_its_build_never_runs` | |
 | C176 | builds `d5_7_a_map_lists_each_site_once_in_order`, builds `d5_8_a_file_that_the_build_does_not_list_is_not_read` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |

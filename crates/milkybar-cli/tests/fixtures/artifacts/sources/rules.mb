@@ -1,0 +1,7 @@
+pub fn accepted(enabled: bool) -> bool {
+    return enabled;
+}
+
+test "library self check" {
+    assert(accepted(true));
+}

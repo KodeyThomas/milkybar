@@ -1,0 +1,4 @@
+pub fn per_head(total: u64, heads: u64) -> u64 {
+    assert heads != 0;
+    return total / heads;
+}

@@ -1,0 +1,6 @@
+protocol Legacy {
+    role A {}
+    role B {}
+    step s { A { let x = true; } A -> B: x; B { assert x; } }
+    verify B { assert x; }
+}

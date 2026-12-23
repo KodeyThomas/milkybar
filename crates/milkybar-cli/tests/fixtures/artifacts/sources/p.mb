@@ -1,0 +1,9 @@
+import "rates.mb" as rates;
+pub fn share(n: u64) -> u64 { return rates::per_head(100, n); }
+protocol P {
+    role A { public n: u64 = 4; }
+    role B {}
+    step s { A -> B: n; B { let x = share(n); assert x == 25; } }
+    verify B { assert n == 4; }
+    verify { assert A.n == B.n; }
+}

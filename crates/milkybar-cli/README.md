@@ -1191,3 +1191,6 @@ of a build.
 `milkybar-lower-map-1`, or `milkybar-lower-manifest-2`. They record only lines of the root:
 a rejection there names its line in the message, one in an imported function names the
 function, and no failure has a site.
+
+A directory that `compile` wrote has no `build.json`, so it is not a build and `run` refuses it.
+`milkybar lower exec` runs each of its entries.

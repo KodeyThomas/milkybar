@@ -1,0 +1,4 @@
+fn below(x: u8, limit: u8) -> u8 {
+    assert(x < limit);
+    return 100u8 / x;
+}
