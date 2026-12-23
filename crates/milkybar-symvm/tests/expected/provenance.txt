@@ -1,0 +1,18 @@
+What the VM engine gave for the code of the legacy generator, on every protocol that direct.rs
+compares: the examples, their secp256k1 twins, and the two protocols inside that test.
+
+  generated.txt  one section for each protocol, named by its path below examples/
+                 refused       the generator had no code for the VM
+                 no summary    `summarize` stopped, so every goal is UNKNOWN
+                 no runs       the runs of the summary could not be compared with those of the syntax
+                               tree
+                 VERDICT GOAL  from `attack_with_summary`, with the random bytes of direct.rs
+
+Written by CI run 51348885528 from c4057c42aef86ab00dde782de6b901cd4c21e0a0, which adds only the
+output to the tests of 6276d95965e5064a2f18d21be144bc2b6a0df293. The parser, the generator, the
+engines and the examples are those of that commit.
+
+An entry is never written again to remove a difference.
+
+SHA-256 of the file
+  1be950c02c4222dab0b042f117ab741dd1d0f352fc0785a1dd9e1de25f6b2183  generated.txt

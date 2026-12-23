@@ -1,15 +1,17 @@
 #[path = "common/false_holds.rs"]
 mod false_holds;
+#[path = "common/rendered.rs"]
+mod rendered;
 
 use std::collections::BTreeMap;
 
 use false_holds::{Case, Drbg, case_count, env_seed, generate, hex};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
-use milkybar_core::parser::parse_str;
+use milkybar_core::{ast, parser, span};
+use rendered::tree;
 
 fn verdict(src: &str, seed: [u8; 32]) -> &'static str {
-    let proto = parse_str(src).unwrap_or_else(|e| panic!("generator bug: {e:?}\n{src}"));
-    let report = attack(&proto, &AttackOptions::default(), &mut Drbg::new(seed))
+    let report = attack(&tree(src), &AttackOptions::default(), &mut Drbg::new(seed))
         .unwrap_or_else(|e| panic!("generator bug: {e:?}\n{src}"));
     assert_eq!(report.results.len(), 1, "one goal per protocol\n{src}");
     match report.results[0].verdict {
@@ -30,6 +32,20 @@ fn minimise(case: &Case, seed: [u8; 32], bad: &str) -> String {
         }
     }
     case.proto.render(&drop)
+}
+
+#[test]
+fn the_generated_trees_are_those_of_the_legacy_parser() {
+    let mut master = Drbg::new(env_seed());
+    for _ in 0..case_count() {
+        let proto = generate(master.sub_seed()).proto;
+        let every: Vec<_> = (0..proto.noise).collect();
+        let dropped = (0..=proto.noise).map(|n| &every[..n]);
+        for drop in dropped.chain(every.chunks(1)) {
+            let source = proto.render(drop);
+            assert_eq!(parser::parse_str(&source), Ok(tree(&source)), "{source}");
+        }
+    }
 }
 
 #[test]

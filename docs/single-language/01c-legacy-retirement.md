@@ -163,7 +163,7 @@ Delete a part once everything in the second column has moved. The last column na
 |---|---|---|
 | Protocol lexer and parser, `milkybar-core` `lexer.rs`, `token.rs`, `parser.rs` | `milkybar-convert`, the generator, and the tests below | Those tests |
 | Helper expansion, `expand.rs` | The parser. Its inlining moves into the code that builds the engine input. | Helpers |
-| Generator, `milkybar-proto` `generate.rs`, `emit.rs`, `prims.rs`, `gaps.rs`, and the text path in `artifact.rs` and `drive.rs` | Tests of `milkybar-symvm` and the comparisons with direct lowering | Those tests |
+| Generator, `milkybar-proto` `generate.rs`, `emit.rs`, `prims.rs`, `gaps.rs`, and the text path in `artifact.rs` and `drive.rs` | The comparisons with direct lowering | Those tests |
 | Plan translation, `plan/legacy.rs` | `milkybar-proto/tests/plan.rs` and the conversion checks in `milkybar-cli` | With the generator |
 | Implementation lexer and parser, `milkybar-lang` `lexer.rs`, `token.rs`, `parser.rs` | Generated code, `schemes.rs`, `audit.rs` and tests. The unified parser already calls it for numbers, so keep that part. | All module families and the generator |
 | Loader, `module.rs` `compile_root` and `compile_bundle` | The same. Path handling stays. | With that parser |
