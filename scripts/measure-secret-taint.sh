@@ -21,6 +21,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src/bin"
 cp "$root/Cargo.lock" "$work/"
+cp "$root/scripts/measured_source.rs" "$work/src/"
 cat >"$work/Cargo.toml" <<TOML
 [package]
 name = "measure-secret-taint"
@@ -39,6 +40,8 @@ cat >"$work/src/main.rs" <<'RUST'
 //! Throwaway prototype of the WS14 taint rules over `lib/lang`: secrecy-polymorphic summaries
 //! (which parameter leaves must be public, which flow to the result), then the secrets of each
 //! bundle's entry points pushed top-down.
+
+mod measured_source;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -605,7 +608,7 @@ fn check_builtin_rule() {
         parts: vec![(0, "control".to_string())],
         source: source.to_string(),
     };
-    let prog = milkybar_lang::compile(source).unwrap_or_else(|d| panic!("control: {d:?}"));
+    let prog = measured_source::compile(source).unwrap_or_else(|d| panic!("control: {d:?}"));
     let a = analyse(prog, &files, &HashSet::new());
     let f = a.prog.funcs.iter().position(|f| f.name == "f").unwrap();
     let reach_a_sink: Vec<bool> = a.sums[f].sinks.iter().map(Option::is_some).collect();
@@ -711,7 +714,7 @@ fn main() {
             files.source.push('\n');
         }
         let prog =
-            milkybar_lang::compile(&files.source).unwrap_or_else(|d| panic!("{bundle}: {d:?}"));
+            measured_source::compile(&files.source).unwrap_or_else(|d| panic!("{bundle}: {d:?}"));
         let a = analyse(prog, &files, &skip);
         let key = |f: usize| {
             format!(
@@ -892,6 +895,9 @@ RUST
 cat >"$work/src/bin/timing.rs" <<'RUST'
 //! Throwaway dudect-style probe: host wall time of the VM running one lowered function, fixed
 //! versus random secret class, Welch t-test. Also checks the VM-level channel (gas) per class.
+#[path = "../measured_source.rs"]
+mod measured_source;
+
 use std::time::Instant;
 
 use milkybar_vm::{Outcome, Profile, U256, VerifiedArtifact};
@@ -952,7 +958,7 @@ fn main() {
         .map_or(100_000, |s| s.parse().unwrap());
     let profile = Profile::researcher(1_000_000);
     let lang = |src: &str| {
-        let prog = milkybar_lang::compile(src).unwrap();
+        let prog = measured_source::compile(src).unwrap();
         let l = milkybar_lower::lower_program(&prog, "f", &profile).unwrap();
         (l.artifact, l.entry)
     };
