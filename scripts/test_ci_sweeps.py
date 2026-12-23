@@ -1,42 +1,126 @@
 import unittest
+from collections import Counter
 from io import StringIO
 
 import ci_sweeps as sweeps
 
 
-def report(shard, duration):
-    binary = sweeps.PROTO
-    name = sweeps.GENERATED[shard]
-    cases = [f'<testcase classname="{binary}" name="{name}" time="{duration}"/>']
-    for binary in sweeps.DEFAULT[shard]:
-        cases.append(f'<testcase classname="{binary}" name="other" time="1"/>')
-    return StringIO("<testsuite>" + "".join(cases) + "</testsuite>")
+def report(*tests):
+    cases = (
+        f'<testcase classname="{binary}" name="{name}" time="{time}"/>'
+        for binary, name, time in tests
+    )
+    return StringIO("<testsuites><testsuite>" + "".join(cases) + "</testsuite></testsuites>")
 
 
-class SweepPlan(unittest.TestCase):
-    def test_unusable_history_keeps_the_default_split(self):
+def package(name, *targets):
+    return {
+        "name": name,
+        "targets": [
+            {"kind": [kind], "name": target, "test": kind not in ("example", "bench")}
+            for kind, target in targets
+        ],
+    }
+
+
+METADATA = {
+    "packages": [
+        package("milkybar-core", ("lib", "milkybar_core"), ("test", "attack_replay")),
+        package("milkybar-cli", ("bin", "milkybar"), ("test", "conversion"), ("test", "brand_new")),
+        package(
+            "milkybar-proto",
+            ("lib", "milkybar_proto"),
+            ("example", "measure"),
+            ("test", "differential"),
+            ("test", "prims"),
+            ("test", "direct"),
+        ),
+        package("milkybar-host", ("test", "differential"), ("test", "direct")),
+        package("milkybar-lower", ("test", "prims")),
+    ]
+}
+
+
+def flags(job):
+    return ["--" + flag.strip() for flag in job["targets"].split("--")[1:]]
+
+
+class Plan(unittest.TestCase):
+    def test_every_workspace_target_is_in_one_shard(self):
+        history = sweeps.durations([report(("milkybar-cli::conversion", "a", 9000))])
+        for seconds in [{}, history]:
+            jobs = sweeps.plan(METADATA, seconds)["workspace"]["include"]
+            self.assertEqual([job["shard"] for job in jobs], sweeps.WORKSPACE_SHARDS)
+            self.assertCountEqual(
+                [flag for job in jobs for flag in flags(job)],
+                [
+                    "--lib",
+                    "--bins",
+                    "--test conversion",
+                    "--test brand_new",
+                    "--test prims",
+                    "--test direct",
+                ],
+            )
+
+    def test_every_sweep_unit_is_in_one_shard(self):
+        slow = f"{sweeps.PROTO} {sweeps.ISOLATED[-1]}"
+        for seconds in [{}, {slow: 9000}, dict.fromkeys(sweeps.SWEEP_UNITS, 0)]:
+            jobs = sweeps.plan(METADATA, seconds)["sweeps"]["include"]
+            self.assertEqual([job["shard"] for job in jobs], ["A", "B"])
+            filters = [part for job in jobs for part in job["filter"].split(" | ")]
+            for binary in sweeps.SWEEP_BINARIES[1:]:
+                self.assertEqual(filters.count(f"binary_id({binary})"), 1)
+            for name in sweeps.ISOLATED:
+                only = f"(binary_id({sweeps.PROTO}) & test(={name}))"
+                self.assertEqual(filters.count(only), 1)
+            rest = f"(binary_id({sweeps.PROTO}) & !("
+            self.assertEqual(sum(part.startswith(rest) for part in filters), 1)
+
+    def test_a_slow_target_gets_a_shard_of_its_own(self):
+        history = sweeps.durations([report(("milkybar-cli::brand_new", "a", 9000))])
+        jobs = sweeps.plan(METADATA, history)["workspace"]["include"]
+        self.assertIn(["--test brand_new"], [flags(job) for job in jobs])
+
+    def test_unusable_history_is_ignored(self):
+        valid = ("milkybar-core", "a", 1)
         for reports in [
-            [],
-            [report("A", 20)],
             [StringIO("broken")],
-            [report("A", "nan"), report("B", 20)],
+            [report(valid), report(("milkybar-core", "b", "nan"))],
+            [report(valid), report(("milkybar-core", "b", -1))],
+            ["/nonexistent/report.xml"],
         ]:
-            self.assertEqual(sweeps.balance(reports), sweeps.DEFAULT)
+            self.assertEqual(sweeps.durations(reports), {})
 
-    def test_equal_costs_distribute_each_binary_once(self):
-        groups = sweeps.balance([report("A", 5), report("B", 5)])
-        self.assertCountEqual(groups["A"] + groups["B"], sweeps.BINARIES)
-        self.assertLessEqual(abs(len(groups["A"]) - len(groups["B"])), 1)
 
-    def test_slower_generated_sweep_gets_less_work(self):
-        for slow, fast in [("A", "B"), ("B", "A")]:
-            groups = sweeps.balance([report(slow, 10), report(fast, 1)])
-            self.assertEqual(groups[slow], [])
-            self.assertCountEqual(groups[fast], sweeps.BINARIES)
-            job = sweeps.job(slow, groups[slow])
-            self.assertEqual(job["targets"], "-p milkybar-proto --test differential")
-            self.assertIn(sweeps.GENERATED[slow], job["filter"])
-            self.assertNotIn(sweeps.GENERATED[fast], job["filter"])
+class Coverage(unittest.TestCase):
+    LISTING = {
+        "rust-suites": {
+            "one": {
+                "testcases": {
+                    "a": {"filter-match": {"status": "matches"}},
+                    "b": {"filter-match": {"status": "mismatch", "reason": "ignored"}},
+                }
+            },
+            "two": {"testcases": {"a": {"filter-match": {"status": "matches"}}}},
+        }
+    }
+
+    def differences(self, *reports):
+        return sweeps.coverage(self.LISTING, reports)[1]
+
+    def test_each_listed_test_runs_once(self):
+        one, two = ("one", "a", 1), ("two", "a", 1)
+        self.assertEqual(self.differences(report(one), report(two)), [])
+        self.assertEqual(self.differences(report(one)), ["not run: two a"])
+        self.assertEqual(
+            self.differences(report(one, two), report(two)),
+            ["run again or not listed: two a"],
+        )
+        self.assertEqual(
+            self.differences(report(one, two, ("three", "a", 1))),
+            ["run again or not listed: three a"],
+        )
 
 
 if __name__ == "__main__":
