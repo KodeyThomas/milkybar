@@ -516,7 +516,7 @@ const COMMANDS: &[Command] = &[
     Command {
         group: Group::Diagnostics,
         path: &["explain"],
-        summary: "Explain a diagnostic code, such as M0004",
+        summary: "Explain a diagnostic code, such as L0203",
         operands_syntax: "<CODE>",
         operands: (1, 1),
         flags: &[],

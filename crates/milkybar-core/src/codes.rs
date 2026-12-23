@@ -12,8 +12,74 @@ pub const PREFIXES: &[(char, &str)] = &[
 ];
 
 pub const RESERVED: &[(&str, &str, &str)] = &[
-    ("M0200", "M0299", "WS20"),
+    ("M0200", "M0219", "WS20"),
+    ("M0221", "M0299", "WS20"),
     ("L0400", "L0459", "WS14, WS16 and WS17"),
+];
+
+/// A code that nothing reports any more. It stays registered, because saved output may name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retired {
+    pub code: &'static str,
+    /// The code for the same mistake today, if exactly one covers it.
+    pub replacement: Option<&'static str>,
+    pub note: Option<&'static str>,
+}
+
+pub const RETIRED: &[Retired] = &[
+    Retired {
+        code: INT_OVERFLOW,
+        replacement: Some(LANG_OUT_OF_RANGE),
+        note: Some("A literal can have more than 64 bits now, if its type holds it."),
+    },
+    Retired {
+        code: UNTERMINATED_STRING,
+        replacement: Some(LANG_UNTERMINATED),
+        note: None,
+    },
+    Retired {
+        code: UNKNOWN_ESCAPE,
+        replacement: Some(LANG_BAD_ESCAPE),
+        note: None,
+    },
+    Retired {
+        code: UNEXPECTED_CHAR,
+        replacement: Some(LANG_UNEXPECTED_CHAR),
+        note: Some("A lone `!` is an operator now, so a misplaced one is a syntax error instead."),
+    },
+    Retired {
+        code: TOO_DEEP,
+        replacement: None,
+        note: Some(
+            "No single code replaces it: an expression that nests too deeply is still an error, but a long chain of calls is not.",
+        ),
+    },
+    Retired {
+        code: EXPANSION_TOO_LARGE,
+        replacement: None,
+        note: Some(
+            "No code replaces it, because the size is no error now. If the calls expand too far for `scan`, it reports the goals as UNSUPPORTED.",
+        ),
+    },
+    Retired {
+        code: FN_RESULT,
+        replacement: Some(LANG_MISSING_RETURN),
+        note: Some("A function gives its result with `return` now."),
+    },
+    Retired {
+        code: BAD_PRIM_DECL,
+        replacement: None,
+        note: Some(
+            "No single code replaces it: a wrong scheme and a wrong `psk` are different mistakes now.",
+        ),
+    },
+    Retired {
+        code: BAD_BYTE_LITERAL,
+        replacement: None,
+        note: Some(
+            "No single code replaces it: a bad escape and a bad hex literal are different mistakes now.",
+        ),
+    },
 ];
 
 pub const LANG_UNTERMINATED: &str = "L0001";
@@ -917,6 +983,10 @@ pub fn lookup(code: &str) -> Option<&'static Code> {
     REGISTRY.iter().find(|c| c.code.eq_ignore_ascii_case(code))
 }
 
+pub fn retired(code: &str) -> Option<&'static Retired> {
+    RETIRED.iter().find(|r| r.code.eq_ignore_ascii_case(code))
+}
+
 pub fn reservation(code: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
     let code = code.to_ascii_uppercase();
     RESERVED.iter().find(|(first, last, _)| {
@@ -943,6 +1013,19 @@ mod tests {
         for c in REGISTRY {
             assert!(is_well_formed(c.code), "{}", c.code);
             assert!(!c.title.is_empty() && !c.explanation.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_retired_code_stays_registered_and_names_a_live_replacement() {
+        assert!(RETIRED.windows(2).all(|w| w[0].code < w[1].code));
+        for r in RETIRED {
+            assert!(lookup(r.code).is_some(), "{}", r.code);
+            assert!(reservation(r.code).is_none(), "{}", r.code);
+            assert!(r.replacement.is_some() || r.note.is_some(), "{}", r.code);
+            if let Some(code) = r.replacement {
+                assert!(lookup(code).is_some() && retired(code).is_none(), "{code}");
+            }
         }
     }
 

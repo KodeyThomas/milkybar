@@ -39,9 +39,28 @@ fn explain_prints_an_entry_and_rejects_the_rest() {
             "{code}"
         );
     }
-    let out = milkybar(&["explain", "m0004"]);
-    assert_eq!(out.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("M0004: unexpected character\n\n"));
+    let explained = |code: &str| {
+        let out = milkybar(&["explain", code]);
+        assert_eq!(out.status.code(), Some(0), "{code}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let replaced = explained("m0002");
+    assert!(
+        replaced.starts_with("M0002: unterminated string literal\n\nA string literal opened"),
+        "{replaced}"
+    );
+    assert!(
+        replaced.ends_with(
+            "\n\nRetired: no command reports this code any more. The code for this mistake is now `L0001`.\n"
+        ),
+        "{replaced}"
+    );
+    let split = explained("M0220");
+    assert!(
+        split.contains("\n\nRetired: no command reports this code any more. No single code"),
+        "{split}"
+    );
+    assert!(!explained("L0001").contains("Retired"));
     for code in ["M9999", "L0413", "M0250", "X1"] {
         let out = milkybar(&["explain", code]);
         assert_eq!(out.status.code(), Some(1), "{code}");

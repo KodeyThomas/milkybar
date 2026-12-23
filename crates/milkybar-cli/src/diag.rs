@@ -169,10 +169,22 @@ fn floor_char_boundary(s: &str, i: usize) -> usize {
         .unwrap_or(0)
 }
 
+fn retirement(r: &codes::Retired) -> String {
+    let now = (r.replacement).map(|code| format!("The code for this mistake is now `{code}`."));
+    let retired = "Retired: no command reports this code any more.";
+    let parts = [Some(retired), r.note, now.as_deref()];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
 pub fn explain_main(code: &str) {
     if let Some(c) = codes::lookup(code) {
+        let retired = codes::retired(code).map(retirement);
         if !crate::tty::stdout_is_tty() {
-            return println!("{}: {}\n\n{}", c.code, c.title, c.explanation);
+            println!("{}: {}\n\n{}", c.code, c.title, c.explanation);
+            if let Some(retired) = retired {
+                println!("\n{retired}");
+            }
+            return;
         }
         let st = crate::style::Style::detect();
         println!(
@@ -182,6 +194,12 @@ pub fn explain_main(code: &str) {
         );
         for paragraph in c.explanation.split('\n') {
             for line in crate::style::wrap(paragraph, crate::style::width() - 2) {
+                println!("  {line}");
+            }
+        }
+        if let Some(retired) = retired {
+            println!();
+            for line in crate::style::wrap(&retired, crate::style::width() - 2) {
                 println!("  {line}");
             }
         }
@@ -229,21 +247,21 @@ mod tests {
     fn snippet_shows_code_help_and_explain_hint() {
         let src = "protocol P {\n  x = 1 ! 2\n}\n";
         let d = Diagnostic::error(
-            codes::UNEXPECTED_CHAR,
+            codes::LANG_UNEXPECTED_CHAR,
             "unexpected character `!`",
             Span::new(21, 22),
         )
         .with_help("did you mean `!=`?");
         let out = snippet(&d, "p.mb", src, false, true);
         assert!(
-            out.starts_with("error[M0004]: unexpected character `!`\n"),
+            out.starts_with("error[L0002]: unexpected character `!`\n"),
             "{out}"
         );
         for needle in [
             "p.mb:2:9",
             "x = 1 ! 2",
             "help: did you mean `!=`?",
-            "milkybar explain M0004",
+            "milkybar explain L0002",
         ] {
             assert!(out.contains(needle), "{needle} missing from\n{out}");
         }
