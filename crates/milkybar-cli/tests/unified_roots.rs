@@ -525,20 +525,6 @@ fn inline_protocols() -> [(&'static str, String); 12] {
 }
 
 #[test]
-fn print_the_sessions() {
-    let printed = judge_all(&inline_protocols(), |(name, source)| {
-        let lines = Legacy::new(source.clone()).sessions();
-        lines.map(|lines| format!("== inline/{name}: 0\n{}\n", lines.join("\n")))
-    });
-    for section in printed {
-        for line in section.unwrap_or_else(|e| format!("ERROR {e}")).lines() {
-            println!("SESSIONS|{line}");
-        }
-    }
-    panic!("printed");
-}
-
-#[test]
 fn the_legacy_generator_still_gives_the_kept_sessions_of_each_inline_protocol() {
     let sessions = Frozen::read("sessions");
     let protocols = inline_protocols();

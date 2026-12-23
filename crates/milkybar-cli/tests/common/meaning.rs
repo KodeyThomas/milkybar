@@ -623,12 +623,6 @@ impl Legacy {
         error(&self.findings, false).map(|found| found.code)
     }
 
-    #[allow(dead_code)]
-    pub fn sessions(&self) -> Result<Vec<String>, String> {
-        let protocol = self.accepted().ok_or("it has errors")?;
-        record(&self.source, protocol)
-    }
-
     /// Runs the protocol and compares its order and its sessions with `kept`. A protocol with
     /// errors has none.
     #[allow(dead_code)]

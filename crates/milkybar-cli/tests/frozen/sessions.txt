@@ -5613,3 +5613,1029 @@ session with message 2, `X2`, changed
 session with message 2, `X2`, withheld
 2 Wire { step: "rekey", reveal: false, wire: 1 } Alice -> Bob X2: None
 4 Bob: waits for message 2
+== inline/chain.mb: 0
+entry of A: Setup(0), receives 0, draws 2
+entry of B: Setup(0), receives 1, draws 0
+entry of A: Step { step: "s", index: 0 }, receives 0, draws 0
+entry of B: Step { step: "s", index: 0 }, receives 2, draws 0
+entry of A: Step { step: "s", index: 1 }, receives 1, draws 0
+entry of A: Verify, receives 0, draws 0
+entry of B: Verify, receives 0, draws 0
+message A.X to B.X: known before the steps
+message A.c to B.c: step s
+message A.e to B.e: step s
+message B.k to A.k: step s
+draw A.x
+draw A.b
+check over all roles: 1 assertion(s), reads A.X, B.X
+random bytes of A.x: 64
+random bytes of A.b: 33
+session without a fault
+Known A -> B X: Some("16713fa62d576a4781474e43cc6fa99236a05224c250c64f3c4e1e5f85937f35")
+Wire { step: "s", reveal: false, wire: 0 } A -> B c: Some("3afbe97ad0f5a02633d2af208850dfb46e31b065ebc188b0f79d17fee38f091a")
+Wire { step: "s", reveal: false, wire: 1 } A -> B e: Some("0865701651")
+Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("b266c879b2b93817b5cfd756e0053a9562260d0f4989d9c93fcd7d8475748009")
+A: finished, accepted: true
+B: finished, accepted: true
+all roles: Some(Ok(()))
+session with message 1, `c`, changed
+1 Wire { step: "s", reveal: false, wire: 0 } A -> B c: Some("3bfbe97ad0f5a02633d2af208850dfb46e31b065ebc188b0f79d17fee38f091a")
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("196206f371ef70319217191e2228f74c7bd4a98a1f072549c3b8c4c1a7a66501")
+4 A: stopped by Protocol at file / protocol Chain #1 / verify A #1, statement 1
+6 all roles: None
+session with message 1, `c`, withheld
+1 Wire { step: "s", reveal: false, wire: 0 } A -> B c: None
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: None
+4 A: waits for message 3
+5 B: waits for message 1
+6 all roles: None
+session with message 2, `e`, changed
+2 Wire { step: "s", reveal: false, wire: 1 } A -> B e: Some("0965701651")
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("2670d7ebe1fe8937988939fef2a04179a0af1b4d5f7d3e430e70a19db68b2b0f")
+4 A: stopped by Protocol at file / protocol Chain #1 / verify A #1, statement 1
+5 B: stopped by Protocol at file / protocol Chain #1 / verify B #1, statement 1
+6 all roles: None
+session with message 2, `e`, withheld
+2 Wire { step: "s", reveal: false, wire: 1 } A -> B e: None
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: None
+4 A: waits for message 3
+5 B: waits for message 2
+6 all roles: None
+session with message 3, `k`, changed
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("b366c879b2b93817b5cfd756e0053a9562260d0f4989d9c93fcd7d8475748009")
+4 A: stopped by Protocol at file / protocol Chain #1 / verify A #1, statement 1
+6 all roles: None
+session with message 3, `k`, withheld
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: None
+4 A: waits for message 3
+6 all roles: None
+== inline/chain_secp256k1.mb: 0
+entry of A: Setup(0), receives 0, draws 2
+entry of B: Setup(0), receives 1, draws 0
+entry of A: Step { step: "s", index: 0 }, receives 0, draws 0
+entry of B: Step { step: "s", index: 0 }, receives 2, draws 0
+entry of A: Step { step: "s", index: 1 }, receives 1, draws 0
+entry of A: Verify, receives 0, draws 0
+entry of B: Verify, receives 0, draws 0
+message A.X to B.X: known before the steps
+message A.c to B.c: step s
+message A.e to B.e: step s
+message B.k to A.k: step s
+draw A.x
+draw A.b
+check over all roles: 1 assertion(s), reads A.X, B.X
+random bytes of A.x: 48
+random bytes of A.b: 33
+session without a fault
+Known A -> B X: Some("0224b275d3ece10cfcedb5fd0533d13f85759c01fa259eee0d2037ce79f415de61")
+Wire { step: "s", reveal: false, wire: 0 } A -> B c: Some("591203c974ca6aa43b793e9e653f7c6841801be14af90d0c37f96323cfaeebb4")
+Wire { step: "s", reveal: false, wire: 1 } A -> B e: Some("237339c263")
+Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("7aad7d93a9d4eb6b57528ef0240fb9c3ca7efa1d5a61dc2200586883ed8e5cc5")
+A: finished, accepted: true
+B: finished, accepted: true
+all roles: Some(Ok(()))
+session with message 1, `c`, changed
+1 Wire { step: "s", reveal: false, wire: 0 } A -> B c: Some("581203c974ca6aa43b793e9e653f7c6841801be14af90d0c37f96323cfaeebb4")
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("d1e59f7944af744d17912c9576d2b42f3c360c8c887c88d5736736625e7f6db4")
+4 A: stopped by Protocol at file / protocol Chain #1 / verify A #1, statement 1
+6 all roles: None
+session with message 1, `c`, withheld
+1 Wire { step: "s", reveal: false, wire: 0 } A -> B c: None
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: None
+4 A: waits for message 3
+5 B: waits for message 1
+6 all roles: None
+session with message 2, `e`, changed
+2 Wire { step: "s", reveal: false, wire: 1 } A -> B e: Some("227339c263")
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("a9a7022608610a1de655791337b00a8291c32ea6b38280d24350dd3222bc4a18")
+4 A: stopped by Protocol at file / protocol Chain #1 / verify A #1, statement 1
+5 B: stopped by Protocol at file / protocol Chain #1 / verify B #1, statement 1
+6 all roles: None
+session with message 2, `e`, withheld
+2 Wire { step: "s", reveal: false, wire: 1 } A -> B e: None
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: None
+4 A: waits for message 3
+5 B: waits for message 2
+6 all roles: None
+session with message 3, `k`, changed
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: Some("7bad7d93a9d4eb6b57528ef0240fb9c3ca7efa1d5a61dc2200586883ed8e5cc5")
+4 A: stopped by Protocol at file / protocol Chain #1 / verify A #1, statement 1
+6 all roles: None
+session with message 3, `k`, withheld
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A k: None
+4 A: waits for message 3
+6 all roles: None
+== inline/frames.mb: 0
+entry of A: Setup(0), receives 0, draws 1
+entry of B: Setup(0), receives 1, draws 0
+entry of A: Step { step: "s", index: 0 }, receives 0, draws 0
+entry of B: Step { step: "s", index: 0 }, receives 2, draws 0
+entry of B: Verify, receives 0, draws 0
+message A.id to B.id: known before the steps
+message A.head to B.head: step s
+message A.tag to B.tag: step s
+draw A.id
+check over all roles: 1 assertion(s), reads A.head, B.head
+random bytes of A.id: 32
+session without a fault
+Known A -> B id: Some("7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e")
+Wire { step: "s", reveal: false, wire: 0 } A -> B head: Some("0278227b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e")
+Wire { step: "s", reveal: false, wire: 1 } A -> B tag: Some("010278225c")
+A: finished, accepted: false
+B: finished, accepted: true
+all roles: Some(Ok(()))
+session with message 1, `head`, changed
+1 Wire { step: "s", reveal: false, wire: 0 } A -> B head: Some("0378227b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e")
+5 all roles: Some(Err("Protocol at file / protocol Frames #1 / verify #1, statement 1"))
+session with message 1, `head`, withheld
+1 Wire { step: "s", reveal: false, wire: 0 } A -> B head: None
+4 B: waits for message 1
+5 all roles: None
+session with message 2, `tag`, changed
+2 Wire { step: "s", reveal: false, wire: 1 } A -> B tag: Some("000278225c")
+4 B: stopped by Protocol at file / protocol Frames #1 / verify B #1, statement 2
+5 all roles: None
+session with message 2, `tag`, withheld
+2 Wire { step: "s", reveal: false, wire: 1 } A -> B tag: None
+4 B: waits for message 2
+5 all roles: None
+== inline/kept.mb: 0
+entry of A: Setup(0), receives 0, draws 2
+entry of B: Setup(0), receives 0, draws 0
+entry of A: Step { step: "one", index: 0 }, receives 0, draws 0
+entry of B: Step { step: "one", index: 0 }, receives 3, draws 0
+entry of B: Step { step: "two", index: 0 }, receives 0, draws 0
+entry of A: Step { step: "two", index: 0 }, receives 1, draws 0
+entry of B: Step { step: "two", index: 1 }, receives 1, draws 0
+entry of A: Verify, receives 0, draws 0
+entry of B: Verify, receives 0, draws 0
+message A.n to B.n: step one
+message A.P to B.P: step one
+message A.tag to B.tag: step one
+message B.ok to A.ok: step two
+message A.again to B.again: step two
+draw A.x
+draw A.key
+check over all roles: 1 assertion(s), reads A.n, B.again
+random bytes of A.x: 64
+random bytes of A.key: 64
+session without a fault
+Wire { step: "one", reveal: false, wire: 0 } A -> B n: Some("00000000000000ff")
+Wire { step: "one", reveal: false, wire: 1 } A -> B P: Some("94641fa6006a246c8601ca2dc35ece21f677ff9f4835a630a635789bd68fb17f")
+Wire { step: "one", reveal: false, wire: 2 } A -> B tag: Some("00000000000000ff")
+Wire { step: "two", reveal: false, wire: 3 } B -> A ok: Some("01")
+Wire { step: "two", reveal: false, wire: 4 } A -> B again: Some("0000000000000100")
+A: finished, accepted: true
+B: finished, accepted: true
+all roles: Some(Ok(()))
+session with message 0, `n`, changed
+0 Wire { step: "one", reveal: false, wire: 0 } A -> B n: Some("01000000000000ff")
+3 Wire { step: "two", reveal: false, wire: 3 } B -> A ok: None
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+5 A: waits for message 3
+6 B: stopped by Protocol at file / protocol Kept #1 / step one #1 / B #1, statement 2
+7 all roles: None
+session with message 0, `n`, withheld
+0 Wire { step: "one", reveal: false, wire: 0 } A -> B n: None
+3 Wire { step: "two", reveal: false, wire: 3 } B -> A ok: None
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+5 A: waits for message 3
+6 B: waits for message 0
+7 all roles: None
+session with message 1, `P`, changed
+1 Wire { step: "one", reveal: false, wire: 1 } A -> B P: Some("95641fa6006a246c8601ca2dc35ece21f677ff9f4835a630a635789bd68fb17f")
+3 Wire { step: "two", reveal: false, wire: 3 } B -> A ok: None
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+5 A: waits for message 3
+6 B: stopped by Decode(1) at file / protocol Kept #1 / step one #1, statement 2
+7 all roles: None
+session with message 1, `P`, withheld
+1 Wire { step: "one", reveal: false, wire: 1 } A -> B P: None
+3 Wire { step: "two", reveal: false, wire: 3 } B -> A ok: None
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+5 A: waits for message 3
+6 B: waits for message 1
+7 all roles: None
+session with message 2, `tag`, changed
+2 Wire { step: "one", reveal: false, wire: 2 } A -> B tag: Some("01000000000000ff")
+session with message 2, `tag`, withheld
+2 Wire { step: "one", reveal: false, wire: 2 } A -> B tag: None
+3 Wire { step: "two", reveal: false, wire: 3 } B -> A ok: None
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+5 A: waits for message 3
+6 B: waits for message 2
+7 all roles: None
+session with message 3, `ok`, changed
+3 Wire { step: "two", reveal: false, wire: 3 } B -> A ok: Some("00")
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+5 A: stopped by Protocol at file / protocol Kept #1 / step two #1 / A #1, statement 1
+6 B: waits for message 4
+7 all roles: None
+session with message 3, `ok`, withheld
+3 Wire { step: "two", reveal: false, wire: 3 } B -> A ok: None
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+5 A: waits for message 3
+6 B: waits for message 4
+7 all roles: None
+session with message 4, `again`, changed
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: Some("0100000000000100")
+6 B: stopped by Protocol at file / protocol Kept #1 / verify B #1, statement 2
+7 all roles: None
+session with message 4, `again`, withheld
+4 Wire { step: "two", reveal: false, wire: 4 } A -> B again: None
+6 B: waits for message 4
+7 all roles: None
+== inline/keys.mb: 0
+entry of A: Setup(0), receives 0, draws 1
+entry of B: Setup(0), receives 1, draws 0
+entry of C: Setup(0), receives 0, draws 1
+entry of B: Setup(1), receives 1, draws 0
+entry of A: Setup(1), receives 1, draws 0
+entry of A: Setup(2), receives 0, draws 2
+entry of B: Setup(2), receives 1, draws 1
+entry of C: Setup(1), receives 1, draws 0
+entry of B: Step { step: "s", index: 0 }, receives 0, draws 0
+entry of A: Step { step: "s", index: 0 }, receives 1, draws 0
+entry of B: Step { step: "s", index: 1 }, receives 2, draws 0
+entry of A: Step { step: "s", index: 1 }, receives 1, draws 0
+entry of C: Step { step: "s", index: 0 }, receives 1, draws 0
+entry of A: Step { step: "r", index: 0 }, receives 0, draws 1
+entry of B: Step { step: "r", index: 0 }, receives 3, draws 0
+entry of B: Step { step: "q", index: 0 }, receives 0, draws 0
+entry of A: Verify, receives 0, draws 0
+entry of B: Verify, receives 0, draws 0
+entry of C: Verify, receives 0, draws 0
+message A.k to B.k: known before the steps
+message C.j to B.j: known before the steps
+message C.j to A.j: known before the steps
+message A.X to B.X: known before the steps
+message B.id to C.id: known before the steps
+message B.id to A.id: step s
+message A.n to B.n: step s
+message A.c to B.c: step s
+message B.t to A.t: step s
+message B.c to C.c: step s
+message A.o to B.o: step r
+message A.d to B.d: step r
+message A.e to B.e: step r
+draw A.k
+draw C.j
+draw A.x
+draw A.n
+draw B.id
+draw A.o
+check over all roles: 1 assertion(s), reads A.u, B.w
+random bytes of A.k: 32
+random bytes of C.j: 32
+random bytes of A.x: 64
+random bytes of A.n: 12
+random bytes of B.id: 5
+random bytes of A.o: 12
+session without a fault
+Known A -> B k: Some("7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e")
+Known C -> B j: Some("983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f6604839477")
+Known C -> A j: Some("983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f6604839477")
+Known A -> B X: Some("f01d3bf8b7c672b13d3c3a209fb4b1e26114339d81fd8e8ccb5020fbd91ac16f")
+Known B -> C id: Some("97f6158e09")
+Wire { step: "s", reveal: false, wire: 0 } B -> A id: Some("97f6158e09")
+Wire { step: "s", reveal: false, wire: 1 } A -> B n: Some("eb630da5a881b4db558280c5")
+Wire { step: "s", reveal: false, wire: 2 } A -> B c: Some("ccc8cf34bde6f42782a8aceca11be7aeb416e65b1c6debbef4972c750c3f2b2634562aacf966be38227df0bcf073276223")
+Wire { step: "s", reveal: false, wire: 3 } B -> A t: Some("da7e1b626735c1708061f8a7114df0de6a3b23ef320043c75302f4510861a6dd")
+Wire { step: "s", reveal: false, wire: 4 } B -> C c: Some("ccc8cf34bde6f42782a8aceca11be7aeb416e65b1c6debbef4972c750c3f2b2634562aacf966be38227df0bcf073276223")
+Wire { step: "r", reveal: false, wire: 5 } A -> B o: Some("51153d2fa01cccb58362428a")
+Wire { step: "r", reveal: false, wire: 6 } A -> B d: Some("3686cfa5d08ece0a3aafecc0c824691e1a6c17ec7b000aa4d3e1979d5a4aefde0410a88cbb3ed616e8763892f91a5557a8")
+Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("65b4d122bde1dd81a9261d8a4a58b9f787a854d62011cfe06e20f3858c3fde7e15bceaccf979af21b9c19034208dd965ce")
+A: finished, accepted: true
+B: finished, accepted: true
+C: finished, accepted: true
+all roles: Some(Ok(()))
+session with message 5, `id`, changed
+5 Wire { step: "s", reveal: false, wire: 0 } B -> A id: Some("96f6158e09")
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("657e93cb03efd263605844822a47f18f6731ae9660ce23b6020899bf013f05bc5b5f3a356f5b8ed70c7e605b81248d1de1")
+13 A: stopped by Protocol at file / protocol Keys #1 / verify A #1, statement 1
+14 B: stopped by Protocol at file / protocol Keys #1 / verify B #1, statement 1
+16 all roles: None
+session with message 5, `id`, withheld
+5 Wire { step: "s", reveal: false, wire: 0 } B -> A id: None
+6 Wire { step: "s", reveal: false, wire: 1 } A -> B n: None
+7 Wire { step: "s", reveal: false, wire: 2 } A -> B c: None
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 5
+14 B: waits for message 6
+15 C: waits for message 9
+16 all roles: None
+session with message 6, `n`, changed
+6 Wire { step: "s", reveal: false, wire: 1 } A -> B n: Some("ea630da5a881b4db558280c5")
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: stopped by Decrypt at file / protocol Keys #1 / step s #1 / B #1, statement 1
+15 C: waits for message 9
+16 all roles: None
+session with message 6, `n`, withheld
+6 Wire { step: "s", reveal: false, wire: 1 } A -> B n: None
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: waits for message 6
+15 C: waits for message 9
+16 all roles: None
+session with message 7, `c`, changed
+7 Wire { step: "s", reveal: false, wire: 2 } A -> B c: Some("cdc8cf34bde6f42782a8aceca11be7aeb416e65b1c6debbef4972c750c3f2b2634562aacf966be38227df0bcf073276223")
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: stopped by Decrypt at file / protocol Keys #1 / step s #1 / B #1, statement 1
+15 C: waits for message 9
+16 all roles: None
+session with message 7, `c`, withheld
+7 Wire { step: "s", reveal: false, wire: 2 } A -> B c: None
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: waits for message 7
+15 C: waits for message 9
+16 all roles: None
+session with message 8, `t`, changed
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: Some("db7e1b626735c1708061f8a7114df0de6a3b23ef320043c75302f4510861a6dd")
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: Some("3686cfa5d08ece0a3aafecc0c824691e1a6c17ec7b000aa4d3e1979d5a4aefde04b0b1898f0c32f46e2efc52ca7e944e1b")
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("73b85dfb944a7ffeaa4fe77c573952b542720ebf782f994cf780cf659f88696c70dc97afee8309b44453ab0c0c27f737da")
+13 A: stopped by Protocol at file / protocol Keys #1 / verify A #1, statement 1
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 1
+16 all roles: None
+session with message 8, `t`, withheld
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: waits for message 10
+16 all roles: None
+session with message 9, `c`, changed
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: Some("cdc8cf34bde6f42782a8aceca11be7aeb416e65b1c6debbef4972c750c3f2b2634562aacf966be38227df0bcf073276223")
+session with message 9, `c`, withheld
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+15 C: waits for message 9
+session with message 10, `o`, changed
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: Some("50153d2fa01cccb58362428a")
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 1
+16 all roles: None
+session with message 10, `o`, withheld
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+14 B: waits for message 10
+16 all roles: None
+session with message 11, `d`, changed
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: Some("3786cfa5d08ece0a3aafecc0c824691e1a6c17ec7b000aa4d3e1979d5a4aefde0410a88cbb3ed616e8763892f91a5557a8")
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 1
+16 all roles: None
+session with message 11, `d`, withheld
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+14 B: waits for message 11
+16 all roles: None
+session with message 12, `e`, changed
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("64b4d122bde1dd81a9261d8a4a58b9f787a854d62011cfe06e20f3858c3fde7e15bceaccf979af21b9c19034208dd965ce")
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 5
+16 all roles: None
+session with message 12, `e`, withheld
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+14 B: waits for message 12
+16 all roles: None
+== inline/keys_secp256k1.mb: 0
+entry of A: Setup(0), receives 0, draws 1
+entry of B: Setup(0), receives 1, draws 0
+entry of C: Setup(0), receives 0, draws 1
+entry of B: Setup(1), receives 1, draws 0
+entry of A: Setup(1), receives 1, draws 0
+entry of A: Setup(2), receives 0, draws 2
+entry of B: Setup(2), receives 1, draws 1
+entry of C: Setup(1), receives 1, draws 0
+entry of B: Step { step: "s", index: 0 }, receives 0, draws 0
+entry of A: Step { step: "s", index: 0 }, receives 1, draws 0
+entry of B: Step { step: "s", index: 1 }, receives 2, draws 0
+entry of A: Step { step: "s", index: 1 }, receives 1, draws 0
+entry of C: Step { step: "s", index: 0 }, receives 1, draws 0
+entry of A: Step { step: "r", index: 0 }, receives 0, draws 1
+entry of B: Step { step: "r", index: 0 }, receives 3, draws 0
+entry of B: Step { step: "q", index: 0 }, receives 0, draws 0
+entry of A: Verify, receives 0, draws 0
+entry of B: Verify, receives 0, draws 0
+entry of C: Verify, receives 0, draws 0
+message A.k to B.k: known before the steps
+message C.j to B.j: known before the steps
+message C.j to A.j: known before the steps
+message A.X to B.X: known before the steps
+message B.id to C.id: known before the steps
+message B.id to A.id: step s
+message A.n to B.n: step s
+message A.c to B.c: step s
+message B.t to A.t: step s
+message B.c to C.c: step s
+message A.o to B.o: step r
+message A.d to B.d: step r
+message A.e to B.e: step r
+draw A.k
+draw C.j
+draw A.x
+draw A.n
+draw B.id
+draw A.o
+check over all roles: 1 assertion(s), reads A.u, B.w
+random bytes of A.k: 32
+random bytes of C.j: 32
+random bytes of A.x: 48
+random bytes of A.n: 12
+random bytes of B.id: 5
+random bytes of A.o: 12
+session without a fault
+Known A -> B k: Some("7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e")
+Known C -> B j: Some("983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f6604839477")
+Known C -> A j: Some("983b1444d70b766c255d0f30129094883121f108b847b7bf28b36f6604839477")
+Known A -> B X: Some("0381af88da577d88a4965b98688bbf21a1ac8be7c06711b328f9f116cb3b4dab47")
+Known B -> C id: Some("06197399eb")
+Wire { step: "s", reveal: false, wire: 0 } B -> A id: Some("06197399eb")
+Wire { step: "s", reveal: false, wire: 1 } A -> B n: Some("8db800a9a6b1d22a1fa9066b")
+Wire { step: "s", reveal: false, wire: 2 } A -> B c: Some("49774020e649778ebcceab1fe439e47cb23c2209785d9cf8782cc0238ca58580f6cb34aae27f1636a1846ae2f664c04d0a")
+Wire { step: "s", reveal: false, wire: 3 } B -> A t: Some("69b6781609ee2dce0f021a189ca7c43595167cf8b9cb58bd0ec56b14e764fd11")
+Wire { step: "s", reveal: false, wire: 4 } B -> C c: Some("49774020e649778ebcceab1fe439e47cb23c2209785d9cf8782cc0238ca58580f6cb34aae27f1636a1846ae2f664c04d0a")
+Wire { step: "r", reveal: false, wire: 5 } A -> B o: Some("630da5a881b4db558280c597")
+Wire { step: "r", reveal: false, wire: 6 } A -> B d: Some("97f109bb6baf2fdb2e1650f1fb0ab5c3afda0d0b85548125476c7e772b4c31e483d0e8e97b43da1c1c50d34fc5e968bb22ba")
+Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("11bde7859653abda97d83317c6b05e40d8a96cb35f8ac127bff288a27a1b0bc2562a8ee8610f3ff9edff22b646aacfbf0e")
+A: finished, accepted: true
+B: finished, accepted: true
+C: finished, accepted: true
+all roles: Some(Ok(()))
+session with message 5, `id`, changed
+5 Wire { step: "s", reveal: false, wire: 0 } B -> A id: Some("07197399eb")
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("11adaa66a5cbb82326b3d3b7943bdbb3d61d25e5b548033dec8b73778d615b548dc572ebc95eeba86914c5a098e6ec55b5")
+13 A: stopped by Protocol at file / protocol Keys #1 / verify A #1, statement 1
+14 B: stopped by Protocol at file / protocol Keys #1 / verify B #1, statement 1
+16 all roles: None
+session with message 5, `id`, withheld
+5 Wire { step: "s", reveal: false, wire: 0 } B -> A id: None
+6 Wire { step: "s", reveal: false, wire: 1 } A -> B n: None
+7 Wire { step: "s", reveal: false, wire: 2 } A -> B c: None
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 5
+14 B: waits for message 6
+15 C: waits for message 9
+16 all roles: None
+session with message 6, `n`, changed
+6 Wire { step: "s", reveal: false, wire: 1 } A -> B n: Some("8cb800a9a6b1d22a1fa9066b")
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: stopped by Decrypt at file / protocol Keys #1 / step s #1 / B #1, statement 1
+15 C: waits for message 9
+16 all roles: None
+session with message 6, `n`, withheld
+6 Wire { step: "s", reveal: false, wire: 1 } A -> B n: None
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: waits for message 6
+15 C: waits for message 9
+16 all roles: None
+session with message 7, `c`, changed
+7 Wire { step: "s", reveal: false, wire: 2 } A -> B c: Some("48774020e649778ebcceab1fe439e47cb23c2209785d9cf8782cc0238ca58580f6cb34aae27f1636a1846ae2f664c04d0a")
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: stopped by Decrypt at file / protocol Keys #1 / step s #1 / B #1, statement 1
+15 C: waits for message 9
+16 all roles: None
+session with message 7, `c`, withheld
+7 Wire { step: "s", reveal: false, wire: 2 } A -> B c: None
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: waits for message 7
+15 C: waits for message 9
+16 all roles: None
+session with message 8, `t`, changed
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: Some("68b6781609ee2dce0f021a189ca7c43595167cf8b9cb58bd0ec56b14e764fd11")
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: Some("97f109bb6baf2fdb2e1650f1fb0ab5c3afda0d0b85548125476c7e772b4c31e483d05e4d127e7d59bc881f4417e0cc135374")
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("c60a4051b9ef11d69d8b0ed782f5f95a77118fe09da340001b32c77b21e2c2cff656366720a1c7f844c8a51083fdcf001d")
+13 A: stopped by Protocol at file / protocol Keys #1 / verify A #1, statement 1
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 1
+16 all roles: None
+session with message 8, `t`, withheld
+8 Wire { step: "s", reveal: false, wire: 3 } B -> A t: None
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+13 A: waits for message 8
+14 B: waits for message 10
+16 all roles: None
+session with message 9, `c`, changed
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: Some("48774020e649778ebcceab1fe439e47cb23c2209785d9cf8782cc0238ca58580f6cb34aae27f1636a1846ae2f664c04d0a")
+session with message 9, `c`, withheld
+9 Wire { step: "s", reveal: false, wire: 4 } B -> C c: None
+15 C: waits for message 9
+session with message 10, `o`, changed
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: Some("620da5a881b4db558280c597")
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 1
+16 all roles: None
+session with message 10, `o`, withheld
+10 Wire { step: "r", reveal: false, wire: 5 } A -> B o: None
+14 B: waits for message 10
+16 all roles: None
+session with message 11, `d`, changed
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: Some("96f109bb6baf2fdb2e1650f1fb0ab5c3afda0d0b85548125476c7e772b4c31e483d0e8e97b43da1c1c50d34fc5e968bb22ba")
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 1
+16 all roles: None
+session with message 11, `d`, withheld
+11 Wire { step: "r", reveal: false, wire: 6 } A -> B d: None
+14 B: waits for message 11
+16 all roles: None
+session with message 12, `e`, changed
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: Some("10bde7859653abda97d83317c6b05e40d8a96cb35f8ac127bff288a27a1b0bc2562a8ee8610f3ff9edff22b646aacfbf0e")
+14 B: stopped by Decrypt at file / protocol Keys #1 / step q #1 / B #1, statement 5
+16 all roles: None
+session with message 12, `e`, withheld
+12 Wire { step: "r", reveal: false, wire: 7 } A -> B e: None
+14 B: waits for message 12
+16 all roles: None
+== inline/relay.mb: 0
+entry of B: Setup(0), receives 0, draws 0
+entry of A: Setup(0), receives 1, draws 0
+entry of B: Setup(1), receives 1, draws 0
+entry of A: Step { step: "hop", index: 0 }, receives 0, draws 0
+entry of B: Step { step: "hop", index: 0 }, receives 2, draws 0
+entry of B: Step { step: "back", index: 0 }, receives 0, draws 0
+entry of A: Step { step: "back", index: 0 }, receives 1, draws 0
+entry of B: Verify, receives 0, draws 0
+message B.start to A.start: known before the steps
+message A.seed to B.seed: known before the steps
+message A.on to B.on: step hop
+message A.off to B.off: step hop
+message B.again to A.again: step back
+check over all roles: none
+session without a fault
+Known B -> A start: Some("01")
+Known A -> B seed: Some("01")
+Wire { step: "hop", reveal: false, wire: 0 } A -> B on: Some("01")
+Wire { step: "hop", reveal: false, wire: 1 } A -> B off: Some("00")
+Wire { step: "back", reveal: false, wire: 2 } B -> A again: Some("01")
+A: finished, accepted: false
+B: finished, accepted: true
+all roles: None
+session with message 2, `on`, changed
+2 Wire { step: "hop", reveal: false, wire: 0 } A -> B on: Some("00")
+4 Wire { step: "back", reveal: false, wire: 2 } B -> A again: Some("00")
+5 A: stopped by Protocol at file / protocol Relay #1 / step back #1 / A #1, statement 1
+6 B: stopped by Protocol at file / protocol Relay #1 / verify B #1, statement 1
+session with message 2, `on`, withheld
+2 Wire { step: "hop", reveal: false, wire: 0 } A -> B on: None
+4 Wire { step: "back", reveal: false, wire: 2 } B -> A again: None
+5 A: waits for message 4
+6 B: waits for message 2
+session with message 3, `off`, changed
+3 Wire { step: "hop", reveal: false, wire: 1 } A -> B off: Some("01")
+session with message 3, `off`, withheld
+3 Wire { step: "hop", reveal: false, wire: 1 } A -> B off: None
+4 Wire { step: "back", reveal: false, wire: 2 } B -> A again: None
+5 A: waits for message 4
+6 B: waits for message 3
+session with message 4, `again`, changed
+4 Wire { step: "back", reveal: false, wire: 2 } B -> A again: Some("00")
+5 A: stopped by Protocol at file / protocol Relay #1 / step back #1 / A #1, statement 1
+session with message 4, `again`, withheld
+4 Wire { step: "back", reveal: false, wire: 2 } B -> A again: None
+5 A: waits for message 4
+== inline/sealed.mb: 0
+entry of A: Setup(0), receives 0, draws 2
+entry of B: Setup(0), receives 1, draws 1
+entry of B: Step { step: "s", index: 0 }, receives 0, draws 1
+entry of A: Step { step: "s", index: 0 }, receives 3, draws 1
+entry of B: Step { step: "s", index: 1 }, receives 5, draws 0
+entry of B: Verify, receives 0, draws 0
+entry of A: Verify, receives 0, draws 0
+message A.vk to B.vk: known before the steps
+message B.e to A.e: step s
+message B.tv to A.tv: step s
+message B.own to A.own: step s
+message A.c to B.c: step s
+message A.t to B.t: step s
+message A.ok to B.ok: step s
+message A.h to B.h: step s
+message A.hidden to B.hidden: step s, revealed
+draw A.sk
+draw A.x
+draw B.d
+draw B.tk
+draw A.r
+check over all roles: none
+random bytes of A.sk: 32
+random bytes of A.x: 64
+random bytes of B.d: 32
+random bytes of B.tk: 32
+random bytes of A.r: 32
+session without a fault
+Known A -> B vk: Some("614beea1516680c71f6c1a5621c0866dea1ffd302063445c46f0538d22a044d6")
+Wire { step: "s", reveal: false, wire: 0 } B -> A e: Some("c614a41a7ecb5d688067fbe44f08f417d5b82641781365ac6c34cc473d5cef4e")
+Wire { step: "s", reveal: false, wire: 1 } B -> A tv: Some("2db8fb4b9057ed75d546573fb8069e2a1231af4644fbda6ef242484645c1f349")
+Wire { step: "s", reveal: false, wire: 2 } B -> A own: Some("7649399e0fd2f79d27fa1ee4d706dce70b3e88c03490171fdf4974777168508891e6418c723245e72a918b33802c1216cb0f39c62f558fcf3cc402f017d6cb0b")
+Wire { step: "s", reveal: false, wire: 3 } A -> B c: Some("bda1c7b2c6b89914267d05dd1ae0f8c98ccf58c49436e16640d6164050c38122")
+Wire { step: "s", reveal: false, wire: 4 } A -> B t: Some("efaf5baf69e8ccc7d909bf253eef3dfee7a583d6e6c4033170bf49e57ece874d41179532231f841be19a842f68906c4da8a01021df0acfea3036bbe9cec7e208")
+Wire { step: "s", reveal: false, wire: 5 } A -> B ok: Some("01")
+Wire { step: "s", reveal: false, wire: 6 } A -> B h: Some("75f2e742804b19aafe9e17f94ec5077374c51ea5a7547a75e5be4ce42f4c1039")
+Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: Some("434f58ebcf807e8c4ace5ec26f6736d2bc29d372e5afbaa397c1146e49de7bc2c698870db3b5afff1ad395f8789a143d8cf1d208cf121e49feafb35854d5340d")
+A: finished, accepted: true
+B: finished, accepted: true
+all roles: None
+session with message 1, `e`, changed
+1 Wire { step: "s", reveal: false, wire: 0 } B -> A e: Some("c714a41a7ecb5d688067fbe44f08f417d5b82641781365ac6c34cc473d5cef4e")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+10 B: waits for message 4
+session with message 1, `e`, withheld
+1 Wire { step: "s", reveal: false, wire: 0 } B -> A e: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: waits for message 1
+10 B: waits for message 4
+session with message 2, `tv`, changed
+2 Wire { step: "s", reveal: false, wire: 1 } B -> A tv: Some("2cb8fb4b9057ed75d546573fb8069e2a1231af4644fbda6ef242484645c1f349")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+10 B: waits for message 4
+session with message 2, `tv`, withheld
+2 Wire { step: "s", reveal: false, wire: 1 } B -> A tv: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: waits for message 2
+10 B: waits for message 4
+session with message 3, `own`, changed
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A own: Some("7749399e0fd2f79d27fa1ee4d706dce70b3e88c03490171fdf4974777168508891e6418c723245e72a918b33802c1216cb0f39c62f558fcf3cc402f017d6cb0b")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+10 B: waits for message 4
+session with message 3, `own`, withheld
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A own: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: waits for message 3
+10 B: waits for message 4
+session with message 4, `c`, changed
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: Some("bca1c7b2c6b89914267d05dd1ae0f8c98ccf58c49436e16640d6164050c38122")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 4, `c`, withheld
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+10 B: waits for message 4
+session with message 5, `t`, changed
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: Some("eeaf5baf69e8ccc7d909bf253eef3dfee7a583d6e6c4033170bf49e57ece874d41179532231f841be19a842f68906c4da8a01021df0acfea3036bbe9cec7e208")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 5, `t`, withheld
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+10 B: waits for message 5
+session with message 6, `ok`, changed
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: Some("00")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 2
+session with message 6, `ok`, withheld
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+10 B: waits for message 6
+session with message 7, `h`, changed
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: Some("74f2e742804b19aafe9e17f94ec5077374c51ea5a7547a75e5be4ce42f4c1039")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 7, `h`, withheld
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+10 B: waits for message 7
+session with message 8, `hidden`, changed
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: Some("424f58ebcf807e8c4ace5ec26f6736d2bc29d372e5afbaa397c1146e49de7bc2c698870db3b5afff1ad395f8789a143d8cf1d208cf121e49feafb35854d5340d")
+session with message 8, `hidden`, withheld
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+10 B: waits for message 8
+== inline/sealed_revealed.mb: 0
+entry of A: Setup(0), receives 0, draws 2
+entry of B: Setup(0), receives 1, draws 1
+entry of B: Step { step: "s", index: 0 }, receives 0, draws 1
+entry of A: Step { step: "s", index: 0 }, receives 3, draws 1
+entry of B: Step { step: "s", index: 1 }, receives 6, draws 0
+entry of B: Verify, receives 0, draws 0
+entry of A: Verify, receives 0, draws 0
+message A.vk to B.vk: known before the steps
+message B.e to A.e: step s
+message B.tv to A.tv: step s
+message B.own to A.own: step s
+message A.c to B.c: step s
+message A.t to B.t: step s
+message A.ok to B.ok: step s
+message A.h to B.h: step s
+message A.sk to B.sk: step s, revealed
+message A.hidden to B.hidden: step s, revealed
+draw A.sk
+draw A.x
+draw B.d
+draw B.tk
+draw A.r
+check over all roles: none
+random bytes of A.sk: 32
+random bytes of A.x: 64
+random bytes of B.d: 32
+random bytes of B.tk: 32
+random bytes of A.r: 32
+session without a fault
+Known A -> B vk: Some("614beea1516680c71f6c1a5621c0866dea1ffd302063445c46f0538d22a044d6")
+Wire { step: "s", reveal: false, wire: 0 } B -> A e: Some("c614a41a7ecb5d688067fbe44f08f417d5b82641781365ac6c34cc473d5cef4e")
+Wire { step: "s", reveal: false, wire: 1 } B -> A tv: Some("2db8fb4b9057ed75d546573fb8069e2a1231af4644fbda6ef242484645c1f349")
+Wire { step: "s", reveal: false, wire: 2 } B -> A own: Some("7649399e0fd2f79d27fa1ee4d706dce70b3e88c03490171fdf4974777168508891e6418c723245e72a918b33802c1216cb0f39c62f558fcf3cc402f017d6cb0b")
+Wire { step: "s", reveal: false, wire: 3 } A -> B c: Some("bda1c7b2c6b89914267d05dd1ae0f8c98ccf58c49436e16640d6164050c38122")
+Wire { step: "s", reveal: false, wire: 4 } A -> B t: Some("efaf5baf69e8ccc7d909bf253eef3dfee7a583d6e6c4033170bf49e57ece874d41179532231f841be19a842f68906c4da8a01021df0acfea3036bbe9cec7e208")
+Wire { step: "s", reveal: false, wire: 5 } A -> B ok: Some("01")
+Wire { step: "s", reveal: false, wire: 6 } A -> B h: Some("75f2e742804b19aafe9e17f94ec5077374c51ea5a7547a75e5be4ce42f4c1039")
+Wire { step: "s", reveal: true, wire: 7 } A -> B sk: Some("7b8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e")
+Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: Some("434f58ebcf807e8c4ace5ec26f6736d2bc29d372e5afbaa397c1146e49de7bc2c698870db3b5afff1ad395f8789a143d8cf1d208cf121e49feafb35854d5340d")
+A: finished, accepted: true
+B: finished, accepted: true
+all roles: None
+session with message 1, `e`, changed
+1 Wire { step: "s", reveal: false, wire: 0 } B -> A e: Some("c714a41a7ecb5d688067fbe44f08f417d5b82641781365ac6c34cc473d5cef4e")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: None
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: None
+10 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+11 B: waits for message 4
+session with message 1, `e`, withheld
+1 Wire { step: "s", reveal: false, wire: 0 } B -> A e: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: None
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: None
+10 A: waits for message 1
+11 B: waits for message 4
+session with message 2, `tv`, changed
+2 Wire { step: "s", reveal: false, wire: 1 } B -> A tv: Some("2cb8fb4b9057ed75d546573fb8069e2a1231af4644fbda6ef242484645c1f349")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: None
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: None
+10 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+11 B: waits for message 4
+session with message 2, `tv`, withheld
+2 Wire { step: "s", reveal: false, wire: 1 } B -> A tv: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: None
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: None
+10 A: waits for message 2
+11 B: waits for message 4
+session with message 3, `own`, changed
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A own: Some("7749399e0fd2f79d27fa1ee4d706dce70b3e88c03490171fdf4974777168508891e6418c723245e72a918b33802c1216cb0f39c62f558fcf3cc402f017d6cb0b")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: None
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: None
+10 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+11 B: waits for message 4
+session with message 3, `own`, withheld
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A own: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: None
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: None
+10 A: waits for message 3
+11 B: waits for message 4
+session with message 4, `c`, changed
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: Some("bca1c7b2c6b89914267d05dd1ae0f8c98ccf58c49436e16640d6164050c38122")
+11 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 4, `c`, withheld
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+11 B: waits for message 4
+session with message 5, `t`, changed
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: Some("eeaf5baf69e8ccc7d909bf253eef3dfee7a583d6e6c4033170bf49e57ece874d41179532231f841be19a842f68906c4da8a01021df0acfea3036bbe9cec7e208")
+11 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 5, `t`, withheld
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+11 B: waits for message 5
+session with message 6, `ok`, changed
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: Some("00")
+11 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 2
+session with message 6, `ok`, withheld
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+11 B: waits for message 6
+session with message 7, `h`, changed
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: Some("74f2e742804b19aafe9e17f94ec5077374c51ea5a7547a75e5be4ce42f4c1039")
+11 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 7, `h`, withheld
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+11 B: waits for message 7
+session with message 8, `sk`, changed
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: Some("7a8b05a3223eb0dec2f60652eb9e2b54b93ff275ddc0b626bb4cc3372b9a498e")
+session with message 8, `sk`, withheld
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B sk: None
+11 B: waits for message 8
+session with message 9, `hidden`, changed
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: Some("424f58ebcf807e8c4ace5ec26f6736d2bc29d372e5afbaa397c1146e49de7bc2c698870db3b5afff1ad395f8789a143d8cf1d208cf121e49feafb35854d5340d")
+session with message 9, `hidden`, withheld
+9 Wire { step: "s", reveal: true, wire: 8 } A -> B hidden: None
+11 B: waits for message 9
+== inline/sealed_secp256k1.mb: 0
+entry of A: Setup(0), receives 0, draws 2
+entry of B: Setup(0), receives 1, draws 1
+entry of B: Step { step: "s", index: 0 }, receives 0, draws 1
+entry of A: Step { step: "s", index: 0 }, receives 3, draws 1
+entry of B: Step { step: "s", index: 1 }, receives 5, draws 0
+entry of B: Verify, receives 0, draws 0
+entry of A: Verify, receives 0, draws 0
+message A.vk to B.vk: known before the steps
+message B.e to A.e: step s
+message B.tv to A.tv: step s
+message B.own to A.own: step s
+message A.c to B.c: step s
+message A.t to B.t: step s
+message A.ok to B.ok: step s
+message A.h to B.h: step s
+message A.hidden to B.hidden: step s, revealed
+draw A.sk
+draw A.x
+draw B.d
+draw B.tk
+draw A.r
+check over all roles: none
+random bytes of A.sk: 32
+random bytes of A.x: 48
+random bytes of B.d: 32
+random bytes of B.tk: 32
+random bytes of A.r: 32
+session without a fault
+Known A -> B vk: Some("614beea1516680c71f6c1a5621c0866dea1ffd302063445c46f0538d22a044d6")
+Wire { step: "s", reveal: false, wire: 0 } B -> A e: Some("c6145583fa52ca685f0df4c8466af18a8a64c70dac96acd438f472424ecdcf0f")
+Wire { step: "s", reveal: false, wire: 1 } B -> A tv: Some("858c570fda9259b4bb834b33c874fdc3738f06ee6298b7a15ef06b65ead3286a")
+Wire { step: "s", reveal: false, wire: 2 } B -> A own: Some("8bf722cce2e03cbc48114d3bcafabf4594372c5b65f99b1aeddc717898d942f5221337c7efc4109fdc552e13fdd82636417e849d8a10f0426ad18f1f365cf841")
+Wire { step: "s", reveal: false, wire: 3 } A -> B c: Some("9233e963be5a428c26045ae6a623836a4aa18c8dcd8d572222ce3147dd3ecc44")
+Wire { step: "s", reveal: false, wire: 4 } A -> B t: Some("ebd4e2b4ff4f6fb4953e1610477f13dd7a247f8fda18d22a08a5653d0f69a276f1de4e1802438abcf391470e6a04ab3e4042c34336e36a154010818b7c773c0c")
+Wire { step: "s", reveal: false, wire: 5 } A -> B ok: Some("01")
+Wire { step: "s", reveal: false, wire: 6 } A -> B h: Some("1562b00ea869de27a45520b3d771cb000659641d863e649f5917e949c7cfd91a")
+Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: Some("025215548c37d248274520bf8d4d7b274b3b709df6eae6ac3de423c71ae8fe8cfed24e3ab1886771002b7b6f7e33c5e00dfa4a83f43f300b9589a8e797d46800")
+A: finished, accepted: true
+B: finished, accepted: true
+all roles: None
+session with message 1, `e`, changed
+1 Wire { step: "s", reveal: false, wire: 0 } B -> A e: Some("c7145583fa52ca685f0df4c8466af18a8a64c70dac96acd438f472424ecdcf0f")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+10 B: waits for message 4
+session with message 1, `e`, withheld
+1 Wire { step: "s", reveal: false, wire: 0 } B -> A e: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: waits for message 1
+10 B: waits for message 4
+session with message 2, `tv`, changed
+2 Wire { step: "s", reveal: false, wire: 1 } B -> A tv: Some("848c570fda9259b4bb834b33c874fdc3738f06ee6298b7a15ef06b65ead3286a")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+10 B: waits for message 4
+session with message 2, `tv`, withheld
+2 Wire { step: "s", reveal: false, wire: 1 } B -> A tv: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: waits for message 2
+10 B: waits for message 4
+session with message 3, `own`, changed
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A own: Some("8af722cce2e03cbc48114d3bcafabf4594372c5b65f99b1aeddc717898d942f5221337c7efc4109fdc552e13fdd82636417e849d8a10f0426ad18f1f365cf841")
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: stopped by Protocol at file / protocol Sealed #1 / step s #1 / A #1, statement 1
+10 B: waits for message 4
+session with message 3, `own`, withheld
+3 Wire { step: "s", reveal: false, wire: 2 } B -> A own: None
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+9 A: waits for message 3
+10 B: waits for message 4
+session with message 4, `c`, changed
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: Some("9333e963be5a428c26045ae6a623836a4aa18c8dcd8d572222ce3147dd3ecc44")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 4, `c`, withheld
+4 Wire { step: "s", reveal: false, wire: 3 } A -> B c: None
+10 B: waits for message 4
+session with message 5, `t`, changed
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: Some("ead4e2b4ff4f6fb4953e1610477f13dd7a247f8fda18d22a08a5653d0f69a276f1de4e1802438abcf391470e6a04ab3e4042c34336e36a154010818b7c773c0c")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 5, `t`, withheld
+5 Wire { step: "s", reveal: false, wire: 4 } A -> B t: None
+10 B: waits for message 5
+session with message 6, `ok`, changed
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: Some("00")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 2
+session with message 6, `ok`, withheld
+6 Wire { step: "s", reveal: false, wire: 5 } A -> B ok: None
+10 B: waits for message 6
+session with message 7, `h`, changed
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: Some("1462b00ea869de27a45520b3d771cb000659641d863e649f5917e949c7cfd91a")
+10 B: stopped by Protocol at file / protocol Sealed #1 / verify B #1, statement 1
+session with message 7, `h`, withheld
+7 Wire { step: "s", reveal: false, wire: 6 } A -> B h: None
+10 B: waits for message 7
+session with message 8, `hidden`, changed
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: Some("035215548c37d248274520bf8d4d7b274b3b709df6eae6ac3de423c71ae8fe8cfed24e3ab1886771002b7b6f7e33c5e00dfa4a83f43f300b9589a8e797d46800")
+session with message 8, `hidden`, withheld
+8 Wire { step: "s", reveal: true, wire: 7 } A -> B hidden: None
+10 B: waits for message 8
+== inline/whole_check_of_a_secret.mb: 0
+entry of A: Setup(0), receives 0, draws 0
+entry of B: Step { step: "s", index: 0 }, receives 0, draws 0
+entry of B: Verify, receives 0, draws 0
+check over all roles: 1 assertion(s), reads A.k
+session without a fault
+A: finished, accepted: false
+B: finished, accepted: true
+all roles: Some(Ok(()))
+== inline/whole_checks.mb: 0
+entry of A: Setup(0), receives 0, draws 0
+entry of B: Setup(0), receives 1, draws 0
+entry of A: Verify, receives 0, draws 0
+message A.on to B.on: known before the steps
+check over all roles: 3 assertion(s), reads A.on, B.on
+session without a fault
+Known A -> B on: Some("01")
+A: finished, accepted: true
+B: finished, accepted: false
+all roles: Some(Ok(()))
