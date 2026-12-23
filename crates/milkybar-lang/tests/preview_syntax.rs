@@ -237,6 +237,8 @@ fn l1_l3_a_malformed_value_of_a_role_is_one_error_at_its_place() {
         ("1u7", Stage::Parse, codes::BAD_INT_LITERAL, "u7"),
         ("12abc", Stage::Parse, codes::BAD_INT_LITERAL, "12abc"),
         (r#""\q""#, Stage::Parse, codes::BAD_ESCAPE, r"\q"),
+        (r#""\é""#, Stage::Parse, codes::BAD_ESCAPE, r"\é"),
+        (r#"b"\é""#, Stage::Parse, codes::BAD_ESCAPE, r"\é"),
         (r#"b"\x0g""#, Stage::Parse, codes::BAD_ESCAPE, r"\x"),
         (r#"b"\x+1""#, Stage::Parse, codes::BAD_ESCAPE, r"\x"),
         (r#""s""#, Stage::Parse, codes::UNSUPPORTED, r#""s""#),
