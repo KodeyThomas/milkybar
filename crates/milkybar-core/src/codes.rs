@@ -537,8 +537,8 @@ pub const REGISTRY: &[Code] = &[
     },
     Code {
         code: LANG_UNSUPPORTED,
-        title: "not in the Preview subset",
-        explanation: "The construct belongs to the unified language but the Preview checker does not support it yet. Preview values are `bool`, expressions are `true`, `false`, names, `!`, `==`, `!=`, `&&`, `||` and calls, and statements are `let` and `assert`.",
+        title: "not supported",
+        explanation: "Milkybar does not support this construct, or not in this place. The message names it, and a help line may say what to write instead. For example, write a `for` loop with constant bounds instead of `while`, and `//` instead of a block comment. Some constructs pass `check` and are only refused later, such as an input that `test` cannot enumerate or a secret result that `build` cannot record. The program may still be valid, so on its own this makes a stage `unsupported` and not `failed`. `docs/single-language/12a-known-limitations.md` lists what is not supported.",
     },
     Code {
         code: NO_SELECTION,
