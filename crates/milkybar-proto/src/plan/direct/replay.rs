@@ -10,9 +10,9 @@ use milkybar_lang::{Diagnostic, Span, ir};
 use milkybar_lower::{EntryShape, LowerError, Lowerer, Manifest};
 use milkybar_vm::Profile;
 
+use super::curve::declared_curve;
 use super::{At, Direct, Repr, bytes};
 use crate::artifact::Artifacts;
-use crate::generate::declared_curve;
 use crate::plan::algebra::Algebra;
 use crate::plan::engine::{self, at, engine_name, step_name};
 use crate::plan::{Arranged, Plan, Program, Sequence, Types, flow};

@@ -4,9 +4,8 @@ use milkybar_lang::preview::Members;
 use milkybar_lang::{Bits, Diagnostic, Label, Span, ir};
 
 use super::repr::{Offset, Target};
-use super::{At, Repr, generated, label_reason, nested, on_state, take};
+use super::{At, CHECKED, Repr, generated, label_reason, nested, on_state, take};
 use crate::Origin;
-use crate::emit::CHECKED;
 use crate::events::{INDEX_LEN, ROUTE_LEN};
 use crate::plan::{Flow, Held, Types, draws, invalid, repr};
 
