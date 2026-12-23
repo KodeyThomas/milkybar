@@ -15,7 +15,7 @@ type Res<T> = Result<T, Diagnostic>;
 fn source(b: &Backend) -> String {
     format!(
         "{}fn mbp_base() -> {point} {{ return {}; }}\nfn mbp_curve() -> [u256; 4] {{ return {}; }}\nfn mbp_affine(p: {point}) -> [u256; 2] {{ return {}; }}\nfn mbp_encode(p: {point}) -> [u8; {}] {{ return g::mbg_encode(p); }}\nfn mbp_generator(index: u64, curve: bytes, name: bytes) -> {point} {{ return g::mbg_generator(index, curve, name); }}\n",
-        b.imports(false),
+        b.imports(),
         b.base,
         b.curve,
         b.affine,
@@ -56,12 +56,9 @@ fn words<const N: usize>(v: Option<Value>) -> Option<[U256; N]> {
     ints.try_into().ok()
 }
 
+/// The constants of the group and of its generators.
 pub(super) fn declared_curve(b: &'static Backend, groups: &[GroupDecl]) -> Res<Curve> {
-    curve(b, groups, &points(b, groups)?)
-}
-
-/// The constants of the group and of its generators, whose values are `points`.
-pub(crate) fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Curve> {
+    let points = points(b, groups)?;
     let span = groups.first().map_or(Span::new(0, 0), |g| g.span);
     let [order, p, a, d] = words(call(b, "mbp_curve", vec![])).ok_or_else(|| {
         let message = "could not evaluate the group's constants";
@@ -69,7 +66,7 @@ pub(crate) fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value])
     })?;
     let generators = groups
         .iter()
-        .zip(points)
+        .zip(&points)
         .enumerate()
         .map(|(index, (g, point))| {
             let failed = || unevaluated(g);
@@ -103,7 +100,7 @@ pub(crate) fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value])
 }
 
 /// The value of each generator, which is a structure of the curve library.
-pub(crate) fn points(b: &'static Backend, groups: &[GroupDecl]) -> Res<Vec<Value>> {
+fn points(b: &'static Backend, groups: &[GroupDecl]) -> Res<Vec<Value>> {
     let curve = b.profile.group.spec().name;
     let mut names = HashSet::new();
     let mut points = Vec::with_capacity(groups.len());

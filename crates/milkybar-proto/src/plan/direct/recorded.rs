@@ -55,7 +55,7 @@ impl Recorded {
     }
 }
 
-pub(crate) fn threat(proto: &Protocol) -> Option<Threat> {
+fn threat(proto: &Protocol) -> Option<Threat> {
     let name = |i: &Ident| i.name.clone();
     proto.threat.as_ref().map(|t| Threat {
         sessions: t.sessions.iter().map(|(r, n)| (name(r), *n)).collect(),
@@ -96,7 +96,7 @@ fn names(e: &Expr, roles: &mut Vec<String>, vars: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
+fn goals(proto: &Protocol) -> Vec<Goal> {
     let name = |i: &Ident| i.name.clone();
     proto
         .goals

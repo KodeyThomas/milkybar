@@ -151,7 +151,7 @@ pub fn host_output(
             })
             .ok_or_else(|| {
                 format!(
-                    "no generated assert for the check at line {}",
+                    "no assertion of an entry for the check at line {}",
                     c.span.line_col(source).0
                 )
             })?;

@@ -1,6 +1,6 @@
-pub(crate) mod curve;
+mod curve;
 mod event;
-pub(crate) mod recorded;
+mod recorded;
 mod replay;
 mod repr;
 mod size;
@@ -44,7 +44,7 @@ use repr::{Offset, Source, Target};
 pub use size::Oversized;
 use stmt::Lowering;
 
-pub(crate) const CHECKED: &str = "the outcome of a protocol check is public";
+const CHECKED: &str = "the outcome of a protocol check is public";
 const PRODUCT: &str = "the product of a generator with a scalar is public";
 const INVERSE: &str = "`inv` shows only whether its operand is zero";
 const OPERATION: &str = "this operation of a declared primitive releases its result";
@@ -64,7 +64,7 @@ const UNLIMITED: InterpOptions = InterpOptions {
 };
 
 /// The name of a value in the state structure of a role.
-pub(crate) fn field(name: &str) -> String {
+fn field(name: &str) -> String {
     match name.strip_prefix('$') {
         Some(rest) => format!("h_{rest}"),
         None => format!("v_{name}"),

@@ -74,7 +74,6 @@ fn stopped(source: &str, deliver: Deliver) -> (Vec<Option<AssertSite>>, Vec<Stri
     let profile = Profile::default_profile();
     let root = Frontend::Unified.read(source).unwrap();
     let (g, artifacts) = root.lower(&profile).unwrap();
-    assert!(g.asserts.iter().all(|site| site.line == 0));
 
     let options = InterpOptions {
         fuel: u64::MAX / 2,

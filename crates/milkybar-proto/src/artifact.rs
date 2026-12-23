@@ -1,16 +1,14 @@
 use std::collections::HashMap;
 
 use milkybar_lang::value::Value;
-use milkybar_lang::{SourceMap, Span, U256, module};
-use milkybar_lower::{EntryShape, LoweredSet, Lowerer, Manifest, RejectTag};
+use milkybar_lang::{SourceMap, Span, U256};
+use milkybar_lower::{LoweredSet, Manifest, RejectTag};
 use milkybar_vm::{Outcome, Profile};
 
 use crate::drive::{Executor, Rejection, Stop, byte_arrays};
 use crate::events::Halt;
-use crate::{Generated, Ty};
 
 pub struct Artifacts {
-    pub source: String,
     pub sources: SourceMap,
     pub roles: Vec<Option<LoweredSet>>,
     pub global_verify: Option<LoweredSet>,
@@ -24,7 +22,6 @@ impl Artifacts {
         global_verify: Option<LoweredSet>,
     ) -> Self {
         Self {
-            source: String::new(),
             sources,
             roles,
             global_verify,
@@ -49,21 +46,16 @@ impl Artifacts {
             .find_map(|set| Some((set, set.entries.iter().find(|m| m.symbol == symbol)?)))
     }
 
-    /// The line of a byte offset in the generated text, or in the sources of roles without one.
-    pub fn place(&self, offset: usize) -> Option<String> {
-        if !self.source.is_empty() {
-            let line = crate::program_line(&self.source, Span::new(offset, offset));
-            let line = Some(line).filter(|&line| line > 0);
-            return line.map(|line| format!("generated line {line}"));
-        }
+    /// The line of a byte offset in the sources, with the path of a file other than the root.
+    pub fn place(&self, offset: usize) -> String {
         let (start, path, text) = self.sources.file(offset);
         let at = offset - start;
         let line = Span::new(at, at).line_col(text).0;
-        Some(if start == 0 {
+        if start == 0 {
             format!("line {line}")
         } else {
             format!("line {line} in {path}")
-        })
+        }
     }
 
     pub fn point_wire(&self, raw: &[u8]) -> Result<Vec<u8>, String> {
@@ -86,98 +78,6 @@ impl Artifacts {
             other => Err(format!("{symbol}: {other:?}")),
         }
     }
-}
-
-pub struct Prepared<'a> {
-    generated: &'a Generated,
-    source: String,
-    sources: SourceMap,
-    program: milkybar_lang::ir::Program,
-}
-
-impl Prepared<'_> {
-    pub fn source(&self) -> &str {
-        &self.source
-    }
-
-    pub fn program(&self) -> &milkybar_lang::ir::Program {
-        &self.program
-    }
-
-    pub fn lower(self, profile: &Profile) -> Result<Artifacts, String> {
-        let shape = EntryShape::new();
-        let lowerer = Lowerer::new(&self.program);
-        let lower = |symbols: Vec<&str>| {
-            let entries: Vec<_> = symbols.iter().map(|&s| (s, shape.clone())).collect();
-            lowerer.entries(&entries, profile).map_err(|errors| {
-                let e = &errors[0];
-                let line = e.span.line_col(&self.source).0;
-                format!("{}: {} (line {line})", symbols.join(", "), e.kind)
-            })
-        };
-        let roles = self
-            .generated
-            .roles
-            .iter()
-            .map(|r| {
-                let symbols: Vec<&str> = r.entries.iter().map(|e| e.symbol.as_str()).collect();
-                (!symbols.is_empty()).then(|| lower(symbols)).transpose()
-            })
-            .collect::<Result<_, _>>()?;
-        let global_verify = self
-            .generated
-            .global_verify
-            .as_ref()
-            .map(|v| lower(vec![&v.symbol]))
-            .transpose()?;
-        let has_point = self
-            .generated
-            .roles
-            .iter()
-            .any(|r| r.state.iter().any(|v| v.ty == Ty::Point))
-            && self.program.function("mbp_point_wire").is_some();
-        let point_wire = has_point
-            .then(|| {
-                let pw_profile = Profile::default_profile();
-                lowerer
-                    .entries(&[("mbp_point_wire", shape)], &pw_profile)
-                    .map(|set| (set, pw_profile))
-                    .map_err(|errors| {
-                        let e = &errors[0];
-                        let line = e.span.line_col(&self.source).0;
-                        format!("mbp_point_wire: {} (line {line})", e.kind)
-                    })
-            })
-            .transpose()?;
-        Ok(Artifacts {
-            source: self.source,
-            sources: self.sources,
-            roles,
-            global_verify,
-            point_wire,
-        })
-    }
-}
-
-pub fn prepare(g: &Generated) -> Result<Prepared<'_>, String> {
-    let source = g.program();
-    let loaded = milkybar_lang::compile_root(module::SOURCE, |p| match p {
-        module::SOURCE => Some(source.clone()),
-        _ => module::std_file(p),
-    });
-    let program = loaded
-        .program
-        .map_err(|d| format!("generated source does not type-check: {}", d[0].message))?;
-    Ok(Prepared {
-        generated: g,
-        source,
-        sources: loaded.sources,
-        program,
-    })
-}
-
-pub fn lower(g: &Generated, profile: &Profile) -> Result<Artifacts, String> {
-    prepare(g)?.lower(profile)
 }
 
 pub struct Vm<'a> {
