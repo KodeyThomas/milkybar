@@ -2,11 +2,10 @@ mod common;
 
 use common::expected::Expected;
 use common::session::{Run, blocked_or_rejected, on_both, program, replayed, text};
-use milkybar_core::parser::parse_str;
 use milkybar_lang::{codes, module};
-use milkybar_proto::manifest::{direct_to_json, to_json};
+use milkybar_proto::AssertKind;
+use milkybar_proto::manifest::direct_to_json;
 use milkybar_proto::plan::compile;
-use milkybar_proto::{AssertKind, artifact, generate};
 use milkybar_vm::Profile;
 
 const RISTRETTO255: &str = "group G = Ristretto255;";
@@ -236,16 +235,11 @@ fn the_manifest_has_the_capacity_of_the_longest_digest_input() {
         let source = OPERANDS
             .replace("LINES", lines)
             .replace("Bytes<31>", "Bytes<32>");
-        let generated = generate(&parse_str(&source).unwrap()).unwrap();
-        let old = artifact::lower(&generated, &profile).unwrap();
-        let old = to_json(&generated, &old, &profile, "p.mb", &source);
         let program = program(&source);
         let direct = program.direct().unwrap().unwrap();
         let new = direct_to_json(&direct, &direct.lower(&profile).unwrap(), &profile).unwrap();
-        assert_eq!(capacity(&new), capacity(&old), "{lines}");
         assert!(capacity(&new) > 1, "{lines}");
-        let [old, new] = [&old, &new].map(|json| format!("{field}{}", capacity(json)));
-        expected.same(suite, &old, &new);
+        expected.same(suite, &format!("{field}{}", capacity(&new)));
     }
     expected.finish();
     let program =
