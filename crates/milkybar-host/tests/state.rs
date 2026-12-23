@@ -14,7 +14,7 @@ use milkybar_proto::drive::Abort;
 use milkybar_proto::{AssertKind, Generated};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
-use replay::Frontend;
+use replay::Root;
 
 fn src(check: &str) -> String {
     server(&format!("{check} set last = seq;"))
@@ -61,7 +61,7 @@ impl Network for Replayer<'_> {
 }
 
 fn both(src: &str, n: usize, replaying: bool) -> (ReplayReport, Run, Generated) {
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let proto = root.protocol();
     let mut rng = SplitMix64(7);
     let mut scalar = || {
@@ -200,7 +200,7 @@ fn a_counter_overflow_is_a_rejection_on_both() {
 fn a_trap_beside_an_increment_is_unknown() {
     let src = src("").replace("let R = r * G;", "let R = r * G; let t = inv(r - r);");
     let profile = Profile::default_profile();
-    let root = Frontend::Unified.read(&src).unwrap();
+    let root = Root::read(&src).unwrap();
     let (g, artifacts) = root.lower(&profile).unwrap();
     let unknown = Host::new(&g, &artifacts, profile)
         .run(&mut RngDraws(&mut SplitMix64(7)), &mut HonestNetwork)
@@ -215,7 +215,7 @@ fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/state/ratchet.mb"
     );
-    let root = (Frontend::Unified.read(&std::fs::read_to_string(path).unwrap())).unwrap();
+    let root = (Root::read(&std::fs::read_to_string(path).unwrap())).unwrap();
     let draws = vec![("Alice.seed".to_string(), Value::Bytes(vec![7; 32]))];
     let n = 3;
     let report = runtime::replay(
@@ -262,7 +262,7 @@ fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
 
 fn honest(src: &str, sessions: usize) -> (Run, Generated) {
     let profile = Profile::default_profile();
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let (g, artifacts) = root.lower(&profile).unwrap();
     let mut host = Host::new(&g, &artifacts, profile);
     host.sessions = sessions;

@@ -13,7 +13,7 @@ use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_symvm::pin::PINS;
 use milkybar_symvm::{Group, Input, Intrinsic, Reason, lift};
 use milkybar_vm::{Outcome, Profile, U256};
-use replay::Frontend;
+use replay::Root;
 
 fn profile() -> Profile {
     Profile {
@@ -130,7 +130,7 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
 }
 
 fn session(name: &str, source: &str) -> Option<Tally> {
-    let root = Frontend::Unified.read(source).ok()?;
+    let root = Root::read(source).ok()?;
     let (g, artifacts) = root.lowered(&profile())?;
     let c = &g.curve;
     let generators: Vec<[U256; 2]> = c.generators.iter().map(|g| g.affine.map(word)).collect();

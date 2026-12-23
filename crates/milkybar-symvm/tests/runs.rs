@@ -21,7 +21,7 @@ use milkybar_proto::artifact::Artifacts;
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 use rand_core::OsRng;
-use replay::Frontend;
+use replay::Root;
 
 fn profile() -> Profile {
     Profile {
@@ -44,7 +44,7 @@ struct Subject {
 }
 
 fn subject(source: &str) -> Result<Subject, String> {
-    let root = Frontend::Unified.read(source)?;
+    let root = Root::read(source)?;
     let (generated, artifacts) = (root.lowered(&profile())).ok_or("no VM runs the protocol")?;
     let summary = summarize(&generated, &artifacts, &profile(), 16);
     Ok(Subject {

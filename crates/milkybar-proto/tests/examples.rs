@@ -2,7 +2,7 @@ mod common;
 
 use common::expected::Expected;
 use common::passing::passing;
-use common::replay::{self, Frontend};
+use common::replay::{self, Root};
 use milkybar_core::group::Profile as Group;
 use milkybar_vm::Profile;
 
@@ -24,7 +24,7 @@ fn every_runnable_example_runs_from_its_unified_text() {
     assert_eq!(names.len(), 237);
     let missing = replay::in_parallel(&names, |(name, group)| {
         let source = unified.iter().find(|(n, _)| n == name);
-        let runs = source.is_some_and(|(_, s)| passing(Frontend::Unified, s, *group).is_some());
+        let runs = source.is_some_and(|(_, s)| passing(s, *group).is_some());
         (!runs).then(|| name.clone())
     });
     let missing: Vec<_> = missing.into_iter().flatten().collect();
@@ -36,7 +36,7 @@ fn every_unified_example_has_a_record_of_its_roles() {
     use milkybar_lang::preview::counter::is_increment;
     use milkybar_proto::AssertKind;
     let checked = replay::in_parallel(&replay::examples(), |(name, source)| {
-        let root = Frontend::Unified.read(source).ok()?;
+        let root = Root::read(source).ok()?;
         let (g, artifacts) = root.lowered(&Profile::default_profile())?;
         for site in &g.asserts {
             let (start, _, text) = artifacts.sources.file(site.span.start);
@@ -76,7 +76,7 @@ fn every_unified_example_has_a_record_of_its_roles() {
 fn schnorr_layout() {
     use milkybar_proto::{Channel, EntryKind, Ty};
     let src = include_str!("../../../examples/schnorr.mb");
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let (g, _) = root.lower(&Profile::default_profile()).unwrap();
     let [prover, verifier] = &g.roles[..] else {
         panic!()

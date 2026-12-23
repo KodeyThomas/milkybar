@@ -1,6 +1,6 @@
 mod common;
 
-use common::replay::{self, Frontend};
+use common::replay::{self, Root};
 use milkybar_core::codes::SECRET_SENT;
 use milkybar_lang::codes::{NOT_COMPILABLE, SECRET_BRANCH, SECRET_IN_CALLEE};
 use milkybar_lang::{Label, module};
@@ -11,7 +11,7 @@ use milkybar_proto::EntryKind;
 fn unified_programs_check_with_the_qualifiers_of_their_records() {
     let examples = [replay::examples(), replay::twins()].concat();
     let checked = replay::in_parallel(&examples, |(name, source)| {
-        let unified = Frontend::Unified.read(source).ok()?.0;
+        let unified = Root::read(source).ok()?.0;
         if !unified.plan().unwrap().leaks.is_empty() {
             return None;
         }

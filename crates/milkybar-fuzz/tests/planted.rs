@@ -4,7 +4,7 @@ mod replay;
 use milkybar_fuzz::{Class, Config, Fuzzer, Report};
 use milkybar_lang::module::std_file;
 use milkybar_vm::Profile;
-use replay::{Frontend, Root, load};
+use replay::{Root, load};
 
 const SCHNORR: &str = include_str!("../../../examples/schnorr.mb");
 const FIAT_SHAMIR: &str = include_str!("../../../examples/corpus/schnorr_fiat_shamir.mb");
@@ -176,7 +176,7 @@ fn honest_verifiers_give_no_finding() {
 
 #[test]
 fn a_run_is_a_function_of_its_seed() {
-    let root = Frontend::Unified.read(SCHNORR).unwrap();
+    let root = Root::read(SCHNORR).unwrap();
     let profile = Profile::default_profile();
     let (g, artifacts) = root.lower(&profile).unwrap();
     let new = |seed| {

@@ -13,7 +13,7 @@ use milkybar_fuzz::{Config, Fuzzer};
 use milkybar_proto::Channel;
 use milkybar_vm::Profile;
 use passing::passing;
-use replay::Frontend;
+use replay::Root;
 
 #[test]
 fn every_receiving_role_of_every_unified_twin_gets_its_honest_sessions() {
@@ -48,7 +48,7 @@ fn honest_sessions(
                     while let Some((name, source)) =
                         examples.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        let Some(root) = passing(Frontend::Unified, source, group) else {
+                        let Some(root) = passing(source, group) else {
                             continue;
                         };
                         names.push(name);
@@ -95,7 +95,7 @@ fn honest_secp256k1_verifiers_give_no_finding() {
         (fiat_shamir, "Verifier"),
     ] {
         let source = twin(src, group::Profile::SECP256K1).unwrap();
-        let root = Frontend::Unified.read(&source).unwrap();
+        let root = Root::read(&source).unwrap();
         let (g, artifacts) = root.lower(&profile).unwrap();
         let config = Config::new(role, 7);
         let proto = root.protocol();

@@ -5,7 +5,7 @@ use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::group::{self, twin};
 use milkybar_host::{Host, RecordingNetwork, ScriptedNetwork, SplitMix64, TraceDraws};
 use milkybar_vm::Profile;
-use replay::Frontend;
+use replay::Root;
 
 fn replay_goals(map: fn(&str) -> String) -> usize {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/goals");
@@ -44,7 +44,7 @@ fn replay_attacks(path: &std::path::Path, map: fn(&str) -> String) -> usize {
     let profile = Profile::default_profile();
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     let source = map(&std::fs::read_to_string(path).unwrap());
-    let root = (Frontend::Unified.read(&source)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let root = (Root::read(&source)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let options = AttackOptions::default();
     let report = attack(root.protocol(), &options, &mut SplitMix64(7)).unwrap();
     let traces: Vec<_> = report

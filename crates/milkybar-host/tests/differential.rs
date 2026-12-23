@@ -17,7 +17,7 @@ use milkybar_host::{FaultNetwork, Host, RngDraws, SplitMix64};
 use milkybar_proto::Channel;
 use milkybar_vm::Profile;
 use passing::passing;
-use replay::{Frontend, Root};
+use replay::Root;
 
 #[derive(Debug, Default)]
 struct Tally {
@@ -136,7 +136,7 @@ fn sweep(examples: &[(String, String)], group: group::Profile, strict: bool) -> 
                     while let Some((name, source)) =
                         examples.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        if let Some(root) = passing(Frontend::Unified, source, group) {
+                        if let Some(root) = passing(source, group) {
                             let result = check(name, source, &root, strict, &mut n);
                             failures.extend(result.err().map(|e| format!("{name}: {e}")));
                             checked.push(name);

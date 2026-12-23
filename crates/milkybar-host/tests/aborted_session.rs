@@ -12,7 +12,7 @@ use milkybar_proto::drive::Abort;
 use milkybar_proto::{Channel, Generated};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
-use replay::Frontend;
+use replay::Root;
 
 const SRC: &str = "protocol T {
     group G = Ristretto255;
@@ -43,7 +43,7 @@ impl Network for Forge<'_> {
 
 #[test]
 fn a_stopped_role_takes_no_later_draws() {
-    let root = Frontend::Unified.read(SRC).unwrap();
+    let root = Root::read(SRC).unwrap();
     let mut rng = SplitMix64(3);
     let mut scalar = || {
         let mut wide = [0u8; 64];

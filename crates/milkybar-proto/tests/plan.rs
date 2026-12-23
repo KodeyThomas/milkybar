@@ -1,7 +1,7 @@
 mod common;
 
 use common::expected::{Expected, lines};
-use common::replay::{self, Frontend};
+use common::replay::{self, Root};
 use common::{APPROVAL, RULES, imported};
 use milkybar_lang::ir::Stmt;
 use milkybar_lang::{codes, preview};
@@ -284,7 +284,7 @@ fn is_part_of_a_call(binding: &str) -> bool {
 #[test]
 fn unified_records_match_their_plans() {
     let compared = replay::in_parallel(&replay::examples(), |(name, source)| {
-        let root = Frontend::Unified.read(source).ok()?;
+        let root = Root::read(source).ok()?;
         let (g, _) = root.lowered(&Profile::default_profile())?;
         let plan = root.0.plan().unwrap();
         let s = &plan.sequence;

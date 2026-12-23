@@ -13,7 +13,7 @@ use milkybar_proto::{Generated, artifact::Artifacts};
 use milkybar_symvm::pin::{self, PINS};
 use milkybar_symvm::{Codec, Group, Input, Intrinsic, Lift, Node, Reason, Unknown, lift};
 use milkybar_vm::{Outcome, Profile, TrapKind, U256};
-use replay::Frontend;
+use replay::Root;
 
 fn profile() -> Profile {
     Profile {
@@ -69,7 +69,7 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
 fn example(name: &str) -> (Generated, Artifacts) {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let source = std::fs::read_to_string(examples.join(name)).unwrap();
-    let root = Frontend::Unified.read(&source).unwrap();
+    let root = Root::read(&source).unwrap();
     root.lower(&profile()).unwrap()
 }
 

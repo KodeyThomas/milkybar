@@ -3,7 +3,7 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 
-use common::replay::{self, Frontend};
+use common::replay::{self, Root};
 use milkybar_lang::{SourceMap, ir, preview};
 use milkybar_lower::{LoweredFunction, TEST_DRIVER_PREFIX};
 use milkybar_vm::{Profile, VerifiedArtifact};
@@ -132,7 +132,7 @@ fn test_blocks(file: &str) -> Vec<(String, Bodies)> {
 }
 
 fn protocol(name: &str, text: &str) -> Vec<(String, Bodies)> {
-    let Ok(root) = Frontend::Unified.read(text) else {
+    let Ok(root) = Root::read(text) else {
         return Vec::new();
     };
     let Some((_, artifacts)) = root.lowered(&isa_2(Profile::default_profile())) else {

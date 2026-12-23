@@ -9,7 +9,7 @@ use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::{self, Abort, Executor, Rejection, Stop};
 use milkybar_proto::{AssertKind, AssertSite, Generated};
 use milkybar_vm::Profile;
-use replay::Frontend;
+use replay::Root;
 
 const A: usize = 0;
 const B: usize = 1;
@@ -72,7 +72,7 @@ impl Network for Changed {
 /// `host_output` prints for each assertion of the source, in order.
 fn stopped(source: &str, deliver: Deliver) -> (Vec<Option<AssertSite>>, Vec<String>) {
     let profile = Profile::default_profile();
-    let root = Frontend::Unified.read(source).unwrap();
+    let root = Root::read(source).unwrap();
     let (g, artifacts) = root.lower(&profile).unwrap();
 
     let options = InterpOptions {
@@ -166,7 +166,7 @@ impl Executor for Stops {
 /// The first entry to run is one of A.
 #[test]
 fn a_rejection_at_no_assertion_of_its_entry_is_an_error() {
-    let root = Frontend::Unified.read(PROTOCOL).unwrap();
+    let root = Root::read(PROTOCOL).unwrap();
     let (g, _) = root.lower(&Profile::default_profile()).unwrap();
     let of_b = g.asserts_of("B_step_s_0").next().unwrap();
     let tag = Rejection::Tag(RejectTag {

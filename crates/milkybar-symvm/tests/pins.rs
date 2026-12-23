@@ -13,7 +13,7 @@ use milkybar_lower::LoweredSet;
 use milkybar_proto::artifact::Artifacts;
 use milkybar_symvm::pin::{BindError, Group, Meaning, PINS, Pin, bind};
 use milkybar_vm::Profile;
-use replay::Frontend;
+use replay::Root;
 
 /// The pins that no role of an example calls. The legacy generator called them, and
 /// `common/adapter.rs` does.
@@ -36,7 +36,7 @@ fn pin_group(name: &str, profile: group::Profile) -> Group {
 }
 
 fn lowered(name: &str, text: &str) -> Option<(Group, Artifacts)> {
-    let root = Frontend::Unified.read(text).ok()?;
+    let root = Root::read(text).ok()?;
     let (g, artifacts) = root.lowered(&Profile::default_profile())?;
     Some((pin_group(name, g.backend.profile), artifacts))
 }

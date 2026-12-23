@@ -17,7 +17,7 @@ use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_vm::{
     Event, HostError, Observer, Outcome, Profile, TrapKind, U256 as Word, VerifiedArtifact,
 };
-use replay::Frontend;
+use replay::Root;
 
 const OOG_GAS: u64 = 1_000_000;
 
@@ -182,7 +182,7 @@ impl Executor for Both<'_> {
 }
 
 fn sessions(name: &str, source: &str) -> usize {
-    let Ok(root) = Frontend::Unified.read(source) else {
+    let Ok(root) = Root::read(source) else {
         return 0;
     };
     let Some((g, artifacts)) = root.lowered(&profile()) else {
