@@ -1649,6 +1649,114 @@ fn c147_every_payload_of_the_right_length_is_a_signed_value() {
     }
 }
 
+fn signed_edges(bits: Bits) -> [(String, Vec<u8>); 3] {
+    let int = signed(bits);
+    let len = bits.width() as usize / 8;
+    let mut minus_two = vec![0xff; len];
+    minus_two[len - 1] = 0xfe;
+    let mut min = vec![0; len];
+    min[0] = 0x80;
+    let mut max = vec![0xff; len];
+    max[0] = 0x7f;
+    [
+        ("-2".to_string(), minus_two),
+        (int.value(int.min()).to_string(), min),
+        (int.value(int.max()).to_string(), max),
+    ]
+}
+
+#[test]
+fn c147_each_signed_edge_is_sent_alone_in_a_structure_and_in_an_array() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let len = bits.width() as usize / 8;
+        let mut one = vec![0; len];
+        one[len - 1] = 1;
+        let minus_one = vec![0xff; len];
+        for (value, bytes) in signed_edges(bits) {
+            let source = format!(
+                "struct Boxed {{ tag: u16, value: {int}, on: bool }}
+                 protocol P {{ role A {{}} role B {{}}
+                   step s {{ A {{ let x: {int} = {value};
+                       let boxed = Boxed {{ tag: 258, value: {value}, on: true }};
+                       let all: [{int}; 3] = [1, {value}, -1]; }}
+                     A -> B: x; A -> B: boxed; A -> B: all;
+                     B {{ let got = [x, boxed.value, all[1]]; let below = [x < 0, boxed.value < 0, all[1] < 0]; }} }}
+                   verify B {{ assert got == [{value}; 3];
+                     assert boxed.tag == 258 && boxed.on && all[0] == 1 && all[2] == -1; }} }}"
+            );
+            let run = on_both(&program(&source), &[]);
+            assert_eq!(run.session().accepted, [false, true], "{source}");
+            let boxed = [&[1, 2][..], &bytes, &[1]].concat();
+            let all = [&one[..], &bytes, &minus_one].concat();
+            for (message, expected) in [&bytes, &boxed, &all].into_iter().enumerate() {
+                assert_eq!(run.sent(message), expected, "{int} {value}: {message}");
+            }
+            let below = [u8::from(value.starts_with('-')); 3];
+            let state = [&bytes[..], &boxed, &all, &bytes.repeat(3), &below].concat();
+            assert_eq!(run.session().states[1], Some(state), "{int} {value}");
+        }
+    }
+}
+
+#[test]
+fn c147_a_signed_component_of_another_length_is_malformed() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let min = int.value(int.min());
+        let source = format!(
+            "struct Boxed {{ on: bool, value: {int} }}
+             protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let boxed = Boxed {{ on: true, value: {min} }}; let all: [{int}; 2] = [{min}, -2]; }}
+                 A -> B: boxed; A -> B: all; }}
+               verify B {{ assert boxed.value == all[0]; }} }}"
+        );
+        let program = program(&source);
+        let honest = on_both(&program, &[]);
+        assert_eq!(honest.session().accepted, [false, true], "{source}");
+        for (message, name) in ["boxed", "all"].into_iter().enumerate() {
+            let sent = honest.sent(message);
+            for payload in [&sent[..sent.len() - 1], &[sent, &[0]].concat()] {
+                let run = on_both(&program, &[(message, payload)]);
+                let site = blocked_or_rejected(&run, 1);
+                assert_eq!(site.kind, AssertKind::Decode(message), "{int}: {payload:?}");
+                assert_eq!(text(&source, site.span), name, "{int}: {payload:?}");
+                assert_eq!(run.session().states[1], None, "{int}: {payload:?}");
+                assert_eq!(run.session().accepted, [false, false]);
+            }
+        }
+    }
+}
+
+#[test]
+fn c147_a_signed_draw_reads_only_the_first_bytes_of_its_slot() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let edges = signed_edges(bits);
+        let [minus_two, min, max] = edges.each_ref().map(|(value, _)| value);
+        let source = format!(
+            "protocol P {{
+               role A {{ public a = random({int}); public b = random({int}); public c = random({int}); }}
+               role B {{ knows A.a; knows A.b; knows A.c; }}
+               step s {{ A {{ let d = random({int}); let e = random({int}); let f = random({int}); }}
+                 A -> B: d; A -> B: e; A -> B: f;
+                 B {{ let first = [a, b, c]; let second = [d, e, f]; }} }}
+               verify B {{ assert first == [{minus_two}, {min}, {max}]; assert second == first; }} }}"
+        );
+        let slots = edges.each_ref().map(|(_, bytes)| {
+            let mut slot = [0xa5; 64];
+            slot[..bytes.len()].copy_from_slice(bytes);
+            slot
+        });
+        let run = replayed(&program(&source), &[], &slots.concat().repeat(2));
+        assert_eq!(run.drawn, 6 * 64, "{source}");
+        assert_eq!(run.session().accepted, [false, true], "{source}");
+        for (message, (value, bytes)) in edges.iter().chain(&edges).enumerate() {
+            assert_eq!(run.sent(message), bytes, "{int} {value}: {message}");
+        }
+    }
+}
+
 #[test]
 fn a_failed_signed_operation_traps_at_its_own_site() {
     for bits in WIDTHS {
