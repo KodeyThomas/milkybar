@@ -43,16 +43,16 @@ diff --git a/crates/milkybar-host/src/lib.rs b/crates/milkybar-host/src/lib.rs
 
  pub use network::{
      Delivery, Divergence, Draws, FaultNetwork, HonestNetwork, Network, Record, RecordingNetwork,
-@@ -357,6 +361,9 @@ impl<'a> Host<'a> {
-                     .artifact
-                     .execute(manifest.function_index, &words, &self.profile)
-                     .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
-+                if let Some(hook) = LIFT_HOOK.get() {
-+                    hook(symbol, &set.artifact, manifest.function_index, &words, &self.profile);
-+                }
-                 if let Some((m, key)) = memo {
-                     m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
-                 }
+@@ -337,6 +341,9 @@ impl<'a> Host<'a> {
+                 .artifact
+                 .execute(manifest.function_index, &words, &self.profile)
+                 .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
++            if let Some(hook) = LIFT_HOOK.get() {
++                hook(symbol, &set.artifact, manifest.function_index, &words, &self.profile);
++            }
+             if let Some((m, key)) = memo {
+                 m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
+             }
 PATCH
 crate=$work/crate
 mkdir -p "$crate/src"
@@ -464,7 +464,7 @@ fn measure(root: &Path, path: &Path) -> Option<(String, Vec<f64>)> {
     };
     let artifacts = milkybar_proto::artifact::lower(&g, &profile).ok()?;
     let mut host = Host::new(&g, &artifacts, profile);
-    host.sessions = milkybar_host::threat_sessions(&proto);
+    host.sessions = g.sessions();
     RECS.with_borrow_mut(Vec::clear);
     host.run(&mut RngDraws(&mut SplitMix64(1)), &mut HonestNetwork)
         .ok()?;
