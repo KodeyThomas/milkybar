@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the generative false-HOLDS test on a fresh seed, with the AST engine
-# (crates/milkybar-core/tests/false_holds_gen.rs) and with the VM engine
+# (crates/milkybar-core/tests/false_holds_gen.rs) and, for a part of the cases, with the VM engine
 # (crates/milkybar-symvm/tests/false_holds_vm.rs), and check that the unified frontend gives the
 # engine the same protocols (crates/milkybar-proto/tests/core_inputs.rs).
 # Usage: false-holds-nightly.sh [seed-hex] [cases].

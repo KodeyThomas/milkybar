@@ -41,9 +41,11 @@ fn search(cases: &[Drawn]) {
     expect_no_proof(&replay::in_parallel(cases, |case| case.judge(verdict)));
 }
 
+/// The first third of the cases, because one takes the VM engine many times as long as the AST
+/// engine.
 #[test]
 fn the_vm_engine_never_proves_a_derivable_target() {
-    search(&derivable(env_seed(), case_count()));
+    search(&derivable(env_seed(), case_count().div_ceil(3)));
 }
 
 #[test]

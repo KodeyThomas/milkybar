@@ -55,6 +55,7 @@ FALLBACK_SECONDS = {
     "milkybar-cli::confirm_vm": 40,
     "milkybar-cli::unified_counterparts_cli": 40,
     "milkybar-core": 40,
+    "milkybar-symvm::false_holds_vm": 30,
 }
 
 

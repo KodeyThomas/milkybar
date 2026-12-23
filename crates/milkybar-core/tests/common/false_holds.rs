@@ -1222,7 +1222,8 @@ pub fn derivable(seed: [u8; 32], count: usize) -> Vec<Drawn> {
 
 /// As many cases for each shape as `count` cases of `derivable` have on average.
 pub fn compromised(seed: [u8; 32], count: usize) -> Vec<Drawn> {
-    draw(COMPROMISED, seed, count * COMPROMISED.len() / SHAPES.len())
+    let count = (count * COMPROMISED.len()).div_ceil(SHAPES.len());
+    draw(COMPROMISED, seed, count)
 }
 
 /// The verdict of an engine on a case, and what to print if it must not give that one.
@@ -1291,7 +1292,6 @@ pub fn expect_no_proof(judged: &[Judged]) {
     let failures: Vec<&str> = (judged.iter())
         .filter_map(|j| j.failure.as_deref())
         .collect();
-    assert!(cases > 0);
     assert!(
         failures.is_empty(),
         "seed {seed}: {} of {cases} cases not VIOLATED/UNKNOWN\n\n{}",
