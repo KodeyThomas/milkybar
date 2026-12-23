@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Lower every lib/lang library outside unified/ and every examples/lang program, and run its `test` blocks on the
-# interpreter and on the VM (`milkybar test --unified`). Then run `milkybar lower ct` on every
+# interpreter and on the VM (`milkybar test --unified`), which must agree on each. Then run `milkybar lower ct` on every
 # lib/lang function with a `secret` parameter (WS14 M6), its secrets taken from the qualifiers.
-# Exit 1 on any disagreement, lowering error, failing test, or a leak or unknown result in a
+# Exit 1 on any disagreement, warning but L0428, lowering error, failing test, or a leak or unknown result in a
 # well-typed entry. Every library imports what it uses (WS17 M7) and runs as a root.
-# --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
+# --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256,
+# each from a unified build that must do what `lower run` does with the same entry.
 # Every test's compiled gas must match lib/lang/test-gas-isa2.txt; MILKYBAR_BLESS=1 rewrites it.
 # Usage: scripts/check-lower-libs.sh [--gas-report] [milkybar-binary]
 set -euo pipefail
@@ -39,18 +40,17 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Signature tests need far more than the default budgets; neither run is a performance claim.
 budget=(--profile researcher --gas 1000000000000)
-interpreter=(--interpreter --fuel 20000000000 --mem 2147483648)
+limits=(--gas 1000000000000 --fuel 20000000000 --mem 2147483648)
 
 failures=0
 check() {
-    local label=$1 file=$2 vm interpreted
-    if vm=$("$bin" test "$file" --unified "${budget[@]}" 2>&1) &&
-        interpreted=$("$bin" test "$file" --unified "${interpreter[@]}" 2>&1); then
-        echo "ok $label: VM $(tail -n 1 <<<"$vm"); interpreter $(tail -n 1 <<<"$interpreted")"
-        sed -nE "s|^ok: (.*) \(gas ([0-9]+)\)$|$label: \1: \2|p" <<<"$vm" >>"$work/gas"
+    local label=$1 file=$2 out
+    if out=$(python3 -B scripts/lang_tests.py test "$bin" "$file" "${limits[@]}" 2>&1); then
+        echo "ok $label: $(tail -n 1 <<<"$out")"
+        sed -nE "s|^ok: (.*) \(fuel [0-9]+, gas ([0-9]+)\)$|$label: \1: \2|p" <<<"$out" >>"$work/gas"
     else
         echo "FAIL $label"
-        grep -v '^ok:' <<<"$vm${interpreted:+$'\n'$interpreted}" || true
+        grep -v '^ok:' <<<"$out" || true
         failures=$((failures + 1))
     fi
 }
@@ -129,16 +129,33 @@ if [ "$gas_report" = 1 ]; then
     # Small roots that import ed25519.mb and sha256.mb. Lowering emits only the functions an
     # entry reaches, so the rest of a library changes no byte and no gas.
     printf '%s\n' 'import "std/ed25519.mb" as ed;' \
-        'fn emul_x(k: u256) -> u256 { return ed::emul(k, ed::B).x; }' >"$work/emul.mb"
+        'pub fn emul_x(k: u256) -> u256 { return ed::emul(k, ed::B).x; }' >"$work/emul.mb"
+    # A build takes no `bytes` argument, so its message is an array that the entry copies.
     printf '%s\n' 'import "std/sha256.mb" as sha;' \
-        'fn digest(m: bytes) -> [u8; 32] { return sha::sha256_final(sha::sha256_update_bytes(sha::sha256_init(), m)); }' >"$work/sha.mb"
+        'fn digest_bytes(m: bytes) -> [u8; 32] { return sha::sha256_final(sha::sha256_update_bytes(sha::sha256_init(), m)); }' \
+        'pub fn digest(m: [u8; 64]) -> [u8; 32] {' \
+        "    let mut b: bytes = b\"$(printf '\\x00%.0s' {1..64})\";" \
+        '    for i in 0..64u64 { b[i] = m[i]; }' \
+        '    return sha::sha256_final(sha::sha256_update_bytes(sha::sha256_init(), b));' \
+        '}' >"$work/sha.mb"
     scalar=0x$(printf 'f%.0s' {1..63})
     message=0x$(printf '61%.0s' {1..64})
-    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2"; do
-        read -ra args <<<"$run"
-        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
-        echo "gas ${args[0]}: ${gas:?no gas reported}"
+    outcome() { grep -E '^(outcome|class|result|gas_used|gas_limit): ' "$1"; }
+    gas_of() { awk -v name="$1" '/^gas_used:/ { print "gas " name ": " $2; f = 1 } END { exit !f }' "$2"; }
+    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-byte-array $work/sha.mb digest $message"; do
+        read -r name file entry value <<<"$run"
+        "$bin" build "$file" --unified --entry "$entry" --out "$work/builds" "${budget[@]}" >"$work/build"
+        built=$(sed -n "s/^built $entry: //p" "$work/build")
+        "$bin" lower exec "$built/$entry.mbvm" "${budget[@]}" --arg "$value" >"$work/unified"
+        "$bin" lower run "$file" --entry "$entry" "${budget[@]}" --arg "$value" >"$work/legacy"
+        gas_of "$name" "$work/unified"
+        if ! diff -u <(outcome "$work/legacy") <(outcome "$work/unified"); then
+            echo "FAIL $entry: the unified build does not do what \`lower run\` does"
+            failures=$((failures + 1))
+        fi
     done
+    "$bin" lower run "$work/sha.mb" --entry digest_bytes "${budget[@]}" --bytes-arg m=2 --arg "$message" >"$work/legacy"
+    gas_of sha256-64-bytes "$work/legacy"
 fi
 
 golden=lib/lang/test-gas-isa2.txt

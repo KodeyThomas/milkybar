@@ -695,7 +695,7 @@ def tier_a_hash_tests(tamper):
         want_kec = flip(kec) if tp else kec
         want_shk = flip(shk) if tp else shk
         body = [
-            "let m = %s;" % bytes_lit(msg),
+            "let m: bytes = %s;" % bytes_lit(msg),
             "let a1 = sha3_256(m);",
             "let a2 = sha3_256(m);",
             "assert(eq32(a1, %s));" % bytes_lit(want_sha),

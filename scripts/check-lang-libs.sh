@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the secrecy check on every lib/lang bundle, the lib/lang self-tests and the generated
 # conformance vectors; --public adds the pinned hash suites, --tier-a the law suites, --negative a
-# tamper control. Exit 1 on any secrecy diagnostic, mismatch, abort or tool failure.
+# tamper control. Exit 1 on any warning but L0428, any mismatch, abort or tool failure, and if the legacy command
+# gives a check or a test another outcome.
 # Usage: scripts/check-lang-libs.sh [--public] [--tier-a] [--negative] [milkybar-binary]
 set -euo pipefail
 
@@ -107,7 +108,7 @@ rm -f "$out"/*.out "$out"/*.status
 run_lang() {
     local label=$1 file=$2 status=0
     shift 2
-    "$bin" lang run "$file" "$@" >"$out/$label.out" 2>&1 || status=$?
+    python3 -B scripts/lang_tests.py test "$bin" "$file" --legacy "$@" >"$out/$label.out" 2>&1 || status=$?
     echo "$status" >"$out/$label.status"
 }
 
@@ -125,10 +126,17 @@ asserts_of() {
 
 # classify <file>: "<mismatches> <aborted>" over all FAIL lines.
 classify() {
-    awk '/^FAIL / { if ($0 ~ /assert failed/) m++; else a++ } END { printf "%d %d\n", m, a }' "$1"
+    awk '/^FAIL / { if ($0 ~ / \(mismatch /) m++; else a++ } END { printf "%d %d\n", m, a }' "$1"
 }
 
-# stats <suite> <declared>: sets f status mat asserts seen passed vm va vfuel missing extra extra_m extra_a.
+# fuel_of <suite> <label>: the sum of the figures after "<label> " over its passing vectors.
+fuel_of() {
+    awk -v s="$1" -v k="[(, ]$2 [0-9]+" '$1 == "ok:" && $2 ~ ("^" s "#[0-9]+$") && match($0, k) {
+        n = split(substr($0, RSTART, RLENGTH), word, " "); t += word[n]
+    } END { printf "%d", t }' "$out/$1.out"
+}
+
+# stats <suite> <declared>: sets f status mat asserts seen passed vm va vfuel lfuel missing extra extra_m extra_a.
 stats() {
     s=$1
     want=$2
@@ -138,11 +146,10 @@ stats() {
     asserts=$(asserts_of "$s")
     seen=$(grep -c -E "^(ok: |FAIL )$s#[0-9]+ " "$f" || true)
     passed=$(grep -c -E "^ok: $s#[0-9]+ " "$f" || true)
-    vm=$(grep -E "^FAIL $s#[0-9]+ " "$f" | grep -c 'assert failed' || true)
-    va=$(grep -E "^FAIL $s#[0-9]+ " "$f" | grep -vc 'assert failed' || true)
-    vfuel=$(awk -v s="$s" '$1 == "ok:" && $2 ~ ("^" s "#[0-9]+$") {
-        match($0, /\(fuel [0-9]+/); print substr($0, RSTART + 6, RLENGTH - 6)
-    }' "$f" | awk '{ t += $1 } END { printf "%d", t }')
+    vm=$(grep -E "^FAIL $s#[0-9]+ " "$f" | grep -c ' (mismatch ' || true)
+    va=$(grep -E "^FAIL $s#[0-9]+ " "$f" | grep -vc ' (mismatch ' || true)
+    vfuel=$(fuel_of "$s" fuel)
+    lfuel=$(fuel_of "$s" "legacy fuel")
     # Vectors with no result line (compile error, crash) count as aborted.
     missing=$((want > seen ? want - seen : 0))
     extra=$((seen > want ? seen - want : 0))
@@ -153,11 +160,11 @@ stats() {
     va=$((va + missing))
 }
 
-# no_results <kind>: report a suite that exited non-zero without any vector line.
-no_results() {
-    [ "$status" -ne 0 ] && [ "$seen" -eq 0 ] || return 1
-    echo "lang-libs: $1 $s exited $status without vector results:"
-    sed 's/^/    /' "$f" | head -20
+# broken <kind>: report a suite that failed for another reason than its vectors.
+broken() {
+    [ "$status" -gt 1 ] || { [ "$status" -ne 0 ] && [ "$seen" -eq 0 ]; } || return 1
+    echo "lang-libs: $1 $s exited $status:"
+    grep -vE '^(ok: |FAIL )' "$f" | head -20 | sed 's/^/    /' || true
 }
 
 fail_lines() { grep -E "^FAIL " "$f" | head -10 | sed 's/^/    /' || true; }
@@ -174,10 +181,11 @@ libs=(keccak secp256k1 ed25519 chacha20_poly1305 hmac_sha256 hkdf_sha256 mbs_ed2
 pids=()
 for lib in "${libs[@]}"; do
     # A signature adapter's vector signs and verifies on the interpreter (about 3 * 10^7 fuel), and
-    # an X25519 ladder runs the isa-1 limb code there (about 1.3 * 10^8 bytes allocated each).
+    # an X25519 ladder runs the isa-1 limb code there (about 1.3 * 10^8 bytes allocated each). The
+    # isa-2 curve code of the other two needs more than the default fuel.
     budget=()
     case $lib in
-        mbs_*) budget=(--fuel 2000000000 --mem 268435456) ;;
+        secp256k1 | ed25519 | mbs_*) budget=(--fuel 2000000000 --mem 268435456) ;;
         x25519 | dhkem_*) budget=(--fuel 2000000000 --mem 2147483648) ;;
     esac
     run_lang "selftest-$lib" "lib/lang/$lib.mb" ${budget[@]+"${budget[@]}"} &
@@ -223,10 +231,10 @@ for lib in "${libs[@]}"; do
     status=$(cat "$out/selftest-$lib.status")
     tests=$(grep -c -E '^(ok:|FAIL) ' "$f" || true)
     read -r m a < <(classify "$f")
-    if [ "$status" -ne 0 ] && [ "$m" -eq 0 ] && [ "$a" -eq 0 ]; then
+    if [ "$status" -gt 1 ] || { [ "$status" -ne 0 ] && [ "$m" -eq 0 ] && [ "$a" -eq 0 ]; }; then
         tool_failures=$((tool_failures + 1))
         echo "lang-libs: selftest $lib exited $status:"
-        sed 's/^/    /' "$f" | head -20
+        grep -vE '^(ok: |FAIL )' "$f" | head -20 | sed 's/^/    /' || true
     fi
     mismatches=$((mismatches + m))
     aborted=$((aborted + a))
@@ -239,10 +247,10 @@ for s in "${suites[@]}"; do
         tool_failures=$((tool_failures + 1))
         echo "lang-libs: suite $s materialized=$mat asserts=$asserts expected_blocks=$want"
     fi
-    if no_results suite; then tool_failures=$((tool_failures + 1)); fi
+    if broken suite; then tool_failures=$((tool_failures + 1)); fi
     src=$(field "$gen_table" "$s" 4)
     vecsha=$(sha256 "conformance/vectors/${src:-generated/$s.vec}")
-    echo "lang-vectors: $s vectors=$want passed=$passed failed=$vm aborted=$va checks=$want materialized=$mat asserts=$asserts sha256=$vecsha policy=$(field "$gen_table" "$s" 3) fuel=$vfuel"
+    echo "lang-vectors: $s vectors=$want passed=$passed failed=$vm aborted=$va checks=$want materialized=$mat asserts=$asserts sha256=$vecsha policy=$(field "$gen_table" "$s" 3) fuel=$vfuel legacy_fuel=$lfuel"
     selftest_note
     fail_lines
     mismatches=$((mismatches + vm + extra_m))
@@ -271,13 +279,13 @@ else
     for s in "${public_suites[@]}"; do
         stats "$s" "$(field "$public_table" "$s" 2)"
         pstatus=ok
-        if [ "$vm" -ne 0 ] || [ "$va" -ne 0 ] || [ "$mat" -ne "$want" ] || [ "$asserts" -lt "$want" ] || [ "$extra" -ne 0 ]; then
+        if [ "$status" -ne 0 ] || [ "$vm" -ne 0 ] || [ "$va" -ne 0 ] || [ "$mat" -ne "$want" ] || [ "$asserts" -lt "$want" ] || [ "$extra" -ne 0 ]; then
             pstatus=failed
             public_tool_failures=$((public_tool_failures + 1))
         fi
-        no_results "public suite" || true
+        broken "public suite" || true
         src=$(field "$public_table" "$s" 4)
-        echo "lang-vectors-public: $s status=$pstatus declared=$want materialized=$mat asserts=$asserts executed=$passed mismatched=$vm aborted=$va skipped=0 extra=$extra source=$src source_sha256=$(sha256 "conformance/vectors/$src") policy=$(field "$public_table" "$s" 3) fuel=$vfuel"
+        echo "lang-vectors-public: $s status=$pstatus declared=$want materialized=$mat asserts=$asserts executed=$passed mismatched=$vm aborted=$va skipped=0 extra=$extra source=$src source_sha256=$(sha256 "conformance/vectors/$src") policy=$(field "$public_table" "$s" 3) fuel=$vfuel legacy_fuel=$lfuel"
         public_executed=$((public_executed + passed))
         public_mismatches=$((public_mismatches + vm))
         public_aborted=$((public_aborted + va))
@@ -320,8 +328,8 @@ else
         else
             tier_a_ok=$((tier_a_ok + 1))
         fi
-        no_results "tier-a suite" || true
-        echo "lang-vectors-tier-a: $s status=$sstatus declared=$want materialized=$mat asserts=$asserts executed=$passed mismatched=$vm aborted=$va skipped=0 extra=$extra seed=$tier_a_seed policy=$(field "$tier_a_table" "$s" 3) fuel=$vfuel"
+        broken "tier-a suite" || true
+        echo "lang-vectors-tier-a: $s status=$sstatus declared=$want materialized=$mat asserts=$asserts executed=$passed mismatched=$vm aborted=$va skipped=0 extra=$extra seed=$tier_a_seed policy=$(field "$tier_a_table" "$s" 3) fuel=$vfuel legacy_fuel=$lfuel"
         selftest_note
         fail_lines
         tier_a_executed=$((tier_a_executed + passed))
@@ -371,17 +379,17 @@ if [ "$negative" -eq 1 ]; then
     mkdir -p "$ndir"
     if python3 scripts/gen-lang-vectors.py --out "$ndir" --suite "$nsuite" --tamper "$target" >"$ndir/gen.log" 2>&1; then
         nstatus=0
-        "$bin" lang run "$ndir/$nsuite.mb" --fuel "$fuel" --mem "$nmem" >"$ndir/run.out" 2>&1 || nstatus=$?
+        python3 -B scripts/lang_tests.py test "$bin" "$ndir/$nsuite.mb" --legacy --fuel "$fuel" --mem "$nmem" >"$ndir/run.out" 2>&1 || nstatus=$?
         nok=$(grep -c -E "^ok: $nsuite#[0-9]+ " "$ndir/run.out" || true)
         # Only an assertion failure counts as detection, not a trap or abort.
-        nmismatch=$(grep -E "^FAIL $nsuite#[0-9]+ " "$ndir/run.out" | grep -c 'assert failed' || true)
-        nabort=$(grep -E "^FAIL $nsuite#[0-9]+ " "$ndir/run.out" | grep -vc 'assert failed' || true)
-        nhit=$(grep -E "^FAIL $nsuite#$nindex " "$ndir/run.out" | grep -c 'assert failed' || true)
-        if [ "$nstatus" -eq 0 ] || [ "$nmismatch" -ne 1 ] || [ "$nhit" -ne 1 ] || [ "$nabort" -ne 0 ] || [ "$nok" -ne $((ndeclared - 1)) ]; then
+        nmismatch=$(grep -E "^FAIL $nsuite#[0-9]+ " "$ndir/run.out" | grep -c ' (mismatch ' || true)
+        nabort=$(grep -E "^FAIL $nsuite#[0-9]+ " "$ndir/run.out" | grep -vc ' (mismatch ' || true)
+        nhit=$(grep -E "^FAIL $nsuite#$nindex " "$ndir/run.out" | grep -c ' (mismatch ' || true)
+        if [ "$nstatus" -ne 1 ] || [ "$nmismatch" -ne 1 ] || [ "$nhit" -ne 1 ] || [ "$nabort" -ne 0 ] || [ "$nok" -ne $((ndeclared - 1)) ]; then
             negative_status=failed
             tool_failures=$((tool_failures + 1))
             echo "lang-libs: negative-control tamper=$target NOT detected status=$nstatus ok=$nok mismatched=$nmismatch aborted=$nabort named_mismatch=$nhit expected_ok=$((ndeclared - 1))"
-            sed 's/^/    /' "$ndir/run.out" | head -10
+            grep -v '^ok: ' "$ndir/run.out" | head -10 | sed 's/^/    /' || true
         else
             negative_status=detected
             echo "lang-libs: negative-control tamper=$target detected ok=$nok mismatched=1 aborted=0 named_mismatch=1 status=ok"
@@ -394,7 +402,8 @@ if [ "$negative" -eq 1 ]; then
     fi
 fi
 
-# WS14 M5: every library but the unified ones, which only `check --unified` reads, must pass `lang check --secrecy`, which fails on any secrecy diagnostic.
+# Every library must pass `check --unified` without a warning but L0428, and `lang check --secrecy`.
+# Those in unified/ are read only as `std/` imports, so they cannot be roots.
 secrecy_libs=0
 secrecy_failed=0
 for lib in $(find lib/lang -name '*.mb' -not -path 'lib/lang/unified/*' | sort); do
@@ -402,7 +411,7 @@ for lib in $(find lib/lang -name '*.mb' -not -path 'lib/lang/unified/*' | sort);
     name=${name%.mb}
     log="$out/secrecy-${name//\//_}.out"
     secrecy_libs=$((secrecy_libs + 1))
-    if ! "$bin" lang check "$lib" --secrecy >"$log" 2>&1; then
+    if ! python3 -B scripts/lang_tests.py check "$bin" "$lib" --legacy >"$log" 2>&1; then
         secrecy_failed=$((secrecy_failed + 1))
         echo "lang-libs: secrecy $name failed:"
         sed 's/^/    /' "$log" | head -20
