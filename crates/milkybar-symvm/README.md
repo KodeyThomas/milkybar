@@ -560,7 +560,7 @@ So the two views cannot drift, and a test asserts that they agree. For a hand-wr
 ## 7. Migration and gate
 
 - **Both engines side by side.** `milkybar attack --engine ast|vm|both`, with `ast` as the default until the gate passes. Under `both`, any disagreement is printed and the more conservative verdict is reported.
-- **Differential harness.** `scripts/check-engines.sh` runs both engines on `examples/goals`, `heldout`, `corpus` and `docs`, and classifies each goal as one of:
+- **Differential harness.** `scripts/check-engines.sh` runs both engines on every protocol under `examples/` except `lang` and `unified`, through the legacy and the unified frontend, and classifies each goal as one of:
   - same;
   - VM stronger (AST `UNKNOWN`, VM decided and matching the ground truth);
   - VM weaker;
