@@ -1,15 +1,22 @@
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
+#[path = "../../milkybar-proto/tests/common/passing.rs"]
+mod passing;
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_core::group::{self, twin};
 use milkybar_core::span::Severity;
 use milkybar_fuzz::{Config, Fuzzer};
 use milkybar_host::SplitMix64;
 use milkybar_host::oracle::RunOptions;
-use milkybar_proto::{Channel, artifact};
+use milkybar_proto::Channel;
 use milkybar_vm::Profile;
+use passing::passing;
+use replay::{Frontend, Root, on_both};
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -50,19 +57,34 @@ fn twins() -> Vec<(String, String)> {
 
 #[test]
 fn every_receiving_role_of_every_twin_gets_its_honest_sessions() {
-    let twins = twins();
+    honest_sessions(&twins(), |source| {
+        Some(Frontend::Legacy.read(source).unwrap())
+    });
+}
+
+#[test]
+fn every_receiving_role_of_every_unified_twin_gets_its_honest_sessions() {
+    honest_sessions(&replay::twins(), |source| {
+        passing(Frontend::Unified, source, group::Profile::SECP256K1)
+    });
+}
+
+/// Starts a fuzzer for every receiving role of the twins that `read` accepts.
+fn honest_sessions(twins: &[(String, String)], read: impl Fn(&str) -> Option<Root> + Sync) {
     let profile = Profile::default_profile();
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let results: Vec<(usize, Vec<String>)> = std::thread::scope(|scope| {
+    let next = AtomicUsize::new(0);
+    let results: Vec<(usize, usize, Vec<String>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
-            .map(|t| {
-                let (twins, profile) = (&twins, &profile);
-                scope.spawn(move || {
-                    let (mut roles, mut failures) = (0, Vec::new());
-                    for (name, source) in twins.iter().skip(t).step_by(threads) {
-                        let proto = milkybar_core::parser::parse_str(source).unwrap();
-                        let g = milkybar_proto::generate(&proto).unwrap();
-                        let artifacts = artifact::lower(&g, profile).unwrap();
+            .map(|_| {
+                scope.spawn(|| {
+                    let (mut read_twins, mut roles, mut failures) = (0, 0, Vec::new());
+                    while let Some((name, source)) = twins.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        let Some(root) = read(source) else { continue };
+                        read_twins += 1;
+                        let (g, artifacts) =
+                            (root.lower(&profile)).unwrap_or_else(|e| panic!("{name}: {e}"));
                         let receivers = g.roles.iter().filter(|r| {
                             g.messages.iter().any(|m| {
                                 m.to == r.name && matches!(m.channel, Channel::Wire { .. })
@@ -70,26 +92,27 @@ fn every_receiving_role_of_every_twin_gets_its_honest_sessions() {
                         });
                         for r in receivers {
                             let config = Config::new(&r.name, 7);
-                            match Fuzzer::new(&proto, &g, &artifacts, profile.clone(), config) {
+                            let proto = root.protocol();
+                            match Fuzzer::new(proto, &g, &artifacts, profile.clone(), config) {
                                 Ok(_) => roles += 1,
                                 Err(e) => failures.push(format!("{name} {}: {e}", r.name)),
                             }
                         }
                     }
-                    (roles, failures)
+                    (read_twins, roles, failures)
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    let roles: usize = results.iter().map(|r| r.0).sum();
-    let failures: Vec<&String> = results.iter().flat_map(|r| &r.1).collect();
-    println!("{} twins, {roles} receiving roles", twins.len());
+    let read_twins: usize = results.iter().map(|r| r.0).sum();
+    let roles: usize = results.iter().map(|r| r.1).sum();
+    let failures: Vec<&String> = results.iter().flat_map(|r| &r.2).collect();
+    println!("{read_twins} twins, {roles} receiving roles");
     assert!(failures.is_empty(), "{failures:#?}");
     assert!(
-        twins.len() >= 90 && roles >= 100,
-        "{} twins, {roles} roles",
-        twins.len()
+        read_twins >= 90 && roles >= 100,
+        "{read_twins} twins, {roles} roles"
     );
 }
 
@@ -98,20 +121,21 @@ fn honest_secp256k1_verifiers_give_no_finding() {
     let schnorr = include_str!("../../../examples/schnorr.mb");
     let fiat_shamir = include_str!("../../../examples/corpus/schnorr_fiat_shamir.mb");
     let profile = Profile::default_profile();
-    for (src, role) in [
-        (schnorr, "Verifier"),
-        (schnorr, "Prover"),
-        (fiat_shamir, "Verifier"),
-    ] {
-        let proto =
-            milkybar_core::parser::parse_str(&twin(src, group::Profile::SECP256K1).unwrap())
-                .unwrap();
-        let g = milkybar_proto::generate(&proto).unwrap();
-        let artifacts = artifact::lower(&g, &profile).unwrap();
-        let config = Config::new(role, 7);
-        let f = Fuzzer::new(&proto, &g, &artifacts, profile.clone(), config).unwrap();
-        let r = f.fuzz(120);
-        assert!(r.findings.is_empty(), "{role}: {:#?}", r.findings);
-        assert_eq!(r.cases, 120);
-    }
+    on_both(|frontend| {
+        for (src, role) in [
+            (schnorr, "Verifier"),
+            (schnorr, "Prover"),
+            (fiat_shamir, "Verifier"),
+        ] {
+            let source = twin(src, group::Profile::SECP256K1).unwrap();
+            let root = frontend.read(&source).unwrap();
+            let (g, artifacts) = root.lower(&profile).unwrap();
+            let config = Config::new(role, 7);
+            let proto = root.protocol();
+            let f = Fuzzer::new(proto, &g, &artifacts, profile.clone(), config).unwrap();
+            let r = f.fuzz(120);
+            assert!(r.findings.is_empty(), "{role}: {:#?}", r.findings);
+            assert_eq!(r.cases, 120);
+        }
+    });
 }

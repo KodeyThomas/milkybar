@@ -273,6 +273,7 @@ dependencies = [
  "curve25519-dalek",
  "milkybar-core",
  "milkybar-host",
+ "milkybar-lang",
  "milkybar-proto",
  "milkybar-vm",
  "rand_core",
