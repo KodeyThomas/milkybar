@@ -260,7 +260,7 @@ fn check(lines: &[PrimitiveLine]) -> Vec<Diagnostic> {
     refused.collect()
 }
 
-impl<R: FnMut(&str) -> Option<String>> Loader<R> {
+impl<R: FnMut(&str) -> super::Lookup> Loader<R> {
     /// Checks the lines and loads the library modules that their operations call.
     pub(super) fn load_primitives(&mut self, lines: &[PrimitiveLine]) {
         let refused = check(lines);

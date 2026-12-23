@@ -265,6 +265,7 @@ pub fn stage_after_parsing(code: &str) -> Stage {
         | codes::UNKNOWN_NAME
         | codes::RECURSION
         | codes::IMPORT_NOT_FOUND
+        | codes::UNREADABLE_FILE
         | codes::IMPORT_CYCLE
         | codes::IMPORT_PATH
         | codes::PRIVATE_ITEM
@@ -484,15 +485,29 @@ pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
     parse::parse(source, 0).map(|module| module.imports)
 }
 
-pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
-    check_within(root, DEFAULT_INTEGER_BITS, source)
+/// What there is at the path of a module.
+pub enum Lookup {
+    Found(String),
+    Missing,
+    /// A file that cannot be read, and why.
+    Unreadable(String),
+}
+
+impl From<Option<String>> for Lookup {
+    fn from(text: Option<String>) -> Self {
+        text.map_or(Self::Missing, Self::Found)
+    }
+}
+
+pub fn check(root: &str, mut source: impl FnMut(&str) -> Option<String>) -> Loaded {
+    check_within(root, DEFAULT_INTEGER_BITS, |path| source(path).into())
 }
 
 /// Checks a module under a profile that allows integers of `max_integer_bits`.
 pub fn check_within(
     root: &str,
     max_integer_bits: u64,
-    source: impl FnMut(&str) -> Option<String>,
+    source: impl FnMut(&str) -> Lookup,
 ) -> Loaded {
     let mut loader = Loader {
         root: root.to_string(),
@@ -551,7 +566,7 @@ pub fn check_within(
     loader.finish()
 }
 
-impl<R: FnMut(&str) -> Option<String>> Loader<R> {
+impl<R: FnMut(&str) -> Lookup> Loader<R> {
     fn load(&mut self, path: String, at: Span) -> Option<usize> {
         if let Some(&loaded) = self.done.get(&path) {
             return loaded;
@@ -564,17 +579,22 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             ));
             return None;
         }
-        let Some(text) = (self.resolve)(&path) else {
-            self.errors.push(Diagnostic::error(
+        let (code, message) = match (self.resolve)(&path) {
+            Lookup::Found(text) => return self.load_text(path, &text, at),
+            Lookup::Missing => (
                 codes::IMPORT_NOT_FOUND,
                 format!("import not found: `{path}`"),
-                at,
-            ));
-            return None;
+            ),
+            Lookup::Unreadable(why) => (codes::UNREADABLE_FILE, why),
         };
-        self.lints.load(&self.sources, &path, &text, at);
-        let base = self.sources.add(&path, &text);
-        let mut parsed = match parse::parse(&text, base) {
+        self.errors.push(Diagnostic::error(code, message, at));
+        None
+    }
+
+    fn load_text(&mut self, path: String, text: &str, at: Span) -> Option<usize> {
+        self.lints.load(&self.sources, &path, text, at);
+        let base = self.sources.add(&path, text);
+        let mut parsed = match parse::parse(text, base) {
             Ok(parsed) => parsed,
             Err(errors) => {
                 self.errors.extend(errors);

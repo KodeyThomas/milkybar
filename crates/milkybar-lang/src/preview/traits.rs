@@ -19,7 +19,7 @@ pub const DECODED: &str = "std/algebra.mb::decoded";
 /// The type of an implementation for every named field.
 const ALL_FIELDS: &str = "field";
 
-impl<R: FnMut(&str) -> Option<String>> Loader<R> {
+impl<R: FnMut(&str) -> super::Lookup> Loader<R> {
     pub(super) fn declare_traits(
         &mut self,
         path: &str,

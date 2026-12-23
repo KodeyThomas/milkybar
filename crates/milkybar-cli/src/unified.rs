@@ -354,7 +354,7 @@ pub fn main(cmd: &str, args: &Args) -> ! {
 }
 
 pub fn unread(message: String) -> Finding {
-    Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message)
+    Finding::unplaced(Status::Failed, codes::UNREADABLE_FILE, message)
 }
 
 fn source_finding(d: Diagnostic) -> Finding {

@@ -16,7 +16,8 @@ use milkybar_lang::{
 fn errors_within(max_integer_bits: u64, src: &str) -> Vec<Diagnostic> {
     let source = |path: &str| (path == "m.mb").then(|| src.to_string());
     let legacy = compile_within("m.mb", max_integer_bits, source).program;
-    let unified = preview::check_within("m.mb", max_integer_bits, source).checked;
+    let unified = preview::check_within("m.mb", max_integer_bits, |path| source(path).into());
+    let unified = unified.checked;
     let (legacy, unified) = (
         legacy.err().unwrap_or_default(),
         unified.err().unwrap_or_default(),
@@ -533,7 +534,8 @@ fn a_wide_type_argument_has_the_limits_and_errors_of_the_type() {
             .program
             .is_ok()
     );
-    let unified = preview::check_within("m.mb", MAX_INTEGER_BITS, source).checked;
+    let unified = preview::check_within("m.mb", MAX_INTEGER_BITS, |path| source(path).into());
+    let unified = unified.checked;
     assert!(unified.is_ok_and(|checked| checked.with_items(Vec::new(), Vec::new()).is_ok()));
 
     for (item, code) in [
@@ -947,7 +949,7 @@ fn t8_a_contract_and_a_group_protocol_obey_the_integer_limit() {
             "m.mb" => Some(src.to_string()),
             _ => milkybar_lang::module::std_file(path),
         };
-        let loaded = preview::check_within("m.mb", max_integer_bits, source);
+        let loaded = preview::check_within("m.mb", max_integer_bits, |path| source(path).into());
         let errors = loaded.checked.err().unwrap_or_default();
         errors.iter().map(|d| d.code).collect::<Vec<_>>()
     };

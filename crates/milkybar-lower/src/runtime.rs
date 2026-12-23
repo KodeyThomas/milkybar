@@ -165,7 +165,7 @@ pub(crate) fn typed(loaded: Loaded) -> Result<ir::Program, String> {
 
 fn compiled(widths: &BTreeSet<u64>, fields: &[(usize, u64, &Integer, &Integer)]) -> ir::Program {
     let modules = modules(widths, fields);
-    let loaded = preview::check_within(ROOT, MAX_INTEGER_BITS, |path| text(&modules, path));
+    let loaded = preview::check_within(ROOT, MAX_INTEGER_BITS, |path| text(&modules, path).into());
     typed(loaded).unwrap_or_else(|errors| panic!("the runtime does not compile:\n{errors}"))
 }
 
