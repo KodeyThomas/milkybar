@@ -173,6 +173,34 @@ fn a_malformed_token_is_reported_once_at_its_place() {
 }
 
 #[test]
+fn l3_an_escaped_character_of_several_bytes_is_one_error_and_scanning_goes_on() {
+    for escaped in ["é", "—", "𝄞"] {
+        for open in ["\"", "b\""] {
+            let literal = format!("{open}\\{escaped}a\\\\\"");
+            let source = format!("{literal} @ x");
+            let errors = scan(&source).expect_err(&source);
+            let found: Vec<_> = (errors.iter())
+                .map(|e| (e.code, &source[e.span.start..e.span.end], e.span.start))
+                .collect();
+            let escape = format!("\\{escaped}");
+            let expected = [
+                ("BAD_ESCAPE", &*escape, open.len()),
+                ("UNEXPECTED_CHAR", "@", literal.len() + 1),
+            ];
+            assert_eq!(found, expected, "{source}");
+            assert_eq!(errors[0].message, format!("invalid escape `{escape}`"));
+        }
+    }
+    for (source, value) in [
+        (r#""\"é—𝄞\\" x"#, TokenKind::Str("\"é—𝄞\\".into())),
+        (r#"b"\"\xf0\\" x"#, TokenKind::Bytes(b"\"\xf0\\".to_vec())),
+    ] {
+        let tokens = tokens(source);
+        assert_eq!((&tokens[0].0, tokens[1].1), (&value, "x"), "{source}");
+    }
+}
+
+#[test]
 fn l2_l3_a_string_ends_once_at_a_line_break_or_at_the_end_of_the_file() {
     for open in ["\"open", "b\"open"] {
         for (end, others) in [

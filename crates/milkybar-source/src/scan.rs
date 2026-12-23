@@ -404,10 +404,13 @@ impl<'src> Scanner<'src> {
                                 }
                             }
                         }
-                        other => {
+                        _ => {
+                            let at = esc_start + 1;
+                            let other = self.source[at..].chars().next().unwrap_or(e as char);
+                            self.pos = at + other.len_utf8();
                             self.errors.push(ScanDiagnostic::error(
                                 "BAD_ESCAPE",
-                                format!("invalid escape `\\{}`", other as char),
+                                format!("invalid escape `\\{other}`"),
                                 Span::new(esc_start, self.pos),
                             ));
                             None
