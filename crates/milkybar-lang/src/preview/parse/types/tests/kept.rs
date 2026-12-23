@@ -168,6 +168,60 @@ fn fixed() -> Vec<(String, Vec<String>)> {
     groups
 }
 
+/// Writes a summary of each group, and of the corpus of this commit, from the legacy parser alone.
+#[test]
+fn write_what_the_legacy_parser_reads() {
+    let records = std::env::var("RECORDS").expect("RECORDS");
+    let records = Path::new(&records);
+    let mut text = String::new();
+    for (name, texts) in fixed() {
+        text += &summary(&name, &texts, legacy_prefix);
+        text.push('\n');
+    }
+    fs::write(records.join("types.txt"), text).unwrap();
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut corpus = String::new();
+    for dir in ["crates", "examples", "lib"] {
+        let mut found = Vec::new();
+        sources(&root.join(dir), &mut found);
+        found.sort();
+        let (mut types, mut splits, mut errors) = (0, 0, 0);
+        let (mut files, mut read) = (Sha256::new(), Sha256::new());
+        for source in &found {
+            files.update(Sha256::digest(source.as_bytes()));
+            let mut parser = scanned(source);
+            for in_protocol in [false, true] {
+                parser.in_protocol = in_protocol;
+                for start in 0..parser.tokens.len() {
+                    let shown = match legacy_prefix(&parser, start) {
+                        Ok(prefix) => {
+                            types += 1;
+                            splits += usize::from(prefix.splits);
+                            let ty = show_type(&prefix.ty, 0);
+                            let (span, next) = (at(prefix.span, 0), prefix.next);
+                            format!("{ty} @{span}, next {next}, {}\n", prefix.splits)
+                        }
+                        Err(error) => {
+                            errors += 1;
+                            format!("{} @{}\n", error.code, at(error.span, 0))
+                        }
+                    };
+                    read.update(shown.as_bytes());
+                }
+            }
+        }
+        let _ = writeln!(
+            corpus,
+            "{dir}: {} files {:x}, {types} types, {splits} of them end inside a token, and {errors} errors {:x}",
+            found.len(),
+            files.finalize(),
+            read.finalize()
+        );
+    }
+    fs::write(records.join("corpus.txt"), corpus).unwrap();
+}
+
 #[test]
 fn every_fixed_text_reads_as_the_legacy_parser_reads_it() {
     for (name, texts) in fixed() {

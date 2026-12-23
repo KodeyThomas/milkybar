@@ -1,0 +1,48 @@
+name: Scratch type records
+
+on:
+  push:
+    branches: [scratch/r7-type-records]
+
+permissions:
+  contents: read
+
+jobs:
+  records:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RECORDS: ${{ github.workspace }}/records
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: mkdir records
+      - name: Write what the legacy type parser reads
+        run: cargo test --release --locked -p milkybar-lang --lib write_what_the_legacy_parser_reads
+      - name: Show the records
+        run: |
+          cd records
+          sha256sum -- *
+          wc -lc -- *
+          cat corpus.txt types.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: records
+          path: records
+      - name: Write them again and compare
+        run: |
+          mv records first && mkdir records
+          cargo test --release --locked -p milkybar-lang --lib write_what_the_legacy_parser_reads
+          diff -r first records
+      - name: Every test of the crate
+        if: ${{ !cancelled() }}
+        run: cargo test --release --locked -p milkybar-lang --no-fail-fast
+      - name: Lints of the crate
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p milkybar-lang --all-targets --locked -- -D warnings
