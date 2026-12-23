@@ -291,6 +291,14 @@ fn l1_l3_a_malformed_value_of_a_role_is_one_error_at_its_place() {
             before.len() + open,
         );
     }
+    // The first has 65,535 bits and the second 65,539.
+    for (zeros, stage, code) in [
+        (19_728, Stage::Type, codes::OUT_OF_RANGE),
+        (19_729, Stage::Parse, codes::BAD_INT_LITERAL),
+    ] {
+        let source = format!("{before}1{}; }} }}", "0".repeat(zeros));
+        refused(&source, stage, code, before.len());
+    }
 }
 
 #[test]

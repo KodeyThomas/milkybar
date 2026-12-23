@@ -14,10 +14,12 @@ pub const PREFIXES: &[(char, &str)] = &[
 pub const RESERVED: &[(&str, &str, &str)] = &[
     ("M0200", "M0219", "WS20"),
     ("M0221", "M0299", "WS20"),
-    ("L0400", "L0459", "WS14, WS16 and WS17"),
+    ("L0400", "L0443", "WS14, WS16 and WS17"),
+    ("L0445", "L0447", "WS14, WS16 and WS17"),
+    ("L0449", "L0459", "WS14, WS16 and WS17"),
 ];
 
-/// A code that nothing reports any more. It stays registered, because saved output may name it.
+/// A code that no command reports any more. It stays registered, because saved output may name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Retired {
     pub code: &'static str,
@@ -28,9 +30,21 @@ pub struct Retired {
 
 pub const RETIRED: &[Retired] = &[
     Retired {
+        code: UNRESOLVED_PATH,
+        replacement: Some(LANG_UNKNOWN_NAME),
+        note: None,
+    },
+    Retired {
+        code: LEGACY_AMBIGUOUS,
+        replacement: None,
+        note: Some("No code replaces it, because there are no transitional bundles any more."),
+    },
+    Retired {
         code: INT_OVERFLOW,
         replacement: Some(LANG_OUT_OF_RANGE),
-        note: Some("A literal can have more than 64 bits now, if its type holds it."),
+        note: Some(
+            "A literal can have more than 64 bits now, if its type holds it. One of more than 65,536 bits is `L0003` whatever its type.",
+        ),
     },
     Retired {
         code: UNTERMINATED_STRING,
@@ -1023,7 +1037,9 @@ mod tests {
             assert!(lookup(r.code).is_some(), "{}", r.code);
             assert!(reservation(r.code).is_none(), "{}", r.code);
             assert!(r.replacement.is_some() || r.note.is_some(), "{}", r.code);
-            if let Some(code) = r.replacement {
+            let noted = r.note.into_iter().flat_map(|note| note.split('`'));
+            let noted = noted.filter(|part| is_well_formed(part));
+            for code in noted.chain(r.replacement) {
                 assert!(lookup(code).is_some() && retired(code).is_none(), "{code}");
             }
         }
