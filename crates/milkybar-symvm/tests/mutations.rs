@@ -14,6 +14,7 @@ use milkybar_core::ast::{
 };
 use milkybar_core::attack::{AttackOptions, attack, attack_with_summary};
 use milkybar_core::drbg::Sha256CtrDrbg;
+use milkybar_core::group::Profile;
 use milkybar_host::replay::StateReplay;
 
 /// The examples of `docs` that write out the only encoding and hash of their group, and are
@@ -32,17 +33,40 @@ fn is_same_as_in_corpus(name: &str) -> bool {
     (name.strip_prefix("examples/docs/")).is_some_and(|file| SAME_AS_IN_CORPUS.contains(&file))
 }
 
+fn without_spans(text: &str) -> String {
+    let mut parts = text.split("Span {");
+    let before = parts.next().unwrap_or_default();
+    let after = parts.map(|part| part.split_once('}').expect("the end of a span").1);
+    std::iter::once(before).chain(after).collect()
+}
+
+/// All that the engines read of an example, without the source positions: its group as they
+/// resolve it, the protocol, the record and the summary of the roles, and the bytecode.
+fn read_by_the_engines(example: &str) -> (Profile, String, Vec<Option<Vec<u8>>>) {
+    let Subject {
+        mut proto,
+        generated,
+        artifacts,
+        summary,
+    } = subject(&text(example)).unwrap_or_else(|why| panic!("{example}: {why}"));
+    let group = proto.group_profile().expect("a group");
+    for declared in &mut proto.groups {
+        declared.clauses = None;
+    }
+    let read = without_spans(&format!("{proto:?} {generated:?} {summary:?}"));
+    let sets = artifacts.roles.iter().chain([&artifacts.global_verify]);
+    let code = sets.map(|set| set.as_ref().map(|set| set.bytes.clone()));
+    (group, read, code.collect())
+}
+
 #[test]
-fn an_example_is_skipped_only_for_the_same_one_in_corpus() {
-    let code = |example: String| {
-        let text = text(&example);
-        let lines = text.lines().map(|line| line.split("//").next().unwrap());
-        let code: Vec<_> = lines.flat_map(str::split_whitespace).collect();
-        (code.join(" ")).replace(" encoding ristretto255 hash sha256;", ";")
-    };
+fn an_example_is_skipped_only_if_the_engines_read_the_same_one_in_corpus() {
     for file in SAME_AS_IN_CORPUS {
-        let (skipped, kept) = (format!("docs/{file}"), format!("corpus/{file}"));
-        assert_eq!(code(skipped), code(kept), "{file}");
+        let skipped = read_by_the_engines(&format!("docs/{file}"));
+        let kept = read_by_the_engines(&format!("corpus/{file}"));
+        assert_eq!(skipped.0, kept.0, "{file}: the group");
+        assert!(skipped.1 == kept.1, "{file}: the protocol or its roles");
+        assert!(skipped.2 == kept.2, "{file}: the bytecode");
     }
 }
 
