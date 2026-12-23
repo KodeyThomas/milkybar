@@ -506,9 +506,9 @@ fn unified_groupless_roles_match_the_runtime() {
     });
     let mut runs: Vec<_> = runs.into_iter().flatten().collect();
     runs.sort_unstable();
-    println!("PROBE {runs:#?}");
+    assert_eq!(runs, GROUPLESS);
     let checked = sweep_unified(&examples, group::Profile::NONE);
-    println!("PROBE {checked}"); assert_eq!(runs, GROUPLESS);
+    assert_eq!(checked, GROUPLESS.len());
 }
 
 fn secp256k1_examples() -> Vec<(String, String)> {

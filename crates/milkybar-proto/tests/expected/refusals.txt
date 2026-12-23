@@ -1,0 +1,54 @@
+== refused acting_role_without_state
+protocol T { group G = Ristretto255; role A { } step s { A { assert G == G; } } }
+M1001 at 42..43, `A`: role `A` acts but holds no state
+== refused bool_hash_item
+protocol T { group G = Ristretto255; role A { let b = true; let h = hash("t", b); } }
+M1001 at 78..79, `b`: a Bool hash item (type tag 4) is not implemented in mb_wire.mb
+== refused circular_role_dependency
+protocol T { group G = Ristretto255; role A { knows B.y; let x = 1; } role B { knows A.x; let y = 2; } }
+M1001 at 46..56, `knows B.y;`: circular or unresolved role-level dependency
+== refused generated_names_collide
+protocol T { group G = Ristretto255; role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } step y { A_step_x { let c = b + b; } } step x_step_y { A { let d = a + a; } } }
+M1002 at 80..88, `A_step_x`: role `A_step_x` generates the name `A_step_x_step_y_0`, which another role or a helper also defines; rename the role or the step
+== refused non_literal_hash_tag
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); let h = hash_scalar(x, x); } }
+M1001 at 81..98, `hash_scalar(x, x)`: hash_scalar needs a string literal tag first
+== refused qualified_name_in_a_role
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); } role B { let y = A.x; } }
+M1001 at 92..95, `A.x`: a qualified name `Role.var` is only supported in a global `verify` block
+== refused random_outside_a_binding
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); } step s { A { assert random(Scalar) == x; } } }
+M1001 at 95..109, `random(Scalar)`: `random` is only supported in a binding
+== refused rebinding_with_another_type
+protocol T { group G = Ristretto255; role A { let v = 1; } step s { A { let v = G; } } }
+M1001 at 72..82, `let v = G;`: `v` is rebound as Point but was Scalar; a role variable keeps one type
+== refused role_level_duplicate
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); let x = 1; } }
+M1001 at 73..83, `let x = 1;`: `x` is bound twice at role level
+== refused role_level_random_that_blocks
+protocol T { group G = Ristretto255; role A { let y = random(Scalar) + x; knows B.x; } role B { secret x = random(Scalar); } }
+M1001 at 46..73, `let y = random(Scalar) + x;`: a role-level `random` that waits for another role's value is not supported (the runtime draws before it blocks)
+== refused send_of_an_unbound_name
+protocol T { group G = Ristretto255; role A { } role B { } step s { A -> B: z; } }
+M1001 at 76..77, `z`: `z` is not bound in `A` at send time
+== refused send_to_self
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); } step s { A -> A: x; } }
+M1001 at 84..94, `A -> A: x;`: a role cannot send to itself
+== refused string_hash_item
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); let h = hash_scalar("t", "s", x); } }
+M1001 at 98..101, `"s"`: a string is only supported as the tag of `hash`/`hash_scalar`
+== refused string_in_an_assertion
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); } verify A { assert "x" == "x"; } }
+M1001 at 93..96, `"x"`: a string is only supported as the tag of `hash`/`hash_scalar`
+== refused string_sent
+protocol T { group G = Ristretto255; role A { } role B { } step a { A { let s = "x"; } A -> B: s; } }
+M1001 at 80..83, `"x"`: a string is only supported as the tag of `hash`/`hash_scalar`
+== refused string_value
+protocol T { group G = Ristretto255; role A { let s = "x"; } }
+M1001 at 54..57, `"x"`: a string is only supported as the tag of `hash`/`hash_scalar`
+== refused unbound_name_in_global_verify
+protocol T { group G = Ristretto255; role A { secret x = random(Scalar); } verify { assert x == x; } }
+M1001 at 91..92, `x`: `x` is not bound here
+== refused unsupported_group
+protocol T { group G = Secp256k1; role A { } }
+M0704 at 23..32, `Secp256k1`: group `Secp256k1` needs an explicit encoding and hash
