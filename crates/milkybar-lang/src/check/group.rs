@@ -41,7 +41,7 @@ impl<N: Size> Checker<'_, N> {
         self.group = groups.find(|group| Some(group.curve) == curve);
     }
 
-    fn line_group(&self, span: Span) -> Option<Group> {
+    pub(super) fn line_group(&self, span: Span) -> Option<Group> {
         let module = self.module_of(span).checked_sub(1)?;
         let curve = self.ast.scopes[module].group_line?;
         (self.groups.iter().copied()).find(|group| group.curve == curve)
