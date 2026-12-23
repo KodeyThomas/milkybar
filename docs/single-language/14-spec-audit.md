@@ -17,9 +17,9 @@ The audit read source, tests and CI scripts, last checked against `main` at `adc
 
 | Family | What needs attention |
 |---|---|
-| [Status, source, names](#status-source-and-names) | Clauses about the retired syntax; a few rejections without tests |
+| [Status, source, names](#status-source-and-names) | A few rejections without tests |
 | [Types and algebra](#types-and-algebra) | Custom profiles |
-| [Effects and labels](#effects-and-labels) | Only the legacy clauses |
+| [Effects and labels](#effects-and-labels) | Nothing divergent found |
 | [Protocols and execution](#protocols-and-execution) | One session per `run` |
 | [Threats, goals, verdicts](#threats-goals-and-verdicts) | Persistent state is never decided; `scan --help` needs a correction |
 | [Primitives](#primitives) | Nothing divergent found |
@@ -32,7 +32,6 @@ The audit read source, tests and CI scripts, last checked against `main` at `adc
 
 | Rules | Status | Finding | Evidence |
 |---|---|---|---|
-| [S1](SPEC.md#status), the Legacy scope row, [L1](SPEC.md#source), L3, [G3](SPEC.md#grammar), [E6](SPEC.md#effects), E7, [R3](SPEC.md#protocols), [M21](SPEC.md#legacy-group-declarations) | Divergent | They still speak of "legacy" paths or forms, and the retired syntax is rejected. The specification asks about them under [questions for signoff](SPEC.md#questions-for-signoff). | [Default switch](10-release.md#default-switch) |
 | [L1](SPEC.md#source) | Untested | A source file that isn't UTF-8 is refused when it's read. | [root.rs](../../crates/milkybar-cli/src/root.rs) |
 | [G3, G4](SPEC.md#grammar) | Untested | An `fn` nested in a function or a step, and a `role` or `step` nested in a step. A `role` or `step` in a function is tested. | [`g3_a_function_has_no_statement_of_a_role`](../../crates/milkybar-lang/tests/preview_syntax.rs) |
 | [N2](SPEC.md#names) | Untested | A second protocol in one module. A protocol that shares another item's name is tested. | [parse.rs](../../crates/milkybar-lang/src/preview/parse.rs) |
@@ -49,7 +48,7 @@ Other type and algebra gaps a program can hit are listed under [Language](12a-kn
 
 ## Effects and labels
 
-I found no divergence in E1–E12 beyond the legacy clauses above. The label checks refuse or warn; they give no [secrecy verdict](SPEC.md#outcomes). What `scan` can't read is listed under [Protocols with steps](12a-known-limitations.md#protocols-with-steps).
+I found no divergence in E1–E12. The label checks refuse or warn; they give no [secrecy verdict](SPEC.md#outcomes). What `scan` can't read is listed under [Protocols with steps](12a-known-limitations.md#protocols-with-steps).
 
 ## Protocols and execution
 
@@ -106,9 +105,10 @@ These came up while writing the [library reference](14b-library-reference.md). I
 
 ## Version the language on its own
 
-This is a proposal. Nothing in it is adopted, and it picks no release number.
+The maintainer decided the revision's [name and limits](SPEC.md#language-revision). The table below of which changes need a new revision is still a proposal.
 
-Today a `build.json` and a [project file](11a-project.md) name a language, `unified-0.3`, and the compiler refuses any other value ([C62, C154](SPEC.md#conformance); [`c62_an_unknown_or_inconsistent_build_never_runs`](../../crates/milkybar-cli/tests/unified_cli.rs), [`d6_4_another_format_or_language_is_unsupported`](../../crates/milkybar-cli/tests/unified/project.rs)). The compiler has its own version, which [O7](SPEC.md#persistent-artifact-compatibility) keeps out of compatibility decisions. `--version` prints only that one, and source files name neither.
+<!-- lands-with-code: milkybar-0.1 -->
+Today a `build.json` and a [project file](11a-project.md) name a language, `unified-0.3`, and the compiler refuses any other value ([C62, C154](SPEC.md#conformance); [`c62_an_unknown_or_inconsistent_build_never_runs`](../../crates/milkybar-cli/tests/unified_cli.rs), [`d6_4_another_format_or_language_is_unsupported`](../../crates/milkybar-cli/tests/unified/project.rs)). A coming change will write `milkybar-0.1`, keep accepting `unified-0.3` as another name for it and list the accepted revisions in `--version`. The compiler has its own version, which [O7](SPEC.md#persistent-artifact-compatibility) keeps out of compatibility decisions. `--version` prints only that one today, and source files name neither.
 
 Keep the two apart:
 
@@ -126,24 +126,6 @@ Keep the two apart:
 
 Once a revision is signed off, edit its text only where no observation changes.
 
-## Decide before signoff
+## Which site does out of memory name?
 
-- What identifier the first signed-off revision gets, and whether `unified-0.3` builds and project files are still accepted after it.
-- Whether a command on a single source file can pin a revision, or always uses the newest one the compiler has.
-- Whether `--version` should list the accepted revisions.
-- The [questions for signoff](SPEC.md#questions-for-signoff) in the specification: delete the legacy clauses, or restate the ones about old artifacts, which are [still read](SPEC.md#persistent-artifact-compatibility).
-- Which site an out-of-memory report names, below.
-
-### Which site does out of memory name?
-
-For `out = out + out`, the VM names the whole statement and the interpreter names `out + out`. [V3](SPEC.md#execution) asks the two to agree only when resources suffice, but [C170](SPEC.md#coverage-and-diagnostics) can be read as wanting one site.
-
-**Recommendation, pending maintainer signoff:** keep both sites and reword C170 to allow it. In the tested programs both name the same line and the same statement.
-
-If you choose one site instead, these are what change:
-
-| What | Where |
-|---|---|
-| VM site, the statement | `append_bytes` in [emit.rs](../../crates/milkybar-lower/src/emit.rs) |
-| Interpreter site, the operator | `eval_binary` in [interpret.rs](../../crates/milkybar-lang/src/interpret.rs) |
-| Tests that pin both sites | `c170_exhausted_memory_in_an_import_names_its_calls_in_every_place` and `d4_7_gas_relates_no_call_and_memory_relates_its_calls` in [diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs) |
+Each engine names its own. For `out = out + out`, the VM names the whole statement and the interpreter names `out + out`, and both relate the same calls. The maintainer decided to keep this, and [V3](SPEC.md#execution) and [C170](SPEC.md#coverage-and-diagnostics) now say so. The test `c170_exhausted_memory_in_an_import_names_its_calls_in_every_place` in [diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs) pins both sites.

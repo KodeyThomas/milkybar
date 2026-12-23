@@ -4,6 +4,14 @@
 
 **Owner** — release maintainer with frontend, protocol and VM reviewers. **Decision** — preview, default for existing roots, or retirement of old internals. Treat these as three independent decisions.
 
+## Language revision
+
+The first signed-off revision will be 0.1, identifier `milkybar-0.1`. Signing it off gives it a name to refer to. It doesn't promise stability: later 0.x revisions may change the language, as the [specification](SPEC.md#language-revision) says.
+
+- [ ] New builds and project files write `milkybar-0.1`, and `unified-0.3` ones are still accepted.
+- [ ] `milkybar --version` lists the accepted revisions.
+- [ ] The maintainer has signed off the specification.
+
 ## Preview
 
 Start from a clean checkout, build the locked release binary and create a temporary output directory. Add the [Approval fixture and its imported variant](04-modules.md) to the tracked examples in the implementation change. [check-preview.sh](../../scripts/check-preview.sh) runs this acceptance test and the changes described below on both versions, and CI runs it against the locked release binary.

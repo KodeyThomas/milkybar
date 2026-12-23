@@ -17,6 +17,11 @@ To gate a script or CI job on `check`, `test`, `build` or `run`, add `--json` an
 
 `milkybar <command> --help` prints the same list with a description of each flag. Flags and operands can come in any order, and a flag's value is the next argument. `--color auto|always|never` works on every command.
 
+No flag chooses a language revision for a single source file. The compiler reads the file with the rules it implements.
+
+<!-- lands-with-code: milkybar-0.1 -->
+`milkybar --version` prints the compiler version only. A coming change will make it list the [language revisions](SPEC.md#language-revision) that the binary accepts too.
+
 | Command | Flags | Machine-readable output |
 |---|---|---|
 | `check FILE` | `--all`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | [JSONL v2](#jsonl-v2-records) |
@@ -256,6 +261,7 @@ A build cannot record everything that source can say. If the manifest has no fie
 | A standalone entry from the former `compile` or `lower compile` | `lower exec` | Runs. No file is rewritten. | C60 |
 | The whole directory that the former `compile` wrote | `run` | Refused: it has no `build.json` or `current`. Run its entries with `lower exec`, or build from source. | C60 |
 | A handler build from before role families or `fifo-v1` | `run` | `unsupported`. Build again from source. | — |
+| A build whose `language` is `unified-0.3` <!-- lands-with-code: milkybar-0.1 --> | `run` | Runs. It will keep running once new builds say `milkybar-0.1`, which names the same revision. | — |
 | An unknown `format`, `language`, `isa` or `gas_schedule`, also in a nested manifest or map | `run` | `unsupported`, code `V0004`. No fallback to an older reader. | C62 |
 | A missing or changed file, or manifests that contradict each other | `run` | `failed`, code `V0004`. Nothing runs. | C61, C175 |
 
@@ -293,6 +299,9 @@ The recorder, `milkybar-record`, refuses a source with imports, handlers, secrec
 **Proposed, not adopted.** Nothing in this section changes a schema or a command. It collects the commitments that exist and suggests answers where there are none.
 
 A change is breaking if a consumer that followed the current contract could now fail, or could read a weaker result as a stronger one. Choose the new version before you change the producer.
+
+<!-- lands-with-code: milkybar-0.1 -->
+This covers formats and commands, not the language. The language isn't stable: a later 0.x [revision](SPEC.md#language-revision) may change what your program means or refuse it, under a new identifier.
 
 | Surface | Compatible | Breaking | Basis |
 |---|---|---|---|

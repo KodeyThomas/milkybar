@@ -1,10 +1,21 @@
 # Milkybar unified language specification
 
-**Draft 0.3 · Pending maintainer signoff · Source files `.mb`**
+<!-- lands-with-code: milkybar-0.1 -->
+**Draft of revision 0.1, `milkybar-0.1` · Pending maintainer signoff · Source files `.mb`**
 
 This page says what a Milkybar program means. Come here when you need the exact rule: why a program is rejected, what survives a failed entry or what a verdict covers. To write your first program, start with the [tutorials](../tutorials/README.md). To look up a spelling, use the [grammar reference](12-grammar-reference.md).
 
-Some valid constructs aren't available yet. [Known limitations](12a-known-limitations.md) lists them. Places where this draft still needs a decision are under [questions for signoff](#questions-for-signoff).
+Some valid constructs aren't available yet. [Known limitations](12a-known-limitations.md) lists them.
+
+## Language revision
+
+<!-- lands-with-code: milkybar-0.1 -->
+Once signed off, this is revision 0.1, identifier `milkybar-0.1`. It's a named point you can refer to, not a stability promise. Later 0.x revisions may change what a program means, or refuse one that worked. Each such change gets a new identifier. A tool must either read an older file with the meaning it had or refuse it. It must never silently read it differently.
+
+<!-- lands-with-code: milkybar-0.1 -->
+`unified-0.3` is another name for this same revision, and it's what build manifests and project files say today. A coming compiler change will write `milkybar-0.1` in new ones and keep accepting `unified-0.3`. Compare identifiers for equality only: the lower number doesn't mean older. The same change will make `milkybar --version` list the accepted revisions.
+
+You can't choose a language revision for a command on a single source file. The compiler reads it with the rules it implements.
 
 ## Find your answer
 
@@ -104,16 +115,15 @@ Under the default profile, `check` reports L0214, `` `UInt<4352>` needs 4352 bit
 
 ## Status
 
-**S1.** A rule identifier such as **N3** is stable within this draft series. A requirement applies to conforming implementations of its scope. Examples illustrate rules. If a planning document and this draft disagree about future language behaviour, follow the numbered rule and flag the discrepancy. Until a legacy root is converted, its existing tests govern its behaviour. Do not change them to match a proposal. A converted root keeps its meaning, as defined in the Legacy row.
+**S1.** A rule identifier such as **N3** isn't reused for another rule within the draft and 0.x series. A requirement applies to conforming implementations of its scope. Examples illustrate rules. If a planning document and this draft disagree about language behaviour, follow the numbered rule and flag the discrepancy.
 
 | Scope | Contract |
 |---|---|
 | **Preview** | Minimum interoperable subset for P10. The grammar and Approval cases below define the required surface. |
 | **Target** | Additional semantics of the future language. A preview may report these features as unsupported. |
-| **Legacy** | Existing protocol-only and implementation-only syntax, accepted only until its roots are [converted](01c-legacy-retirement.md). Its accepted forms, output bytes, gas and artifact identities are not guaranteed. A converted root is accepted or rejected for the same reason, with the same secrecy result, run outcome, delivered values and verdicts. |
 | **Excluded** | Outside this language version. Do not silently substitute an approximation or a backend-specific extension. |
 
-The compiler now implements Target as well as Preview, apart from the [known limitations](12a-known-limitations.md), and no command accepts the Legacy syntax. The labels stay because rules and conformance cases use them.
+The compiler implements Target as well as Preview, apart from the [known limitations](12a-known-limitations.md). The labels stay because rules and conformance cases use them.
 
 **S2.** Unmarked rules apply to Preview and Target wherever the construct exists. Feature availability is separate from program validity. An implementation must distinguish invalid source, unsupported features, profile limits and an incomplete check. It must never silently discard an item, property, role, effect or goal.
 
@@ -189,11 +199,11 @@ Both variants produce the same message and verification result. Testing the impo
 
 ## Source
 
-**L1.** Source is UTF-8. An identifier matches `[A-Za-z_][A-Za-z0-9_]*` and is case-sensitive. ASCII whitespace and `//` through the next line break (L2) or end of file separate tokens. Inside quoted strings they are data. Use longest matching punctuation, including `->`, `::`, `==` and `!=`. Contextual words such as `role` introduce declarations only in the corresponding grammar position. Preview reserves `import`, `as`, `pub`, `fn`, `bool`, `return`, `test`, `let`, `assert`, `true` and `false`. Other words are contextual. Retain legacy identifiers on legacy paths.
+**L1.** Source is UTF-8. An identifier matches `[A-Za-z_][A-Za-z0-9_]*` and is case-sensitive. ASCII whitespace and `//` through the next line break (L2) or end of file separate tokens. Inside quoted strings they are data. Use longest matching punctuation, including `->`, `::`, `==` and `!=`. Contextual words such as `role` introduce declarations only in the corresponding grammar position. Preview reserves `import`, `as`, `pub`, `fn`, `bool`, `return`, `test`, `let`, `assert`, `true` and `false`. Other words are contextual.
 
 **L2.** A source site is a logical file and a half-open range of zero-based UTF-8 byte offsets within it. Boundaries must be valid character boundaries. New mixed-file diagnostics use one-based lines and Unicode scalar columns. A line break is a line feed or CRLF, which is one line break. A unified file with a carriage return that no line feed follows is rejected, wherever it is, comments and quoted literals included. The diagnostic covers that byte. It is the only one for the file, and names the first if there are several. A tab is one scalar. Imported errors name the imported file. A diagnostic involving a call and its definition retains both sites.
 
-**L3.** Preview strings are double-quoted, single-line UTF-8 with `\"` and `\\` escapes. They name tests and import paths. **Target** byte literals use `b"..."` with printable ASCII and the additional escapes `\n`, `\t` and `\xNN` for two hexadecimal digits. A numeric suffix fixes an integer literal's type. In new mixed code, require an explicit numeric suffix for hexadecimal integers and a byte literal for bytes. No suffix names a type above 256 bits, so write a constant of such a type in decimal. Legacy hexadecimal spellings retain their original interpretation.
+**L3.** Preview strings are double-quoted, single-line UTF-8 with `\"` and `\\` escapes. They name tests and import paths. **Target** byte literals use `b"..."` with printable ASCII and the additional escapes `\n`, `\t` and `\xNN` for two hexadecimal digits. A numeric suffix fixes an integer literal's type. In new mixed code, require an explicit numeric suffix for hexadecimal integers and a byte literal for bytes. No suffix names a type above 256 bits, so write a constant of such a type in decimal.
 
 ### Literal decisions
 
@@ -241,7 +251,7 @@ The [grammar reference](12-grammar-reference.md) lists all the syntax the compil
 
 **G2.** `assert(x);` and `assert x;` are the same statement. The first uses a parenthesized expression. The arrow following a function's closing parameter list introduces a return type. An arrow between role names introduces a send. A syntax error does not authorize a retry under a different language.
 
-**G3. Target.** Modules additionally admit the existing implementation declarations `const`, `table`, `field` and `struct`, plus types, traits, implementations and properties defined below. Functions and role computations share expressions, typed bindings, local mutation, assertions, `if` and bounded `for`. Ordinary functions use explicit `return` for values. Preserve tail expressions in legacy protocol helpers. Existing protocol declarations, verification forms, threat declarations and goals remain scoped to protocols. A function cannot contain a role, step or protocol declaration.
+**G3. Target.** Modules additionally admit the existing implementation declarations `const`, `table`, `field` and `struct`, plus types, traits, implementations and properties defined below. Functions and role computations share expressions, typed bindings, local mutation, assertions, `if` and bounded `for`. Ordinary functions use explicit `return` for values. Existing protocol declarations, verification forms, threat declarations and goals remain scoped to protocols. A function cannot contain a role, step or protocol declaration.
 
 ### Target declaration order
 
@@ -706,7 +716,7 @@ The changes below apply to the Schnorr program in [M26](#three-complete-programs
 
 **Order and repetition.** Follow the steps in source order and judge each sent name once per send. Report at most one error for it, the first that applies. For M0503 that is the first failing nonce in declaration order. A send with an error uses and reveals no nonce. It still binds the name in the receiver, and uses of that binding cause no further errors. A `reveal` with M0509 uses the nonce like the same send without `reveal`. Report the same message at the same site once, for example when a function with an M0506 is called twice.
 
-If an earlier stage fails, O5 skips `secrecy`. A program with a type error therefore shows only that error, where the legacy `check` may add an M05xx code.
+If an earlier stage fails, O5 skips `secrecy`. A program with a type error therefore shows only that error.
 
 These programs differ only in one line of Alice's role block or in the sends. Alice declares `secret x` and `nonce k`, both drawn as `Scalar`. Bob receives.
 
@@ -817,7 +827,7 @@ protocol Tickets {
 
 From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and rejects. The desk still holds 2, no third ticket is delivered and the client's third verification cannot pass.
 
-**E6. Target.** Compute required permissions for the entire call graph, including both branches of a conditional. Check each body against its own declared permissions and each call against the callee's declared requirements. Infer the read set, write set and possible failures separately. Reject shadowing of a persistent field inside a role helper. In new Target code allow at most one update to the same field on a control-flow path through an entry, including through helper calls. Reject a potentially repeated update in a loop unless at most one iteration is established. Existing legacy update rules stay unchanged.
+**E6. Target.** Compute required permissions for the entire call graph, including both branches of a conditional. Check each body against its own declared permissions and each call against the callee's declared requirements. Infer the read set, write set and possible failures separately. Reject shadowing of a persistent field inside a role helper. Allow at most one update to the same field on a control-flow path through an entry, including through helper calls. Reject a potentially repeated update in a loop unless at most one iteration is established.
 
 | Context | May access | Must reject |
 |---|---|---|
@@ -827,7 +837,19 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 | Verification | Final values and pure computations | Writes, draws, communication and time-dependent helpers |
 | Test, contract or property | Explicit test values and pure computations | Capturing live protocol state |
 
-**E7. Target.** A handler's `now()` returns the supplied logical time as a `u64`. Reading it twice during one dispatch yields the same value. A helper reading both a field and the timestamp declares `effects(state, time)`. A role draw consumes exactly one value at the executed draw site. This holds in a role declaration, a step and a handler. Skipped draws consume nothing. A rejected entry never rewinds a consumed draw or delivered event. Replay uses the original ordered input stream. H15 fixes that stream and its order for event protocols. Preserve the established draw order of legacy protocols.
+**E7. Target.** A handler's `now()` returns the supplied logical time as a `u64`. Reading it twice during one dispatch yields the same value. A helper reading both a field and the timestamp declares `effects(state, time)`.
+
+Each draw that is consumed takes exactly one value from the stream. When an entry takes it depends on the kind of entry.
+
+| Entry | Takes a draw | A draw written after a failed assertion in the entry |
+|---|---|---|
+| Entry of a protocol with steps that doesn't draw on demand | All its draws when it starts | Consumed |
+| Entry of a protocol with steps that draws on demand, because one of its draws is inside an `if`, a `for` or a nested block | Each draw only when it is reached | Not consumed |
+| Event handler (H15) | Each draw only when it is reached | Not consumed |
+
+An entry that never starts, because it is blocked or its role has stopped, takes no draw. A rejection returns nothing: a consumed draw stays consumed, a delivered event stays delivered, and no drawn value leaves a rejected entry (V1). The interpreter and the VM consume the same draws. Entries with steps take their draws at the start because changing that would move every later draw in recorded sessions and builds, and would gain nothing for safety.
+
+Replay uses the original ordered input stream. H15 fixes that stream and its order for event protocols. A protocol with steps draws the `psk` values first (Y6), then in the role declarations, then in the steps, each in source order.
 
 **E8. Target.** If a permission check fails, report the caller, its allowed set, the missing permission and the declaration or operation requiring it. For a pure wrapper calling `increment`, point first to the call, relate the declaration and identify the owning role. Never infer permission by editing the caller's signature automatically.
 
@@ -923,9 +945,9 @@ A secret argument of a role is therefore checked twice, for the paths inside the
 
 **R2.** A send takes a snapshot of a bound value at the send position. The receiver binds the value actually delivered, after decoding. A boolean occupies one byte, `00` or `01`. Every other encoding or length is invalid. A missing required input blocks its dependent entry. An invalid encoding rejects before the receiving computation. Neither case constructs a default value.
 
-**R3.** Setup runs once. Steps run in declaration order, then role verification, then any legacy global verification. Each role's part of a step forms entries with zero or more receives followed by computation and sends. A receive after computation or a send begins another entry for that role. Preserve source order within each role, delivery dependencies and existing [entry boundaries](../../crates/milkybar-proto/README.md). Approval has a client send entry, a server receive-and-compute entry and a server verification entry.
+**R3.** Setup runs once. Steps run in declaration order, then role verification, then any global verification. Each role's part of a step forms entries with zero or more receives followed by computation and sends. A receive after computation or a send begins another entry for that role. Preserve source order within each role, delivery dependencies and existing [entry boundaries](../../crates/milkybar-proto/README.md). Approval has a client send entry, a server receive-and-compute entry and a server verification entry.
 
-**R4. Target.** Role declarations initialize long-lived bindings. A session starts from setup values with committed persistent fields overlaid. For example, `state public count: u64 = 0u64;` declares a persistent field. Update it in its own role with `set count = count + 1u64;`. Reads after an update within an entry see the staged value. Only explicitly persistent changes survive into the next session. Keep legacy `knows`, `state`, `set` and channel restrictions.
+**R4. Target.** Role declarations initialize long-lived bindings. A session starts from setup values with committed persistent fields overlaid. For example, `state public count: u64 = 0u64;` declares a persistent field. Update it in its own role with `set count = count + 1u64;`. Reads after an update within an entry see the staged value. Only explicitly persistent changes survive into the next session. `knows` imports only a `public` binding that is not persistent (E3), and what it imports is no message (J2). Only the owning role changes a field (E5).
 
 ### Message and storage lifetimes
 
@@ -941,7 +963,7 @@ A secret argument of a role is therefore checked twice, for the paths inside the
 
 **R5. Target.** In new sequential code, send a previously bound name with `A -> B: value;`, or with `reveal A -> B: value;` if it needs a release under E3. There is one sender, one destination and one declared value type. A receiver cannot overwrite an existing binding with a second delivery under the same name. Use separate bindings for separate steps. A send inside a local conditional or loop is invalid in a sequential step. Use an event handler for conditional communication.
 
-**R6. Target.** The default wire representation of new message values is independent of VM storage. Use the following encodings in declaration order. A decoder must consume the entire payload before exposing any value. Declared legacy codecs take precedence for legacy types.
+**R6. Target.** The default wire representation of new message values is independent of VM storage. Use the following encodings in declaration order. A decoder must consume the entire payload before exposing any value. A type with its own codec uses that codec instead: `Scalar` and `Point` of a `group` line (M21), `Counter` (Y12) and a type with a `Codec` implementation (M25).
 
 | Type | Bytes on the wire | Invalid input |
 |---|---|---|
@@ -1030,7 +1052,7 @@ An empty or tautological block is legal, and it must stay visible. Never add, re
 
 **V2.** A trap ends the affected execution with its cause. Resource exhaustion is reported separately. A missing prerequisite prevents dependent assertions from running. A skipped verification is never a success. Report original source sites for executed failures, including the failing expression in a called function.
 
-**V3.** Given identical source, target, execution options, seed, initial state and ordered external inputs, repeated executions must produce identical observable values, entry order and outcomes. Interpreter and VM must agree on these observations for supported programs with sufficient resources. Their resource units can differ. Do not use host time, hash-map iteration order or checkout paths to choose program behaviour.
+**V3.** Given identical source, target, execution options, seed, initial state and ordered external inputs, repeated executions must produce identical observable values, entry order and outcomes. Interpreter and VM must agree on these observations for supported programs with sufficient resources. Their resource units can differ. So can the site of an out-of-memory report, because each engine names the place where it allocates: for `out = out + out;` the VM names the statement and the interpreter names `out + out`. Do not use host time, hash-map iteration order or checkout paths to choose program behaviour.
 ### What survives an entry?
 
 **V4. Target.** The host distinguishes the following outcomes. Never reconstruct a value for an unexecuted action.
@@ -1810,11 +1832,13 @@ Test membership by adding `(q - 1) * p` and p, where q is the scalar modulus. Th
 
 For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, q)`, and the pairing of the two generators should not be zero. These are laws to test. A pairing with interchangeable inputs uses one type for `G1` and `G2`. Otherwise the types differ and swapped arguments are type errors. A generic function that mentions only the associated types needs an explicit argument under M15.
 
-### Legacy group declarations
+<a id="legacy-group-declarations"></a>
 
-**M21. Target.** The protocol `group` declaration keeps its accepted forms, meaning, diagnostics and bytes. It is a shorthand that selects catalog types which implement `Group` and `Codec`. A role can therefore pass its values to a generic function.
+### Group declarations
 
-| Legacy form | Meaning |
+**M21. Target.** The protocol `group` declaration has the forms below, and older builds and certificates depend on their bytes. It is a shorthand that selects catalog types which implement `Group` and `Codec`. A role can therefore pass its values to a generic function.
+
+| Declaration | Meaning |
 |---|---|
 | `group G = C encoding E hash H;` | Select the library module for the pair (C, E). In the module of this protocol `Scalar` and `Point` name its two types and `G` is `Point::generator()`. |
 | `group G = Ristretto255;` | The same with `encoding ristretto255 hash sha256` |
@@ -1830,7 +1854,7 @@ For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, 
 
 A module without such a protocol imports the library module, as in `import "std/groups/ristretto255.mb" as g;`, and writes `g::Scalar` and `g::Point`. A function over these types takes values of any protocol with the same pair.
 
-The clause accepts only catalog names. Use a user-defined group by naming its type and leaving the clause out. A protocol cannot give `Scalar` or `Point` a second meaning beside a `group` line. In a protocol with a `group` line, `random(Scalar)` keeps its legacy draw of 64 bytes for Ristretto255 and 48 for Secp256k1. A new curve becomes available to the clause only when the catalog, its codec and its symbolic theory all support it.
+The clause accepts only catalog names. Use a user-defined group by naming its type and leaving the clause out. A protocol cannot give `Scalar` or `Point` a second meaning beside a `group` line. In a protocol with a `group` line, `random(Scalar)` draws 64 bytes for Ristretto255 and 48 for Secp256k1. A new curve becomes available to the clause only when the catalog, its codec and its symbolic theory all support it.
 
 ### Wide moduli
 
@@ -1920,7 +1944,7 @@ pub trait Codec {
 
 The language supplies `Codec` for every other type whose encoding has one fixed length: `bool`, integers, named fields, `Bytes<N>`, and arrays, distinct types and transparent structures whose components all have a `Codec`. `Bytes<N>` is its N bytes. The supplied `encode` returns the R6 bytes, or `None` if a component does. The supplied `decode` applies the same checks as a delivery. User code cannot replace it. If another trait that the type implements supplies the same name, `Type::name` means that one, and a call of `Codec::encode` or `Codec::decode` means the supplied one. A variant or `Vec` has no `Codec` but remains a valid message under R6. One type has one encoding. For a second format declare a wrapper type.
 
-**Send.** Encode the snapshot at the send position. If any component's `encode` returns `None`, reject the entry at the send site under V1. Nothing is delivered. The identity of `curve::Point` has no encoding, as with the legacy Secp256k1 point.
+**Send.** Encode the snapshot at the send position. If any component's `encode` returns `None`, reject the entry at the send site under V1. Nothing is delivered. The identity of `curve::Point` has no encoding, like `Point` of a Secp256k1 `group` line.
 
 **Receive.** Process the payload before the receiving computation starts.
 
@@ -1931,7 +1955,7 @@ The language supplies `Codec` for every other type whose encoding has one fixed 
 
 Step 3 means an accepted payload is always the encoding of the value it produced, even if a user `decode` is too permissive. A rejection reports the endpoint, the type and the first bad component under O3 and rejects the entry under R2 or H4. Codec functions are pure. A trap inside one is a trap of the entry.
 
-Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels. A send therefore follows E3, with an explicit release in an event protocol and the label checks in a sequential one. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
+Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels. A send therefore follows E3, with an explicit release in an event protocol and the label checks in a sequential one. This rule fixes no storage layout. It doesn't change the encodings of `Scalar` and `Point` from a `group` line (M21) or of `Counter` (Y12).
 
 With `field F = 17u256;`, `field Q = 3329u256;`, `field L = 3329u256 encoding little_endian;` and `struct Reply { s: Q, ok: bool }`:
 
@@ -2248,7 +2272,7 @@ These rules fix the bytes behind `hash`, the declared primitives and `be_bytes`.
 | `group` line for `Ristretto255`, `ristretto255` | The 11 ASCII bytes `milkybar-v1` |
 | `group` line for `Secp256k1`, `sec1_compressed` | `milkybar-v2` \|\| id(`Secp256k1`) \|\| id(`sec1_compressed`) \|\| id(`sha256`) |
 | No `group` line, at least one `hash`, `mac`, `kdf`, `aead`, `sig`, `kem` or `psk` declaration | `milkybar-v2` \|\| id(`none`) \|\| id(`none`) \|\| id(`sha256`) |
-| None of these declarations | As for `Ristretto255`, by the legacy default in M21 |
+| None of these declarations | As for `Ristretto255` |
 
 Here id(s) = LE32(length of s) || s in ASCII. The prefix does not contain the protocol, role or declaration name. Adding the first declaration to a protocol of the last row changes its digests. Write the `group` line to prevent that.
 
@@ -3265,7 +3289,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 | `milkybar-proto-manifest-5`, or the older `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` or `milkybar-lower-map-1` | Keep the reader and validation rules. Never rewrite on read. |
 | `milkybar-build-1` with supported nested formats | Validate the complete bundle before selecting its entry |
 | `milkybar-event-manifest-1` without the fields for role families, or without `fifo-v1` in `policies` | Refuse before execution. Rebuild from source. |
-| Unknown format, unsupported language revision, ISA or gas schedule | Report unsupported before execution. Never fall back to a legacy parser. |
+| Unknown format, unsupported language revision, ISA or gas schedule | Report unsupported before execution. Never fall back to another reader. |
 | Missing file, duplicate path, digest mismatch or incompatible profile | Reject without executing or replacing a previously selected build |
 | New producer with a different compiler version | Compiler identity alone does not determine compatibility. Validate the declared formats and limits. |
 
@@ -3396,7 +3420,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C40 | Target · H4 | Replay the four Worker events in order | Outputs 1, 1, 2, then rejection with count 2 |
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
-| C170 | Target · O3, V2, V3, F2 | Through a function of the root, call an imported function that traps, that rejects, that breaks a contract, that runs out of memory and that runs out of gas. Do it in a test, a property, a step and both kinds of `verify`. | The site in the imported function relates every call that was open, innermost first, on the interpreter and the VM. Sites that were related before come first and no site is listed twice. Out of gas has the site of the test or entry and no call. |
+| C170 | Target · O3, V2, V3, F2 | Through a function of the root, call an imported function that traps, that rejects, that breaks a contract, that runs out of memory and that runs out of gas. Do it in a test, a property, a step and both kinds of `verify`. | The site in the imported function relates every call that was open, innermost first, on the interpreter and the VM. Sites that were related before come first and no site is listed twice. Out of memory keeps each engine's own site (V3), the statement on the VM and the expression in the interpreter, with the same related calls. Out of gas has the site of the test or entry and no call. |
 | C171 | Target · O3, T2 | Across a module boundary use a value of one field, structure, array of a field and `Option` of a field as another. Then pass a `u64` for a `u8`. | Each of the first four relates both declarations once, in their own file. A built-in type relates none. |
 | C160 | Target · T2, R6 | Send `None` and `Some(7)` as `Option<u8>`, then `Ok(7)` and `Err(258)` as `Result<u8, u16>`. Deliver the index 2 for each type. | `00 00 00 00`, `00 00 00 01 07`, `00 00 00 00 07` and `00 00 00 01 01 02`. Index 2 rejects. |
 | C162 | Target · T5 | Push two values to an empty `Vec<T, 2>`, then a third. Call `get` and index at the last element and at the length. Push to a `Vec<T, 0>`. | The third push gives `Err(CapacityError::Full)` and its input is unchanged. `get` gives the last element, then `None`. Indexing gives the last element, then traps. The last push gives the same error. |
@@ -3459,7 +3483,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C57 | Preview · O4–O5 | Read the complete Approval check stream, then a copy missing its last line | First succeeds, second is invalid |
 | C58 | Preview · O6 | Add an optional field, then separately replace a stage status with an unknown value | Accept the extra field, reject the unknown status |
 | C59 | Target · O6 | Remove the seed from the example sample record | Invalid record |
-| C60 | Preview · O7 | Read a valid legacy entry artifact using its existing command | Same outcome, no rewritten bytes |
+| C60 | Preview · O7 | Read a valid older entry artifact using its existing command | Same outcome, no rewritten bytes |
 | C61 | Preview · O8 | Change one byte of an inventoried payload | Reject before execution and preserve the active build |
 | C62 | Preview · O9 | Supply an unknown bundle version containing a familiar inner manifest | Unsupported bundle, no fallback |
 | C172 | Target · V2, V3, O1, O3, O9 | Build and run a trap in a step, in setup and in `verify` without a role, a false assertion, a value without an encoding and a blocked role. Repeat in an imported module, in `std/`, in the implementation of an operator and in a false contract. | The code, status, message, site, related sites and transcript of a run from source with the same seed. Paths are those in `sources`. |
@@ -3535,18 +3559,8 @@ Verdicts are those of `scan`. Where a case expects `UNKNOWN`, a better analysis 
 | Numeric precision | Fixed compile-time widths with profile limits and one execution budget | [T6–T8](#wide-integers) | C43–C46, C150 |
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
-| Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62, C172–C176 |
+| Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, readers for older artifacts retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62, C172–C176 |
 | Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79, C148, C149, C166 |
 | Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89, C100 |
 
-These decisions are part of draft 0.3 and await signoff. The [release criteria](10-release.md) track what is left.
-
-## Questions for signoff
-
-These are places where the text of a rule no longer matches the compiler or the rest of this draft. This section isn't normative, and it changes none of the rules it names.
-
-| Rule | What the text says | What needs a decision |
-|---|---|---|
-| [R3](#protocols) | Calls the global verification block "legacy". | R7 defines it as part of the current language. Drop the word? |
-| [S1](#status), [L1, L3](#source), [G3](#grammar), [E6, E7](#stateful-helpers) | Give legacy roots and paths their own tests, identifiers, spellings, tail expressions, update rules or draw order. | The legacy syntax is no longer accepted. Which of these still describe observable behaviour? Remove the rest. |
-| [M21](#legacy-group-declarations) | Calls the `group` line and its types legacy forms. | They are current syntax, while the status table says legacy syntax is accepted only until conversion. Rename them? |
+These decisions date from draft 0.3. The [release criteria](10-release.md) track what is left.

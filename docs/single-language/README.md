@@ -17,6 +17,17 @@ To write programs in the part that already works, follow the [tutorials](../tuto
 - Convert existing `.mb` files to the one language, then [retire the old frontends](01c-legacy-retirement.md). Preserve the meaning of every example, its verdicts, the independent checks and the VM. Introduce changes to observable semantics separately from refactors.
 - Ship a small complete example before introducing general-purpose algebra, event handlers or new numeric widths.
 
+## Reference pages
+
+| Page | Look here to |
+|---|---|
+| [12 · Grammar reference](12-grammar-reference.md) | See how to spell something |
+| [12a · Known limitations](12a-known-limitations.md) | Find out whether a construct is available |
+| [14 · Specification audit](14-spec-audit.md) | See where the draft and the compiler disagree |
+| [14a · Choose how to check a program](14a-capabilities.md) | Pick between `check`, `run`, `test`, `build` and `scan` |
+| [14b · Library reference](14b-library-reference.md) | Find a standard library module |
+| [14c · Tooling contracts](14c-tooling-contracts.md) | Call Milkybar from a script or CI job |
+
 ## Design documents
 
 | Point | Deliverable | First observable result |

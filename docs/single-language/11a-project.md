@@ -18,6 +18,7 @@ A `check` that leaves out the profile tests other limits than the build has. Two
 
 `milkybar.json` lists the roots of a project and the options each is built with:
 
+<!-- lands-with-code: milkybar-0.1 -->
 ```json
 {
   "format": "milkybar-project-1",
@@ -38,7 +39,7 @@ A `check` that leaves out the profile tests other limits than the build has. Two
 | Field | Meaning | If absent |
 |---|---|---|
 | `format` | Version of this file | Rejected |
-| `language` | Language revision of every root, as in `build.json` | Rejected |
+| `language` | [Language revision](SPEC.md#language-revision) of every root, as in `build.json`. <!-- lands-with-code: milkybar-0.1 --> Write `unified-0.3` today. A coming compiler change will accept `milkybar-0.1`, the same revision under its new name, and keep accepting `unified-0.3`. | Rejected |
 | `out` | Directory for builds | `build` |
 | `targets` | At least one target, in the order they run | Rejected |
 | `name` | Selects the target and names its directory in `out` | Rejected |
