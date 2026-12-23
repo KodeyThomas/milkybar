@@ -252,11 +252,43 @@ struct Subject {
     syntax: Vec<(String, &'static str)>,
     direct: Lifted,
     generated: Lifted,
+    refused: bool,
+}
+
+fn section(name: &str, is_refused: bool, lifted: &Lifted) -> String {
+    let mut text = format!("== {name}\n");
+    if is_refused {
+        text += "refused\n";
+    }
+    if lifted.gap.is_some() {
+        text += "no summary\n";
+    }
+    if lifted.run_gap.is_some() {
+        text += "no runs\n";
+    }
+    for (goal, verdict) in &lifted.verdicts {
+        text += &format!("{verdict} {goal}\n");
+    }
+    text
+}
+
+fn out(name: &str, text: &str) {
+    use std::io::Write;
+    let path = Path::new(&std::env::var("EXPECT_OUT").unwrap()).join(name);
+    let mut options = std::fs::OpenOptions::new();
+    let mut file = options.create(true).append(true).open(path).unwrap();
+    file.write_all(text.as_bytes()).unwrap();
 }
 
 fn subject(source: &Source, options: &AttackOptions) -> Result<Option<Subject>, String> {
     let parsed = parse_str(&source.legacy);
     let Some(program) = compile(&source.unified) else {
+        let generates = parsed.as_ref().map(|p| generated(p).err());
+        let line = format!(
+            "{}: twin {}, generator {generates:?}",
+            source.name, source.is_twin
+        );
+        out("no-plan.txt", &(line.replace('\n', " ") + "\n"));
         let has_goals = parsed.is_ok_and(|protocol| !protocol.goals.is_empty());
         return if has_goals && !source.is_twin {
             Err("a root with goals has no unified plan".to_string())
@@ -279,6 +311,7 @@ fn subject(source: &Source, options: &AttackOptions) -> Result<Option<Subject>, 
     }
     let report = attack(input, options, &mut random()).map_err(|error| error.message)?;
     Ok(Some(Subject {
+        refused: from_text.is_err(),
         name: source.name.clone(),
         syntax: verdicts(&report),
         direct: lifted(input, &from_plan, options)?,
@@ -326,8 +359,22 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
         syntax,
         direct,
         generated,
+        refused,
     } in &subjects
     {
+        out("generated.txt", &section(name, *refused, generated));
+        out("direct.txt", &section(name, *refused, direct));
+        let why = format!(
+            "{name}\n  generated {:?} | {:?}\n  direct {:?} | {:?}\n",
+            generated.gap, generated.run_gap, direct.gap, direct.run_gap
+        );
+        out("gaps.txt", &why);
+        if *syntax != generated.verdicts {
+            out(
+                "weaker.txt",
+                &format!("{name}: {syntax:?} but {:?}\n", generated.verdicts),
+            );
+        }
         if direct.gap.is_some() != generated.gap.is_some() {
             failures.push(format!(
                 "{name}: direct gap {:?}, generated gap {:?}",

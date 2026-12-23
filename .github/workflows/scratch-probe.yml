@@ -1,0 +1,27 @@
+name: Scratch probe
+
+on:
+  push:
+    branches: [scratch/r7-symvm]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - shell: bash -euo pipefail {0}
+        run: |
+          export EXPECT_OUT="$RUNNER_TEMP/out"
+          mkdir "$EXPECT_OUT"
+          cargo test --release --locked --no-fail-fast -p milkybar-symvm --test probe --test direct --test runs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe
+          path: ${{ runner.temp }}/out

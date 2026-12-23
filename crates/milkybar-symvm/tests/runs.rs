@@ -176,6 +176,20 @@ fn the_vm_source_agrees_with_the_ast(frontend: Frontend) {
         rules: compare_rules(&s.proto, &s.summary),
         name,
     });
+    let mut text = String::new();
+    for r in &results {
+        let runs = match &r.runs {
+            Outcome::Agree(n) => format!("agree {n}"),
+            Outcome::Gap(g) => format!("gap {g}"),
+            Outcome::Differ(d) => format!("differ {d:?}"),
+        };
+        text += &format!("{}: {runs}, closed {:?}\n", r.name, r.closed);
+        for rule in &r.rules {
+            text += &format!("  {rule:?}\n");
+        }
+    }
+    let dir = std::env::var("EXPECT_OUT").unwrap();
+    std::fs::write(format!("{dir}/runs-{frontend:?}.txt"), text).unwrap();
     assert!(results.len() >= 130, "only {} protocols", results.len());
     ast_and_vm_runs_agree_where_both_build(&results);
     the_vm_source_fails_closed(&results);
