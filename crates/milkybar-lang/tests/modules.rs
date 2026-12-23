@@ -286,6 +286,18 @@ fn l0443_alias_clash_or_late_import() {
 }
 
 #[test]
+fn a_constant_of_an_import_names_what_has_no_value_as_written() {
+    let a = "pub const K: u64 = «N»;\nconst J: u64 = «f»;\nfn f() -> u64 { return 1; }";
+    let err = errors(&[("m.mb", "import \"a.mb\" as a;"), ("a.mb", a)]);
+    for message in [
+        "error[L0206]: unknown constant `N`",
+        "error[L0206]: `f` is a function, not a constant",
+    ] {
+        assert!(err.contains(message), "{message}: {err}");
+    }
+}
+
+#[test]
 fn an_unresolved_path_is_an_unknown_name() {
     let root = |body: &str| format!("import \"a.mb\" as a;\nfn f() -> u8 {{ {body} }}");
     for (body, message) in [

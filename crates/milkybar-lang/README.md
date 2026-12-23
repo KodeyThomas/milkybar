@@ -60,9 +60,8 @@ fn widen(a: [u64; N]) -> [u64; N * 2u64 + 1u64] {
   one type when `N` is 4, with the same ABI, and diagnostics print `[u64; 4]`.
 - The constant may have any unsigned type; its value must fit `u64`, as a
   literal length must. Zero is allowed.
-- A struct or a function may use a constant declared after it. A `const` or
-  `table`, in its type as in its value, may use only constants declared before
-  it.
+- A struct, a function, a `const` or a `table` may use a constant declared after
+  it, in its type as in its value.
 - A private constant may size an array in a `pub` signature: the caller sees
   only the number.
 - Evaluating a length does not use up the compile-time budget of the constants
@@ -76,7 +75,7 @@ function bodies when it is in a declaration:
 | L0203 | names nothing |
 | L0204 | is not an integer |
 | L0205 | is negative, or does not fit `u64` |
-| L0206 | names a parameter, a local, a function or a type, calls a function, divides by zero, or is in a constant that precedes the one it names |
+| L0206 | names a parameter, a local, a function or a type, calls a function, or divides by zero |
 | L0210 | depends on itself, directly or through other constants and structs; the note gives the chain |
 | L0420, L0421 | overflows in `+ - *` or in a narrowing `as` |
 
