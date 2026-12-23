@@ -93,6 +93,7 @@ For a protocol with steps, the search reads scalars, points, `Bytes<N>`, boolean
 |---|---|
 | `state` or `set`, a `Counter`, an ordering such as `<`, or `be_bytes` | Nothing is searched. Every goal is `UNKNOWN`. `run` still keeps the state. |
 | Byte strings built with a literal, `++` or a slice, in a protocol that declares a primitive or a `psk` | Nothing is searched. Every goal is `UNKNOWN`. |
+| A declared primitive (`sig`, `kem`, `mac`, `kdf`, `aead`) or a `psk` | Only secrecy can be `HOLDS`. An agreement or soundness goal that would otherwise hold is `UNKNOWN`. A `VIOLATED` stands only if the VM replays it. |
 | A group that's imported instead of named by the `group` line | Every goal is `UNSUPPORTED` |
 | `zero_knowledge` and `never` goals | `UNSUPPORTED` for that goal. Other goals keep their verdicts. |
 | A goal that depends on ECDSA, or on an ML-KEM decapsulation failure | Never `HOLDS` ([Y11](SPEC.md#declared-primitives)) |
@@ -169,7 +170,7 @@ A second check can catch a mistake in one part of the tool. None of these turns 
 
 | Result | Second check | Its limit |
 |---|---|---|
-| A `VIOLATED` verdict | `scan` replays the attack on the VM by default. Look for `confirmed on vm-isa-2`. | If the protocol doesn't compile, the replay is skipped and the verdict stands unconfirmed. `--no-confirm-vm` turns replay off. |
+| A `VIOLATED` verdict | `scan` replays the attack on the VM by default. Look for `confirmed on vm-isa-2`. | If the protocol doesn't compile, the replay is skipped and the verdict stands unconfirmed. `--no-confirm-vm` turns replay off. With a declared primitive or a `psk`, an attack that isn't confirmed is reported as `UNKNOWN` instead. |
 | Any verdict | `scan --engine both` also searches the compiled bytecode. A disagreement is reported conservatively. | The two engines share the solver, so they aren't independent proofs. |
 | Test results | `test --interpreter` runs the reference interpreter. `scripts/lang_tests.py test target/release/milkybar FILE --gas N` compares it with the VM. | Both run the same source, so a wrong expectation passes twice. |
 | A build | `run DIR` checks digests, formats and the VM verifier before it runs | These check that the files are intact and the code is well-formed. They don't show that the program does what you intended, or that the protocol is secure. |
