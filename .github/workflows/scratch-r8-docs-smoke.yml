@@ -1,0 +1,22 @@
+name: scratch r8 docs smoke
+
+on:
+  push:
+    branches: [scratch/r8-docs-smoke]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          save-if: false
+      - run: cargo build --release --locked -p milkybar-cli
+      - run: git fetch --depth=1 origin 8c47925ff53807af5f4a4fb6e0f44472c7baae17 ef619e6e608d344244a9a3dcfeead8a32e12514e
+      - run: python3 .scratch/smoke.py 8c47925ff53807af5f4a4fb6e0f44472c7baae17 ef619e6e608d344244a9a3dcfeead8a32e12514e
