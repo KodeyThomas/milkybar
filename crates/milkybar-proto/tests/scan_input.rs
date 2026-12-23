@@ -339,6 +339,35 @@ fn k2_a_construct_outside_a_role_block_is_named() {
 }
 
 #[test]
+fn k2_each_call_in_never_or_a_global_check_is_named() {
+    let cases: [(&str, &[(&str, &str)]); 6] = [
+        ("twice(A.on)", &[("a call of `twice`", "twice(A.on)")]),
+        (
+            "is(is(A.on))",
+            &[
+                ("a call of `is`", "is(is(A.on))"),
+                ("a call of `is`", "is(A.on)"),
+            ],
+        ),
+        ("lib::not(A.on)", &[("a call of `not`", "lib::not(A.on)")]),
+        ("same(A.x) == A.x", &[("a call of `same`", "same(A.x)")]),
+        ("guarded(A.on)", &[("a call of `guarded`", "guarded(A.on)")]),
+        (
+            "released(A.on)",
+            &[("a call of `released`", "released(A.on)")],
+        ),
+    ];
+    for (condition, expected) in cases {
+        for place in [
+            format!("goal secrecy A.x; goal never {{ {condition} }};"),
+            format!("verify {{ assert {condition}; }}"),
+        ] {
+            names(&protocol("", "", "", &place), expected);
+        }
+    }
+}
+
+#[test]
 fn k2_a_mutable_value_bound_for_a_send_or_a_goal_is_named_at_its_declaration() {
     let mutable = [("the mutable variable `n`", "let mut n = x")];
     let goals = "goal secrecy A.n; goal never { A.n == A.x };";

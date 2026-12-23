@@ -379,6 +379,49 @@ fn c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place() {
     }
 }
 
+/// The engine input holds no call in a verification or a goal, so no engine decides anything here.
+#[test]
+fn c122_a_call_in_never_or_a_global_check_leaves_every_goal_unsupported_on_every_engine() {
+    let functions = "import \"std/ed25519.mb\" as ed;
+fn eq(a: Scalar, b: Scalar) -> bool { return a == b; }
+fn twice(a: Scalar) -> Scalar { return a + a; }
+fn outer(a: Scalar) -> bool { return eq(twice(a), a); }
+fn asserted(a: Scalar) -> bool { assert a == a; return true; }
+fn part(n: u8) -> bool { return 1 / n == 1; }
+";
+    for (condition, function) in [
+        ("eq(Prover.x, Verifier.c)", "eq"),
+        ("eq(Prover.x, Prover.x)", "eq"),
+        ("eq(Prover.c, Verifier.c)", "eq"),
+        ("twice(Prover.x) == Verifier.c", "twice"),
+        ("eq(twice(Prover.x), Verifier.c)", "eq"),
+        ("outer(Prover.x)", "outer"),
+        ("ed::eq32([1; 32], b\"a\")", "eq32"),
+        ("asserted(Prover.c)", "asserted"),
+        ("part(0)", "part"),
+    ] {
+        let never = login(SECRECY, &format!("goal never {{ {condition} }}; {SECRECY}"));
+        let global = login(
+            THREAT,
+            &format!("verify {{ assert {condition}; }} {THREAT}"),
+        );
+        for (protocol, goals) in [(never, 4), (global, 3)] {
+            let source = format!("{functions}{protocol}");
+            let line = source.lines().position(|line| line.contains(condition));
+            let line = line.expect("the condition") + 1;
+            let reason =
+                format!("\n      no analysis exists for a call of `{function}` at line {line}");
+            for engine in ["ast", "vm", "both"] {
+                let scan = Scan::unified(&source, &["--engine", engine]);
+                let shown = format!("{engine}: {source}{}{}", scan.stdout, scan.stderr);
+                assert_eq!(scan.kinds(), vec!["UNSUPPORTED"; goals], "{shown}");
+                assert_eq!(scan.code, Some(3), "{shown}");
+                assert_eq!(scan.stdout.matches(&reason).count(), goals, "{shown}");
+            }
+        }
+    }
+}
+
 #[test]
 fn c124_a_protocol_without_goals_gets_no_verdict_and_no_success() {
     let (body, _) = LOGIN.split_once("    threat").unwrap();

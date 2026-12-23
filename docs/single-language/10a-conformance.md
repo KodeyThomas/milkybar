@@ -203,7 +203,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7`, scan `c119_login_and_its_changes_have_the_verdicts_of_j7` | |
 | C120 | scan `c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent` | |
 | C121 | scan `c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds`, scan `c121_a_replayed_notice_violates_only_the_injective_agreement` | |
-| C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts`, scan `c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place` | |
+| C122 | goals `c122_the_condition_of_never_follows_the_global_check`, goals `c122_a_function_can_be_called_in_never_as_in_the_global_check`, goals `c122_a_wrong_call_in_never_is_refused_as_in_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts`, scan `c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place`, scan `c122_a_call_in_never_or_a_global_check_leaves_every_goal_unsupported_on_every_engine` | |
 | C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
 | C124 | cli `c124_goals_change_no_run_and_a_build_records_them`, scan `c124_a_protocol_without_goals_gets_no_verdict_and_no_success` | |
 | C125 | engine `c125_a_timed_corruption_reveals_what_the_role_held`, scan `c125_a_timed_compromise_takes_effect_after_its_step` | |
