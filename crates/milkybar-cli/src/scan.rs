@@ -6,7 +6,7 @@ use std::time::Instant;
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{self, AttackOptions, AttackReport, GoalResult, Verdict};
 use milkybar_core::drbg::{Sha256CtrDrbg, parse_seed_arg};
-use milkybar_core::span::{Diagnostic, Severity};
+use milkybar_core::span::{Diagnostic, Severity, Span};
 use milkybar_proto::schemes::LangSchemes;
 
 use crate::confirm_vm::{self, Compiled, ConfirmVm, NotCompiled, Replay};
@@ -14,6 +14,7 @@ use crate::engine::{self, Disagreement, Engine};
 use crate::flags::{Args, usage};
 use crate::{attack_header, attack_json, attack_view, tty};
 
+const UNDECIDED: i32 = 3;
 const ENGINE_CONFLICT: i32 = 5;
 
 pub struct Request<'a> {
@@ -176,6 +177,65 @@ impl Request<'_> {
         process::exit(exit_code(&report))
     }
 
+    /// Reports every goal of a protocol without an engine input as unsupported, and exits.
+    pub fn undecided(
+        &self,
+        path: &str,
+        source: &str,
+        name: &str,
+        goals: impl Iterator<Item = (String, Span)>,
+        why: &str,
+    ) -> ! {
+        let results: Vec<_> = goals
+            .map(|(goal, span)| GoalResult {
+                goal,
+                span,
+                verdict: Verdict::Unsupported(why.into()),
+            })
+            .collect();
+        let note = results.is_empty().then_some(why);
+        let engine = (self.engine != Engine::Ast).then(|| self.engine.name());
+        let rows = results.iter().map(|result| Row {
+            result,
+            replay: None,
+            differ: None,
+        });
+        if self.args.has("--json") {
+            if let Some(note) = note {
+                eprintln!("note: {note}");
+            }
+            rows.for_each(|row| print_json_row(source, &row, self.engine));
+        } else if tty::stdout_is_tty() {
+            let rerun: Vec<String> = env::args().skip(1).collect();
+            let rows: Vec<attack_view::Row<'_>> =
+                results.iter().map(|result| (result, None, None)).collect();
+            attack_view::View {
+                name,
+                fields: (engine.into_iter())
+                    .map(|engine| ("engine", engine.to_string()))
+                    .collect(),
+                notes: note.into_iter().map(str::to_string).collect(),
+                source,
+                full_values: self.args.has("--full-values"),
+                elapsed: self.started.elapsed(),
+                path,
+                rerun: &format!("milkybar {}", rerun.join(" ")),
+                gas_detail: self.args.has("--gas-detail"),
+            }
+            .print(&rows);
+        } else {
+            println!("protocol {name}");
+            if let Some(engine) = engine {
+                println!("  engine: {engine}");
+            }
+            if let Some(note) = note {
+                println!("  note: {note}");
+            }
+            rows.for_each(|row| print_text_row(source, &row));
+        }
+        process::exit(UNDECIDED)
+    }
+
     fn search(
         &self,
         subject: &Subject,
@@ -284,10 +344,14 @@ fn print_json(subject: &Subject, report: &AttackReport, rows: &[Row], engine: En
         eprintln!("note: {n}");
     }
     for row in rows {
-        let line = row.result.span.line_col(subject.source).0;
-        let goal = attack_json::goal(line, row.result, row.replay);
-        println!("{}", attack_json::with_engine(goal, engine, row.differ));
+        print_json_row(subject.source, row, engine);
     }
+}
+
+fn print_json_row(source: &str, row: &Row, engine: Engine) {
+    let line = row.result.span.line_col(source).0;
+    let goal = attack_json::goal(line, row.result, row.replay);
+    println!("{}", attack_json::with_engine(goal, engine, row.differ));
 }
 
 fn print_text(subject: &Subject, report: &AttackReport, rows: &[Row], engine: Engine) {
@@ -302,38 +366,42 @@ fn print_text(subject: &Subject, report: &AttackReport, rows: &[Row], engine: En
         println!("  note: {n}");
     }
     for row in rows {
-        let r = row.result;
-        let (line, _) = r.span.line_col(subject.source);
-        let differ = row.differ.map(|d| {
-            let what = if d.conflict { "CONFLICT" } else { "differ" };
-            format!(
-                "\n      engines {what}: ast {} ({}); vm {} ({})",
-                engine::kind(&d.ast),
-                engine::reason(&d.ast),
-                engine::kind(&d.vm),
-                engine::reason(&d.vm)
-            )
-        });
-        println!(
-            "  line {line}: {}  {}\n      {}{}",
-            r.goal,
-            engine::kind(&r.verdict),
-            engine::reason(&r.verdict),
-            differ.unwrap_or_default()
-        );
-        if let Verdict::Violated {
-            trace, derivation, ..
-        } = &r.verdict
-        {
-            if let Some((replay, isa)) = row.replay {
-                println!("      vm: {}", replay.line(*isa));
-            }
-            for d in derivation {
-                println!("        attacker derivation: {d}");
-            }
-            for t in trace {
-                println!("        {t}");
-            }
+        print_text_row(subject.source, row);
+    }
+}
+
+fn print_text_row(source: &str, row: &Row) {
+    let r = row.result;
+    let (line, _) = r.span.line_col(source);
+    let differ = row.differ.map(|d| {
+        let what = if d.conflict { "CONFLICT" } else { "differ" };
+        format!(
+            "\n      engines {what}: ast {} ({}); vm {} ({})",
+            engine::kind(&d.ast),
+            engine::reason(&d.ast),
+            engine::kind(&d.vm),
+            engine::reason(&d.vm)
+        )
+    });
+    println!(
+        "  line {line}: {}  {}\n      {}{}",
+        r.goal,
+        engine::kind(&r.verdict),
+        engine::reason(&r.verdict),
+        differ.unwrap_or_default()
+    );
+    if let Verdict::Violated {
+        trace, derivation, ..
+    } = &r.verdict
+    {
+        if let Some((replay, isa)) = row.replay {
+            println!("      vm: {}", replay.line(*isa));
+        }
+        for d in derivation {
+            println!("        attacker derivation: {d}");
+        }
+        for t in trace {
+            println!("        {t}");
         }
     }
 }
@@ -343,7 +411,7 @@ fn exit_code(report: &AttackReport) -> i32 {
     if report.has_attack() {
         2
     } else if report.results.is_empty() || report.results.iter().any(open) {
-        3
+        UNDECIDED
     } else {
         0
     }

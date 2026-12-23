@@ -356,25 +356,114 @@ fn a_handler_reports_a_full_counter_and_an_identity_that_it_hashes() {
     }
 }
 
+const NO_ANALYSIS: &str = "no analysis exists for a protocol with handlers";
+
+/// `jobs.mb` with `end` after its `verify` block, and the line on which `end` starts.
+fn jobs_with(end: &str) -> (String, usize) {
+    let jobs = (example("jobs.mb"))
+        .replace("last: u64", "completed: u64")
+        .replace("last", "completed");
+    let body = jobs.strip_suffix("}\n").unwrap();
+    (format!("{body}{end}\n}}\n"), body.lines().count() + 1)
+}
+
 #[test]
-fn a_scan_gives_no_verdict_on_a_protocol_with_handlers() {
+fn j7_every_goal_of_a_protocol_with_handlers_is_unsupported() {
     let ws = workspace("events-scan");
-    let (public, secret) = (example("jobs.mb"), "state secret completed");
-    assert!(public.contains("state public completed"));
-    ws.write("leak.mb", &public.replace("state public completed", secret));
-    for (root, codes) in [
-        ("jobs.mb", &["L0460"][..]),
-        ("leak.mb", &["L0460", "L0409"]),
-    ] {
-        let printed = ws.fails(&format!("scan {root} --unified"), 1);
-        for code in codes {
-            assert!(printed.contains(code), "{printed}");
+    let goals = [
+        "secrecy Worker.completed",
+        "secrecy Worker.completed forward",
+        "agreement Worker accepts with Coordinator on {completed}",
+        "agreement Worker accepts with Coordinator on {completed} non_injective",
+        "soundness Worker accepts => knows Coordinator.completed",
+        "zero_knowledge Worker.completed",
+        "never { Worker.completed == 0u64 }",
+        "secrecy Worker.completed",
+    ];
+    let threat = "threat { corrupt Worker; leak Coordinator.completed; }";
+    let written: String = goals.map(|goal| format!("\ngoal {goal};")).concat();
+    let (source, threat_line) = jobs_with(&format!("{threat}{written}"));
+    ws.write("goals.mb", &source);
+    ws.passes("check goals.mb --unified --all");
+
+    let named = goals.map(|goal| {
+        if goal.starts_with("never") {
+            "never { .. }"
+        } else {
+            goal
         }
-        assert!(printed.contains("a protocol with handlers"), "{printed}");
-        assert!(!printed.contains("no protocol to scan"), "{printed}");
+    });
+    let lines = || (threat_line + 1..).zip(named);
+    let shown: String = lines()
+        .map(|(line, goal)| format!("  line {line}: {goal}  UNSUPPORTED\n      {NO_ANALYSIS}\n"))
+        .collect();
+    let out = ws.run("scan goals.mb --unified");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout, format!("protocol Jobs\n{shown}"));
+
+    let out = ws.run("scan goals.mb --unified --json --engine both");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let expected: String = lines()
+        .map(|(line, goal)| {
+            let fields = [
+                ("goal", goal.into()),
+                ("line", Json::Num(line as u64)),
+                ("verdict", "UNSUPPORTED".into()),
+                ("reason", NO_ANALYSIS.into()),
+                ("engine", "both".into()),
+            ];
+            format!("{}\n", Json::obj(fields))
+        })
+        .collect();
+    assert_eq!(stdout, expected);
+}
+
+#[test]
+fn j7_a_protocol_with_handlers_and_no_goals_gets_no_verdict_and_no_success() {
+    let ws = workspace("events-no-goals");
+    let out = ws.run("scan jobs.mb --unified");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout, format!("protocol Jobs\n  note: {NO_ANALYSIS}\n"));
+    let out = ws.run("scan jobs.mb --unified --json");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(out.stdout.is_empty(), "{}", text(&out));
+    assert!(text(&out).contains(NO_ANALYSIS), "{}", text(&out));
+}
+
+#[test]
+fn an_error_in_a_protocol_with_handlers_leaves_its_goals_without_a_verdict() {
+    let ws = workspace("events-scan-errors");
+    let goal = "goal secrecy Worker.completed;";
+    let (source, _) = jobs_with(goal);
+    let worker = "role Worker {";
+    let drawn = "role Worker { state secret odd: bool = random(u8) == 1u8;";
+    for (changed, code) in [
+        (
+            source.replacen("state public completed", "state secret completed", 1),
+            "L0409",
+        ),
+        (source.replace(worker, drawn), "M0504"),
+        (source.replace(goal, "goal secrecy Worker.absent;"), "M0304"),
+        (
+            source.replace(goal, "goal secrecy Worker.completed forward after step s;"),
+            "M0304",
+        ),
+        (source.replace("bool", "boolean"), "L0"),
+    ] {
+        assert_ne!(changed, source);
+        ws.write("error.mb", &changed);
+        let checked = ws.fails("check error.mb --unified", 1);
+        assert!(checked.contains(&format!("error[{code}")), "{checked}");
+        let out = ws.run("scan error.mb --unified");
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(out.stdout.is_empty(), "{code}: {}", text(&out));
+        let printed = String::from_utf8(out.stderr).unwrap();
+        assert!(printed.contains(&format!("error[{code}")), "{printed}");
+        assert!(!printed.contains(NO_ANALYSIS), "{printed}");
     }
-    let errors = ws.fails("check leak.mb --unified", 1);
-    assert!(errors.contains("L0409"), "{errors}");
 }
 
 #[test]

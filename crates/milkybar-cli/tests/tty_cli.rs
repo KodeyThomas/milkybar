@@ -108,6 +108,21 @@ fn terminal_progress_is_on_stderr_and_cleared() {
 }
 
 #[test]
+fn a_goal_of_a_protocol_with_handlers_gets_a_badge() {
+    let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/tty-handlers.mb");
+    let source = "protocol P { role A { state public x: u8 = 0u8; on timeout {} } role B {}
+        goal zero_knowledge A.x; }";
+    std::fs::write(path, source).unwrap();
+    let out = milkybar(&["scan", path, "--unified"], &[TTY, ("NO_COLOR", "1")]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.starts_with("protocol P\n"), "{stdout}");
+    let badge = "\n  [UNSUPPORTED] zero_knowledge A.x  ";
+    assert_eq!(stdout.matches(badge).count(), 1, "{stdout}");
+    assert!(stdout.contains(" 1 unsupported"), "{stdout}");
+}
+
+#[test]
 fn json_stdout_is_the_same_on_a_terminal() {
     let piped = attack(&[], &["--json"]);
     let tty = attack(&[TTY], &["--json"]);
