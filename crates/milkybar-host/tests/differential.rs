@@ -4,7 +4,10 @@ mod old_text;
 mod passing;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
+#[path = "common/runnable.rs"]
+mod runnable;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -164,36 +167,40 @@ fn sweep(filter: impl Fn(&str) -> bool, strict: bool) {
 fn sweep_over(examples: Vec<(String, String, Protocol)>, strict: bool) {
     judge(&examples, |(name, source, proto), n| {
         let root = Root::Legacy(Box::new(proto.clone()));
-        Some(check(name, source, &root, strict, n).map_err(|e| format!("{name}: {e}")))
+        Some((name, check(name, source, &root, strict, n)))
     });
 }
 
-/// Checks the accepted examples over `group` whose honest session passes, and returns their number.
-fn sweep_unified(examples: &[(String, String)], group: group::Profile, strict: bool) -> usize {
+/// Checks the accepted examples over `group` whose honest session passes, and returns their names.
+fn sweep_unified(
+    examples: &[(String, String)],
+    group: group::Profile,
+    strict: bool,
+) -> BTreeSet<String> {
     judge(examples, |(name, source), n| {
         let root = passing(Frontend::Unified, source, group)?;
-        Some(check(name, source, &root, strict, n).map_err(|e| format!("{name}: {e}")))
+        Some((name, check(name, source, &root, strict, n)))
     })
 }
 
 fn judge<T: Sync>(
     examples: &[T],
-    check: impl Fn(&T, &mut Tally) -> Option<Result<(), String>> + Sync,
-) -> usize {
+    check: impl for<'a> Fn(&'a T, &mut Tally) -> Option<(&'a String, Result<(), String>)> + Sync,
+) -> BTreeSet<String> {
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let started = std::time::Instant::now();
     let next = AtomicUsize::new(0);
-    let results: Vec<(Vec<String>, Tally, usize)> = std::thread::scope(|scope| {
+    let results: Vec<(Vec<String>, Tally, Vec<&String>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
                     let mut n = Tally::default();
                     let mut failures = Vec::new();
-                    let mut checked = 0;
+                    let mut checked = Vec::new();
                     while let Some(example) = examples.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        if let Some(result) = check(example, &mut n) {
-                            failures.extend(result.err());
-                            checked += 1;
+                        if let Some((name, result)) = check(example, &mut n) {
+                            failures.extend(result.err().map(|e| format!("{name}: {e}")));
+                            checked.push(name);
                         }
                     }
                     (failures, n, checked)
@@ -203,9 +210,12 @@ fn judge<T: Sync>(
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let failures: Vec<&String> = results.iter().flat_map(|(f, ..)| f).collect();
-    let checked: usize = results.iter().map(|(.., checked)| checked).sum();
+    let checked: BTreeSet<_> = (results.iter())
+        .flat_map(|(.., checked)| checked.iter().map(|name| (*name).clone()))
+        .collect();
     println!(
-        "{checked} examples in {:.1?}; faulted runs: {} identical, {} identical except where the host stopped a role, {} refused (a dropped message is never read)",
+        "{} examples in {:.1?}; faulted runs: {} identical, {} identical except where the host stopped a role, {} refused (a dropped message is never read)",
+        checked.len(),
         started.elapsed(),
         results.iter().map(|(_, n, _)| n.same).sum::<usize>(),
         results.iter().map(|(_, n, _)| n.stopped).sum::<usize>(),
@@ -213,8 +223,9 @@ fn judge<T: Sync>(
     );
     assert!(
         failures.is_empty(),
-        "{} of {checked} examples differ:\n{}",
+        "{} of {} examples differ:\n{}",
         failures.len(),
+        checked.len(),
         failures
             .iter()
             .map(|s| s.as_str())
@@ -238,11 +249,10 @@ fn unified_schnorr_and_diffie_hellman_match_the_runtime() {
     let mut examples = replay::examples();
     examples.retain(|(name, _)| is_schnorr_or_diffie_hellman(name));
     let checked = sweep_unified(&examples, group::Profile::LEGACY, true);
-    assert_eq!(checked, 2);
+    assert_eq!(checked.len(), 2);
 }
 
 #[test]
-#[ignore = "every runnable example on the VM: minutes in release"]
 fn every_example_matches_the_runtime() {
     sweep(|_| true, false);
 }
@@ -250,13 +260,20 @@ fn every_example_matches_the_runtime() {
 #[test]
 fn every_unified_example_matches_the_runtime() {
     let checked = sweep_unified(&replay::examples(), group::Profile::LEGACY, false);
-    assert!(checked >= 90, "only {checked} examples run");
+    runnable::expect_all("ristretto255", &checked);
 }
 
 #[test]
 fn unified_secp256k1_twins_match_the_runtime() {
-    let checked = sweep_unified(&replay::twins(), group::Profile::SECP256K1, false);
-    assert!(checked >= 90, "only {checked} twins run");
+    let examples = runnable::secp256k1_examples();
+    let checked = sweep_unified(&examples, group::Profile::SECP256K1, false);
+    runnable::expect_secp256k1(&checked);
+}
+
+#[test]
+fn a_unified_example_without_a_group_matches_the_runtime() {
+    let checked = sweep_unified(&replay::examples(), group::Profile::NONE, false);
+    assert!(checked.iter().eq([runnable::GROUPLESS]), "{checked:?}");
 }
 
 #[test]

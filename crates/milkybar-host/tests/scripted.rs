@@ -37,7 +37,7 @@ fn goal_attacks_replay_on_the_vm() {
 #[test]
 fn goal_attacks_replay_on_unified_roles() {
     let replayed = replay_goals(Frontend::Unified, str::to_string);
-    assert!(replayed >= 8, "only {replayed} attacks replayed");
+    assert!(replayed >= 11, "only {replayed} attacks replayed");
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn secp256k1_goal_attacks_replay_on_the_vm() {
 #[test]
 fn secp256k1_goal_attacks_replay_on_unified_roles() {
     let replayed = replay_goals(Frontend::Unified, over_secp256k1);
-    assert!(replayed >= 8, "only {replayed} attacks replayed");
+    assert!(replayed >= 11, "only {replayed} attacks replayed");
 }
 
 fn replay_attacks(frontend: Frontend, path: &std::path::Path, map: fn(&str) -> String) -> usize {

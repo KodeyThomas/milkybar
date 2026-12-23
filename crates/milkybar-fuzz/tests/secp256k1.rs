@@ -4,7 +4,10 @@ mod old_text;
 mod passing;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
+#[path = "../../milkybar-host/tests/common/runnable.rs"]
+mod runnable;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -57,32 +60,50 @@ fn twins() -> Vec<(String, String)> {
 
 #[test]
 fn every_receiving_role_of_every_twin_gets_its_honest_sessions() {
-    honest_sessions(&twins(), |source| {
+    let (_, roles) = honest_sessions(&twins(), |source| {
         Some(Frontend::Legacy.read(source).unwrap())
     });
+    assert_eq!(roles, 154);
 }
 
 #[test]
 fn every_receiving_role_of_every_unified_twin_gets_its_honest_sessions() {
-    honest_sessions(&replay::twins(), |source| {
+    let (names, roles) = honest_sessions(&runnable::secp256k1_examples(), |source| {
         passing(Frontend::Unified, source, group::Profile::SECP256K1)
     });
+    runnable::expect_secp256k1(&names);
+    assert!(roles >= 153, "only {roles} receiving roles");
 }
 
-/// Starts a fuzzer for every receiving role of the twins that `read` accepts.
-fn honest_sessions(twins: &[(String, String)], read: impl Fn(&str) -> Option<Root> + Sync) {
+#[test]
+fn the_receiving_role_of_an_example_without_a_group_gets_its_honest_sessions() {
+    let mut examples = replay::examples();
+    examples.retain(|(name, _)| name == runnable::GROUPLESS);
+    let (names, roles) = honest_sessions(&examples, |source| {
+        passing(Frontend::Unified, source, group::Profile::NONE)
+    });
+    assert_eq!((names.len(), roles), (1, 1));
+}
+
+/// Starts a fuzzer for every receiving role of the examples that `read` accepts, and returns the
+/// names of those examples and the number of those roles.
+fn honest_sessions(
+    examples: &[(String, String)],
+    read: impl Fn(&str) -> Option<Root> + Sync,
+) -> (BTreeSet<String>, usize) {
     let profile = Profile::default_profile();
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let next = AtomicUsize::new(0);
-    let results: Vec<(usize, usize, Vec<String>)> = std::thread::scope(|scope| {
+    let results: Vec<(Vec<&String>, usize, Vec<String>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
-                    let (mut read_twins, mut roles, mut failures) = (0, 0, Vec::new());
-                    while let Some((name, source)) = twins.get(next.fetch_add(1, Ordering::Relaxed))
+                    let (mut names, mut roles, mut failures) = (Vec::new(), 0, Vec::new());
+                    while let Some((name, source)) =
+                        examples.get(next.fetch_add(1, Ordering::Relaxed))
                     {
                         let Some(root) = read(source) else { continue };
-                        read_twins += 1;
+                        names.push(name);
                         let (g, artifacts) =
                             (root.lower(&profile)).unwrap_or_else(|e| panic!("{name}: {e}"));
                         let receivers = g.roles.iter().filter(|r| {
@@ -99,21 +120,20 @@ fn honest_sessions(twins: &[(String, String)], read: impl Fn(&str) -> Option<Roo
                             }
                         }
                     }
-                    (read_twins, roles, failures)
+                    (names, roles, failures)
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    let read_twins: usize = results.iter().map(|r| r.0).sum();
+    let names: BTreeSet<_> = (results.iter())
+        .flat_map(|r| r.0.iter().map(|name| (*name).clone()))
+        .collect();
     let roles: usize = results.iter().map(|r| r.1).sum();
     let failures: Vec<&String> = results.iter().flat_map(|r| &r.2).collect();
-    println!("{read_twins} twins, {roles} receiving roles");
+    println!("{} examples, {roles} receiving roles", names.len());
     assert!(failures.is_empty(), "{failures:#?}");
-    assert!(
-        read_twins >= 90 && roles >= 100,
-        "{read_twins} twins, {roles} roles"
-    );
+    (names, roles)
 }
 
 #[test]
