@@ -291,6 +291,34 @@ mod tests {
     }
 
     #[test]
+    fn the_original_texts_give_the_same_runtime() {
+        let [one, three, five] = [1u64, 3, 5].map(Integer::from);
+        let mersenne = &Integer::power_of_two(521) - &one;
+        let many_twos = &(&Integer::power_of_two(400) * &three) + &one;
+        let widths = BTreeSet::from([2, 3, 4, 16, 256]);
+        let fields = [(0, 3, &mersenne, &three), (2, 2, &many_twos, &five)];
+        let mut original = modules(&widths, &fields);
+        let mut changed = Vec::new();
+        for (path, text) in &mut original {
+            let before = text.replace(
+                "const LOW: u256 = 0xffffffffffffffffffffffffffffffffu256;",
+                "const LOW: u256 = 0xffffffffffffffffffffffffffffffff;",
+            );
+            if before != *text {
+                changed.push(path.clone());
+                *text = before;
+            }
+        }
+        assert_eq!(changed.len(), 1 + widths.len(), "{changed:?}");
+        let loaded =
+            milkybar_lang::compile_within(ROOT, MAX_INTEGER_BITS, |path| text(&original, path));
+        let old = loaded.program.unwrap();
+        let new = compiled(&widths, &fields);
+        assert_eq!(without_spans(&old.consts), without_spans(&new.consts));
+        assert_eq!(without_spans(&old.funcs), without_spans(&new.funcs));
+    }
+
+    #[test]
     fn the_runtime_keeps_its_secret_operands_secret() {
         let m = &Integer::power_of_two(521) - &1.into();
         let program = compiled(&BTreeSet::from([2, 3, 16]), &[(0, 3, &m, &3.into())]);

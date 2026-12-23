@@ -1,0 +1,64 @@
+name: tmp-runtime-bytes
+on:
+  push:
+    branches: [tmp/r7-runtime-bytes]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-runtime-bytes
+  cancel-in-progress: true
+env:
+  OLD: 611c41e46
+  NEW: 206951d5af59eb513839110056a10935a73b3356
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The LOW edits are the only change of the runtime texts
+        run: |
+          for file in word uint field; do
+              path=crates/milkybar-lower/src/runtime/$file.mb
+              git show "$NEW:$path" | sed 's/^\(const LOW: u256 = 0xf\{32\}\)u256;$/\1;/' | cmp - <(git show "$OLD:$path")
+              git diff --stat "$OLD" "$NEW" -- "$path"
+          done
+      - name: The original texts give the same typed runtime
+        run: cargo test --release --locked -p milkybar-lower --lib runtime::tests
+      - run: cargo build --release --locked -p milkybar-vm --example ops
+      - name: Build the binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/bins"
+          cp target/release/examples/ops "$RUNNER_TEMP/ops"
+          cp scripts/tmp_compare_bytes.py "$RUNNER_TEMP/compare.py"
+          runtime=crates/milkybar-lower/src/runtime
+          build() {
+              cargo build --release --locked -p milkybar-cli
+              cp target/release/milkybar "$RUNNER_TEMP/bins/$1"
+          }
+          git checkout -q --detach "$OLD"
+          build old
+          git checkout -q "$NEW" -- "$runtime/word.mb" "$runtime/uint.mb"
+          git diff --cached --stat
+          build old_low
+          git checkout -q -f --detach "$NEW"
+          build new
+          for file in uint word; do
+              sed -i 's/^const LOW: u256 = 0xf\{32\}u256;$/const LOW: u256 = 0xfffffffffffffffffffffffffffffffeu256;/' "$runtime/$file.mb"
+              git diff --stat --exit-code && exit 1
+              build "control_$file"
+              git checkout -q -f "$NEW" -- "$runtime"
+          done
+          git status --short
+          sha256sum "$RUNNER_TEMP"/bins/*
+          test "$(sha256sum "$RUNNER_TEMP"/bins/* | cut -d' ' -f1 | sort -u | wc -l)" = 5
+      - run: python3 -B "$RUNNER_TEMP/compare.py" . "$RUNNER_TEMP/bins" "$RUNNER_TEMP/ops" "$RUNNER_TEMP/work"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: artifact-hashes
+          path: ${{ runner.temp }}/work/artifacts.tsv
