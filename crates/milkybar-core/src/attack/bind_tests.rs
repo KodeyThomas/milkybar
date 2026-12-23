@@ -59,7 +59,7 @@ fn overwritable_imports_are_not_pinned() {
         vars: &vars,
         injective: false,
     };
-    let binding = |src: &str| tag_binding(&crate::parser::parse_str(src).expect("parse"), &goal);
+    let binding = |src: &str| tag_binding(&crate::inputs::parse_str(src).expect("parse"), &goal);
     assert!(binding(&src).is_some());
     let overwritten = src.replace("Bob: blind;", "Bob: blind; Alice -> Bob: commitment;");
     assert_ne!(overwritten, src);

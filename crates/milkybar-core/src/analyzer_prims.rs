@@ -488,7 +488,7 @@ fn enc_nonces(proto: &ast::Protocol, e: &Expr) -> Vec<(String, Span)> {
 #[cfg(test)]
 mod tests {
     use crate::analyzer::analyze;
-    use crate::parser::parse_str;
+    use crate::inputs::parse_str;
     use crate::span::Severity;
 
     fn diags(decls: &str, body: &str) -> Vec<(Severity, String)> {

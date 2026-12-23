@@ -549,6 +549,12 @@ impl Legacy {
         }
     }
 
+    /// The code of the first error, if one of them is not about secrecy.
+    #[allow(dead_code)]
+    pub fn refusal(&self) -> Option<&'static str> {
+        error(&self.findings, false).map(|found| found.code)
+    }
+
     fn accepted(&self) -> Option<&Protocol> {
         (self.protocol.as_ref()).filter(|_| self.findings.iter().all(|f| !f.error))
     }
@@ -565,6 +571,39 @@ impl Display for Difference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}: {}", self.root, self.stage, self.what)
     }
+}
+
+/// As `compare` without the runs, but `analysed` is the program of `new` even if it leaks a secret,
+/// so that the engine input of an attacked protocol is compared too.
+#[allow(dead_code)]
+pub fn compare_analysis(
+    root: &str,
+    old: &Legacy,
+    new: &str,
+    settled: &Settled,
+    analysed: Option<&Program>,
+) -> Vec<Difference> {
+    let after = unified_findings(new, settled);
+    let mut stages = vec![
+        ("check", same_acceptance(&old.findings, &after)),
+        ("secrecy", same_secrecy(&old.findings, &after)),
+    ];
+    if let (Some(protocol), Some(program)) = (&old.protocol, analysed) {
+        stages.push(("scan", same_engine_input(protocol, program)));
+    }
+    differences(root, stages)
+}
+
+fn differences(root: &str, stages: Vec<(&'static str, Result<(), String>)>) -> Vec<Difference> {
+    (stages.into_iter())
+        .filter_map(|(stage, result)| {
+            result.err().map(|what| Difference {
+                root: root.into(),
+                stage,
+                what,
+            })
+        })
+        .collect()
 }
 
 /// Every stage in which `new`, whose result is `settled`, differs from the legacy protocol.
@@ -588,13 +627,5 @@ pub fn compare(root: &str, old: &Legacy, new: &str, settled: &Settled) -> Vec<Di
         }
         stages.push(("scan", same_engine_input(protocol, program)));
     }
-    (stages.into_iter())
-        .filter_map(|(stage, result)| {
-            result.err().map(|what| Difference {
-                root: root.into(),
-                stage,
-                what,
-            })
-        })
-        .collect()
+    differences(root, stages)
 }

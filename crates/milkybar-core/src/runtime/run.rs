@@ -173,7 +173,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::parse_str;
+    use crate::inputs::parse_str;
     use rand_core::OsRng;
 
     fn exec(src: &str, faults: Vec<Fault>) -> Result<RunReport, Diagnostic> {

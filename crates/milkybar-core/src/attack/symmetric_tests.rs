@@ -2,7 +2,7 @@ use super::Verdict;
 use super::symmetric::{open, seal, static_gap};
 use super::tests::{is_holds, run_file, run_src, verdict};
 use crate::group::Profile;
-use crate::parser::parse_str;
+use crate::inputs::parse_str;
 use crate::term::Value;
 
 fn unknown(v: &Verdict, why: &str) -> bool {

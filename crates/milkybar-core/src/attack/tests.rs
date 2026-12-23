@@ -20,7 +20,7 @@ pub(super) fn run_file(path: &str) -> AttackReport {
 }
 
 pub(super) fn run_src(src: &str) -> AttackReport {
-    let proto = crate::parser::parse_str(src).expect("parse");
+    let proto = crate::inputs::parse_str(src).expect("parse");
     attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack")
 }
 
@@ -133,7 +133,7 @@ fn unbound_acceptance_breaks_agreement() {
 #[test]
 fn corrupted_owner_makes_secrecy_vacuous() {
     let src = "protocol T { group G = Ristretto255; threat { corrupt A; } role A { secret x = random(Scalar); } role B {} goal secrecy A.x; }";
-    let proto = crate::parser::parse_str(src).unwrap();
+    let proto = crate::inputs::parse_str(src).unwrap();
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).unwrap();
     assert!(matches!(r.results[0].verdict, Verdict::Vacuous(_)));
 }
@@ -141,14 +141,14 @@ fn corrupted_owner_makes_secrecy_vacuous() {
 #[test]
 fn goal_on_unknown_variable_is_an_error() {
     let src = "protocol T { role A { secret x = random(Scalar); } goal secrecy A.nope; }";
-    let proto = crate::parser::parse_str(src).unwrap();
+    let proto = crate::inputs::parse_str(src).unwrap();
     assert!(attack(&proto, &AttackOptions::default(), &mut OsRng).is_err());
 }
 
 #[test]
 fn malformed_hash_call_is_reported_at_the_call() {
     let src = "protocol T { group G = Ristretto255; role A { secret x = random(Scalar); public P = x * G; let c = hash_scalar(P, x); } goal secrecy A.x; }";
-    let proto = crate::parser::parse_str(src).unwrap();
+    let proto = crate::inputs::parse_str(src).unwrap();
     let err = attack(&proto, &AttackOptions::default(), &mut OsRng).unwrap_err();
     assert_eq!(err.message, "hash expects a string tag");
     assert_eq!(&src[err.span.start..err.span.end], "hash_scalar(P, x)");
@@ -157,7 +157,7 @@ fn malformed_hash_call_is_reported_at_the_call() {
 #[test]
 fn agreement_needs_a_verify_block() {
     let src = "protocol T { role A { let m = random(Scalar); } role B {} step s { A -> B: m; } goal agreement B accepts with A on { m }; }";
-    let proto = crate::parser::parse_str(src).unwrap();
+    let proto = crate::inputs::parse_str(src).unwrap();
     assert!(attack(&proto, &AttackOptions::default(), &mut OsRng).is_err());
 }
 
@@ -195,7 +195,7 @@ fn a_commitment_outside_the_menu_is_derived() {
         verify Verifier { assert s * G == R + 5 * X; }
         goal agreement Verifier accepts with Prover on { R, s };
     }";
-    let proto = crate::parser::parse_str(src).expect("parse");
+    let proto = crate::inputs::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     let Verdict::Violated {
         derivation, trace, ..
@@ -240,7 +240,7 @@ fn derivations_satisfy_several_asserts_together() {
         }
         goal agreement Verifier accepts with Prover on { R, s1, s2 };
     }";
-    let proto = crate::parser::parse_str(src).expect("parse");
+    let proto = crate::inputs::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     let Verdict::Violated { derivation, .. } = verdict(&r, "agreement") else {
         panic!("expected attack")
@@ -270,7 +270,7 @@ fn nonlinear_acceptance_gets_no_invented_derivation() {
         verify Verifier { assert s * G == R + hash_scalar("fs", X, R) * X; }
         goal agreement Verifier accepts with Prover on { X, R, s };
     }"#;
-    let proto = crate::parser::parse_str(src).expect("parse");
+    let proto = crate::inputs::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(
         !r.has_attack(),
@@ -302,7 +302,7 @@ fn a_cut_product_closure_downgrades_holds_to_unknown() {
     let names: Vec<String> = (0..n).map(|i| format!("m{i}")).collect();
     src.push_str(&names.join(", "));
     src.push_str("; } threat { network passive; } goal secrecy A.x; }");
-    let proto = crate::parser::parse_str(&src).expect("parse");
+    let proto = crate::inputs::parse_str(&src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(r.exhaustive);
     assert!(
@@ -521,7 +521,7 @@ fn a_leak_of_a_value_the_role_never_holds_is_an_error() {
         )
     };
     for leak in ["leak A.y;", "leak B.x after step s;"] {
-        let proto = crate::parser::parse_str(&source(leak)).unwrap();
+        let proto = crate::inputs::parse_str(&source(leak)).unwrap();
         let error = attack(&proto, &AttackOptions::default(), &mut OsRng).expect_err(leak);
         assert!(error.message.contains("never holds a value"), "{error:?}");
     }
@@ -539,7 +539,7 @@ fn goals_syntax_roundtrips_through_parser() {
         goal zero_knowledge A.x;
         goal never { true };
     }";
-    let p = crate::parser::parse_str(src).unwrap();
+    let p = crate::inputs::parse_str(src).unwrap();
     let t = p.threat.unwrap();
     assert_eq!(t.sessions.len(), 2);
     assert!(t.passive);
@@ -603,7 +603,7 @@ fn knows_of_the_identity_aborts_owner_and_importer_in_the_simulation() {
                role C { secret c = random(Scalar); } \
                step s { C { let d = c; } C -> B: d; } \
                verify B { assert true; } verify C { assert true; } }";
-    let proto = crate::parser::parse_str(src).unwrap();
+    let proto = crate::inputs::parse_str(src).unwrap();
     let mut rng = OsRng;
     let run = super::sim::simulate::<_, k256::Scalar>(&proto, &mut rng, 2, &[], None, None)
         .expect("simulates");

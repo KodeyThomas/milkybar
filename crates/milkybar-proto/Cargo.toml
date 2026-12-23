@@ -14,7 +14,9 @@ milkybar-vm = { path = "../milkybar-vm" }
 sha2 = "0.10.9"
 
 [dev-dependencies]
+milkybar-convert = { path = "../milkybar-convert" }
 milkybar-host = { path = "../milkybar-host", features = ["oracle"] }
+milkybar-source = { path = "../milkybar-source" }
 rand_core = "0.6.4"
 
 [lints]

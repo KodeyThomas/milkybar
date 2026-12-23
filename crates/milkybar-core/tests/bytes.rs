@@ -1,12 +1,16 @@
+#[path = "common/inputs.rs"]
+mod inputs;
+
+use inputs::parse_str;
 use milkybar_core::analyzer::{Ty, analyze, wire_types};
 use milkybar_core::ast::{BinaryOp, ExprKind, LocalStmt, StepItem};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::lexer::lex;
-use milkybar_core::parser::parse_str;
 use milkybar_core::runtime::{OsRng, Replay, RunOptions, replay, run};
 use milkybar_core::span::{Diagnostic, Severity};
 use milkybar_core::term::Value;
 use milkybar_core::token::TokenKind;
+use milkybar_core::{ast, group, parser, span};
 
 fn proto(body: &str) -> String {
     format!(

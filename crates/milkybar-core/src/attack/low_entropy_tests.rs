@@ -55,7 +55,7 @@ fn short_kdf_output_has_eight_bits_even_from_a_wide_input() {
     assert!(
         matches!(verdict(&report, "secrecy"), Verdict::Unknown(why) if why.contains("bytes/1"))
     );
-    let proto = crate::parser::parse_str(&src).unwrap();
+    let proto = crate::inputs::parse_str(&src).unwrap();
     assert!(
         super::low_entropy::reason(&proto, &proto.goals[0].kind)
             .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
@@ -96,7 +96,7 @@ fn state_and_knows_preserve_narrow_provenance() {
     assert!(
         matches!(verdict(&r, "secrecy"), Verdict::Unknown(why) if why.contains("persistent state"))
     );
-    let proto = crate::parser::parse_str(&state).unwrap();
+    let proto = crate::inputs::parse_str(&state).unwrap();
     assert!(
         super::low_entropy::reason(&proto, &proto.goals[0].kind)
             .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
@@ -125,7 +125,7 @@ fn soundness_and_agreement_depend_on_the_short_key() {
     assert!(
         matches!(verdict(&report, "soundness"), Verdict::Unknown(why) if why.contains("soundness declined"))
     );
-    let proto = crate::parser::parse_str(&src).unwrap();
+    let proto = crate::inputs::parse_str(&src).unwrap();
     assert!(
         super::low_entropy::reason(&proto, &proto.goals[1].kind)
             .is_some_and(|why| why.contains("Prover.b") && why.contains("8 bits"))
@@ -159,7 +159,7 @@ fn a_doubling_chain_is_resolved_once_per_binding() {
     let src = format!(
         "protocol T {{ group G = Ristretto255 encoding ristretto255 hash sha256; role A {{ secret x0 = random(Scalar); {chain} }} role B {{}} step x {{ A {{ let R = x47 * G; }} A -> B: R; }} goal secrecy A.x47; }}"
     );
-    let proto = crate::parser::parse_str(&src).unwrap();
+    let proto = crate::inputs::parse_str(&src).unwrap();
     assert_eq!(
         super::low_entropy::reason(&proto, &proto.goals[0].kind),
         None
@@ -184,7 +184,7 @@ fn field_arithmetic_with_a_wide_secret_does_not_hide_a_narrow_one() {
         "secret x = hash_scalar(\"k\", b);",
         "secret w = random(Scalar); secret t = w * hash_scalar(\"k\", b); secret x = t * inv(w);",
     );
-    let proto = crate::parser::parse_str(&product).unwrap();
+    let proto = crate::inputs::parse_str(&product).unwrap();
     assert!(
         super::low_entropy::reason(&proto, &proto.goals[0].kind)
             .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
@@ -214,12 +214,12 @@ fn a_repeated_slice_of_two_draws_counts_once() {
 #[test]
 fn a_decrypted_value_has_the_plaintexts_entropy_not_the_keys() {
     let src = r#"protocol T { aead E = chacha20_poly1305; psk p: E.Key shared A, B; role A {} role B {} step x { A { secret b = random(Bytes<1>); secret m = hash("m", b); nonce n = random(E.Nonce); let c = E.enc(p, n, "h", m); } A -> B: n; A -> B: c; B { secret m: Bytes = E.dec(p, n, "h", c); } } goal secrecy B.m; }"#;
-    let proto = crate::parser::parse_str(src).unwrap();
+    let proto = crate::inputs::parse_str(src).unwrap();
     assert!(
         super::low_entropy::reason(&proto, &proto.goals[0].kind)
             .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
     );
-    let wide = crate::parser::parse_str(&src.replace("Bytes<1>", "Bytes<32>")).unwrap();
+    let wide = crate::inputs::parse_str(&src.replace("Bytes<1>", "Bytes<32>")).unwrap();
     assert_eq!(super::low_entropy::reason(&wide, &wide.goals[0].kind), None);
 }
 
@@ -228,7 +228,7 @@ const ONE_BYTE_CHALLENGES: &str = r#"protocol T { group G = Ristretto255; role A
 fn run_seeded(src: &str, seed: u64) -> super::AttackReport {
     let mut master = [0_u8; 32];
     master[24..].copy_from_slice(&seed.to_be_bytes());
-    let proto = crate::parser::parse_str(src).expect("parse");
+    let proto = crate::inputs::parse_str(src).expect("parse");
     super::attack(
         &proto,
         &super::AttackOptions::default(),

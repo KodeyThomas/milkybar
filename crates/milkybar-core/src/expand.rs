@@ -1228,8 +1228,9 @@ mod tests {
     use super::*;
     use crate::analyzer;
     use crate::attack::{self, AttackOptions, Verdict};
+    use crate::inputs::{self, parse_str};
     use crate::lexer;
-    use crate::parser::{parse, parse_str};
+    use crate::parser::parse;
     use crate::runtime::{self, OsRng, RunOptions};
     use crate::span::Severity;
 
@@ -1332,7 +1333,7 @@ mod tests {
                 role A { public y = id(7); }
             }
         ";
-        let tokens = lexer::lex(src).expect("lex");
+        let tokens = lexer::lex(inputs::recorded(src)).expect("lex");
         let proto = parse(&tokens).expect("parse");
         assert!(proto.fns.is_empty());
         assert_eq!(count_callee_in_proto(&proto, "id"), 0);
