@@ -1,0 +1,21 @@
+name: Scratch probe
+
+on:
+  push:
+    branches: [scratch/r7-symvm-2]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p milkybar-symvm --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked --no-fail-fast -p milkybar-symvm -- --nocapture
