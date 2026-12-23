@@ -422,7 +422,8 @@ fn old_text(root: &str) -> String {
 }
 
 /// E3: each kept error is at the statement that sends the nonce or signs the product, and the
-/// first one is why `compile` stopped. The unified text releases that operand.
+/// first one is why `compile` stopped. The unified frontend releases that operand where it is
+/// declared.
 #[test]
 fn only_a_sent_nonce_or_a_signed_product_stopped_compile() {
     let (leaks, compiled) = (Frozen::read("leaks"), Frozen::read("compile"));
@@ -459,14 +460,10 @@ fn only_a_sent_nonce_or_a_signed_product_stopped_compile() {
         assert_eq!((public.exit, public.lines.len()), (0, 0), "{root}");
 
         let file = format!("examples/{root}");
-        let released = if is_signed {
-            "let e = es * G;"
-        } else {
-            statement
-        };
         let new = fs::read_to_string(repo_root().join(&file)).expect("an example");
-        let line = new.lines().position(|line| line.trim() == released);
-        let line = line.expect("the released statement") + 1;
+        let declaration = format!("{} = ", declared(from));
+        let line = (new.lines()).position(|line| line.trim().starts_with(&declaration));
+        let line = line.expect("the declaration of the operand") + 1;
         let audit = run_at_repo_root(&["audit", &file]);
         assert!(audit.status.success(), "{}", text(&audit));
         let audit = text(&audit);
