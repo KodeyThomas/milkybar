@@ -10,7 +10,8 @@ use milkybar_core::term::Value;
 use milkybar_host::{
     Delivery, HonestNetwork, Host, Network, RngDraws, Run, SplitMix64, TraceDraws,
 };
-use milkybar_proto::Generated;
+use milkybar_proto::drive::Abort;
+use milkybar_proto::{AssertKind, Generated};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 use replay::{Frontend, on_both};
@@ -186,44 +187,44 @@ fn an_aborted_entry_keeps_the_state(frontend: Frontend) {
 
 #[test]
 fn a_counter_overflow_is_a_rejection_on_both() {
-    let (report, run, g) = both(Frontend::Legacy, &almost_overflowing(), 2, false);
-    let client = g.roles.iter().position(|r| r.name == "Client").unwrap();
-    assert!(report.accepted[0].contains("Server") && run.sessions[0].accepted[1 - client]);
-    assert!(report.accepted[1].is_empty() && !run.sessions[1].accepted[1 - client]);
-    assert!(matches!(
-        run.sessions[1].aborted[client],
-        Some(milkybar_proto::drive::Abort::Rejected(_))
-    ));
+    on_both(a_counter_overflow_is_a_rejection);
 }
 
-fn almost_overflowing() -> String {
-    src("assert seq > last;").replace(
+fn a_counter_overflow_is_a_rejection(frontend: Frontend) {
+    let src = src("assert seq > last;").replace(
         "state public seq: Counter = 0;",
         "state public seq: Counter = 18446744073709551614;",
-    )
+    );
+    let (report, run, g) = both(frontend, &src, 2, false);
+    let client = g.roles.iter().position(|r| r.name == "Client").unwrap();
+    let seq = g.messages.iter().position(|m| m.var == "seq").unwrap();
+    assert_eq!(run.sessions[0].aborted, [None, None]);
+    assert_eq!(run.sessions[0].sent[seq].as_deref(), Some(&[255; 8][..]));
+    assert_eq!(run.sessions[1].sent[seq], None);
+    assert!(report.accepted[0].contains("Server") && run.sessions[0].accepted[1 - client]);
+    assert!(report.accepted[1].is_empty() && !run.sessions[1].accepted[1 - client]);
+    let Some(Abort::Rejected(site)) = &run.sessions[1].aborted[client] else {
+        panic!("{:?}", run.sessions[1].aborted)
+    };
+    assert_eq!(
+        (site.entry.as_str(), site.kind, site.secret),
+        ("Client_step_send_0", AssertKind::Protocol, false)
+    );
+    assert_eq!(&src[site.span.start..site.span.end], "seq + 1");
 }
 
-/// The record of a unified role has no site for the assertion of `Counter`, so the host knows
-/// that the entry stopped but not where. It reports no session at all.
 #[test]
-fn a_counter_overflow_in_a_unified_role_is_unknown() {
-    let profile = Profile::default_profile();
-    let root = Frontend::Unified.read(&almost_overflowing()).unwrap();
-    let (g, artifacts) = root.lower(&profile).unwrap();
-    let mut host = Host::new(&g, &artifacts, profile);
-    let mut run = |sessions| {
-        host.sessions = sessions;
-        host.run(&mut RngDraws(&mut SplitMix64(7)), &mut HonestNetwork)
-    };
-    let last = run(1).unwrap_or_else(|u| panic!("{u}"));
-    assert!(last.sessions[0].all_accepted(&g));
-    let unknown = run(2).unwrap_err();
-    assert_eq!(
-        (unknown.symbol.as_str(), unknown.session),
-        ("Client_step_send_0", Some(1)),
-        "{unknown}"
-    );
-    assert!(!unknown.exhausted, "{unknown}");
+fn a_trap_beside_an_increment_is_unknown() {
+    let src = src("").replace("let R = r * G;", "let R = r * G; let t = inv(r - r);");
+    on_both(|frontend| {
+        let profile = Profile::default_profile();
+        let (g, artifacts) = frontend.read(&src).unwrap().lower(&profile).unwrap();
+        let unknown = Host::new(&g, &artifacts, profile)
+            .run(&mut RngDraws(&mut SplitMix64(7)), &mut HonestNetwork)
+            .unwrap_err();
+        assert_eq!(unknown.symbol, "Client_step_send_0", "{unknown}");
+        assert!(unknown.reason.starts_with("Trap"), "{unknown}");
+    });
 }
 
 #[test]

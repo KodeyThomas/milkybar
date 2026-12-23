@@ -106,6 +106,7 @@ fn every_runnable_example_runs_from_its_unified_text() {
 
 #[test]
 fn every_unified_example_has_a_record_of_its_roles() {
+    use milkybar_lang::preview::counter::is_increment;
     use milkybar_proto::AssertKind;
     let checked = replay::in_parallel(&replay::examples(), |(name, source)| {
         let root = Frontend::Unified.read(source).ok()?;
@@ -114,6 +115,9 @@ fn every_unified_example_has_a_record_of_its_roles() {
             let (start, _, text) = artifacts.sources.file(site.span.start);
             let at = &text[site.span.start - start..site.span.end - start];
             match site.kind {
+                AssertKind::Protocol if is_increment(&site.function) => {
+                    assert!(at.ends_with("+ 1"), "{name}: {at}");
+                }
                 AssertKind::Protocol => assert!(at.starts_with("assert"), "{name}: {at}"),
                 AssertKind::Decode(message) | AssertKind::Encode(Some(message)) => {
                     assert_eq!(at, g.messages[message].var, "{name}");
@@ -121,6 +125,14 @@ fn every_unified_example_has_a_record_of_its_roles() {
                 AssertKind::Encode(None) | AssertKind::Decrypt => assert!(!at.is_empty()),
                 AssertKind::Draw(_) => panic!("{name}: a draw on demand"),
             }
+        }
+        for tag in artifacts.all().flat_map(|set| &set.rejection_tags) {
+            let mut sites = g.asserts.iter();
+            assert!(
+                !is_increment(&tag.function)
+                    || sites.any(|s| (&s.function, s.tag) == (&tag.function, tag.tag)),
+                "{name}: {tag:?}"
+            );
         }
         Some(root.has_errors())
     });
