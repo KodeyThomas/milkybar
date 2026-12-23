@@ -166,3 +166,55 @@ fn the_element_of_a_repeat_is_checked_once() {
         assert_eq!(checked(&source).unwrap_err(), [expected], "{source}");
     }
 }
+
+#[test]
+fn the_names_of_a_long_property_are_looked_up_once() {
+    in_time(|| {
+        for (open, close) in [
+            ("id(", ")"),
+            ("select(true, ", ", x)"),
+            ("declassify(", ", \"r\")"),
+            ("", ".v"),
+        ] {
+            let value = nested(open, "x", close, 100_000);
+            for filter in ["", "where x"] {
+                let source = format!("property p(x: bool) {filter} {{ assert {value}; }}");
+                let errors = checked(&source).unwrap_err();
+                let found: Vec<_> = errors.iter().map(|(code, _)| *code).collect();
+                assert_eq!(found, [codes::TOO_DEEP], "{open} {close} {filter}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_property_has_an_effect_only_through_a_name_that_no_item_declares() {
+    let role = "protocol P { role A { let v = 1u8; } }";
+    let shadowed = format!("struct S {{ v: u8 }} {role}");
+    for (items, body, sites) in [
+        ("", "let y = random(u8); assert true;", &["random"][..]),
+        ("", "let y = now(); assert true;", &["now"]),
+        (
+            "",
+            "let y = random(u8); let z = now(); assert true;",
+            &["random", "now"],
+        ),
+        (role, "assert A.v == x;", &["A"]),
+        ("fn now() -> u8 { return 1; }", "assert now() == 1;", &[]),
+        (
+            shadowed.as_str(),
+            "let A = S { v: x }; assert A.v == x;",
+            &[],
+        ),
+    ] {
+        let source = format!("{items} property p(x: u8) {{ {body} }}");
+        let expected: Errors = (sites.iter())
+            .map(|site| (codes::EFFECT, site.to_string()))
+            .collect();
+        assert_eq!(
+            checked(&source).err().unwrap_or_default(),
+            expected,
+            "{source}"
+        );
+    }
+}
