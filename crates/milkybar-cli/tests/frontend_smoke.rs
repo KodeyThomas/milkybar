@@ -146,6 +146,25 @@ fn findings(source: &str, tree: &ast::Protocol) -> (Vec<&'static str>, String) {
 /// What the legacy parser read of the mutated texts that this test gave it before #525, and of the
 /// next ones of the same seed.
 #[test]
+fn write_the_answer_to_an_escaped_character_of_two_bytes() {
+    for value in ["b\"\\é\"", "\"\\é\""] {
+        let src = format!("test \"t\" {{ assert {value} == {value}; }}");
+        let found = std::panic::catch_unwind(|| {
+            let loaded = preview::check("root.mb", |_| Some(src.clone()));
+            let errors = loaded.checked.err().unwrap_or_default();
+            let spans = errors.iter().map(|d| (d.code, d.span.start, d.span.end));
+            let spans: Vec<_> = spans.collect();
+            let is_whole = |&(_, start, end): &(_, usize, usize)| src.get(start..end).is_some();
+            format!(
+                "{spans:?}, whole characters: {}",
+                spans.iter().all(is_whole)
+            )
+        });
+        println!("escaped {value}: {:?}", found.map_err(|_| "PANIC"));
+    }
+}
+
+#[test]
 fn write_the_mutated_protocols() {
     on_main_stack(record_the_mutated_protocols);
 }
@@ -169,7 +188,12 @@ fn record_the_mutated_protocols() {
         }
         let seed = &seeds[below(&mut rng, seeds.len())];
         let src = mutate(&mut rng, seed);
-        let Ok(tree) = parser::parse_str(&src) else {
+        let Ok(parsed) = std::panic::catch_unwind(|| parser::parse_str(&src)) else {
+            let unified = std::panic::catch_unwind(|| program(&src).is_some());
+            println!("text {n} stops the legacy lexer; the unified frontend: {unified:?}");
+            continue;
+        };
+        let Ok(tree) = parsed else {
             continue;
         };
         if n < 2000 {
