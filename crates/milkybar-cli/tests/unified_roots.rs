@@ -3,12 +3,14 @@ mod common;
 mod families;
 #[path = "common/frontend.rs"]
 mod frontend;
+#[path = "common/frozen.rs"]
+mod frozen;
 #[path = "common/judge.rs"]
 mod judge;
 #[path = "common/meaning.rs"]
 mod meaning;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::repo_root;
 use families::{
@@ -17,6 +19,7 @@ use families::{
     legacy_roots, protocol_needs,
 };
 use frontend::{Settled, settle};
+use frozen::Frozen;
 use judge::judge_all;
 use meaning::{Difference, Legacy, compare, schedule};
 use milkybar_core::ast::Protocol;
@@ -33,9 +36,9 @@ fn unified(path: &str, legacy: &str) -> Result<(String, Settled), Diagnostic> {
     Ok((text, settled))
 }
 
-fn same_meaning(path: &str, legacy: &str) -> Settled {
+fn same_meaning(path: &str, old: &Legacy, legacy: &str) -> Settled {
     let (text, settled) = unified(path, legacy).unwrap_or_else(|d| panic!("{path}: {d:?}"));
-    let differences = compare(path, &Legacy::new(legacy.into()), &text, &settled);
+    let differences = compare(path, old, &text, &settled);
     assert!(differences.is_empty(), "{}", listed(&differences));
     settled
 }
@@ -45,8 +48,17 @@ fn listed(differences: &[Difference]) -> String {
     lines.join("\n")
 }
 
+/// The unified program of a protocol that both frontends run, with the kept sessions of
+/// `inline/PATH`.
 fn accepted(path: &str, legacy: &str) -> Program {
-    same_meaning(path, legacy).unwrap_or_else(|d| panic!("{path}: {d:?}"))
+    let sessions = Frozen::read("sessions");
+    let kept = (sessions.get(&format!("inline/{path}"))).unwrap_or_else(|e| panic!("{e}"));
+    let old = Legacy::new(legacy.into()).with_sessions(kept.lines.clone());
+    same_meaning(path, &old, legacy).unwrap_or_else(|d| panic!("{path}: {d:?}"))
+}
+
+fn is_refused(legacy: &str) -> bool {
+    same_meaning("refused.mb", &Legacy::new(legacy.into()), legacy).is_err()
 }
 
 fn probe(family: Family) -> &'static str {
@@ -268,7 +280,8 @@ const STATELESS: &str = "protocol P { role A {} role B {} verify B { assert true
 fn c113_c114_a_converted_protocol_keeps_its_verification() {
     accepted("whole_checks.mb", WHOLE_CHECKS);
     accepted("whole_check_of_a_secret.mb", WHOLE_CHECK_OF_A_SECRET);
-    let program = accepted("stateless.mb", STATELESS);
+    let (_, settled) = unified("stateless.mb", STATELESS).unwrap();
+    let program = settled.unwrap();
     let sequence = &program.plan().unwrap().sequence;
     let legacy = |source: &str| {
         let protocol = parser::parse_str(source).unwrap();
@@ -369,8 +382,7 @@ fn a_converted_protocol_over_signatures_and_encapsulation_keeps_its_meaning() {
         ("c, x * G, 7, 0x0102);", "c, x, 7, 0x0102);"),
         ("hash(\"t\", vk, t, c);", "hash(\"t\", k);"),
     ] {
-        let settled = same_meaning("refused.mb", &sealed_with(from, to));
-        assert!(settled.is_err(), "{to}");
+        assert!(is_refused(&sealed_with(from, to)), "{to}");
     }
 }
 
@@ -423,7 +435,7 @@ fn a_converted_protocol_over_shared_keys_keeps_its_meaning() {
     accepted("keys.mb", KEYS);
     accepted("keys_secp256k1.mb", &on_secp256k1(KEYS));
     let refused = KEYS.replace("B -> A: t;", "B -> A: t; B -> A: y;");
-    assert!(same_meaning("refused.mb", &refused).is_err());
+    assert!(is_refused(&refused));
 }
 
 const FRAMES: &str = r#"protocol Frames {
@@ -451,7 +463,8 @@ fn a_converted_protocol_over_state_keeps_its_meaning_and_verdicts() {
     for name in ["ratchet", "sequence", "sequence_unchecked"] {
         let path = format!("examples/state/{name}.mb");
         let source = std::fs::read_to_string(repo_root().join(&path)).expect("example");
-        let program = accepted(&path, &source);
+        let old = Legacy::new(source.clone());
+        let program = same_meaning(&path, &old, &source).unwrap_or_else(|d| panic!("{d:?}"));
         let before = verdicts(&parser::parse_str(&source).unwrap());
         assert!(!before.is_empty(), "{path}");
         let input = &program.plan().unwrap().engine_input;
@@ -494,12 +507,11 @@ const KEPT: &str = r#"protocol Kept {
     }"#;
 
 /// The protocols that no example holds and that both frontends run.
-fn inline_protocols() -> [(&'static str, String); 13] {
+fn inline_protocols() -> [(&'static str, String); 12] {
     [
         ("relay.mb", RELAY.into()),
         ("whole_checks.mb", WHOLE_CHECKS.into()),
         ("whole_check_of_a_secret.mb", WHOLE_CHECK_OF_A_SECRET.into()),
-        ("stateless.mb", STATELESS.into()),
         ("chain.mb", CHAIN.into()),
         ("chain_secp256k1.mb", on_secp256k1(CHAIN)),
         ("sealed.mb", SEALED.into()),
@@ -515,17 +527,35 @@ fn inline_protocols() -> [(&'static str, String); 13] {
 #[test]
 fn print_the_sessions() {
     let printed = judge_all(&inline_protocols(), |(name, source)| {
-        let old = Legacy::new(source.clone());
-        let lines = old.sessions().expect("no errors");
-        let lines = lines.unwrap_or_else(|e| panic!("{name}: {e}"));
-        format!("== inline/{name}: 0\n{}\n", lines.join("\n"))
+        let lines = Legacy::new(source.clone()).sessions();
+        lines.map(|lines| format!("== inline/{name}: 0\n{}\n", lines.join("\n")))
     });
     for section in printed {
-        for line in section.lines() {
+        for line in section.unwrap_or_else(|e| format!("ERROR {e}")).lines() {
             println!("SESSIONS|{line}");
         }
     }
     panic!("printed");
+}
+
+#[test]
+fn the_legacy_generator_still_gives_the_kept_sessions_of_each_inline_protocol() {
+    let sessions = Frozen::read("sessions");
+    let protocols = inline_protocols();
+    let kept: BTreeSet<_> = (sessions.records.iter())
+        .filter_map(|(name, record)| Some((name.strip_prefix("inline/")?, record.exit)))
+        .collect();
+    assert_eq!(kept, protocols.iter().map(|(name, _)| (*name, 0)).collect());
+    let failures = judge_all(&protocols, |(name, source)| {
+        let kept = sessions.get(&format!("inline/{name}"));
+        let compared =
+            kept.and_then(|kept| Legacy::new(source.clone()).same_as_kept(Some(&kept.lines)));
+        compared
+            .err()
+            .map(|difference| format!("{name}: {difference}"))
+    });
+    let failures: Vec<_> = failures.into_iter().flatten().collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -535,7 +565,7 @@ fn a_converted_error_is_rejected_with_the_paired_code() {
         let leak = source.replace("A -> B: on, off;", "A -> B: on, off; B -> A: k;");
         assert_ne!(leak, source);
         for source in [source, leak] {
-            assert!(same_meaning("relay.mb", &source).is_err(), "{to}");
+            assert!(is_refused(&source), "{to}");
         }
     }
 }

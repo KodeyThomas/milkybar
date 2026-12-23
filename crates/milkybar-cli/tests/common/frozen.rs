@@ -5,7 +5,8 @@ use crate::common::repo_root;
 
 const DIR: &str = "crates/milkybar-cli/tests/frozen";
 
-/// The exit of a command, and what it printed in the form that a test compares.
+/// The exit of a command, and what it printed in the form that a test compares. A session exits
+/// with 0, and a protocol that was refused with 1.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Record {
     pub exit: i32,

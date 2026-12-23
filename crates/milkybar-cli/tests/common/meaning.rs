@@ -608,18 +608,42 @@ impl Legacy {
         }
     }
 
+    /// The same protocol, whose texts are compared with `recorded` instead of a new run.
+    #[allow(dead_code)]
+    pub fn with_sessions(self, recorded: Vec<String>) -> Self {
+        Self {
+            recorded: Ok(recorded).into(),
+            ..self
+        }
+    }
+
     /// The code of the first error, if one of them is not about secrecy.
     #[allow(dead_code)]
     pub fn refusal(&self) -> Option<&'static str> {
         error(&self.findings, false).map(|found| found.code)
     }
 
-    /// The order and the sessions of the protocol, if it has no errors.
     #[allow(dead_code)]
-    pub fn sessions(&self) -> Option<Result<&[String], &str>> {
-        let protocol = self.accepted()?;
-        let recorded = (self.recorded).get_or_init(|| record(&self.source, protocol));
-        Some(recorded.as_deref().map_err(String::as_str))
+    pub fn sessions(&self) -> Result<Vec<String>, String> {
+        let protocol = self.accepted().ok_or("it has errors")?;
+        record(&self.source, protocol)
+    }
+
+    /// Runs the protocol and compares its order and its sessions with `kept`. A protocol with
+    /// errors has none.
+    #[allow(dead_code)]
+    pub fn same_as_kept(&self, kept: Option<&[String]>) -> Result<(), String> {
+        match (self.accepted(), kept) {
+            (Some(protocol), Some(kept)) => {
+                let mut expected = Expected::new(kept);
+                (record(&self.source, protocol)?.iter())
+                    .try_for_each(|line| expected.next(line))?;
+                expected.finish()
+            }
+            (None, None) => Ok(()),
+            (Some(_), None) => Err("it runs and has no kept sessions".into()),
+            (None, Some(_)) => Err("it has errors and kept sessions".into()),
+        }
     }
 
     /// The protocol, if it has no errors.
