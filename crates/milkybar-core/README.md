@@ -29,6 +29,16 @@ The analyzer also judges the messages of a unified protocol, whose tree `milkyba
 callee of a value there that this language has no form for. Only the analyzer knows it: the value
 needs a `reveal` unless every operand is public, and it holds the nonces of all of them.
 
+## Protocols in tests
+
+The tests here parse their protocols with `inputs::parse_str`. It refuses a text that is no example,
+no secp256k1 twin of one and not in `tests/inputs.txt`. `proto/tests/core_inputs.rs` reads that file,
+converts each protocol to the unified language and requires the engine input and the verdicts of the
+legacy text, or a listed difference. The two crates share the text only, because a dependency of
+these tests on `milkybar-proto` would bring a second copy of the types of this crate. It gives the
+protocols of `tests/false_holds_gen.rs` the same check. After a change to a protocol in a test, run
+the test with `MILKYBAR_BLESS=1`, which adds the new text, and delete the old one.
+
 ## Byte strings: `Bytes<N>`
 
 `Bytes<N>` is a string of `N` bytes, `1 <= N <= 65536`; `Bytes` is a

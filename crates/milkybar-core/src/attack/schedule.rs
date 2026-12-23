@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn sequential_runs_sessions_in_order_with_global_slots() {
-        let proto = crate::parser::parse_str(include_str!("../../../../examples/bad_ecdh_leak.mb"))
+        let proto = crate::inputs::parse_str(include_str!("../../../../examples/bad_ecdh_leak.mb"))
             .expect("parse");
         let session = |session: usize| -> Vec<Event> {
             let wire = |step, item, slot| {

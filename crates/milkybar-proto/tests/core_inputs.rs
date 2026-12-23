@@ -1,0 +1,477 @@
+#[path = "../../milkybar-core/tests/common/false_holds.rs"]
+mod false_holds;
+#[allow(dead_code)]
+#[path = "../../milkybar-cli/tests/common/frontend.rs"]
+mod frontend;
+#[allow(dead_code)]
+#[path = "../../milkybar-cli/tests/common/meaning.rs"]
+mod meaning;
+
+use std::path::Path;
+
+use frontend::settle;
+use meaning::{Legacy, compare_analysis, judge_all};
+use milkybar_core::ast::Protocol;
+use milkybar_core::attack::{AttackOptions, Verdict, attack};
+use milkybar_core::drbg::Sha256CtrDrbg;
+use milkybar_core::group::{Profile, twin};
+use milkybar_core::{lexer, parser};
+use milkybar_lang::{Diagnostic, Severity, codes, module, preview};
+use milkybar_proto::plan::{Program, as_written};
+
+const SEED: [u8; 32] = [0x5a; 32];
+const ROOT: &str = "main.mb";
+const INPUTS: &str = include_str!("../../milkybar-core/tests/inputs.txt");
+const END: &str = "\n%%%%\n";
+
+mod common {
+    use std::path::{Path, PathBuf};
+
+    pub fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+}
+
+/// The program of `text`, also if it leaks a secret or draws inside a larger expression.
+fn analysed(text: &str) -> Option<Program> {
+    let mut loaded = preview::check(ROOT, |path| match path {
+        ROOT => Some(text.to_string()),
+        _ => module::std_file(path),
+    });
+    let misplaced = loaded.with_misplaced_draws.take();
+    let checked = misplaced.or(loaded.checked.ok())?;
+    let program = Program::with_leaks(ROOT, loaded.sources, checked).ok()?;
+    program.plan().is_some().then_some(program)
+}
+
+fn is_parsed(source: &str) -> bool {
+    lexer::lex(source).is_ok_and(|tokens| parser::parse_raw(&tokens).is_ok())
+}
+
+/// Parts of the recorded protocols that have no unified form, and what replaces them so that the
+/// rest is still compared.
+const RESPELLED: [(&str, &str); 4] = [
+    ("step pub {", "step share {"),
+    ("assert 1 == 1;", "assert G == G;"),
+    ("assert 0 == 1;", "assert G == G + G;"),
+    ("Alice { } Alice -> Bob: w;", "Alice -> Bob: w;"),
+];
+
+/// Two errors for one mistake, where no example has the pair: legacy code, unified code and reason.
+const PAIRED: [(&str, &str, &str); 28] = [
+    (
+        "M0102",
+        "unrepresented",
+        "the engine input has the limits of the expansion, and names the call that exceeds them",
+    ),
+    (
+        "M0103",
+        "unrepresented",
+        "the engine input has the limits of the expansion, and names the call that exceeds them",
+    ),
+    ("M0107", codes::UNKNOWN_NAME, "a function sees no role"),
+    ("M0107", codes::UNSUPPORTED, "a role cannot bind a string"),
+    (
+        "M0107",
+        codes::HASH_ARGS,
+        "a hash takes a string only as its tag",
+    ),
+    (
+        "M0107",
+        "unrepresented",
+        "a function that returns `bool` is a call in an assertion",
+    ),
+    (
+        "M0201",
+        codes::UNSUPPORTED,
+        "a protocol without a group has no `Scalar`",
+    ),
+    (
+        "M0203",
+        codes::DUPLICATE,
+        "a declaration of the protocol is a name like any other",
+    ),
+    (
+        "M0210",
+        codes::PRIMITIVE_OPERAND,
+        "both the operand and the call are wrong",
+    ),
+    ("M0221", codes::OUT_OF_RANGE, "a width is a constant"),
+    ("M0222", codes::TYPE_MISMATCH, "a width is part of the type"),
+    ("M0222", codes::OUT_OF_RANGE, "a joined width is a constant"),
+    (
+        "M0223",
+        codes::OUT_OF_RANGE,
+        "the bounds of a slice are constants",
+    ),
+    ("M0224", codes::UNSUPPORTED, "a draw has at most 64 bytes"),
+    (
+        "M0226",
+        codes::FIELD_MISMATCH,
+        "a field is assigned a value of its type",
+    ),
+    ("M0227", codes::FIELD_OPERATOR, "scalars have no order"),
+    (
+        "M0303",
+        codes::DUPLICATE,
+        "a generator is a name like any other",
+    ),
+    ("M0304", codes::SYNTAX, "a protocol has a role"),
+    (
+        "M0304",
+        codes::UNKNOWN_NAME,
+        "a role is a name like any other",
+    ),
+    (
+        "M0304",
+        codes::HASH_ARGS,
+        "the operands of a hash are checked before the names of the next goal",
+    ),
+    (
+        "M0305",
+        codes::UNKNOWN_NAME,
+        "a binding is in scope after its statement",
+    ),
+    ("M0306", codes::EFFECT, "a role knows only what is public"),
+    ("M0401", codes::UNKNOWN_NAME, "`String` is no type"),
+    (
+        "M0401",
+        codes::FIELD_MISMATCH,
+        "a `Scalar` is a field element",
+    ),
+    ("M0403", codes::SYNTAX, "a draw names one type"),
+    ("M0601", codes::DUPLICATE, "a delivery binds a new name"),
+    (
+        "M1001",
+        codes::EFFECT,
+        "a check of one role reads its own values",
+    ),
+    ("M1002", codes::UNSUPPORTED, "two entries need one name"),
+];
+
+/// Where only one frontend refuses a protocol, or where both accept it and differ: a part of its
+/// text, the two refusals and the reason.
+const ONE_SIDED: [OneSided; 16] = [
+    (
+        "protocol P { group G = Ristretto255; }",
+        None,
+        Some(codes::SYNTAX),
+        "a protocol has a role",
+    ),
+    (
+        "; group Secp256k1 encoding",
+        None,
+        Some(codes::SYNTAX),
+        "a protocol has a role",
+    ),
+    (
+        "protocol P { threat { interleave;",
+        None,
+        Some(codes::SYNTAX),
+        "a protocol has a role",
+    ),
+    (
+        "step run {",
+        None,
+        Some(codes::DUPLICATE),
+        "a second delivery of a value to one role binds its name again",
+    ),
+    (
+        "healing after step s",
+        None,
+        Some(codes::GOAL_UNCHECKABLE),
+        "`check` reports a healing goal of a value that is already bound (J10)",
+    ),
+    (
+        "step s { A -> B: m; } goal agreement",
+        None,
+        Some(codes::GOAL_UNCHECKABLE),
+        "`check` reports a goal without an acceptance condition (J3)",
+    ),
+    (
+        "state let q = p;",
+        Some("M0225"),
+        Some("unconvertible"),
+        "the case also has an empty role block",
+    ),
+    (
+        "B { set c = 1; }",
+        Some("M0226"),
+        Some("unconvertible"),
+        "the case also has an empty role block",
+    ),
+    (
+        "assert 1 < 2;",
+        Some("M0227"),
+        Some("unconvertible"),
+        "two literals have no type",
+    ),
+    (
+        "eq(hash_scalar(\"t\", x), 0)",
+        Some("M0107"),
+        None,
+        "an argument can be a hash",
+    ),
+    (
+        "fn f(x: Scalar) -> Scalar {",
+        Some("M0303"),
+        None,
+        "a function and a role have scopes of their own",
+    ),
+    (
+        "assert G == G;",
+        Some("M1001"),
+        None,
+        "a role without a value can check something",
+    ),
+    (
+        "public P = shifted(x);",
+        None,
+        None,
+        "a public result of a function with a `let` needs a release (E3)",
+    ),
+    (
+        "eq(random(Scalar), 0)",
+        None,
+        None,
+        "both refuse a draw as an argument of a function (C105), which has no plan",
+    ),
+    (
+        "id(random(Scalar))",
+        None,
+        None,
+        "both refuse a draw as an argument of a function (C105), which has no plan",
+    ),
+    (
+        "threat { interleave; sessions A = 1, B = 2;",
+        None,
+        None,
+        "the settings are printed in another order",
+    ),
+];
+
+/// What a frontend does with a protocol: the code of an error that is not about secrecy, or why it
+/// gives no engine input.
+type Refusal = Option<&'static str>;
+type OneSided = (&'static str, Refusal, Refusal, &'static str);
+
+enum Judged {
+    SameInput,
+    BothRefuse,
+    Differs(Difference),
+}
+
+struct Difference {
+    legacy: Refusal,
+    unified: Refusal,
+    what: String,
+}
+
+impl Difference {
+    fn is_paired(&self) -> bool {
+        let same = self.legacy.is_some() && self.legacy == self.unified;
+        let is_this = |old, new| (self.legacy, self.unified) == (Some(old), Some(new));
+        same || PAIRED.iter().any(|&(old, new, _)| is_this(old, new))
+    }
+
+    fn is_listed(&self, source: &str, (part, legacy, unified, _): &OneSided) -> bool {
+        (self.legacy, self.unified) == (*legacy, *unified) && source.contains(part)
+    }
+}
+
+fn first_refusal(errors: &[Diagnostic]) -> Refusal {
+    (errors.iter())
+        .find(|d| d.severity == Severity::Error && !codes::is_secrecy(d.code))
+        .map(|d| d.code)
+}
+
+/// The verdict of every goal, or the code of the error that ends the search.
+fn verdicts(protocol: &Protocol) -> Result<Vec<(String, &'static str)>, &'static str> {
+    let mut rng = Sha256CtrDrbg::new(SEED);
+    let report = attack(protocol, &AttackOptions::default(), &mut rng).map_err(|d| d.code)?;
+    let verdicts = report.results.into_iter().map(|mut result| {
+        as_written(&mut result.goal);
+        let verdict = match result.verdict {
+            Verdict::Holds(_) => "HOLDS",
+            Verdict::Violated { .. } => "VIOLATED",
+            Verdict::Unknown(_) => "UNKNOWN",
+            Verdict::Unsupported(_) => "UNSUPPORTED",
+            Verdict::Vacuous(_) => "VACUOUS",
+        };
+        (result.goal, verdict)
+    });
+    Ok(verdicts.collect())
+}
+
+/// Compares what the engine reads of a legacy protocol with what it reads of its converted text.
+fn judge(source: &str) -> Judged {
+    if !is_parsed(source) {
+        let declares = |program: &Program| program.checked().protocol.is_some();
+        return match settle(ROOT, source) {
+            Ok(Ok(program)) if declares(&program) => Judged::Differs(Difference {
+                legacy: Some("syntax"),
+                unified: None,
+                what: String::new(),
+            }),
+            _ => Judged::BothRefuse,
+        };
+    }
+    let old = Legacy::new(source.into());
+    let legacy = old.refusal();
+    let differs = |unified, what| {
+        Judged::Differs(Difference {
+            legacy,
+            unified,
+            what,
+        })
+    };
+    let text = match milkybar_convert::convert(source) {
+        Ok(text) => text,
+        Err(error) => return differs(Some("unconvertible"), format!("{error:?}")),
+    };
+    let settled = match settle(ROOT, &text) {
+        Ok(settled) => settled,
+        Err(missing) => return differs(Some(missing.code), missing.message),
+    };
+    let program = analysed(&text);
+    let unrepresented = (program.iter())
+        .filter_map(Program::plan)
+        .find_map(|plan| plan.unrepresented.first());
+    if let Some(missing) = unrepresented {
+        return differs(Some("unrepresented"), missing.construct.clone());
+    }
+    let differences = compare_analysis(ROOT, &old, &text, &settled, program.as_ref());
+    if !differences.is_empty() {
+        let lines: Vec<_> = differences.iter().map(ToString::to_string).collect();
+        let unified = settled.err().and_then(|errors| first_refusal(&errors));
+        return differs(unified, lines.join("\n"));
+    }
+    let (Some(plan), Ok(protocol)) = (
+        program.as_ref().and_then(Program::plan),
+        parser::parse_str(source),
+    ) else {
+        return match legacy {
+            Some(_) => Judged::BothRefuse,
+            None => differs(None, "no engine input".into()),
+        };
+    };
+    let (before, after) = (verdicts(&protocol), verdicts(&plan.engine_input));
+    if before == after {
+        Judged::SameInput
+    } else {
+        differs(
+            None,
+            format!("the verdicts were {before:?} and are {after:?}"),
+        )
+    }
+}
+
+/// Judges every protocol, and gives the number whose engine input and verdicts are the same, and
+/// the others that the frontends do not both refuse with one error.
+fn judge_every(sources: &[(String, String)]) -> (usize, Vec<(&str, &str, Difference)>) {
+    let positions: Vec<_> = (0..sources.len()).collect();
+    let judged = judge_all(&positions, |&at| (at, judge(&sources[at].1)));
+    let mut same = 0;
+    let mut differences = Vec::new();
+    for (at, judged) in judged {
+        match judged {
+            Judged::SameInput => same += 1,
+            Judged::BothRefuse => {}
+            Judged::Differs(difference) => {
+                let (name, source) = &sources[at];
+                differences.push((name.as_str(), source.as_str(), difference));
+            }
+        }
+    }
+    (same, differences)
+}
+
+fn expect_none(differences: &[&(&str, &str, Difference)]) {
+    let lines: Vec<_> = (differences.iter())
+        .map(|(name, source, difference)| {
+            let Difference {
+                legacy,
+                unified,
+                what,
+            } = difference;
+            format!("{name}: {legacy:?}, {unified:?}: {what}\n{source}")
+        })
+        .collect();
+    let count = lines.len();
+    assert!(lines.is_empty(), "{count} differ\n\n{}", lines.join("\n\n"));
+}
+
+#[test]
+fn the_protocols_of_the_core_tests_have_the_same_engine_input() {
+    for (part, _) in RESPELLED {
+        assert!(INPUTS.contains(part), "{part}");
+    }
+    let sources: Vec<_> = (INPUTS.split_terminator(END).enumerate())
+        .map(|(at, source)| {
+            let respelled = (RESPELLED.iter()).fold(source.to_string(), |text, (from, to)| {
+                text.replace(from, to)
+            });
+            (format!("input {at}"), respelled)
+        })
+        .collect();
+    let (same, differences) = judge_every(&sources);
+    let unexplained: Vec<_> = (differences.iter())
+        .filter(|(_, source, difference)| {
+            let listed = |row| difference.is_listed(source, row);
+            !difference.is_paired() && !ONE_SIDED.iter().any(listed)
+        })
+        .collect();
+    expect_none(&unexplained);
+    for (old, new, reason) in PAIRED {
+        let is_this = |d: &Difference| (d.legacy, d.unified) == (Some(old), Some(new));
+        let occurs = differences.iter().any(|(_, _, d)| is_this(d));
+        assert!(occurs, "{old} and {new} no longer occur: {reason}");
+    }
+    for row in &ONE_SIDED {
+        let occurs = (differences.iter()).any(|(_, source, d)| d.is_listed(source, row));
+        assert!(occurs, "no longer occurs: {row:?}");
+    }
+    assert!(same >= 430, "only {same} of {}", sources.len());
+}
+
+fn old_texts(directory: &Path, found: &mut Vec<(String, String)>) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            old_texts(&path, found);
+        } else {
+            let text = std::fs::read_to_string(&path).unwrap();
+            found.push((path.display().to_string(), text));
+        }
+    }
+}
+
+#[test]
+fn the_secp256k1_twins_of_the_examples_have_the_same_engine_input() {
+    let mut examples = Vec::new();
+    let kept = common::repo_root().join("crates/milkybar-cli/tests/conversion");
+    old_texts(&kept, &mut examples);
+    let twins: Vec<_> = (examples.into_iter())
+        .filter_map(|(name, text)| Some((name, twin(&text, Profile::SECP256K1)?)))
+        .collect();
+    let (same, differences) = judge_every(&twins);
+    expect_none(&differences.iter().collect::<Vec<_>>());
+    assert!(same >= 165, "only {same} of {}", twins.len());
+}
+
+#[test]
+fn the_generated_protocols_have_the_same_engine_input() {
+    let seed = false_holds::env_seed();
+    let mut master = false_holds::Drbg::new(seed);
+    let sources: Vec<_> = (0..false_holds::case_count())
+        .map(|case| {
+            let case_seed = master.sub_seed();
+            let text = false_holds::generate(case_seed).proto.render(&[]);
+            let name = format!("case {case}, seed {}", false_holds::hex(&case_seed));
+            (name, text)
+        })
+        .collect();
+    let (same, differences) = judge_every(&sources);
+    expect_none(&differences.iter().collect::<Vec<_>>());
+    assert_eq!(same, sources.len());
+}

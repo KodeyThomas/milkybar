@@ -11,7 +11,7 @@ use super::tests::{is_attack, is_holds, run_file, run_src, verdict};
 use super::timed::{self, Grant};
 use super::{AttackOptions, Verdict, attack};
 use crate::ast::Protocol;
-use crate::parser::parse_str;
+use crate::inputs::parse_str;
 
 fn parse(src: &str) -> Protocol {
     parse_str(src).expect("parse")

@@ -327,10 +327,12 @@ dependencies = [
 name = "milkybar-proto"
 version = "0.1.0"
 dependencies = [
+ "milkybar-convert",
  "milkybar-core",
  "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
+ "milkybar-source",
  "milkybar-vm",
  "rand_core",
  "sha2",

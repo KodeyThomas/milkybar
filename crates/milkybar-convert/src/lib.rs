@@ -29,6 +29,9 @@ const GROUP_NAMES: [&str; 5] = ["Scalar", "Point", "hash", "hash_scalar", "inv"]
 
 const LINE_WIDTH: usize = 88;
 
+/// Starts the name of a binding that the expansion of a helper adds, which no source can hold.
+const EXPANDED: char = '$';
+
 /// A legacy construct that has no unified form with the same meaning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unconvertible {
@@ -132,7 +135,10 @@ fn added_group(protocol: &Protocol, printed: &[&Lines]) -> Option<String> {
     }
     let text = printed.iter().map(|lines| lines.join("\n"));
     let used: HashSet<String> = text
-        .flat_map(|text| lexer::lex(&text).expect("the legacy lexer reads converted text"))
+        .flat_map(|text| {
+            let text = text.replace(EXPANDED, "_");
+            lexer::lex(&text).expect("the legacy lexer reads converted text")
+        })
         .filter_map(|token| match token.kind {
             TokenKind::Ident(name) => Some(name),
             _ => None,
