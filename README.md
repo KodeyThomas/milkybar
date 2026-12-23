@@ -104,7 +104,7 @@ Read every verdict together with its printed model, bounds, and reason.
 |---|---|
 | Check types, effects, and secrecy (`--all` also lowers every entry) | `milkybar check <file.mb\|-> [--all] [--stdin-filename PATH] [--json]` |
 | Execute one protocol session on the VM | `milkybar run <file.mb\|build> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values]` |
-| Record one session for the [debugger](gui/README.md) | `milkybar debug <file.mb> --out TRACE.json` |
+| Open one session in the [debugger](gui/README.md) or export JSON | `milkybar debug <file.mb> [--out TRACE.json]` |
 | Search for protocol attacks | `milkybar scan <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values] [--gas-detail]` |
 | Run tests and properties | `milkybar test <file.mb> [--profile P [--gas N]] [--interpreter [--fuel N]] [--samples N]` |
 | Build a protocol or a `pub fn` | `milkybar build <file.mb> --out DIR [--entry NAME] [--profile P [--gas N]]` |

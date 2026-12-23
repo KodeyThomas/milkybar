@@ -88,7 +88,6 @@ fn a_flag_without_its_value_and_a_missing_operand_are_usage_errors() {
     assert_usage_error(&["test"], "missing operand");
     assert_usage_error(&["debug", "--out", "trace.json"], "missing operand");
     assert_usage_error(&["debug", "missing.mb", "--out"], "--out needs a value");
-    assert_usage_error(&["debug", "missing.mb"], "missing --out TRACE.json");
 }
 
 #[test]
