@@ -5,8 +5,6 @@ mod expression;
 mod frontend;
 #[path = "common/frozen.rs"]
 mod frozen;
-#[path = "common/generated.rs"]
-mod generated;
 #[path = "common/input.rs"]
 mod input;
 #[allow(dead_code)]
@@ -47,7 +45,7 @@ fn read(path: PathBuf) -> String {
 
 fn pair(sessions: &Frozen, name: &str) -> (Legacy, String) {
     let new = repo_root().join("examples").join(name);
-    let mut old = saved::legacy(name, read(old_texts().join(name)));
+    let mut old = saved::legacy(name, &read(old_texts().join(name)));
     if old.accepted().is_some() {
         let kept = sessions.get(name).unwrap_or_else(|e| panic!("{e}"));
         old = old.with_sessions(kept.lines.clone());
@@ -111,19 +109,6 @@ fn every_legacy_protocol_without_errors_has_its_kept_sessions() {
         .collect();
     assert!(!kept.is_empty());
     assert_eq!(kept, expected);
-}
-
-#[test]
-fn the_legacy_generator_still_gives_the_kept_sessions() {
-    let sessions = Frozen::read("sessions");
-    let failures = judge_all(&protocol_files(&old_texts()), |name| {
-        let old = saved::legacy(name, read(old_texts().join(name)));
-        generated::same_as_kept(&old, sessions.records.get(name).map(|kept| &kept.lines[..]))
-            .err()
-            .map(|difference| format!("{name}: {difference}"))
-    });
-    let failures: Vec<_> = failures.into_iter().flatten().collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

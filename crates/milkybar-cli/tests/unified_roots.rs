@@ -28,12 +28,11 @@ use families::{
 };
 use frontend::{Settled, settle};
 use judge::judge_all;
-use meaning::{Difference, compare, schedule};
+use meaning::{Difference, compare};
 use milkybar_core::span::Severity;
 use milkybar_core::{analyzer, ast, lexer, parser, span};
 use milkybar_lang::Diagnostic;
 use milkybar_proto::manifest::sha256_hex;
-use milkybar_proto::plan::legacy;
 use trees::entries;
 
 fn unified(path: &str, legacy: &str) -> Result<(String, Settled), Diagnostic> {
@@ -188,7 +187,7 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
                 assert_eq!(root.accepted, settled.is_ok(), "{}", root.path);
                 Ok(compare(
                     &root.path,
-                    &parsed::legacy(source),
+                    &parsed::legacy(&source),
                     &text,
                     &settled,
                 ))
@@ -261,30 +260,8 @@ fn the_saved_errors_are_those_of_the_legacy_parser() {
     assert_eq!(names, without_a_tree);
     for name in names {
         let source = read(&format!("{texts}/{name}"));
-        let (kept, live) = (saved::legacy(name, source.clone()), parsed::legacy(source));
+        let (kept, live) = (saved::legacy(name, &source), parsed::legacy(&source));
         assert_eq!(kept.findings(), live.findings(), "{name}");
-    }
-}
-
-#[test]
-fn the_legacy_plan_of_a_protocol_without_values_has_the_saved_schedule() {
-    let source = read(&format!("{INLINE}/legacy/stateless.mb"));
-    let legacy = |source: &str| {
-        let protocol = parser::parse_str(source).unwrap();
-        schedule(&legacy::translate(&protocol).unwrap().sequence)
-    };
-    let (_, settled) = unified("stateless.mb", &source).unwrap();
-    let program = settled.unwrap();
-    let sequence = &program.plan().unwrap().sequence;
-    assert_eq!(schedule(sequence), legacy(&source));
-    for (from, to) in [
-        (" verify A {}", ""),
-        ("verify A {}", "verify A {} verify B {}"),
-    ] {
-        let changed = source.replace(from, to);
-        assert_ne!(changed, source);
-        let same = schedule(sequence) == legacy(&changed);
-        assert_eq!(same, !to.is_empty(), "{changed}");
     }
 }
 

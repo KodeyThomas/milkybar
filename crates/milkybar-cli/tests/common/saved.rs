@@ -34,7 +34,7 @@ pub fn refused() -> impl Iterator<Item = &'static str> {
 }
 
 /// What the legacy frontend made of `source`, from its saved tree or its saved errors.
-pub fn legacy(name: &str, source: String) -> Legacy {
+pub fn legacy(name: &str, source: &str) -> Legacy {
     let sha256 = sha256_hex(source.as_bytes());
     let entry = (TREES.get(sha256.as_str())).unwrap_or_else(|| panic!("{name} has no saved tree"));
     if let Some(tree) = entry.tree() {
@@ -43,8 +43,7 @@ pub fn legacy(name: &str, source: String) -> Legacy {
     let errors = ERRORS
         .get(name)
         .unwrap_or_else(|| panic!("{name} has no saved errors"));
-    let errors: Vec<_> = errors.iter().map(|line| Finding::saved(line)).collect();
-    let old = Legacy::refused(source, errors);
+    let old = Legacy::refused(errors.iter().map(|line| Finding::saved(line)).collect());
     let code = entry.text.strip_prefix("refused ");
     assert_eq!(old.refusal(), code, "{name}");
     old

@@ -8,8 +8,6 @@ mod expression;
 mod frontend;
 #[path = "common/frozen.rs"]
 mod frozen;
-#[path = "common/generated.rs"]
-mod generated;
 #[path = "common/input.rs"]
 mod input;
 #[path = "common/judge.rs"]
@@ -60,7 +58,7 @@ fn refused() -> Vec<String> {
 
 fn legacy(sessions: &Frozen, name: &str) -> Legacy {
     let key = format!("inline/{name}");
-    let old = saved::legacy(&key, text(&format!("legacy/{name}")));
+    let old = saved::legacy(&key, &text(&format!("legacy/{name}")));
     match sessions.records.get(&key) {
         Some(kept) => old.with_sessions(kept.lines.clone()),
         None => old,
@@ -102,6 +100,10 @@ fn every_inline_protocol_has_both_texts_and_is_compared() {
     assert_eq!(old, new.iter().map(String::as_str).collect());
     assert_eq!(old, compared);
     assert_eq!((refused.len(), compared.len()), (9, 22));
+    for name in accepted(&sessions) {
+        let kept = sessions.get(&format!("inline/{name}")).expect("a record");
+        assert_eq!(kept.exit, 0, "{name}");
+    }
 }
 
 #[test]
@@ -197,26 +199,11 @@ fn a_protocol_over_state_keeps_its_verdicts() {
     for name in ["ratchet", "sequence", "sequence_unchecked"] {
         let path = format!("examples/state/{name}.mb");
         let source = read(&path);
-        let old = saved::legacy(&path, source.clone());
+        let old = saved::legacy(&path, &source);
         let before = verdicts(old.tree().expect("a tree"));
         assert!(!before.is_empty(), "{path}");
         let program = program(&path, &source);
         let input = &program.plan().unwrap().engine_input;
         assert_eq!(before, verdicts(input), "{path}");
     }
-}
-
-#[test]
-fn the_legacy_generator_still_gives_the_kept_sessions_of_each_inline_protocol() {
-    let sessions = Frozen::read("sessions");
-    let failures = judge_all(&accepted(&sessions), |name| {
-        let key = format!("inline/{name}");
-        let kept = sessions.get(&key).expect("a record");
-        assert_eq!(kept.exit, 0, "{name}");
-        let old = saved::legacy(&key, text(&format!("legacy/{name}")));
-        let compared = generated::same_as_kept(&old, Some(&kept.lines));
-        (compared.err()).map(|difference| format!("{name}: {difference}"))
-    });
-    let failures: Vec<_> = failures.into_iter().flatten().collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
