@@ -3,6 +3,8 @@
 pub mod events;
 #[path = "../../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
+pub mod passing;
+pub mod replay;
 pub mod session;
 
 use std::path::{Path, PathBuf};

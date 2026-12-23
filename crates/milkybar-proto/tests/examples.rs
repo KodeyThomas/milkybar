@@ -1,6 +1,10 @@
 mod common;
 
+use common::passing::passing;
+use common::replay::{self, Frontend, on_both};
+use milkybar_core::group::Profile as Group;
 use milkybar_lang::module;
+use milkybar_vm::Profile;
 
 const REJECTED: &[(&str, usize, &str)] = &[];
 
@@ -79,10 +83,66 @@ fn source_map_covers_every_assert() {
 }
 
 #[test]
+fn every_runnable_example_runs_from_its_unified_text() {
+    let unified = [replay::examples(), replay::twins()].concat();
+    let names = [
+        (common::runnable(), Group::LEGACY),
+        (common::secp256k1(), Group::SECP256K1),
+    ]
+    .map(|(examples, group)| {
+        let names = examples.into_iter().map(|(name, ..)| (name, group));
+        names.collect::<Vec<_>>()
+    })
+    .concat();
+    assert!(names.len() >= 180, "only {} runnable examples", names.len());
+    let missing = replay::in_parallel(&names, |(name, group)| {
+        let source = unified.iter().find(|(n, _)| n == name);
+        let runs = source.is_some_and(|(_, s)| passing(Frontend::Unified, s, *group).is_some());
+        (!runs).then(|| name.clone())
+    });
+    let missing: Vec<_> = missing.into_iter().flatten().collect();
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
+fn every_unified_example_has_a_record_of_its_roles() {
+    use milkybar_proto::AssertKind;
+    let checked = replay::in_parallel(&replay::examples(), |(name, source)| {
+        let root = Frontend::Unified.read(source).ok()?;
+        let (g, artifacts) = root.lowered(&Profile::default_profile())?;
+        for site in &g.asserts {
+            let (start, _, text) = artifacts.sources.file(site.span.start);
+            let at = &text[site.span.start - start..site.span.end - start];
+            match site.kind {
+                AssertKind::Protocol => assert!(at.starts_with("assert"), "{name}: {at}"),
+                AssertKind::Decode(message) | AssertKind::Encode(Some(message)) => {
+                    assert_eq!(at, g.messages[message].var, "{name}");
+                }
+                AssertKind::Encode(None) | AssertKind::Decrypt => assert!(!at.is_empty()),
+                AssertKind::Draw(_) => panic!("{name}: a draw on demand"),
+            }
+        }
+        Some(root.has_errors())
+    });
+    let checked: Vec<_> = checked.into_iter().flatten().collect();
+    let leaking = checked.iter().filter(|has_errors| **has_errors).count();
+    assert!(
+        checked.len() >= 130 && leaking >= 35,
+        "{} examples, {leaking} with secrecy errors",
+        checked.len()
+    );
+}
+
+#[test]
 fn schnorr_layout() {
+    on_both(schnorr_has_its_layout);
+}
+
+fn schnorr_has_its_layout(frontend: Frontend) {
     use milkybar_proto::{Channel, EntryKind, Ty};
     let src = include_str!("../../../examples/schnorr.mb");
-    let g = milkybar_proto::generate(&milkybar_core::parser::parse_str(src).unwrap()).unwrap();
+    let root = frontend.read(src).unwrap();
+    let (g, _) = root.lower(&Profile::default_profile()).unwrap();
     let [prover, verifier] = &g.roles[..] else {
         panic!()
     };
