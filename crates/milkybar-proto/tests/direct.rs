@@ -149,7 +149,7 @@ const UNIT_RESULTS: [&[(usize, &str)]; 7] = [
     &[(22, "Client_verify"), (47, "verify_global")],
 ];
 
-fn compile(text: &str) -> Result<ir::Program, Vec<Diagnostic>> {
+fn unified(text: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     let loaded = preview::check(module::SOURCE, |path| match path {
         module::SOURCE => Some(text.to_string()),
         _ => module::std_file(path),
@@ -166,7 +166,7 @@ fn without_unit_results(text: &str, case: usize) -> String {
         .map(|(at, _)| at)
         .collect();
     assert_eq!(found.len(), headers.len(), "case {case}");
-    let refused = compile(text).err().unwrap_or_default();
+    let refused = unified(text).err().unwrap_or_default();
     let refused: Vec<_> = (refused.iter())
         .map(|d| (d.code, d.message.as_str(), d.span))
         .collect();
@@ -209,7 +209,7 @@ impl Kept {
             })
             .collect();
         let text = without_unit_results(&expected.section(&format!("{case} program")), case);
-        let program = compile(&text).unwrap();
+        let program = unified(&text).unwrap();
         Self {
             text,
             program,
