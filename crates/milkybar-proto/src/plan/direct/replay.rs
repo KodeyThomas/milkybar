@@ -160,11 +160,32 @@ impl Program {
     /// attack that the engine finds can be replayed. They may leak, unlike those of
     /// [`Self::direct`], so they are not for deployment.
     pub fn for_replay(&self, profile: &Profile) -> Result<(Generated, Artifacts), String> {
+        self.replayed(|plan, direct| self.lower_for_replay(plan, direct, profile))
+    }
+
+    /// The program that [`Self::for_replay`] lowers.
+    pub fn replay_code(&self) -> Result<ir::Program, String> {
+        self.replayed(|_, direct| Ok(direct.program().clone()))
+    }
+
+    fn replayed<T>(
+        &self,
+        read: impl FnOnce(&Plan, &Direct) -> Result<T, String>,
+    ) -> Result<T, String> {
         let expanded = self.expanded().map_err(|error| error.message)?;
         let plan = expanded.as_ref().or(self.plan.as_ref());
         let plan = plan.ok_or("the program has no protocol")?;
         let direct = Direct::new(plan, &self.checked, &self.sources)
             .map_err(|errors| errors[0].message.clone())?;
+        read(plan, &direct)
+    }
+
+    fn lower_for_replay(
+        &self,
+        plan: &Plan,
+        direct: &Direct,
+        profile: &Profile,
+    ) -> Result<(Generated, Artifacts), String> {
         let failed = |errors: Vec<LowerError>| errors[0].kind.to_string();
         let mut artifacts = direct.lower(profile).map_err(failed)?;
         let holds_point =

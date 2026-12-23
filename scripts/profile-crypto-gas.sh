@@ -13,6 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/src"
 cp "$root/Cargo.lock" "$work/"
+cp "$root/scripts/measured_program.rs" "$work/src/"
 cat >"$work/Cargo.toml" <<EOF
 [package]
 name = "profile-crypto-gas"
@@ -23,7 +24,6 @@ publish = false
 [workspace]
 
 [dependencies]
-milkybar-core = { path = "$root/crates/milkybar-core" }
 milkybar-lang = { path = "$root/crates/milkybar-lang" }
 milkybar-lower = { path = "$root/crates/milkybar-lower" }
 milkybar-proto = { path = "$root/crates/milkybar-proto" }
@@ -33,7 +33,10 @@ cat >"$work/src/main.rs" <<'EOF'
 //! Attribute vm-isa-2 gas to lib/lang function classes through the VM observer, and project it
 //! under the WS11 precompile scenarios of crates/milkybar-vm/README.md.
 
+mod measured_program;
+
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use milkybar_lang::U256;
 use milkybar_lang::value::Value;
@@ -263,6 +266,14 @@ impl Observer for Profiler<'_> {
     }
 }
 
+/// The name of a library function without its module, by which `class` knows it.
+fn bare(name: &str) -> &str {
+    match name.strip_prefix("std/").and_then(|path| path.split_once("::")) {
+        Some((_, name)) => name,
+        None => name,
+    }
+}
+
 fn profile_run(
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
@@ -272,7 +283,7 @@ fn profile_run(
 ) -> (Outcome, Totals) {
     let names = functions
         .iter()
-        .map(|f| (f.vm_index, f.name.clone()))
+        .map(|f| (f.vm_index, bare(&f.name).to_string()))
         .collect();
     let mut profiler = Profiler::new(&names);
     let outcome = artifact
@@ -315,10 +326,8 @@ impl Executor for RoleVm<'_> {
 
 /// One honest session with seeded draws; a profile per role.
 fn protocol(root: &str, file: &str, profile: &Profile) -> Vec<(String, Totals)> {
-    let source = std::fs::read_to_string(format!("{root}/{file}")).expect("read");
-    let proto = milkybar_core::parser::parse_str(&source).expect("parse");
-    let g = milkybar_proto::generate(&proto).expect("generate");
-    let artifacts = milkybar_proto::artifact::lower(&g, profile).expect("lower");
+    let program = measured_program::load(Path::new(root), file).expect("check");
+    let (g, artifacts) = program.for_replay(profile).expect("lower");
     let mut entries = HashMap::new();
     let roles = g.roles.iter().map(|r| r.name.clone()).zip(&artifacts.roles);
     let global = std::iter::once(("verify_global".to_string(), &artifacts.global_verify));
