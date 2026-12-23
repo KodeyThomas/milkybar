@@ -1,4 +1,8 @@
-use milkybar_lang::{InterpOptions, Label, Outcome, compile, pretty_program, run_tests};
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
+use milkybar_lang::{InterpOptions, Label, Outcome, pretty_program, run_tests};
 
 fn errors(src: &str) -> String {
     match compile(src) {

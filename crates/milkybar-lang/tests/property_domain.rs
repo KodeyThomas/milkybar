@@ -1,6 +1,10 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lang::property::{Case, Coverage, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
-use milkybar_lang::{Bits, Label, Type, U256, compile};
+use milkybar_lang::{Bits, Label, Type, U256};
 
 fn params(types: &[Type]) -> Vec<(String, Type)> {
     let names = ["a", "b", "c"];

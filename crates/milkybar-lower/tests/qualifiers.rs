@@ -1,7 +1,7 @@
 use std::mem;
 
 use milkybar_lang::ast::{Block, Expr, Program, Stmt, Type};
-use milkybar_lang::{Label, check, lexer, parser, stdlib};
+use milkybar_lang::{Label, check, ir, lexer, module, parser, preview, stdlib};
 use milkybar_lower::lower_test_drivers;
 use milkybar_vm::Profile;
 
@@ -140,6 +140,85 @@ fn qualifiers_and_declassify_leave_library_bytecode_unchanged() {
         };
         let expected = bytes(&plain_ir);
         assert_eq!(bytes(&annotated_ir), expected, "{label}");
+        drivers += expected.iter().filter(|(_, d)| d.is_ok()).count();
+    }
+    assert!(drivers >= 120, "only {drivers} drivers lowered");
+}
+
+fn release(e: &mut ir::Expr) {
+    let span = e.span();
+    let value = Box::new(mem::replace(e, ir::Expr::Unit { span }));
+    *e = ir::Expr::Declassify {
+        value,
+        reason: "bytecode is unchanged".into(),
+        span,
+    };
+}
+
+fn release_block(block: &mut ir::Block) {
+    block.stmts.iter_mut().for_each(release_stmt);
+}
+
+fn release_stmt(stmt: &mut ir::Stmt) {
+    match stmt {
+        ir::Stmt::Let { label, value, .. } => {
+            label.get_or_insert(Label::Secret);
+            release(value);
+        }
+        ir::Stmt::Return { value: Some(e), .. } | ir::Stmt::Assert { cond: e, .. } => release(e),
+        ir::Stmt::If {
+            cond, then, els, ..
+        } => {
+            release(cond);
+            release_block(then);
+            if let Some(els) = els {
+                release_stmt(els);
+            }
+        }
+        ir::Stmt::For { body, .. } | ir::Stmt::Block(body) => release_block(body),
+        ir::Stmt::Assign { .. } | ir::Stmt::Call(_) | ir::Stmt::Return { value: None, .. } => {}
+    }
+}
+
+fn label_program(program: &mut ir::Program) {
+    let secret = |label: &mut Option<Label>| {
+        label.get_or_insert(Label::Secret);
+    };
+    for s in &mut program.structs {
+        s.labels.iter_mut().for_each(secret);
+    }
+    for f in &mut program.funcs {
+        f.labels.params.iter_mut().for_each(secret);
+        if f.ret != ir::Type::Unit {
+            f.labels.ret.get_or_insert(Label::Public);
+        }
+        release_block(&mut f.body);
+    }
+    for t in &mut program.tests {
+        release_block(&mut t.body);
+    }
+}
+
+#[test]
+fn labels_and_releases_leave_the_bytecode_of_unified_modules_unchanged() {
+    let profile = Profile::researcher(1_000_000_000_000);
+    let bytes = |program: &ir::Program| -> Vec<_> {
+        let drivers = lower_test_drivers(program, &profile).into_iter();
+        let bytes = drivers.map(|d| {
+            let lowered = d.driver.map(|l| l.bytes);
+            (d.name, lowered.map_err(|e| format!("{e:?}")))
+        });
+        bytes.collect()
+    };
+    let mut drivers = 0;
+    for (file, _) in stdlib::FILES {
+        let root = format!("std/{file}");
+        let checked = preview::check(&root, module::std_file).checked;
+        let plain = checked.unwrap_or_else(|e| panic!("{root}: {e:?}")).program;
+        let mut labelled = plain.clone();
+        label_program(&mut labelled);
+        let expected = bytes(&plain);
+        assert_eq!(bytes(&labelled), expected, "{root}");
         drivers += expected.iter().filter(|(_, d)| d.is_ok()).count();
     }
     assert!(drivers >= 120, "only {drivers} drivers lowered");

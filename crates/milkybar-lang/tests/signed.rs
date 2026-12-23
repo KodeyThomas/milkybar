@@ -1,9 +1,13 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lang::ir::{Bound, Expr, Stmt};
 use milkybar_lang::property::{Case, Domain, End, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
-    Bits, CallFailure, InterpOptions, Outcome, TrapKind, Type, U256, call_function, compile,
-    pretty_program, secrecy,
+    Bits, CallFailure, InterpOptions, Outcome, TrapKind, Type, U256, call_function, pretty_program,
+    secrecy,
 };
 
 fn errors(src: &str) -> Vec<(&'static str, String)> {

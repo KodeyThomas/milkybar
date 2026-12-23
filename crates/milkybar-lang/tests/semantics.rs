@@ -1,5 +1,9 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, InterpOptions, Outcome, U256, call_function, compile, run_tests};
+use milkybar_lang::{CallFailure, InterpOptions, Outcome, U256, call_function, run_tests};
 
 fn run_ok(src: &str) -> Vec<(String, Outcome)> {
     let program = compile(src).unwrap_or_else(|diags| {
@@ -677,7 +681,7 @@ fn rejected_programs_report_the_expected_diagnostic() {
             "recursive struct",
         ),
         (
-            "test \"a\" { }\ntest \"b\" { a(); }",
+            "test \"a\" { assert(true); }\ntest \"b\" { a(); assert(true); }",
             "unknown function `a`",
         ),
     ];
@@ -989,16 +993,22 @@ fn construction_charges_the_container_slot() {
             other => panic!("expected Ok, got {other:?}"),
         }
     };
-    assert_eq!(mem(r#"test "m" { let a: [u64; 4] = [0u64; 4]; }"#), 160);
     assert_eq!(
-        mem(r#"test "m" { let a: [u64; 100] = [0u64; 100]; }"#),
+        mem(r#"test "m" { let a: [u64; 4] = [0u64; 4]; assert(true); }"#),
+        160
+    );
+    assert_eq!(
+        mem(r#"test "m" { let a: [u64; 100] = [0u64; 100]; assert(true); }"#),
         3232
     );
-    assert_eq!(mem(r#"test "m" { let a: [bytes; 4] = [b""; 4]; }"#), 192);
+    assert_eq!(
+        mem(r#"test "m" { let a: [bytes; 4] = [b""; 4]; assert(true); }"#),
+        192
+    );
     assert_eq!(
         mem(r#"
             struct P { a: u64, b: u64 }
-            test "m" { let p = P { a: 0u64, b: 0u64 }; }
+            test "m" { let p = P { a: 0u64, b: 0u64 }; assert(true); }
         "#),
         96
     );
@@ -1176,7 +1186,7 @@ fn struct_literal_fields_evaluate_in_source_order() {
         }
 
         fn slice_trap() -> u8 {
-            let bs = b"ab";
+            let bs: bytes = b"ab";
             let s = bs[1..9];
             return len(s) as u8;
         }
@@ -1281,7 +1291,7 @@ fn slice_bounds_are_compared_before_any_host_narrowing() {
     let results = run_ok(
         r#"
         fn f() -> u64 {
-            let b = b"abcdef";
+            let b: bytes = b"abcdef";
             let s = b[4294967297u64..4294967299u64];
             return len(s);
         }
@@ -1522,7 +1532,8 @@ fn a_constant_slice_with_a_bound_above_64_bits_is_out_of_bounds() {
 
 #[test]
 fn joining_past_the_memory_limit_stops_at_the_join() {
-    let source = "test \"t\" { let mut b = b\"ab\"; for i in 0..40 { b = b + b; } }";
+    let source =
+        "test \"t\" { let mut b: bytes = b\"ab\"; for i in 0..40 { b = b + b; } assert(true); }";
     let program = compile(source).unwrap();
     let results = run_tests(&program, &InterpOptions::default());
     let Outcome::Trap { kind, span, .. } = &results[0].outcome else {

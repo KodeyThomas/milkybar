@@ -1,5 +1,10 @@
+#[path = "../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
+use milkybar_lang::ir::Program;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, compile};
+use milkybar_lang::{InterpOptions, codes, preview};
 use milkybar_lower::{
     CompiledTestOutcome as Out, EntryShape, lower_program_with_shape, run_tests_differential,
 };
@@ -74,6 +79,7 @@ test "an out-of-bounds field write traps" {
     let mut k = bad();
     let i = 4u64;
     k.b[i] = 1u8;
+    assert(true);
 }
 "#;
 
@@ -128,6 +134,7 @@ test "aggregate constants are copied on read" {
 test "nested writes evaluate the outer index first" {
     let mut a = GRID;
     a[reject(0u64)][reject(1u64)] = 1u8;
+    assert(true);
 }
 
 test "nested writes check the inner index first" {
@@ -135,6 +142,7 @@ test "nested writes check the inner index first" {
     let i = 2u64;
     let j = 5u64;
     a[i][j] = 1u8;
+    assert(true);
 }
 "#;
 
@@ -145,63 +153,70 @@ fn append(b: bytes) -> bytes { return b + b"x"; }
 fn tail(b: bytes, n: u64) -> bytes { return b[n..len(b)]; }
 
 test "concatenation" {
-    let a = b"ab";
+    let a: bytes = b"ab";
     let c = a + b"" + b"cd";
     assert(len(c) == 4u64 && c[0] == 0x61u8 && c[3] == 0x64u8);
     assert(twice(c) == b"abcdabcd");
     let mut t = TAG + TAG;
     t[0] = 0x62u8;
     assert(len(t) == 22u64 && t[11] == 0x42u8 && TAG[0] == 0x42u8);
-    let mut m = b"";
+    let mut m: bytes = b"";
     for i in 0..100u64 { m = m + b"x"; }
     assert(len(m) == 100u64 && m[99] == 0x78u8);
     // A literal appended by a callee counts once per call-site loop trip.
-    let mut n = b"";
+    let mut n: bytes = b"";
     for i in 0..40u64 { n = append(n); }
     assert(len(n) == 40u64);
 }
 
 test "equality" {
-    assert(b"" == b"" && b"abc" == b"abc");
-    assert(b"abc" != b"abd" && b"abc" != b"ab" && b"ab" != b"abc");
+    let empty: bytes = b"";
+    let abc: bytes = b"abc";
+    let ab: bytes = b"ab";
+    assert(empty == b"" && abc == b"abc");
+    assert(abc != b"abd" && abc != ab && ab != abc);
 }
 
 test "slices" {
-    let b = b"0123456789";
+    let b: bytes = b"0123456789";
     assert(b[2..5] == b"234" && b[0..0] == b"" && b[0..10] == b);
     assert(b[2..9][1..3] == b"34" && tail(b, 7u64) == b"789");
 }
 
 test "indexed writes have value semantics" {
-    let mut b = b"abc";
+    let mut b: bytes = b"abc";
     let copy = b;
     b[1] = 0x5au8;
     assert(b == b"aZc" && copy == b"abc");
 }
 
 test "a slice past the end traps" {
-    let b = b"abc";
+    let b: bytes = b"abc";
     let hi = 4u64;
     assert(len(b[1..hi]) == 3u64);
 }
 
 test "a reversed slice traps" {
-    let b = b"abc";
+    let b: bytes = b"abc";
     let lo = 2u64;
     assert(len(b[lo..1u64]) == 0u64);
 }
 
 test "an indexed write past the end traps" {
-    let mut b = b"abc";
+    let mut b: bytes = b"abc";
     let i = 3u64;
     b[i] = 0u8;
+    assert(true);
 }
 "#;
 
 fn differential(source: &str) -> Vec<Out> {
-    let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
+    outcomes(&compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}")))
+}
+
+fn outcomes(program: &Program) -> Vec<Out> {
     let report = run_tests_differential(
-        &program,
+        program,
         &Profile::default_profile(),
         &InterpOptions::default(),
     );
@@ -241,6 +256,25 @@ fn bytes_agree_with_the_interpreter() {
     assert!(
         out[4..].iter().all(|o| matches!(o, Out::Trap { .. })),
         "{out:?}"
+    );
+}
+
+#[test]
+fn byte_literals_without_a_type_are_buffers_only_in_the_legacy_frontend() {
+    let source = r#"
+test "equality" {
+    assert(b"" == b"" && b"abc" == b"abc");
+    assert(b"abc" != b"abd" && b"abc" != b"ab" && b"ab" != b"abc");
+}
+"#;
+    let legacy = milkybar_lang::compile(source).unwrap_or_else(|d| panic!("{d:?}"));
+    let out = outcomes(&legacy);
+    assert!(out.len() == 1 && out[0].is_return(), "{out:?}");
+    let unified = preview::check("m.mb", |_| Some(source.to_string())).checked;
+    let errors = unified.unwrap_err();
+    assert!(
+        errors.iter().any(|d| d.code == codes::CANNOT_INFER),
+        "{errors:?}"
     );
 }
 

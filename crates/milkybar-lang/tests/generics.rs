@@ -1,7 +1,10 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::{compile, compile_root};
 use milkybar_lang::preview::{self, Checked, check};
 use milkybar_lang::{
-    Diagnostic, InterpOptions, Outcome, Span, codes, compile, compile_root, ir, pretty_program,
-    run_tests, secrecy,
+    Diagnostic, InterpOptions, Outcome, Span, codes, ir, pretty_program, run_tests, secrecy,
 };
 
 type Files<'a> = &'a [(&'a str, &'a str)];

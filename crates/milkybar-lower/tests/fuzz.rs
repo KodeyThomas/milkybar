@@ -1,4 +1,8 @@
-use milkybar_lang::{InterpOptions, compile};
+#[path = "../../milkybar-lang/tests/common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
+use milkybar_lang::InterpOptions;
 use milkybar_lower::{CompiledTestOutcome as Out, run_tests_differential};
 use milkybar_vm::Profile;
 use std::fmt::Write;
@@ -163,7 +167,7 @@ impl Gen {
                 src,
                 "test \"fuzz {k}\" {{\n    let mut a = [{}u64, {}u64, 7u64];\n    \
                  let mut w = W {{ s: S {{ n: {n}u64, v: [{v0}u8, {v1}u8] }}, g: [[1u8, 2u8]; 3] }};\n    \
-                 let mut t = w.s;\n    let mut b = {};\n    ",
+                 let mut t = w.s;\n    let mut b: bytes = {};\n    ",
                 self.rng.below(9),
                 self.rng.below(9),
                 self.literal(3),

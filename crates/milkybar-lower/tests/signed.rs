@@ -189,7 +189,7 @@ test \"aggregates\" {
     assert(steps != STEPS);
 }
 test \"rejects\" { assert(LOW > 0); }
-test \"traps\" { let x = LOW; let y = x - 1; }
+test \"traps\" { let x = LOW; let y = x - 1; assert(true); }
 ";
     let program = compile_ok(source);
     let options = InterpOptions::default();

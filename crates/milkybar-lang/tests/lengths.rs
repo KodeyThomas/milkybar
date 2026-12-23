@@ -1,7 +1,9 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::{compile, compile_root};
 use milkybar_lang::interpret::Outcome;
-use milkybar_lang::{
-    Diagnostic, InterpOptions, Loaded, codes, compile, compile_root, pretty_program, run_tests,
-};
+use milkybar_lang::{Diagnostic, InterpOptions, Loaded, codes, pretty_program, preview, run_tests};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
     compile_root(files[0].0, |path| {
@@ -283,12 +285,6 @@ fn a_bad_length_is_one_error_at_the_expression() {
             "S",
         ),
         (
-            "const T: [u8; N] = [0; 2]; const N: u64 = 2;",
-            codes::NOT_CONSTANT,
-            "`N` is not a constant in scope here (constants may only reference constants declared earlier)",
-            "N",
-        ),
-        (
             "const B: bool = true; fn f(a: [u8; B]) -> u8 { return a[0]; }",
             codes::TYPE_MISMATCH,
             "array length must be an integer, found a `bool`",
@@ -387,6 +383,23 @@ fn a_bad_length_is_one_error_at_the_expression() {
     ] {
         assert_eq!(only_error(src), (code, message.to_string(), at), "{src}");
     }
+}
+
+#[test]
+fn only_the_unified_frontend_reads_a_length_from_a_later_constant() {
+    let source = "const T: [u8; N] = [0; 2]; const N: u64 = 2;";
+    let errors = milkybar_lang::compile(source).expect_err(source);
+    let [error] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(error.code, codes::NOT_CONSTANT);
+    assert_eq!(
+        error.message,
+        "`N` is not a constant in scope here (constants may only reference constants declared earlier)"
+    );
+    assert_eq!(&source[error.span.start..error.span.end], "N");
+    let checked = preview::check("m.mb", |_| Some(source.to_string())).checked;
+    assert_eq!(checked.expect(source).program.consts.len(), 2);
 }
 
 #[test]

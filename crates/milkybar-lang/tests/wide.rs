@@ -1,3 +1,7 @@
+#[path = "common/frontends.rs"]
+mod frontends;
+
+use frontends::compile;
 use milkybar_lang::field::certificates_checked;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Bound, Expr, Program, Stmt};
@@ -5,7 +9,7 @@ use milkybar_lang::property::{Case, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
 use milkybar_lang::{
-    CallFailure, Diagnostic, InterpOptions, Outcome, TrapKind, call_function, codes, compile,
+    CallFailure, Diagnostic, InterpOptions, Outcome, TrapKind, call_function, codes,
     compile_within, pretty_program, preview, run_tests, secrecy,
 };
 
@@ -860,7 +864,7 @@ fn a_field_is_proven_once_for_every_pass() {
         "{FIELDS} {GENERIC} fn f(x: P257) -> P257 {{ return swap(Pair {{ a: id(x), b: X }}).a; }}"
     );
     let before = certificates_checked();
-    compile(&source).unwrap();
+    milkybar_lang::compile(&source).unwrap();
     assert_eq!(certificates_checked(), before + 3);
     let load = |path: &str| (path == "m.mb").then(|| source.clone());
     let checked = preview::check("m.mb", load).checked.unwrap();

@@ -307,7 +307,7 @@ fn pick(a: bytes, b: bytes, c: bytes, i: u64) -> bytes {
     return c[0u64..len(c)];
 }
 fn grow(seed: bytes, n: u64) -> bytes {
-    let mut m = b"";
+    let mut m: bytes = b"";
     for i in 0..n {
         m = m + seed;
         m = m + b"x";
@@ -372,7 +372,7 @@ fn entry(msg: bytes, n: u64) -> bytes {
     fn appending_in_a_loop_uses_linear_memory() {
         let source = r#"
 fn build(n: u64) -> u64 {
-    let mut m = b"";
+    let mut m: bytes = b"";
     for i in 0..n {
         m = m + b"a";
     }
