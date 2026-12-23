@@ -522,7 +522,7 @@ fn same_input(protocol: &Protocol, program: &Program) -> Result<(), String> {
     same_engine_input(protocol, &plan.engine_input)
 }
 
-pub fn findings(source: &str, found: &[span::Diagnostic]) -> Vec<Finding> {
+fn findings(source: &str, found: &[span::Diagnostic]) -> Vec<Finding> {
     (found.iter())
         .map(|d| {
             let error = d.severity == span::Severity::Error;
@@ -556,11 +556,6 @@ impl Legacy {
             findings: errors,
             recorded: None,
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn findings(&self) -> &[Finding] {
-        &self.findings
     }
 
     #[allow(dead_code)]

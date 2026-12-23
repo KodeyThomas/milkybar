@@ -28,11 +28,6 @@ static ERRORS: LazyLock<HashMap<&str, Vec<&'static str>>> = LazyLock::new(|| {
         .collect()
 });
 
-#[allow(dead_code)]
-pub fn refused() -> impl Iterator<Item = &'static str> {
-    ERRORS.keys().copied()
-}
-
 /// What the legacy frontend made of `source`, from its saved tree or its saved errors.
 pub fn legacy(name: &str, source: &str) -> Legacy {
     let sha256 = sha256_hex(source.as_bytes());

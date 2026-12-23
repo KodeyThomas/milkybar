@@ -1,5 +1,5 @@
 //! The legacy tree and the unified text of a protocol that `false_holds.rs` renders, without the
-//! legacy parser and the converter. It reads only what that generator writes.
+//! legacy parser. It reads only what that generator writes.
 
 #![allow(dead_code)]
 

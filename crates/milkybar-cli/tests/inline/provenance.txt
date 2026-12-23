@@ -1,13 +1,12 @@
 The protocols that `inline_protocols.rs` compares, which hold what no example combines.
 
   legacy/NAME.mb  the text for the legacy parser
-  NAME.mb         what `milkybar-convert` prints for it
+  NAME.mb         what `milkybar-convert` gave for it
   trees.txt       the tree of that parser for it, by the SHA-256 of the text
 
 Saved in 3366a2df05115c81e45962c52922bb33cf6aa790.
-`the_saved_inline_protocols_are_those_of_the_legacy_parser_and_the_converter` compares every tree and
-text with the parser and the converter of the repository. None is ever written again to remove a
-difference.
+Until that converter was deleted, a test compared every tree and text with it and with the parser. None
+is ever written again to remove a difference.
 
 CI run 51360135131 compared them with the parser and the converter of
   a8cd3cedff6ff6b82cf8acf0954244be8f75171c
