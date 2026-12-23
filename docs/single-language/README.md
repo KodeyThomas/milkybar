@@ -6,9 +6,9 @@ A Milkybar author should be able to define a function once, call it from a role,
 
 Start with the [unified language specification](SPEC.md) for the proposed syntax, semantics and [conformance cases](SPEC.md#conformance). Use [the baseline](01-baseline.md) and [the first pull requests](09-migration.md) for implementation order. The first deliverable for users is [a working mixed file](04-modules.md) with an ordinary function, a two-role protocol and a test.
 
-To write programs in the part that already works, follow the [tutorials](../tutorials/README.md). For worked examples see [pure and stateful functions](SPEC.md#effects), [supported mathematical domains](SPEC.md#supported-mathematical-domains), [wire formats](SPEC.md#message-and-storage-lifetimes) and [property coverage](SPEC.md#choose-the-scope-of-a-claim).
+To write programs in the part that already works, follow the [tutorials](../tutorials/README.md). The [grammar reference](12-grammar-reference.md) lists the syntax that is accepted today, and [known limitations](12a-known-limitations.md) lists what is not available. For worked examples see [pure and stateful functions](SPEC.md#effects), [supported mathematical domains](SPEC.md#supported-mathematical-domains), [wire formats](SPEC.md#message-and-storage-lifetimes) and [property coverage](SPEC.md#choose-the-scope-of-a-claim).
 
-[Draft 0.3 decisions](SPEC.md#draft-03-decisions) cover numeric widths, role composition, sampling and interoperability. See the [JSONL record schema](schemas/unified-jsonl-v2.schema.json) and [build manifest schema](schemas/build-v1.schema.json) for machine-readable contracts. The [project file schema](schemas/project-v1.schema.json) belongs to an approved [design](11a-project.md) that is not implemented yet.
+[Draft 0.3 decisions](SPEC.md#draft-03-decisions) cover numeric widths, role composition, sampling and interoperability. See the [JSONL record schema](schemas/unified-jsonl-v2.schema.json) and [build manifest schema](schemas/build-v1.schema.json) for machine-readable contracts. The [project file schema](schemas/project-v1.schema.json) belongs to the [project file](11a-project.md).
 
 ## Decisions in this proposal
 
@@ -32,6 +32,7 @@ To write programs in the part that already works, follow the [tutorials](../tuto
 | [09 · Migration](09-migration.md) | Ordered pull requests, owners and rollback points | Each change can land independently |
 | [10 · Release criteria](10-release.md) | Compatibility and adoption checks | A fresh checkout demonstrates the complete workflow |
 | [11 · Developer tools](11-tools.md) | Project file, formatter, language server and faster builds | One command checks every root of a project |
+| [12 · Grammar reference](12-grammar-reference.md) | Accepted syntax and [known limitations](12a-known-limitations.md) | An author can tell a mistake from a missing feature |
 
 ## Implementation documents
 
@@ -44,4 +45,4 @@ To write programs in the part that already works, follow the [tutorials](../tuto
 | Release | [Conformance coverage](10a-conformance.md) |
 | Developer tools | [Project file](11a-project.md) · [Formatter](11b-formatter.md) · [Language server (LSP)](11c-language-server.md) · [Incremental builds](11d-incremental.md) · [Diagnostics](11e-diagnostics.md) · [Manifests](11f-manifests.md) |
 
-The numbers correspond to the design topics. Use the [dependency order](09-migration.md) to schedule implementation. No proposed feature is considered shipped by the presence of these documents.
+The numbers correspond to the design topics. Use the [dependency order](09-migration.md) to schedule implementation. No proposed feature is considered shipped by the presence of a design document. Pages 12 and 12a describe what is available.
