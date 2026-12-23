@@ -1,33 +1,31 @@
-#[path = "../../milkybar-cli/tests/common/old_text.rs"]
-mod old_text;
+#[path = "common/adapter.rs"]
+mod adapter;
+#[path = "common/kept.rs"]
+mod kept;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 use std::thread;
 
-use milkybar_core::group::{self, twin};
+use milkybar_core::group;
 use milkybar_lower::LoweredSet;
 use milkybar_proto::artifact::Artifacts;
 use milkybar_symvm::pin::{BindError, Group, Meaning, PINS, Pin, bind};
 use milkybar_vm::Profile;
 use replay::Frontend;
 
-fn root() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-}
-
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() && !path.ends_with("lang") {
-            walk(&path, out);
-        } else if path.extension().is_some_and(|e| e == "mb") {
-            out.push(path);
-        }
-    }
-}
+/// The pins that no role of an example calls. The legacy generator called them, and
+/// `common/adapter.rs` does.
+const NOT_IN_A_ROLE: [(Group, &str); 7] = [
+    (Group::Ristretto255, "mbg_scalar_from32"),
+    (Group::Ristretto255, "mb_scalar_decode"),
+    (Group::Ristretto255, "mb_scalar_from_wide"),
+    (Group::Secp256k1, "mbg_scalar_from32"),
+    (Group::Secp256k1, "mb_scalar_decode"),
+    (Group::Secp256k1, "mb_scalar_from_wide"),
+    (Group::Secp256k1, "mbg_mul"),
+];
 
 fn pin_group(name: &str, profile: group::Profile) -> Group {
     match profile {
@@ -37,8 +35,8 @@ fn pin_group(name: &str, profile: group::Profile) -> Group {
     }
 }
 
-fn lowered(frontend: Frontend, name: &str, text: &str) -> Option<(Group, Artifacts)> {
-    let root = frontend.read(text).ok()?;
+fn lowered(name: &str, text: &str) -> Option<(Group, Artifacts)> {
+    let root = Frontend::Unified.read(text).ok()?;
     let (g, artifacts) = root.lowered(&Profile::default_profile())?;
     Some((pin_group(name, g.backend.profile), artifacts))
 }
@@ -46,35 +44,20 @@ fn lowered(frontend: Frontend, name: &str, text: &str) -> Option<(Group, Artifac
 struct Lowered {
     name: String,
     group: Group,
-    is_direct: bool,
     artifacts: Artifacts,
 }
 
 fn protocols() -> Vec<Lowered> {
-    let mut files = Vec::new();
-    walk(&root().join("examples"), &mut files);
-    files.sort();
-    let mut sources = Vec::new();
-    for path in files {
-        let text = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
-        let name = path.strip_prefix(root()).unwrap().display().to_string();
-        if let Some(t) = twin(&text, group::Profile::SECP256K1).filter(|t| *t != text) {
-            sources.push((Frontend::Legacy, format!("{name}@secp256k1"), t));
-        }
-        sources.push((Frontend::Legacy, name, text));
-    }
-    let unified = replay::examples().into_iter().chain(replay::twins());
-    sources.extend(unified.map(|(name, text)| (Frontend::Unified, name, text)));
+    let sources = [replay::examples(), replay::twins()].concat();
     thread::scope(|s| {
         let handles: Vec<_> = sources
             .iter()
-            .map(|(frontend, name, text)| {
+            .map(|(name, text)| {
                 s.spawn(move || {
-                    let (group, artifacts) = lowered(*frontend, name, text)?;
+                    let (group, artifacts) = lowered(name, text)?;
                     Some(Lowered {
                         name: name.clone(),
                         group,
-                        is_direct: *frontend == Frontend::Unified,
                         artifacts,
                     })
                 })
@@ -94,15 +77,7 @@ fn find(set: &LoweredSet, pin: &Pin) -> Option<usize> {
 
 fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
     let protocols = protocols();
-    let count = |is_direct, group| {
-        let matching = |p: &&Lowered| p.is_direct == is_direct && p.group == group;
-        protocols.iter().filter(matching).count()
-    };
-    for group in [Group::Ristretto255, Group::Secp256k1] {
-        let (generated, direct) = (count(false, group), count(true, group));
-        assert!(generated >= 100, "{group:?}: only {generated} generated");
-        assert!(direct >= 100, "{group:?}: only {direct} direct");
-    }
+    kept::expect_examples_and_twins(&protocols.iter().map(|p| p.name.as_str()).collect());
     let mut seen = vec![(BTreeSet::new(), None); PINS.len()];
     for p in &protocols {
         for set in p.artifacts.all() {
@@ -115,6 +90,20 @@ fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
                     hashes.insert(hash);
                     at.get_or_insert_with(|| p.name.clone());
                 }
+            }
+        }
+    }
+    let not_in_a_role: Vec<_> = (PINS.iter().zip(&seen))
+        .filter(|(_, (hashes, _))| hashes.is_empty())
+        .map(|(pin, _)| (pin.group, pin.function))
+        .collect();
+    assert_eq!(not_in_a_role, NOT_IN_A_ROLE);
+    for group in adapter::GROUPS {
+        let set = adapter::lowered(group, &Profile::default_profile());
+        for (pin, (hashes, at)) in PINS.iter().zip(&mut seen) {
+            if let Some(i) = find(&set, pin).filter(|_| pin.group == group) {
+                hashes.insert(set.artifact.function_hash(i));
+                at.get_or_insert_with(|| "common/adapter.rs".to_string());
             }
         }
     }
@@ -149,7 +138,7 @@ fn every_pin_is_the_body_the_lowering_emits() {
     for (pin, (hashes, at)) in PINS.iter().zip(&seen) {
         let row = format!("{} over {:?} ({})", pin.meaning, pin.group, pin.function);
         match hashes.len() {
-            0 => errors.push(format!("{row}: no protocol artifact has it")),
+            0 => errors.push(format!("{row}: no artifact has it")),
             1 if hashes.contains(&pin.body_sha256) => {}
             1 => errors.push(format!(
                 "{row}: pinned {}, lowered {} (first in {})",
