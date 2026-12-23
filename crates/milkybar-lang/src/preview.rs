@@ -190,7 +190,6 @@ impl Checked {
     ) -> Result<ir::Program, Vec<Diagnostic>> {
         let program = Program {
             fields: self.fields.clone(),
-            imports: Vec::new(),
             aliases: self.aliases.clone(),
             structs: self.structs.iter().cloned().chain(structs).collect(),
             consts: self.consts.clone(),
@@ -539,7 +538,6 @@ pub fn check_within(
         other_calls: Vec::new(),
         program: Program {
             fields: Vec::new(),
-            imports: Vec::new(),
             aliases: Vec::new(),
             structs: Vec::new(),
             consts: Vec::new(),
