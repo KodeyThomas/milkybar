@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use milkybar_lang::preview::{self, FunctionId, Lookup, ParsedModule, Symbol};
+use milkybar_lang::preview::{self, FunctionId, ModuleText, ParsedModule, Symbol};
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{SourceMap, Span};
 use milkybar_proto::plan::Program;
@@ -35,12 +35,12 @@ impl Root {
         let mut unreadable = None;
         let mut loaded =
             preview::check_within(path, DEFAULT_INTEGER_BITS, |file| match source(file) {
-                Ok(text) => Lookup::Found(text),
+                Ok(text) => ModuleText::Found(text),
                 Err(unread) => {
                     incomplete = true;
                     if file == path {
                         unreadable = Some(unread.message);
-                        return Lookup::Missing;
+                        return ModuleText::Missing;
                     }
                     unread.into()
                 }

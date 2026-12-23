@@ -486,14 +486,14 @@ pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
 }
 
 /// What there is at the path of a module.
-pub enum Lookup {
+pub enum ModuleText {
     Found(String),
     Missing,
     /// A file that cannot be read, and why.
     Unreadable(String),
 }
 
-impl From<Option<String>> for Lookup {
+impl From<Option<String>> for ModuleText {
     fn from(text: Option<String>) -> Self {
         text.map_or(Self::Missing, Self::Found)
     }
@@ -507,7 +507,7 @@ pub fn check(root: &str, mut source: impl FnMut(&str) -> Option<String>) -> Load
 pub fn check_within(
     root: &str,
     max_integer_bits: u64,
-    source: impl FnMut(&str) -> Lookup,
+    source: impl FnMut(&str) -> ModuleText,
 ) -> Loaded {
     let mut loader = Loader {
         root: root.to_string(),
@@ -566,7 +566,7 @@ pub fn check_within(
     loader.finish()
 }
 
-impl<R: FnMut(&str) -> Lookup> Loader<R> {
+impl<R: FnMut(&str) -> ModuleText> Loader<R> {
     fn load(&mut self, path: String, at: Span) -> Option<usize> {
         if let Some(&loaded) = self.done.get(&path) {
             return loaded;
@@ -580,12 +580,12 @@ impl<R: FnMut(&str) -> Lookup> Loader<R> {
             return None;
         }
         let (code, message) = match (self.resolve)(&path) {
-            Lookup::Found(text) => return self.load_text(path, &text, at),
-            Lookup::Missing => (
+            ModuleText::Found(text) => return self.load_text(path, &text, at),
+            ModuleText::Missing => (
                 codes::IMPORT_NOT_FOUND,
                 format!("import not found: `{path}`"),
             ),
-            Lookup::Unreadable(why) => (codes::UNREADABLE_FILE, why),
+            ModuleText::Unreadable(why) => (codes::UNREADABLE_FILE, why),
         };
         self.errors.push(Diagnostic::error(code, message, at));
         None

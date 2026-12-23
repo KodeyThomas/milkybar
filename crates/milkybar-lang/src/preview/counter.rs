@@ -38,7 +38,7 @@ pub(super) fn increment(program: &Program, at: Span) -> FuncDef {
     function
 }
 
-impl<R: FnMut(&str) -> super::Lookup> Loader<R> {
+impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
     pub(super) fn link_be_bytes(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
         if name != BYTES || scope.names.functions.contains_key(name) {
             return false;

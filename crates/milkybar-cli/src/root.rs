@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{self, Read as _};
 
-use milkybar_lang::preview::Lookup;
+use milkybar_lang::preview::ModuleText;
 use milkybar_lang::{SourceMap, Span, module};
 
 pub(crate) const STDIN_DISPLAY: &str = "<stdin>";
@@ -12,7 +12,7 @@ pub(crate) struct Unread {
     pub is_missing: bool,
 }
 
-impl From<Unread> for Lookup {
+impl From<Unread> for ModuleText {
     fn from(unread: Unread) -> Self {
         if unread.is_missing {
             Self::Missing
@@ -54,13 +54,13 @@ pub(crate) fn logical_root(display: String) -> String {
     }
 }
 
-pub(crate) fn module_text(root: &str, text: &str, path: &str) -> Lookup {
+pub(crate) fn module_text(root: &str, text: &str, path: &str) -> ModuleText {
     if path == root {
-        Lookup::Found(text.to_string())
+        ModuleText::Found(text.to_string())
     } else if path.starts_with("std/") {
         module::std_file(path).into()
     } else {
-        read_file(path).map_or_else(Lookup::from, Lookup::Found)
+        read_file(path).map_or_else(ModuleText::from, ModuleText::Found)
     }
 }
 

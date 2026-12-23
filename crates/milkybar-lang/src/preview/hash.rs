@@ -479,7 +479,7 @@ pub(crate) fn linked(name: &str) -> Option<Option<Curve>> {
     (member == crate::HASH_SCALAR).then_some(Some(curve))
 }
 
-impl<R: FnMut(&str) -> super::Lookup> Loader<R> {
+impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
     pub(super) fn refuse_hash_functions(&mut self, funcs: &[ast::FuncDef]) {
         let reserved = funcs.iter().filter(|f| RESERVED.contains(&&*f.name));
         self.errors.extend(reserved.map(|f| {
