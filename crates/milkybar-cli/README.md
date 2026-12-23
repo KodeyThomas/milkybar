@@ -28,9 +28,10 @@ milkybar explain L0203
 meaning. If no command reports it any more, `explain` says so.
 
 One mistake gives one diagnostic: an unknown name is reported at its first
-use only, and the protocol parser stops at the first syntax error. In the
-implementation language a `let` that failed silences later uses of its name,
-and the parser resumes at the next item, so a later syntax error is a new one.
+use only, and a `let` that failed silences later uses of its name. The tokens
+of a file are read first, and each unexpected character is reported. The parser
+runs after that and stops at the first syntax error in a file, so a later one is
+only reported once that one is fixed.
 
 When stderr is a terminal, diagnostics are drawn with `annotate-snippets`,
 with the code in the title (`error[L0203]: ...`) and a pointer to

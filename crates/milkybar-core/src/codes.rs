@@ -248,7 +248,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_SYNTAX,
         title: "syntax error",
-        explanation: "The parser expected one token and found another; the message says what it expected. The parser resumes at the next item, so later errors are reported too.",
+        explanation: "The parser expected one token and found another; the message says what it expected. It stops at the first syntax error in a file, so a later one is only reported once this one is fixed.",
     },
     Code {
         code: LANG_TOO_DEEP,
