@@ -105,7 +105,7 @@ impl Origin<'_> {
             let program = if self.is_own(&f.name) { self.label } else { "" };
             return Some((module.into(), f.name.clone(), program.into()));
         }
-        let (of, name) = named.unwrap_or((module, &f.name));
+        let (of, name) = named.unwrap_or((module, f.name.as_str()));
         let of = of.strip_prefix("std/").unwrap_or(of);
         assert_eq!((of, name), (module, item), "{}: {}", self.label, f.name);
         Some((module.into(), item.into(), String::new()))
@@ -120,7 +120,7 @@ impl Origin<'_> {
             .filter_map(|name| name.split('<').next())
             .filter(|name| !name.contains("::") && !BUILTIN.contains(name))
             .collect();
-        let mut parts = name.split(|c| "<>,[]; ".contains(c));
+        let mut parts = name.split(['<', '>', ',', '[', ']', ';', ' ']);
         name.contains('$') || parts.any(|part| declared.contains(part))
     }
 
