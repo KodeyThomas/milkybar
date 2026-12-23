@@ -21,7 +21,7 @@ Keep protocol-specific syntax for roles, steps, sends, verification and goals. P
 | `A -> B: x;` and `fn f() -> T` | Parse the arrow by enclosing production. |
 | Existing identifiers such as `role` in ordinary functions | Use contextual keywords where reserving a word would invalidate old programs. |
 
-Review the current [implementation tokens](../../crates/milkybar-lang/src/token.rs) before each conversion.
+Review the [tokens of the shared scanner](../../crates/milkybar-source/src/scan.rs) before each conversion.
 
 ## Pull requests and tests
 

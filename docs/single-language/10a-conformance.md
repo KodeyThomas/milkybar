@@ -59,7 +59,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
-| releases | [milkybar-proto/tests/secrecy_messages.rs](../../crates/milkybar-proto/tests/secrecy_messages.rs), most programs also in the legacy frontend, with the same codes and sites |
+| releases | [milkybar-proto/tests/secrecy_messages.rs](../../crates/milkybar-proto/tests/secrecy_messages.rs), most programs also against the kept codes and sites of the legacy frontend |
 | engine | [milkybar-proto/tests/goals.rs](../../crates/milkybar-proto/tests/goals.rs), the engine on the input of a unified program |
 | messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
 | events | [milkybar-proto/tests/events.rs](../../crates/milkybar-proto/tests/events.rs), every run twice on the interpreter and on the VM under two profiles |

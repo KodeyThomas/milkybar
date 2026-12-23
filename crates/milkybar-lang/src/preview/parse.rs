@@ -33,7 +33,7 @@ use crate::preview::helper::Helper;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
-use crate::{codes, constant, lexer};
+use crate::{codes, constant, literal};
 
 use family::steps_and_family;
 use group::Algorithms;
@@ -244,8 +244,7 @@ fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
 }
 
 fn integer(token: &Token<'_>) -> Result<(Integer, Option<IntType>), Diagnostic> {
-    let (value, suffix) = lexer::integer(token.text).map_err(|errors| {
-        let mut error = errors.into_iter().next().expect("a literal has an error");
+    let (value, suffix) = literal::integer(token.text).map_err(|mut error| {
         let start = token.span.start;
         error.span = Span::new(start + error.span.start, start + error.span.end);
         error

@@ -330,18 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn the_contracts_are_the_same_through_the_legacy_frontend() {
-        let legacy = SOURCES.map(|path| {
-            let loaded = milkybar_lang::compile_root(path, module::std_file);
-            loaded.program.expect(path)
-        });
-        let legacy = forms(legacy.into()).unwrap();
-        for ((name, ..), (old, new)) in PRIMS.iter().zip(legacy.iter().zip(&*CANONICAL)) {
-            assert!(old == new, "{name}");
-        }
-    }
-
-    #[test]
     fn an_incomplete_contract_names_what_failed() {
         let broken = checked(|path| match path {
             "std/sha512.mb" => None,

@@ -43,7 +43,7 @@ use crate::span::{Diagnostic, Severity, Span};
 use crate::types::{Bits, Label, Type, WordModulus};
 use crate::u256::U256;
 use crate::value::bytes_words;
-use crate::wide::{DEFAULT_INTEGER_BITS, Wide, WideInt};
+use crate::wide::{Wide, WideInt};
 
 use family::{Origin, Party};
 use generic::{Argument, Binding, Instance, StructInstance};
@@ -66,23 +66,6 @@ pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
 const SHIFT_AMOUNT: &str = "shift amount must be an unsigned integer";
 
-pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
-    if !ast.imports.is_empty() {
-        return Err(ast.imports.iter().map(unresolved_import).collect());
-    }
-    let (ast, slots) = crate::module::link(ast.clone())?;
-    check_ordered(&ast, &slots, DEFAULT_INTEGER_BITS)
-}
-
-pub(crate) fn check_mixed(
-    ast: &ast::Program,
-    templates: &[Template],
-    protocols: &[Written],
-    max_integer_bits: u64,
-) -> Result<Mixed, Vec<Diagnostic>> {
-    check_program(ast, None, templates, protocols, max_integer_bits)
-}
-
 pub(crate) fn check_again(
     ast: &ast::Program,
     known_instances: &[NamedInstance],
@@ -90,7 +73,7 @@ pub(crate) fn check_again(
     proven_fields: &[ir::FieldDef],
     max_integer_bits: u64,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
-    let mut checker = Checker::<u64>::new(ast, None, max_integer_bits);
+    let mut checker = Checker::<u64>::new(ast, max_integer_bits);
     checker.known_instances = known_instances;
     checker.operations = operations;
     checker.proven_fields = proven_fields;
@@ -98,9 +81,8 @@ pub(crate) fn check_again(
     checker.run(&[]).map(|checked| checked.program)
 }
 
-fn check_program(
+pub(crate) fn check_mixed(
     ast: &ast::Program,
-    field_slots: Option<&[usize]>,
     templates: &[Template],
     protocols: &[Written],
     max_integer_bits: u64,
@@ -111,14 +93,14 @@ fn check_program(
         || !ast.impls.is_empty()
         || !templates.is_empty();
     if !is_generic {
-        return Checker::<u64>::new(ast, field_slots, max_integer_bits).run(protocols);
+        return Checker::<u64>::new(ast, max_integer_bits).run(protocols);
     }
     let Mixed {
         program: definitions,
         operations,
         ..
     } = {
-        let mut checker = Checker::<NormalForm>::new(ast, field_slots, max_integer_bits);
+        let mut checker = Checker::<NormalForm>::new(ast, max_integer_bits);
         checker.templates = templates;
         checker.run(protocols)?
     };
@@ -133,7 +115,7 @@ fn check_program(
         audit.diagnostics.retain(is_leak);
         return Err(audit.diagnostics);
     }
-    let mut checker = Checker::<u64>::new(ast, field_slots, max_integer_bits);
+    let mut checker = Checker::<u64>::new(ast, max_integer_bits);
     checker.templates = templates;
     checker.proven_fields = &definitions.fields;
     checker.operations = operations;
@@ -141,23 +123,6 @@ fn check_program(
     checked.program.warnings = definitions.warnings;
     checked.program.generic = audit;
     Ok(checked)
-}
-
-pub(crate) fn check_ordered(
-    ast: &ast::Program,
-    slots: &[usize],
-    max_integer_bits: u64,
-) -> Result<ir::Program, Vec<Diagnostic>> {
-    check_program(ast, Some(slots), &[], &[], max_integer_bits).map(|checked| checked.program)
-}
-
-fn unresolved_import(i: &ast::Import) -> Diagnostic {
-    Diagnostic::error(
-        codes::IMPORT_NOT_FOUND,
-        format!("import not found: \"{}\"", i.path),
-        i.span,
-    )
-    .with_help("a program with imports is loaded by `compile_root`")
 }
 
 fn const_words(v: &ConstValue) -> u64 {
@@ -372,7 +337,6 @@ struct ExprFlow<'s, N> {
 
 struct Checker<'a, N> {
     ast: &'a ast::Program,
-    field_slots: Option<&'a [usize]>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 
@@ -424,7 +388,6 @@ struct Checker<'a, N> {
 
     consts: Vec<ir::ConstDef<N>>,
     const_ids: HashMap<String, usize>,
-    visible_consts: usize,
 
     settled: HashSet<Item>,
     unsettled: bool,
@@ -448,10 +411,9 @@ struct Checker<'a, N> {
 }
 
 impl<'a, N: Size> Checker<'a, N> {
-    fn new(ast: &'a ast::Program, field_slots: Option<&'a [usize]>, max_integer_bits: u64) -> Self {
+    fn new(ast: &'a ast::Program, max_integer_bits: u64) -> Self {
         Self {
             ast,
-            field_slots,
             max_integer_bits,
             errors: Vec::new(),
             warnings: Vec::new(),
@@ -494,7 +456,6 @@ impl<'a, N: Size> Checker<'a, N> {
             field_ok: Vec::new(),
             consts: Vec::new(),
             const_ids: HashMap::new(),
-            visible_consts: usize::MAX,
             settled: HashSet::new(),
             unsettled: false,
             fn_sigs: HashMap::new(),
@@ -517,10 +478,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         self.check_struct_cycles();
         self.find_counter();
-        match self.field_slots {
-            Some(slots) => self.eval_consts(slots),
-            None => self.eval_consts_by_need(),
-        }
+        self.eval_consts();
         let ids = &self.const_ids;
         self.consts.sort_by_key(|c| ids.get(&c.name).copied());
         if self.unsettled {
@@ -984,9 +942,6 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// `error` with the declaration of every type of `named`, or of a part of one, that has one.
     fn with_declarations(&self, mut error: Diagnostic, named: &[&Type<N>]) -> Diagnostic {
-        if !self.is_mixed() {
-            return error;
-        }
         let mut found = Vec::new();
         for ty in named {
             self.list_declarations(ty, &mut found);
@@ -1546,19 +1501,6 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
-    fn eval_consts(&mut self, slots: &[usize]) {
-        let mut fields = slots.iter().enumerate().peekable();
-        for k in 0..self.ast.consts.len() {
-            while let Some((f, _)) = fields.next_if(|&(_, &slot)| slot <= k) {
-                self.settle(Item::Field(f));
-            }
-            self.settle(Item::Const(k));
-        }
-        for (f, _) in fields {
-            self.settle(Item::Field(f));
-        }
-    }
-
     fn eval_const_decl(&mut self, c: &ast::ConstDef) {
         if c.ty.is_named(crate::USIZE) && !self.is_type(crate::USIZE) {
             if let Some(n) = self.exact_size(&c.value, "`usize` constant") {
@@ -1740,7 +1682,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     return self.eval_member(name, expected, *span);
                 }
                 let Some(value) = self.constant(name).map(|c| c.value.clone()) else {
-                    if self.field_slots.is_none() && self.const_ids.contains_key(name) {
+                    if self.const_ids.contains_key(name) {
                         return None;
                     }
                     self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
@@ -1765,14 +1707,14 @@ impl<'a, N: Size> Checker<'a, N> {
                         let r = self.eval_const(rhs, None)?;
                         (l, r)
                     }
-                    BinOp::Add if self.joins_literal(lhs, rhs) => {
+                    BinOp::Add if joins_literal(lhs, rhs) => {
                         let l = self.eval_const(lhs, Some(&Type::Bytes))?;
                         let r = self.eval_const(rhs, Some(&Type::Bytes))?;
                         (l, r)
                     }
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                         let scope = Scope::new();
-                        if self.follows_other_operand(lhs, rhs)
+                        if follows_other_operand(lhs, rhs)
                             || matches!(op, BinOp::Eq | BinOp::Ne)
                                 && !self.has_own_type(lhs, &scope)
                                 && self.has_own_type(rhs, &scope)
@@ -3560,22 +3502,6 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn is_mixed(&self) -> bool {
-        self.field_slots.is_none()
-    }
-
-    fn is_byte_literal(&self, e: &ast::Expr) -> bool {
-        self.is_mixed() && matches!(e, ast::Expr::Bytes { .. })
-    }
-
-    fn joins_literal(&self, lhs: &ast::Expr, rhs: &ast::Expr) -> bool {
-        self.is_byte_literal(lhs) || self.is_byte_literal(rhs)
-    }
-
-    fn follows_other_operand(&self, lhs: &ast::Expr, rhs: &ast::Expr) -> bool {
-        is_untyped_int_literal(lhs) || self.is_byte_literal(lhs) && !self.is_byte_literal(rhs)
-    }
-
     fn check_int(
         &mut self,
         value: &Integer,
@@ -3700,9 +3626,7 @@ impl<'a, N: Size> Checker<'a, N> {
             | BinOp::BitAnd
             | BinOp::BitOr
             | BinOp::BitXor => {
-                if op == BinOp::Add
-                    && (expected == Some(Type::Bytes) || self.joins_literal(lhs, rhs))
-                {
+                if op == BinOp::Add && (expected == Some(Type::Bytes) || joins_literal(lhs, rhs)) {
                     let l = self.check_expr(lhs, Some(Type::Bytes), scope, edges)?;
                     let r = self.check_expr(rhs, Some(Type::Bytes), scope, edges)?;
                     return Some(ir::Expr::Binary {
@@ -3851,7 +3775,7 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             BinOp::Eq | BinOp::Ne => {
                 if self.is_nat(lhs, scope)
-                    || self.follows_other_operand(lhs, rhs)
+                    || follows_other_operand(lhs, rhs)
                     || !self.has_own_type(lhs, scope) && self.has_own_type(rhs, scope)
                 {
                     let r = self.check_expr(rhs, None, scope, edges)?;
@@ -3959,6 +3883,18 @@ impl<'a, N: Size> Checker<'a, N> {
         done.insert(name.to_string());
         false
     }
+}
+
+fn is_byte_literal(e: &ast::Expr) -> bool {
+    matches!(e, ast::Expr::Bytes { .. })
+}
+
+fn joins_literal(lhs: &ast::Expr, rhs: &ast::Expr) -> bool {
+    is_byte_literal(lhs) || is_byte_literal(rhs)
+}
+
+fn follows_other_operand(lhs: &ast::Expr, rhs: &ast::Expr) -> bool {
+    is_untyped_int_literal(lhs) || is_byte_literal(lhs) && !is_byte_literal(rhs)
 }
 
 fn is_untyped_int_literal(e: &ast::Expr) -> bool {

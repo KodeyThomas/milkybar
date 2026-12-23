@@ -10,9 +10,6 @@ const PROVENANCE: &str = include_str!(concat!(
     "/tests/kept/provenance.txt"
 ));
 
-/// What a parser reads as the type at a token.
-type Read = fn(&Parser<'_>, usize) -> Result<TypePrefix, Diagnostic>;
-
 fn at(span: Span, from: usize) -> String {
     format!("{}..{}", span.start - from, span.end - from)
 }
@@ -95,12 +92,12 @@ fn show_expr(value: &Expr, from: usize) -> String {
 
 /// The type or the error at the start of `text`, outside and inside a protocol. If the type ends
 /// inside a token, also what is there and at the rest of that token after it is split.
-fn readings(text: &str, read: Read) -> Vec<Result<TypePrefix, Diagnostic>> {
+fn readings(text: &str) -> Vec<Result<TypePrefix, Diagnostic>> {
     let mut found = Vec::new();
     for in_protocol in [false, true] {
         let mut parser = scanned(text);
         parser.in_protocol = in_protocol;
-        let first = read(&parser, 0);
+        let first = parser.type_prefix(0);
         let split = match &first {
             Ok(prefix) if prefix.splits => Some(prefix.next),
             _ => None,
@@ -108,21 +105,21 @@ fn readings(text: &str, read: Read) -> Vec<Result<TypePrefix, Diagnostic>> {
         found.push(first);
         if let Some(next) = split {
             parser.split_angle(next);
-            found.push(read(&parser, 0));
-            found.push(read(&parser, next));
+            found.push(parser.type_prefix(0));
+            found.push(parser.type_prefix(next));
         }
     }
     found
 }
 
-/// The texts of a group and what `read` finds in them, as counts and SHA-256 digests. The wording
-/// of the errors has its own digest.
-fn summary(name: &str, texts: &[String], read: Read) -> String {
+/// The texts of a group and what the parser finds in them, as counts and SHA-256 digests. The
+/// wording of the errors has its own digest.
+fn summary(name: &str, texts: &[String]) -> String {
     let (mut types, mut errors) = (0, 0);
     let (mut found, mut wording) = (String::new(), String::new());
     for text in texts {
         let _ = writeln!(found, "{text}");
-        for reading in readings(text, read) {
+        for reading in readings(text) {
             let _ = match reading {
                 Ok(prefix) => {
                     types += 1;
@@ -178,11 +175,7 @@ fn fixed() -> Vec<(String, Vec<String>)> {
 fn every_fixed_text_reads_as_kept_from_the_legacy_parser() {
     let mut kept = KEPT.lines();
     for (name, texts) in fixed() {
-        for text in &texts {
-            compare_first(text);
-        }
-        let unified = summary(&name, &texts, |parser, start| parser.type_prefix(start));
-        assert_eq!(Some(unified.as_str()), kept.next());
+        assert_eq!(Some(summary(&name, &texts).as_str()), kept.next());
     }
     assert_eq!(kept.next(), None);
 }

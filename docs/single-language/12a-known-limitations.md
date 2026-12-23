@@ -172,12 +172,6 @@ The specification excludes these. They are not planned features.
 | Floating-point numbers, unbounded integers and implicit conversions between domains | [M3](SPEC.md#supported-mathematical-domains) |
 | Type parameters of traits, and default bodies of trait functions | [M13](SPEC.md#traits-and-associated-items) |
 
-## Planned
-
-| Change | Until then |
-|---|---|
-| The [old parsers and the generator are deleted](01c-legacy-retirement.md#what-can-be-deleted) (R7) | They stay as libraries that only tests use |
-
 ## Change a limitation
 
 The change that removes a limitation deletes its row and updates the [grammar](12-grammar-reference.md) if the syntax changes. A change that adds one names the rule that allows it. A verdict never gets stronger to remove a row ([O2](SPEC.md#outcomes)).

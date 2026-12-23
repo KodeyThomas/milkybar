@@ -45,7 +45,6 @@ These belong to R7 or R8. None is a Phase 2 feature.
 
 | Work | Stage |
 |---|---|
-| Remove the old parsers and the generator, with their test evidence kept ([list](01c-legacy-retirement.md#what-can-be-deleted), [#489](https://github.com/KodeyThomas/milkybar/pull/489), [#490](https://github.com/KodeyThomas/milkybar/pull/490), [#491](https://github.com/KodeyThomas/milkybar/pull/491)) | R7 |
 | Review the open boxes and the exceptions of the [default switch](10-release.md#default-switch) | R8 |
 
 [#488](https://github.com/KodeyThomas/milkybar/pull/488) has restored the warnings for [unused imports and items](12a-known-limitations.md#unused-imports-and-items).

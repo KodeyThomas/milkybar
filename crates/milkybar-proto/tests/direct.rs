@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use common::expected::{self, Expected, without_code};
 use common::{APPROVAL, RULES, imported};
-use milkybar_lang::{Diagnostic, InterpOptions, Span, codes, ir, lexer, module, preview};
+use milkybar_lang::{Diagnostic, InterpOptions, Span, codes, ir, module, preview};
 use milkybar_lower::{
     DifferentialVerdict, EntryShape, InterpTestOutcome, LoweredSet, Lowerer, run_tests_differential,
 };
@@ -713,20 +713,16 @@ fn artifacts_do_not_depend_on_the_checkout() {
 }
 
 #[test]
-fn a_direct_run_lexes_no_generated_text() {
+fn a_direct_run_reads_only_the_files_of_its_program() {
     let root = imported();
     let files = [("approval.mb", root.as_str()), ("rules.mb", RULES)];
-    let before = lexer::lexed();
     let program = load("", &files);
     let direct = program.direct().unwrap().unwrap();
     on_both(&direct, &[]);
-    assert_eq!(lexer::lexed(), before);
     assert_eq!(
         program.sources().paths().collect::<BTreeSet<_>>(),
         BTreeSet::from(["approval.mb", "rules.mb"])
     );
-    milkybar_lang::compile(RULES).unwrap();
-    assert!(lexer::lexed() > before);
 }
 
 #[test]

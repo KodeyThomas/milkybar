@@ -1,5 +1,5 @@
 use super::counter::LEN as BE_BYTES_LEN;
-use super::{Checker, Choice, Resolved, Scope};
+use super::{Checker, Choice, Resolved, Scope, joins_literal};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
 use crate::preview::linked_primitive;
@@ -72,8 +72,7 @@ impl<N: Size> Checker<'_, N> {
             Expr::Int { ty, .. } => (*ty)?.into(),
             Expr::Bool { .. } => Type::Bool,
             Expr::Unit { .. } => Type::Unit,
-            Expr::Bytes { .. } if self.is_mixed() => return None,
-            Expr::Bytes { .. } => Type::Bytes,
+            Expr::Bytes { .. } => return None,
             Expr::Slice {
                 target,
                 lo,
@@ -97,7 +96,7 @@ impl<N: Size> Checker<'_, N> {
             Expr::Binary { op, lhs, rhs, span } => match op {
                 BinOp::And | BinOp::Or => Type::Bool,
                 _ if op.is_comparison() => Type::Bool,
-                BinOp::Add if self.joins_literal(lhs, rhs) => Type::Bytes,
+                BinOp::Add if joins_literal(lhs, rhs) => Type::Bytes,
                 BinOp::Shl | BinOp::Shr => self.known_type(lhs, scope)?,
                 BinOp::Add if self.denotes_counter(lhs, scope) => Type::Struct(self.counter?),
                 _ if self.has_interfaces() => {

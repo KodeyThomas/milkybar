@@ -240,6 +240,8 @@ fn only_the_first_syntax_error_of_a_file_is_reported() {
 #[test]
 fn l1_l3_a_malformed_value_of_a_role_is_one_error_at_its_place() {
     let before = "protocol P { role A { let x = ";
+    let too_wide = format!("0x1{}", "0".repeat(16_384));
+    let too_wide = too_wide.as_str();
     for (value, stage, code, site) in [
         ("@", Stage::Parse, codes::UNEXPECTED_CHAR, "@"),
         ("é", Stage::Parse, codes::UNEXPECTED_CHAR, "é"),
@@ -247,11 +249,25 @@ fn l1_l3_a_malformed_value_of_a_role_is_one_error_at_its_place() {
         ("0xzz", Stage::Parse, codes::BAD_INT_LITERAL, "0x"),
         ("0xabc", Stage::Parse, codes::BAD_INT_LITERAL, "0xabc"),
         ("0x00ff", Stage::Parse, codes::BAD_INT_LITERAL, "0x00ff"),
+        ("0X", Stage::Parse, codes::BAD_INT_LITERAL, "0X"),
+        ("0x_ff", Stage::Parse, codes::BAD_INT_LITERAL, "0x_ff"),
+        ("0x1fu7", Stage::Parse, codes::BAD_INT_LITERAL, "u7"),
+        (too_wide, Stage::Parse, codes::BAD_INT_LITERAL, too_wide),
         ("0b", Stage::Parse, codes::BAD_INT_LITERAL, "0b"),
+        ("0B", Stage::Parse, codes::BAD_INT_LITERAL, "0B"),
+        ("0b_", Stage::Parse, codes::BAD_INT_LITERAL, "0b_"),
+        ("0b2", Stage::Parse, codes::BAD_INT_LITERAL, "0b"),
+        ("0b1f", Stage::Parse, codes::BAD_INT_LITERAL, "0b1f"),
         ("0b12", Stage::Parse, codes::SYNTAX, "2"),
         ("1_", Stage::Parse, codes::BAD_INT_LITERAL, "1_"),
+        ("1__0", Stage::Parse, codes::BAD_INT_LITERAL, "1__0"),
+        ("1_u8", Stage::Parse, codes::BAD_INT_LITERAL, "1_"),
+        ("1u", Stage::Parse, codes::BAD_INT_LITERAL, "u"),
         ("1u7", Stage::Parse, codes::BAD_INT_LITERAL, "u7"),
+        ("1U8", Stage::Parse, codes::BAD_INT_LITERAL, "U8"),
+        ("1e5", Stage::Parse, codes::BAD_INT_LITERAL, "1e5"),
         ("12abc", Stage::Parse, codes::BAD_INT_LITERAL, "12abc"),
+        ("12abz", Stage::Parse, codes::BAD_INT_LITERAL, "12ab"),
         (r#""\q""#, Stage::Parse, codes::BAD_ESCAPE, r"\q"),
         (r#""\é""#, Stage::Parse, codes::BAD_ESCAPE, r"\é"),
         (r#"b"\é""#, Stage::Parse, codes::BAD_ESCAPE, r"\é"),
