@@ -198,7 +198,7 @@ A protocol can declare a primitive, or call the module behind it. They aren't in
 | `kem Q = dhkem_x25519_hkdf_sha256;` | `std/dhkem_x25519_hkdf_sha256.mb` | A declared failure rejects the entry. A library failure sets `ok` to false. |
 | `sig S = ecdsa_secp256k1;` | None | `check` accepts it, but the protocol can't be built or run ([Y11](SPEC.md#declared-primitives)). `std/ecdsa_secp256k1.mb` runs as ordinary code. |
 
-`scan` has a symbolic theory for declarations. A library call that uses arrays, integers, branches or loops isn't in the [engine input](SPEC.md#values-outside-the-engine-input), so every goal of that protocol is `UNSUPPORTED` ([K2](SPEC.md#values-outside-the-engine-input)). Use declarations when you have goals. The library calls suit tests, pure functions and [role templates](SPEC.md#which-participant-is-this), which can't use declared primitives.
+`scan` has a symbolic theory for declarations. A library call that uses arrays, integers, branches or loops isn't in the [engine input](SPEC.md#values-outside-the-engine-input), so every goal of that protocol is `UNSUPPORTED` ([K2](SPEC.md#values-outside-the-engine-input)). Use declarations when you have goals. Even then, only secrecy goals can be `HOLDS` ([limitations](12a-known-limitations.md#protocols-with-steps)). The library calls suit tests, pure functions and [role templates](SPEC.md#which-participant-is-this), which can't use declared primitives.
 
 ## Mathematics
 
@@ -352,7 +352,7 @@ Comparison with results produced elsewhere:
 
 [check-lower-libs.sh](../../scripts/check-lower-libs.sh) also samples constant-time behaviour of `emul`, `pmul`, the signing and key functions, `ecdh_shared` and `decaps`. A clean sample isn't a proof.
 
-The VM runs these tests without extra options. Curve, signature and X25519 code can exceed the interpreter's default budget, which reports `limited`, not a wrong result ([interpreter budget](12a-known-limitations.md#interpreter-budget)).
+The VM runs these tests without extra options. On the interpreter, some tests of the curve, signature and `prims` files run out of the default fuel. That's a budget failure, not a wrong result ([interpreter budget](12a-known-limitations.md#interpreter-budget)).
 
 ## Proposed, not available
 
