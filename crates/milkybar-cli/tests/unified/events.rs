@@ -204,6 +204,16 @@ fn a_role_family_runs_the_same_from_a_source_and_from_its_build() {
 }
 
 /// Each change of the manifest, with its digest updated, is refused for its reason.
+/// Puts `changed` in the place of the manifest `original`, with its digest in `build.json`.
+fn replace_manifest(dir: &Path, protocol: &str, original: &str, changed: &str) {
+    fs::write(dir.join(format!("{protocol}.manifest.json")), changed).unwrap();
+    let path = dir.join("build.json");
+    let build = fs::read_to_string(&path).unwrap();
+    let digests = [original, changed].map(|text| sha256_hex(text.as_bytes()));
+    assert!(build.contains(&digests[0]));
+    fs::write(&path, build.replace(&digests[0], &digests[1])).unwrap();
+}
+
 fn refuses_changes(
     ws: &Workspace,
     dir: &Path,
@@ -213,18 +223,12 @@ fn refuses_changes(
 ) {
     let path = dir.join(format!("{protocol}.manifest.json"));
     let manifest = fs::read_to_string(&path).unwrap();
-    let build = fs::read_to_string(dir.join("build.json")).unwrap();
     for (from, to, reason) in changes {
         assert!(manifest.contains(from), "{from}");
         let changed = manifest.replacen(from, to, 1);
-        fs::write(&path, &changed).unwrap();
-        let digests = [&manifest, &changed].map(|text| sha256_hex(text.as_bytes()));
-        fs::write(
-            dir.join("build.json"),
-            build.replace(&digests[0], &digests[1]),
-        )
-        .unwrap();
+        replace_manifest(dir, protocol, &manifest, &changed);
         let out = ws.run(run);
+        replace_manifest(dir, protocol, &changed, &manifest);
         let errors = text(&out);
         assert_eq!(out.status.code(), Some(1), "{to}: {errors}");
         assert!(
@@ -588,6 +592,135 @@ fn o9_an_event_manifest_records_the_entry_limits_and_is_closed() {
         ),
     ];
     refuses_changes(&ws, &dir, "Jobs", run, &changes);
+}
+
+/// The fields that `milkybar-event-manifest-1` did not have before role families.
+const FAMILY_FIELDS: [&str; 6] = [
+    "max_role_instances",
+    "size",
+    "imports",
+    "takes_index",
+    "takes_sender",
+    "member",
+];
+
+fn without(json: &Json, fields: &[&str]) -> Json {
+    match json {
+        Json::Obj(map) => Json::Obj(
+            (map.iter())
+                .filter(|(key, _)| !fields.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), without(value, fields)))
+                .collect(),
+        ),
+        Json::Arr(items) => Json::Arr(items.iter().map(|item| without(item, fields)).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `manifest` with the policies of the compilers before `fifo-v1`.
+fn with_replay_only(manifest: &Json) -> Json {
+    let Json::Obj(mut fields) = manifest.clone() else {
+        panic!("{manifest}");
+    };
+    fields.insert("policies".into(), Json::Arr(vec!["replay-v1".into()]));
+    Json::Obj(fields)
+}
+
+#[test]
+fn r5_a_build_with_an_earlier_event_layout_is_unsupported() {
+    let ws = workspace("events-earlier");
+    ws.write("reconstruct.mb", &example("reconstruct.mb"));
+    ws.write(
+        "draws.mb",
+        "protocol Draws { role A { state secret s: u8 = random(u8);
+            on timeout { let d = random(u8); set s = d; send declassify(d, \"sent\") to B; } }
+            role B { on receive(x: u8) from A {} } }",
+    );
+    for (root, protocol) in [
+        ("jobs.mb", "Jobs"),
+        ("reconstruct.mb", "Reconstruct"),
+        ("draws.mb", "Draws"),
+    ] {
+        ws.passes(&format!("build {root} --unified --out out"));
+        let copy = format!("{protocol}-copy");
+        let dir = ws.copy_selected(&format!("out/{protocol}"), &copy);
+        let current = fs::read_to_string(dir.join(format!("{protocol}.manifest.json"))).unwrap();
+        let before_fifo = with_replay_only(&Json::parse(&current).unwrap());
+        let mut layouts = vec![(before_fifo.to_string(), "before `fifo-v1`")];
+        if protocol != "Reconstruct" {
+            let before_families = without(&before_fifo, &FAMILY_FIELDS);
+            layouts.push((before_families.to_string(), "before role families"));
+        }
+        for (earlier, reason) in layouts {
+            replace_manifest(&dir, protocol, &current, &earlier);
+            ws.assert_unsupported_build(&copy, &format!("{reason}; rebuild from source"));
+            replace_manifest(&dir, protocol, &earlier, &current);
+        }
+        let run = format!("run {copy} --unified --events jobs.events.json");
+        let output = text(&ws.run(&run));
+        assert!(!output.contains("V0004"), "{output}");
+    }
+}
+
+#[test]
+fn r5_a_damaged_event_manifest_is_not_taken_for_an_earlier_layout() {
+    let ws = workspace("events-damaged");
+    ws.passes("build jobs.mb --unified --out out");
+    let dir = ws.copy_selected("out/Jobs", "copy");
+    let path = dir.join("Jobs.manifest.json");
+    let current = fs::read_to_string(&path).unwrap();
+    let json = Json::parse(&current).unwrap();
+    let run = "run copy --unified --events jobs.events.json";
+    let fails = |reason: &str| {
+        let stream = ws.stream(run);
+        assert_eq!(statuses(&stream), ["failed", "skipped"], "{reason}");
+        let message = &stream.diagnostics[0].message;
+        assert!(message.contains(reason), "{message}");
+        assert!(!message.contains("rebuild"), "{message}");
+    };
+
+    let before_families = without(&with_replay_only(&json), &FAMILY_FIELDS).to_string();
+    fs::write(&path, &before_families).unwrap();
+    fails("`Jobs.manifest.json` does not match its recorded digest");
+    fs::write(&path, &current).unwrap();
+
+    let mut damaged: Vec<(String, String)> = (FAMILY_FIELDS.into_iter())
+        .map(|field| {
+            let reason = format!("missing field `{field}`");
+            (without(&json, &[field]).to_string(), reason)
+        })
+        .collect();
+    damaged.push((
+        without(&json, &FAMILY_FIELDS).to_string(),
+        "missing field `max_role_instances`".into(),
+    ));
+    let changes = [
+        ("\"draw_len\":64", "\"draw_len\":64,\"extra\":1", "extra"),
+        (
+            "\"takes_now\":false",
+            "\"takes_now\":false,\"takes_index\":false",
+            "max_role_instances",
+        ),
+        (
+            "\"max_entry_sends\":4096",
+            "\"max_entry_sends\":4097",
+            "max_role_instances",
+        ),
+        ("\"persistent\":true,", "", "max_role_instances"),
+    ];
+    for (from, to, field) in changes {
+        assert!(before_families.contains(from), "{from}");
+        damaged.push((
+            before_families.replacen(from, to, 1),
+            format!("field `{field}`"),
+        ));
+    }
+    for (changed, reason) in damaged {
+        replace_manifest(&dir, "Jobs", &current, &changed);
+        fails(&reason);
+        replace_manifest(&dir, "Jobs", &changed, &current);
+    }
+    ws.passes(run);
 }
 
 #[test]
