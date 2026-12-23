@@ -224,7 +224,7 @@ fn workloads() -> Vec<Workload> {
         (
             "keccak_f flat",
             &["examples/lang/keccak_flat.mb"],
-            "keccak_f([a as u64; 25])[0] as u256",
+            "keccak_f([(a & 0xFFFFFFFFFFFFFFFFu256) as u64; 25])[0] as u256",
         ),
         (
             "modmul256 mulmod",
