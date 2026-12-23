@@ -18,6 +18,10 @@ use std::path::{Path, PathBuf};
 use common::{protocol_files, repo_root, run_at_repo_root, temp_path, text};
 use json::Json;
 use meaning::judge_all;
+use milkybar_core::parser;
+use milkybar_lang::{Severity, secrecy};
+use milkybar_proto::artifact::prepare;
+use milkybar_proto::{generate, program_line};
 use stream::{Site, Stream, assert_build_manifest};
 
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
@@ -65,8 +69,8 @@ const UNAVAILABLE: [(&str, Place); 2] = [
 
 const DEPENDS_ON_A_SECRET: &str = "the `public` value depends on a secret";
 
-/// E3, Y5: `compile` refuses the code generated for these roots, which send a ciphertext or a tag
-/// under a secret key or check a signature. The labels of the unified language make both public.
+/// E3: `compile` refuses the code generated for these roots at the operations that
+/// `only_a_sent_nonce_or_a_signed_product_stopped_compile` names, whose operands E3 makes public.
 const RELEASED: [(&str, &str); 6] = [
     ("primitives/kdf_confusion.mb", DEPENDS_ON_A_SECRET),
     ("primitives/kdf_labels.mb", DEPENDS_ON_A_SECRET),
@@ -377,6 +381,44 @@ fn every_converted_root_builds_or_is_refused_for_a_listed_reason() {
         .collect();
     assert!(gone.is_empty(), "listed without an example: {gone:?}");
     report(&roots, inspect);
+}
+
+/// The statement of a legacy protocol behind each secrecy error in the code generated for it.
+fn generated_leaks(old: &str) -> Vec<String> {
+    let protocol = parser::parse_str(old).expect("a protocol");
+    let generated = generate(&protocol).expect("generated code");
+    let prepared = prepare(&generated).expect("typed code");
+    (secrecy::check(prepared.program()).iter())
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| {
+            let line = program_line(prepared.source(), d.span);
+            let at = generated
+                .span_at(line)
+                .expect("a statement of the protocol");
+            let line = old.lines().nth(at.line_col(old).0 - 1);
+            line.expect("a line of the protocol").trim().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn only_a_sent_nonce_or_a_signed_product_stopped_compile() {
+    let nonce = ("Client -> Server: n;", "nonce n = random", "let n = random");
+    let product = (
+        "let t = S.sign(ssk, \"dh\", e);",
+        "let e = es * G",
+        "public e = es * G",
+    );
+    for (root, _) in RELEASED {
+        let is_signed = root == "primitives/signed_dh_bip340.mb";
+        let (stopped, from, to) = if is_signed { product } else { nonce };
+        let path = repo_root().join(OLD_TEXTS).join(root);
+        let old = fs::read_to_string(path).expect("an old text");
+        assert_eq!(generated_leaks(&old), [stopped], "{root}");
+        assert_eq!(old.matches(from).count(), 1, "{root}");
+        let public = old.replace(from, to);
+        assert_eq!(generated_leaks(&public), [""; 0], "{root}");
+    }
 }
 
 #[test]
