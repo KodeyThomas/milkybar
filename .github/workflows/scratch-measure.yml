@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  REVS: "4436ba50c"
+  REVS: "f69c3c5a7b9a104f3c4fc084ecd8c59ce41610ae"
 
 jobs:
   measure:
