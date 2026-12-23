@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milkybar debugger, GUI mockup</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<div class="app">
+<header class="head">
+<div><button class="btn quiet sq" data-key="b" data-act="side" data-ico="side" title="Sidebar (b)" aria-label="Show or hide the sidebar"></button><span class="file">schnorr.mb</span><span class="slash">/</span><button class="btn quiet casename" data-act="cases" title="Choose a case (j, k)"><span></span></button></div>
+<div class="seg" role="group" aria-label="View"><button class="vt" data-key="1" data-view="messages">Messages <kbd>1</kbd></button><button class="vt" data-key="2" data-view="code">Code <kbd>2</kbd></button><button class="vt" data-key="3" data-view="compare">Compare <kbd>3</kbd></button></div>
+<div class="end"><span class="oc" aria-live="polite"></span><button class="btn" data-key="⌘k /" data-act="palette" aria-label="Commands"><span class="cmdt">Commands</span><kbd>⌘K</kbd></button><button class="btn quiet sq" data-key="t" data-act="theme" data-ico="theme" title="Light or dark (t)" aria-label="Light or dark"></button><button class="btn quiet sq" data-key="i" data-act="insp" data-ico="insp" title="Explanation (i)" aria-label="Show or hide the explanation"></button></div>
+</header>
+<nav class="side" aria-label="Goals and cases"></nav>
+<main class="panel"><div class="view"></div><aside class="insp" aria-label="Explanation"></aside></main>
+<footer class="dock">
+<div class="ctl"><div class="play"><button class="btn quiet sq" data-key="Home" data-act="first" data-ico="first" title="Start (Home)" aria-label="Go to the start"></button><button class="btn quiet sq" data-key="ArrowLeft" data-act="prev" data-ico="prev" title="Step back (←)" aria-label="Step back"></button><button class="prism" data-key="space" data-act="play"><span class="ic"></span><span class="lb">Play</span><kbd>space</kbd></button><button class="btn quiet sq" data-key="ArrowRight" data-act="next" data-ico="next" title="Step forward (→)" aria-label="Step forward"></button><button class="btn quiet sq" data-key="f End" data-act="last" data-ico="last" title="Where it ends (f)" aria-label="Go to where it ends"></button></div><span class="keys"><kbd data-key="ArrowLeft">←</kbd><kbd data-key="ArrowRight">→</kbd></span>
+<div class="seg sm" role="group" aria-label="Step by"><button data-unit="0">Message</button><button data-unit="1">Line</button><button data-unit="2">Operation</button><button data-unit="3">Instruction</button></div><span class="keys"><kbd data-key="ArrowUp">↑</kbd><kbd data-key="ArrowDown">↓</kbd></span><span class="where"></span><span class="pos num"></span><button class="btn quiet" data-key="?" data-act="help">Keys <kbd>?</kbd></button></div>
+<div class="track" title=""></div>
+<div class="zoom"><span class="who"></span><div class="blocks"></div><span class="leg"><i></i>stack differs from the honest run</span></div>
+</footer>
+</div>
+<div class="rev"><p>Mockup. Every value, stack and instruction was recorded from a real run; state packing keeps only its first 14 instructions.</p><a href="components.html">Components</a><button id="nadd" aria-pressed="false">Add note</button><button id="ncount">Notes</button><button id="ncopy">Copy notes</button></div>
+<form id="nform" hidden><label class="sr" for="ntext">Note</label><textarea id="ntext" rows="3" placeholder="What works, what doesn't?"></textarea><div><button class="btn" type="submit">Save</button><button class="btn quiet" type="button" id="ncancel">Cancel</button></div></form>
+<section id="nlist" aria-label="Notes" hidden><div id="nitems"></div><button class="btn quiet" id="nclose">Close</button></section>
+<script type="application/octet-stream" id="data">/*DATA*/</script>
+<script>/*LIGHT*/</script>
+<script>/*JS*/</script>
+</body>
+</html>

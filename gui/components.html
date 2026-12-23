@@ -1,0 +1,918 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milkybar debugger, components</title>
+<link rel="stylesheet" href="gui.css">
+<link rel="stylesheet" href="sheet.css">
+</head>
+<body>
+<header class="cs-top"><h1>Milkybar debugger components</h1><span class="cs-n num" aria-live="polite"></span><a class="btn quiet" href="debugger.html">Open the debugger</a><button class="btn quiet sq" data-key="t" id="theme" title="Light or dark (t)" aria-label="Light or dark"></button><button class="btn" data-key="y" id="copy">Copy feedback <kbd>y</kbd></button></header>
+<div class="cs">
+<nav class="cs-nav" aria-label="Components"></nav>
+<main class="cs-main">
+<div class="cs-intro">
+  <p>Four rules hold the design together. <b>Colour belongs to the protocol</b>, so the app itself has none. <b>Red is altered.</b> <b>White is where you are</b>, or black in the light theme. And there is <b>one key that glows</b>, which is Play.</p>
+  <p class="cs-how"></p>
+</div>
+
+<section class="cs-c" id="colour" data-group="Foundations">
+  <h2>Colour</h2>
+  <p>The app has no colour of its own. Each protocol value has one, and it keeps it everywhere: on the wire, in the code, on the timeline.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Values</span>
+      <div>
+        <div class="sw6">
+          <div style="background:var(--v-X)"><b>X</b>public key</div>
+          <div style="background:var(--v-x)"><b>x</b>secret key</div>
+          <div style="background:var(--v-k)"><b>k</b>nonce</div>
+          <div style="background:var(--v-R)"><b>R</b>commitment</div>
+          <div style="background:var(--v-c)"><b>c</b>challenge</div>
+          <div style="background:var(--v-s)"><b>s</b>response</div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Verdicts</span>
+      <div>
+        <div class="cs-line">
+          <span class="mark ok"><i class="dot ok"></i>holds</span>
+          <span class="mark bad"><i class="dot bad"></i>violated</span>
+          <span class="mark warn"><i class="dot warn"></i>unknown, or stops</span>
+          <span class="mark t2"><i class="dot"></i>vacuous</span>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Surfaces</span>
+      <div>
+        <div class="greys">
+          <div style="background:var(--shell)">window</div>
+          <div style="background:var(--panel)">panel</div>
+          <div style="background:var(--rail)">explanation</div>
+          <div style="background:var(--raised)">over the window</div>
+          <div style="background:var(--cap)">key</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="type" data-group="Foundations">
+  <h2>Type</h2>
+  <p>Geist for everything you read, Ioskeley Mono for everything the machine reads. Five sizes, and weight does the rest.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>22, headline</span>
+      <div><span class="t1" style="font-size:22px;line-height:27px;font-weight:600;letter-spacing:-.02em">Verifier accepted values that Prover never sent</span></div>
+    </div>
+    <div class="cs-r">
+      <span>20, the equation</span>
+      <div><span class="t1" style="font:500 20px/26px var(--mono);letter-spacing:-.01em"><span class="mono ink-s">s′</span><span class="mono">·G</span> <span class="mono t3">==</span> <span class="mono ink-R">R′</span><span class="mono"> + </span><span class="mono ink-c">c</span><span class="mono">·</span><span class="mono ink-X">X</span></span></div>
+    </div>
+    <div class="cs-r">
+      <span>14, explanation</span>
+      <div><span style="font-size:14px;line-height:21px">Line 37 checks that s fits the R and c that Verifier holds. It never checks that both sides saw the same values.</span></div>
+    </div>
+    <div class="cs-r">
+      <span>13, controls</span>
+      <div><span class="t1" style="font-weight:500">Copy as a patch</span></div>
+    </div>
+    <div class="cs-r">
+      <span>12, detail and code</span>
+      <div><span style="font-size:12px">no attack in 8,000 configurations</span> &nbsp; <span class="mono t1" style="font-size:12px">assert s * G == R + c * X;</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="play" data-group="Controls">
+  <h2>Play key</h2>
+  <p>The one key that glows, after the Scrolltide button. Light fills its rim as messages arrive, and turns red if the run breaks a goal. Press it to play.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Press it</span>
+      <div>
+        <div class="cs-line">
+          <button class="prism" data-prism="live"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6l7.6-4.8z"></path></svg></span><span class="lb">Play</span><kbd>space</kbd></button>
+          <span class="t3" style="font-size:12px">A wave runs round the rim, then the light fills in as messages arrive.</span>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Nothing has run</span>
+      <div>
+        <button class="prism" data-prism="none"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6l7.6-4.8z"></path></svg></span><span class="lb">Play</span><kbd>space</kbd></button>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>c has arrived</span>
+      <div>
+        <button class="prism" data-prism="part"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6l7.6-4.8z"></path></svg></span><span class="lb">Play</span><kbd>space</kbd></button>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Run finished</span>
+      <div>
+        <button class="prism" data-prism="ddd"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6l7.6-4.8z"></path></svg></span><span class="lb">Play</span><kbd>space</kbd></button>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Agreement violated</span>
+      <div>
+        <button class="prism" data-prism="sds"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6l7.6-4.8z"></path></svg></span><span class="lb">Play</span><kbd>space</kbd></button>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Playing</span>
+      <div>
+        <button class="prism" data-prism="playing"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 3.5h2.6v9H4.5zM8.9 3.5h2.6v9H8.9z"></path></svg></span><span class="lb">Pause</span><kbd>space</kbd></button>
+      </div>
+    </div>
+    <div class="cs-pick">
+      <span>Rim</span>
+      <div class="seg sm">
+        <button data-opt="0" aria-pressed="true">Follows the run</button>
+        <button data-opt="1" aria-pressed="false">Always flowing</button>
+        <button data-opt="2" aria-pressed="false">Quiet until hover</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="keys" data-group="Controls">
+  <h2>Keys</h2>
+  <p>A key you can press on its own is drawn as a cap. Inside a button it is a quiet suffix. Press any of these on your keyboard and the one on screen goes down too.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Caps</span>
+      <div>
+        <div class="cs-line">
+          <kbd data-key="ArrowLeft">←</kbd>
+          <kbd data-key="ArrowRight">→</kbd>
+          <kbd data-key="ArrowUp">↑</kbd>
+          <kbd data-key="ArrowDown">↓</kbd>
+          <kbd data-key="f">f</kbd>
+          <kbd data-key="Home">Home</kbd>
+          <kbd data-key="?">?</kbd>
+          <kbd data-key="⌘k">⌘K</kbd>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Keys that change a value</span>
+      <div>
+        <div class="cs-line">
+          <kbd data-key="r" class="ink-R">r</kbd>
+          <kbd data-key="c" class="ink-c">c</kbd>
+          <kbd data-key="s" class="ink-s">s</kbd>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Inside a control</span>
+      <div>
+        <div class="cs-line">
+          <button class="btn " data-key="⌘k">Commands <kbd>⌘K</kbd></button>
+          <button class="btn quiet" data-key="y">Copy <kbd>y</kbd></button>
+          <button class="btn " data-key="ArrowLeft">Go back to it <kbd>←</kbd></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-pick">
+      <span>Keys in buttons</span>
+      <div class="seg sm">
+        <button data-opt="0" aria-pressed="true">Quiet suffix</button>
+        <button data-opt="1" aria-pressed="false">Boxed cap</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="buttons" data-group="Controls">
+  <h2>Buttons</h2>
+  <p>Flat, one shape, no outline. Quiet buttons have no fill until you point at them.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Default</span>
+      <div>
+        <div class="cs-line">
+          <button class="btn ">Copy as a patch</button>
+          <button class="btn ">See it in the code <kbd>2</kbd></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Quiet</span>
+      <div>
+        <div class="cs-line">
+          <button class="btn quiet">Fold single bytes</button>
+          <button class="btn quiet">Keys <kbd>?</kbd></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Icon</span>
+      <div>
+        <div class="cs-line">
+          <button class="btn quiet sq" aria-label="Sidebar" title="Sidebar"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"></rect><path d="M6 3v10"></path></svg></button>
+          <button class="btn quiet sq" aria-label="Start" title="Start"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.4 3.6H5v8.8H3.4zM12.6 3.6v8.8L6.2 8z"></path></svg></button>
+          <button class="btn quiet sq" aria-label="Step back" title="Step back"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.8 3.6v8.8L4.6 8z"></path></svg></button>
+          <button class="btn quiet sq" aria-label="Step forward" title="Step forward"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.2 3.6v8.8L11.4 8z"></path></svg></button>
+          <button class="btn quiet sq" aria-label="Where it ends" title="Where it ends"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11 3.6h1.6v8.8H11zM3.4 3.6v8.8L9.8 8z"></path></svg></button>
+          <button class="btn quiet sq" aria-label="Light or dark" title="Light or dark"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"></circle><path d="M8 2.8a5.2 5.2 0 0 1 0 10.4z" fill="currentColor"></path></svg></button>
+          <button class="btn quiet sq" aria-label="Explanation" title="Explanation"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"></rect><path d="M10 3v10"></path></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Unavailable</span>
+      <div>
+        <button class="btn " disabled="">Copy as a patch</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="switch" data-group="Controls">
+  <h2>Switches</h2>
+  <p>One well, one plate that slides to your choice. The attacker’s plate turns red as soon as it changes something.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Views</span>
+      <div>
+        <div class="seg ">
+          <button data-s="0" aria-pressed="true">Messages <kbd>1</kbd></button>
+          <button data-s="1" aria-pressed="false">Code <kbd>2</kbd></button>
+          <button data-s="2" aria-pressed="false">Compare <kbd>3</kbd></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Step by</span>
+      <div>
+        <div class="seg sm">
+          <button data-s="0" aria-pressed="false">Message</button>
+          <button data-s="1" aria-pressed="false">Line</button>
+          <button data-s="2" aria-pressed="true">Operation</button>
+          <button data-s="3" aria-pressed="false">Instruction</button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Attacker, on R</span>
+      <div>
+        <div class="seg sm">
+          <button data-s="0" aria-pressed="false">Deliver</button>
+          <button data-s="1" class="hot" aria-pressed="true">Add G</button>
+          <button data-s="2" class="hot" aria-pressed="false">Add X</button>
+          <button data-s="3" class="hot" aria-pressed="false">Drop</button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Attacker, on c</span>
+      <div>
+        <div class="seg sm">
+          <button data-s="0" aria-pressed="true">Deliver</button>
+          <button data-s="1" class="hot" aria-pressed="false">Add 1</button>
+          <button data-s="2" class="hot" aria-pressed="false">Drop</button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Unavailable</span>
+      <div>
+        <div class="seg sm">
+          <button disabled="" data-s="0" aria-pressed="true">Deliver</button>
+          <button disabled="" data-s="1" class="hot" aria-pressed="false">Add 1</button>
+          <button disabled="" data-s="2" class="hot" aria-pressed="false">Drop</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="select" data-group="Controls">
+  <h2>Settings</h2>
+  <p>What scan assumes. The browser’s own menu opens, so it works the way you expect.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>In the sidebar</span>
+      <div>
+        <div class="side1">
+          <div class="set">
+            <span style="flex:1">sessions</span>
+            <span class="t1" style="padding-right:9px">2</span>
+          </div>
+          <div class="set">
+            <label for="q1">network</label>
+            <select id="q1"><option>active</option><option>passive</option></select>
+          </div>
+          <div class="set">
+            <label for="q2">corrupt</label>
+            <select id="q2"><option>none</option><option>Prover</option><option>Verifier</option></select>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="wire" data-group="Protocol">
+  <h2>Wires</h2>
+  <p>An honest message is a solid beam in its value’s colour. Past the attacker, an altered one is red, and the value it delivers gains a prime. A dropped one fades out.</p>
+  <div class="cs-stage">
+    <div class="cs-r top">
+      <span>Try it</span>
+      <div>
+        <div class="wire ltr ink-R" data-beam="live">
+          <canvas></canvas>
+          <div class="mid">
+            <kbd data-key="r">r</kbd>
+            <div class="seg sm">
+              <button data-s="0" aria-pressed="false">Deliver</button>
+              <button data-s="1" class="hot" aria-pressed="true">Add G</button>
+              <button data-s="2" class="hot" aria-pressed="false">Add X</button>
+              <button data-s="3" class="hot" aria-pressed="false">Drop</button>
+            </div>
+          </div>
+        </div>
+        <div class="cs-line" style="margin-top:8px">
+          <button class="btn quiet" id="again">Send it again</button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Public value</span>
+      <div>
+        <div class="wire ltr ink-X" data-beam="X">
+          <canvas></canvas>
+          <div class="mid">
+            <span class="pub">public, known beforehand</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Delivered, to Prover</span>
+      <div>
+        <div class="wire rtl ink-c" data-beam="c">
+          <canvas></canvas>
+          <div class="mid">
+            <kbd data-key="c">c</kbd>
+            <div class="seg sm">
+              <button data-s="0" aria-pressed="true">Deliver</button>
+              <button data-s="1" class="hot" aria-pressed="false">Add 1</button>
+              <button data-s="2" class="hot" aria-pressed="false">Drop</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Altered</span>
+      <div>
+        <div class="wire ltr ink-s" data-beam="s">
+          <canvas></canvas>
+          <div class="mid">
+            <kbd data-key="s">s</kbd>
+            <div class="seg sm">
+              <button data-s="0" aria-pressed="false">Deliver</button>
+              <button data-s="1" class="hot" aria-pressed="true">Add 1</button>
+              <button data-s="2" class="hot" aria-pressed="false">Drop</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Dropped</span>
+      <div>
+        <div class="wire rtl ink-c" data-beam="x">
+          <canvas></canvas>
+          <div class="mid">
+            <kbd data-key="c">c</kbd>
+            <div class="seg sm">
+              <button data-s="0" aria-pressed="false">Deliver</button>
+              <button data-s="1" class="hot" aria-pressed="false">Add 1</button>
+              <button data-s="2" class="hot" aria-pressed="true">Drop</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Not sent yet</span>
+      <div>
+        <div class="wire ltr ink-s" data-beam="off">
+          <canvas></canvas>
+          <div class="mid">
+            <kbd data-key="s">s</kbd>
+            <div class="seg sm">
+              <button data-s="0" aria-pressed="true">Deliver</button>
+              <button data-s="1" class="hot" aria-pressed="false">Add 1</button>
+              <button data-s="2" class="hot" aria-pressed="false">Drop</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-pick">
+      <span>Altered beam</span>
+      <div class="seg sm">
+        <button data-opt="0" aria-pressed="true">Solid</button>
+        <button data-opt="1" aria-pressed="false">Dashed</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="value" data-group="Protocol">
+  <h2>Values</h2>
+  <p>A letter in its colour, then the bytes. Click one to copy it. A prime and red bytes mean it changed on the way.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Known</span>
+      <div>
+        <button class="val " data-val="Prover R"><b class="ink-R">R</b><span class="hex">4c9fec…0a26</span></button>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Altered</span>
+      <div>
+        <button class="val ch" data-val="Prover R"><b class="ink-R">R′</b><span class="hex">9ac986…020a</span></button>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Not known yet</span>
+      <div>
+        <button class="val off" data-val="Prover s"><b class="ink-s">s</b><span class="hex"></span></button>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Just arrived</span>
+      <div>
+        <div class="cs-line">
+          <button class="val " data-val="Prover c"><b class="ink-c">c</b><span class="hex">e8b887…1203</span></button>
+          <button class="btn quiet" id="fresh">Arrive again</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="check" data-group="Protocol">
+  <h2>The check</h2>
+  <p>Line 37 as two lengths. The left side is s·G, the right is R plus c·X. If the ends line up, Verifier accepts.</p>
+  <div class="cs-stage">
+    <div class="solo">
+      <section class="check">
+        <div class="top"><span class="step">line 37</span><span class="eq"><span class="mono ink-s">s′</span>·G <span class="t3">==</span> <span class="mono ink-R">R′</span> + <span class="mono ink-c">c</span>·<span class="mono ink-X">X</span></span><span class="verdict bad">Equal, so Verifier accepts</span></div>
+        <div class="bars">
+          <div class="bar" data-bar="L">
+            <span class="nm mono"><span class="mono ink-s">s′</span>·G</span>
+            <div class="len"><span class="bk base">honest value</span><span class="bk add in">+ G</span></div>
+            <span class="hx mono">a218a3…2040</span>
+          </div>
+          <div class="bar" data-bar="R">
+            <span class="nm mono"><span class="mono ink-R">R′</span> + <span class="mono ink-c">c</span>·<span class="mono ink-X">X</span></span>
+            <div class="len"><span class="bk base">honest value</span><span class="bk add in">+ G</span></div>
+            <span class="hx mono">a218a3…2040</span>
+          </div>
+          <span class="sign bad">=</span>
+        </div>
+        <p class="because"><span class="bad">Prover never sent this <span class="mono ink-R">R</span> or this <span class="mono ink-s">s</span>. That breaks the agreement goal on line 44.</span></p>
+      </section>
+    </div>
+    <div class="cs-r">
+      <span>State</span>
+      <div>
+        <div class="seg sm">
+          <button data-check="0" aria-pressed="false">Not checked</button>
+          <button data-check="1" aria-pressed="false">Honest</button>
+          <button data-check="2" aria-pressed="false">Caught</button>
+          <button data-check="3" aria-pressed="true">Violated</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="goal" data-group="Sidebar">
+  <h2>Goals</h2>
+  <p>What the protocol promises, and whether it keeps it. Each verdict has its own mark: a whole disc, a disc gone to grain, a ring, a dash.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Holds</span>
+      <div>
+        <div class="side1">
+          <button class="goal"><span class="dot ok"></span><b class="t1">secrecy</b><b class="ok">holds</b><span class="why">no attack in 8,000 configurations</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Violated</span>
+      <div>
+        <div class="side1">
+          <button class="goal"><span class="dot bad"></span><b class="t1">agreement</b><b class="bad">violated</b><span class="why">scan found two ways to break it</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Unknown</span>
+      <div>
+        <div class="side1">
+          <button class="goal"><span class="dot warn"></span><b class="t1">soundness</b><b class="warn">unknown</b><span class="why">the search cannot decide this</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Vacuous</span>
+      <div>
+        <div class="side1">
+          <button class="goal"><span class="dot "></span><b class="t1">secrecy</b><b>vacuous</b><span class="why">claims nothing once Prover is corrupt</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="case" data-group="Sidebar">
+  <h2>Cases</h2>
+  <p>Green means the protocol did its job, so a rejected change is green. The open case sits on a plate.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Open</span>
+      <div>
+        <div class="side1">
+          <button class="row" aria-current="true"><span class="dot bad"></span><span class="grow">Add G to R, 1 to s</span><span class="meta">accepted</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Breaks a goal</span>
+      <div>
+        <div class="side1">
+          <button class="row" aria-current="false"><span class="dot bad"></span><span class="grow">Add X to R, 1 to c</span><span class="meta">accepted</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Caught</span>
+      <div>
+        <div class="side1">
+          <button class="row" aria-current="false"><span class="dot ok"></span><span class="grow">Add 1 to c</span><span class="meta">rejected</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Never finishes</span>
+      <div>
+        <div class="side1">
+          <button class="row" aria-current="false"><span class="dot warn"></span><span class="grow">Drop R</span><span class="meta">stops</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="source" data-group="Code">
+  <h2>Source</h2>
+  <p>Keywords step back so the six values stand out. Values appear beside a line once it has run.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Has run</span>
+      <div>
+        <div class="src">
+          <div class="sl done"><span class="n">17</span><pre><span class="kw">let</span> <span class="mono ink-R">R</span> = <span class="mono ink-k">k</span> * G;</pre><span class="iv">R = 4c9fec…0a26</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Received an altered value</span>
+      <div>
+        <div class="src">
+          <div class="sl done"><span class="n">19</span><pre>Prover -&gt; Verifier: <span class="mono ink-R">R</span>;</pre><span class="iv ch">R′ = 9ac986…020a</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>You are here</span>
+      <div>
+        <div class="src">
+          <div class="sl cur"><span class="n">37</span><pre><span class="kw">assert</span> <span class="ex"><span class="mono ink-s">s</span> * G == <span class="mono ink-R">R</span> + <span class="mono ink-c">c</span> * <span class="mono ink-X">X</span></span>;</pre><span class="iv ch">true</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Where it breaks</span>
+      <div>
+        <div class="src">
+          <div class="sl err"><span class="n">44</span><pre><span class="kw">goal agreement</span> Verifier <span class="kw">accepts with</span> Prover <span class="kw">on</span> { <span class="mono ink-X">X</span>, <span class="mono ink-R">R</span>, <span class="mono ink-c">c</span>, <span class="mono ink-s">s</span> };</pre></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="instr" data-group="Code">
+  <h2>Instructions</h2>
+  <p>Brightness ranks them: moving words is dim, arithmetic is brighter, cryptography is bold.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>Folded</span>
+      <div>
+        <div class="ir h "><span class="tri"></span><span>load R′, c, X, s′</span><span class="cnt num">59,209</span><span class="ne bad">≠</span></div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Moves a word</span>
+      <div>
+        <div class="ir "><span class="pc">003b</span><span class="op c0">PUSH1</span><span class="nt">0x40</span></div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Arithmetic</span>
+      <div>
+        <div class="ir "><span class="pc">0040</span><span class="op c1">OR</span><span class="nt">→ 0x0</span></div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>Cryptography</span>
+      <div>
+        <div class="ir "><span class="pc">14ec</span><span class="op c3">EC_SMUL</span><span class="nt"><span class="mono ink-s">s′</span>·G</span></div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>You are here</span>
+      <div>
+        <div class="ir cur"><span class="pc">633b</span><span class="op c2">JUMPI</span><span class="nt"><span class="t1">true, so line 37 holds</span></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="stack" data-group="Code">
+  <h2>Stack</h2>
+  <p>The words an instruction takes sit on a plate at the top. An arrow means the word is an address, and names what is stored there.</p>
+  <div class="cs-stage">
+    <div class="cs-r top">
+      <span>EC_SMUL takes four</span>
+      <div>
+        <div class="stk">
+          <div class="sw take"><span class="i">top</span><span class="h">0x2a0</span><span class="l">→ result</span><span class="bad"></span></div>
+          <div class="sw take"><span class="i">1</span><span class="h">0x160</span><span class="l">→ <span class="mono ink-s">s′</span></span><span class="bad">≠</span></div>
+          <div class="sw take"><span class="i">2</span><span class="h">0x200</span><span class="l">→ G</span><span class="bad"></span></div>
+          <div class="sw take lastt"><span class="i">3</span><span class="h">0x100</span><span class="l">→ curve</span><span class="bad"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r">
+      <span>JUMPI takes one</span>
+      <div>
+        <div class="stk">
+          <div class="sw take only"><span class="i">top</span><span class="h">0x1</span><span class="l">true</span><span class="bad"></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="compare" data-group="Code">
+  <h2>Compare</h2>
+  <p>The honest run on the left, this case on the right. Only the digits that differ light up.</p>
+  <div class="cs-stage">
+    <div class="solo">
+      <div class="lad">
+        <table style="min-width:560px">
+          <tbody>
+            <tr>
+              <th style="width:110px">Value</th>
+              <th>Honest run</th>
+              <th style="width:26px"></th>
+              <th>This case</th>
+            </tr>
+            <tr>
+              <td><span class="mono ink-s">s</span></td>
+              <td>f<em>3</em>e7cc8f15b4e6bffa01…</td>
+              <td class="bad">≠</td>
+              <td class="r">f<em>4</em>e7cc8f15b4e6bffa01…</td>
+            </tr>
+            <tr>
+              <td><span class="mono ink-c">c</span></td>
+              <td>e8b887d0e2be46f458b1…</td>
+              <td></td>
+              <td>e8b887d0e2be46f458b1…</td>
+            </tr>
+            <tr>
+              <td><span class="mono ink-R">R</span></td>
+              <td><em>4c9fecea04eaf1a2c12b</em>…</td>
+              <td class="bad">≠</td>
+              <td class="r"><em>9ac986d02895dc4eb533</em>…</td>
+            </tr>
+            <tr class="cur">
+              <td>line 37</td>
+              <td class="ok">true</td>
+              <td></td>
+              <td class="bad">true, both sides moved together</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="explain" data-group="Right panel">
+  <h2>Explanation</h2>
+  <p>The answer first, large. Then what happened, and why.</p>
+  <div class="cs-stage">
+    <div class="cs-r top">
+      <span>At the end</span>
+      <div>
+        <div class="insp">
+          <p class="big">Verifier accepted values that Prover never sent</p>
+          <h3>What the attacker did</h3>
+          <p>The attacker added G to <span class="mono ink-R">R</span> and 1 to <span class="mono ink-s">s</span>. Both sides of line 37 moved by G, so they still match and the check passes.</p>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r top">
+      <span>On an instruction</span>
+      <div>
+        <div class="insp">
+          <div class="opname">EC_SMUL<span class="g num">33,416 gas</span></div>
+          <p>Multiply a point by a scalar.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="patch" data-group="Right panel">
+  <h2>Patch and command</h2>
+  <p>What to change, and how to see it for yourself. Both copy with one click.</p>
+  <div class="cs-stage">
+    <div class="cs-r top">
+      <span>Patch</span>
+      <div>
+        <div class="rail">
+          <div class="diff" style="margin:0">
+            <div><span class="n">24</span><span class="a">~</span><span class="dc">let n = random(Scalar);</span></div>
+            <div><span class="n">31</span><span class="a">+</span><span class="dc">let <span class="mono ink-c">c</span> = hash_scalar("schnorr", <span class="mono ink-X">X</span>, <span class="mono ink-R">R</span>, n);</span></div>
+          </div>
+          <button class="btn " style="margin-top:8px">Copy as a patch</button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-r top">
+      <span>Command</span>
+      <div>
+        <div class="rail">
+          <div class="cmd" style="margin:0">milkybar run examples/goals/schnorr.mb <span class="nb">--drop c</span></div>
+          <button class="btn quiet" style="margin-top:6px">Copy <kbd>y</kbd></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="track" data-group="Dock">
+  <h2>Timeline</h2>
+  <p>The whole run. A phase fills with the colour of the value it sends. Red grain rises where the stack differs from the honest run. Drag it.</p>
+  <div class="cs-stage">
+    <div class="solo dockbg" style="border-radius:12px">
+      <div class="track" id="tr">
+        <div class="tseg" style="flex:377 1 0">
+          <div class="half" data-h="0" style="flex:200.7"></div>
+          <div class="half" data-h="1" style="flex:176.3"></div>
+          <span class="lb">setup</span>
+        </div>
+        <div class="tseg" style="flex:247.2 1 0">
+          <div class="half" data-h="2" style="flex:133.89999999999998"></div>
+          <div class="half" data-h="3" style="flex:113.3"></div>
+          <span class="lb">commit</span>
+        </div>
+        <div class="tseg" style="flex:114.60000000000001 1 0">
+          <div class="half" data-h="4" style="flex:61.199999999999996"></div>
+          <div class="half" data-h="5" style="flex:53.400000000000006"></div>
+          <span class="lb">challenge</span>
+        </div>
+        <div class="tseg" style="flex:117 1 0">
+          <div class="half" data-h="6" style="flex:70.6"></div>
+          <div class="half" data-h="7" style="flex:46.4"></div>
+          <span class="lb">respond</span>
+        </div>
+        <div class="tseg" style="flex:136.2 1 0">
+          <div class="half" data-h="8" style="flex:136.2"></div>
+          <span class="lb">verify</span>
+        </div>
+        <canvas></canvas>
+        <div class="head2"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="blocks" data-group="Dock">
+  <h2>Operations</h2>
+  <p>What the current phase does, in order. The ring marks where you are.</p>
+  <div class="cs-stage">
+    <div class="solo">
+      <div class="zoom">
+        <span class="who">Verifier, verify</span>
+        <div class="blocks">
+          <button class="blk k-glue" style="flex:3 1 0"><span class="nm">unpack saved state</span></button>
+          <button class="blk k-glue" style="flex:5 1 0"><span class="nm">load <span class="mono ink-R">R′</span>, <span class="mono ink-c">c</span>, <span class="mono ink-X">X</span>, <span class="mono ink-s">s′</span></span></button>
+          <button class="blk k-math" style="flex:none"><span class="nm"><span class="mono ink-s">s′</span>·G</span></button>
+          <button class="blk k-math" style="flex:none"><span class="nm"><span class="mono ink-c">c</span>·<span class="mono ink-X">X</span></span></button>
+          <button class="blk k-math on" style="flex:none"><span class="nm"><span class="mono ink-R">R′</span> + <span class="mono ink-c">c</span>·<span class="mono ink-X">X</span></span></button>
+          <button class="blk k-math" style="flex:none"><span class="nm"><span class="mono ink-s">s′</span>·G == <span class="mono ink-R">R′</span> + <span class="mono ink-c">c</span>·<span class="mono ink-X">X</span></span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="palette" data-group="Over the window">
+  <h2>Commands</h2>
+  <p>Every case, line and action, by name. Values keep their colour here too.</p>
+  <div class="cs-stage">
+    <div class="solo">
+      <div class="card">
+        <input placeholder="Search cases, lines and commands" aria-label="Search commands">
+        <div class="plist">
+          <div class="g">Cases</div>
+          <button class="pi" aria-selected="true"><span class="dot bad"></span><span>Add G to <span class="mono ink-R">R</span>, 1 to <span class="mono ink-s">s</span></span><span class="meta">accepted</span></button>
+          <button class="pi"><span class="dot ok"></span><span>Add 1 to <span class="mono ink-c">c</span></span><span class="meta">rejected</span></button>
+          <button class="pi"><span class="dot warn"></span><span>Drop <span class="mono ink-R">R</span></span><span class="meta">stops</span></button>
+          <div class="g">Do</div>
+          <button class="pi"><span>Copy the command for this case</span><span class="meta"><kbd>y</kbd></span></button>
+          <button class="pi"><span>Switch light or dark</span><span class="meta"><kbd>t</kbd></span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="shortcuts" data-group="Over the window">
+  <h2>Shortcuts</h2>
+  <p>The full list, one press of ? away.</p>
+  <div class="cs-stage">
+    <div class="solo">
+      <div class="card">
+        <div class="sheet">
+          <h2>Step through</h2>
+          <dl>
+            <dt><kbd>←</kbd><kbd>→</kbd></dt>
+            <dd>Step back or forward</dd>
+            <dt><kbd>space</kbd></dt>
+            <dd>Play or pause</dd>
+          </dl>
+          <h2>Change the attack</h2>
+          <dl>
+            <dt><kbd>r</kbd><kbd>c</kbd><kbd>s</kbd></dt>
+            <dd>Change what the attacker does to that message</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="toast" data-group="Over the window">
+  <h2>Notice</h2>
+  <p>Confirms a copy, then leaves.</p>
+  <div class="cs-stage">
+    <div class="cs-r">
+      <span>After copying</span>
+      <div>
+        <div class="toast">Command copied</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cs-c" id="empty" data-group="Over the window">
+  <h2>Empty view</h2>
+  <p>Says what the view is for and offers a way in.</p>
+  <div class="cs-stage">
+    <div class="empty">
+      <p class="t">Nothing to compare yet</p>
+      <p>This view sets a changed run beside the honest one. Pick a change to start.</p>
+      <div>
+        <button class="btn ">Add G to R, 1 to s</button>
+        <button class="btn ">Add 1 to s</button>
+        <button class="btn ">Add 1 to c</button>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+</div>
+<script src="icons.js"></script>
+<script src="light.js"></script>
+<script src="sheet.js"></script>
+</body>
+</html>
