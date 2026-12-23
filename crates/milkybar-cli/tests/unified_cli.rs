@@ -5313,6 +5313,9 @@ fn labels_pass_through_all_commands() {
     ws.write("vault.mb", VAULT);
     ws.write("opens.mb", OPENS);
     ws.passes("check opens.mb --all --profile default");
+    let stream = ws.stream("check opens.mb");
+    assert!(stream.ok);
+    assert_eq!(stream.sites(), [("resolve", "L0451", 10, 4)]);
     for options in ["", " --interpreter"] {
         ws.passes(&format!("test opens.mb{options}"));
     }
@@ -5338,6 +5341,11 @@ declassify vault.mb:12:23 in test \"vault\": \"a known answer\"
 #[test]
 fn a_leak_stops_every_command_at_the_secrecy_stage() {
     let ws = Workspace::new("leak");
+    let unused = ("resolve", "L0451", 10, 4);
+    let files = |stream: &Stream| -> Vec<String> {
+        let sites = stream.diagnostics.iter().map(|d| d.site.as_ref());
+        sites.map(|site| site.unwrap().path.clone()).collect()
+    };
     ws.write("vault.mb", VAULT);
     ws.write("opens.mb", OPENS);
     ws.change(
@@ -5351,7 +5359,9 @@ fn a_leak_stops_every_command_at_the_secrecy_stage() {
         "build opens.mb --entry opens --out out",
     ] {
         let stream = ws.stream(command);
-        assert_eq!(stream.sites(), [("secrecy", "L0402", 5, 44)], "{command}");
+        let leak = ("secrecy", "L0402", 5, 44);
+        assert_eq!(stream.sites(), [unused, leak], "{command}");
+        assert_eq!(files(&stream), ["vault.mb", "opens.mb"], "{command}");
     }
     assert!(!ws.0.join("out").exists());
     let out = ws.run("audit opens.mb");
@@ -5371,7 +5381,8 @@ fn a_leak_stops_every_command_at_the_secrecy_stage() {
         "test \"vault\" { let made: secret u8 = 1; if made == 1 { }",
     );
     let stream = ws.stream("check opens.mb");
-    assert_eq!(stream.sites(), [("secrecy", "L0401", 12, 44)]);
+    assert_eq!(stream.sites(), [unused, ("secrecy", "L0401", 12, 44)]);
+    assert_eq!(files(&stream), ["vault.mb", "vault.mb"]);
 }
 
 #[test]
@@ -5380,7 +5391,8 @@ fn a_build_refuses_a_result_that_may_be_secret() {
     ws.write("vault.mb", VAULT);
     ws.write("opens.mb", OPENS);
     let stream = ws.stream("build opens.mb --entry raw --out out");
-    assert_eq!(stream.sites(), [("lower", "L0460", 5, 8)]);
+    let unused = ("resolve", "L0451", 10, 4);
+    assert_eq!(stream.sites(), [unused, ("lower", "L0460", 5, 8)]);
     assert_eq!(stream.status("publish"), "skipped");
     assert!(!ws.0.join("out").exists());
     ws.passes("check opens.mb --all");

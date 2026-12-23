@@ -19,8 +19,8 @@ const FIELD: &str = "Field";
 const MODULE: &str = "Module";
 const SCALAR: &str = "Scalar";
 
-const DIVIDE: &str = "divide";
-const SCALE_LEFT: &str = "scale_left";
+pub(super) const DIVIDE: &str = "divide";
+pub(super) const SCALE_LEFT: &str = "scale_left";
 
 pub(super) const NOWHERE: Span = Span { start: 0, end: 0 };
 

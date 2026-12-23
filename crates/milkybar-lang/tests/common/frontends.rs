@@ -21,7 +21,22 @@ pub fn compile_root(root: &str, resolve: impl Fn(&str) -> Option<String>) -> Loa
     let unified = preview::check(root, |path| resolve(path).map(|text| respelled(&text)));
     let sites = [&legacy.sources, &unified.sources].map(Sites::new);
     match (&legacy.program, &unified.checked) {
-        (Ok(old), Ok(new)) => same_program([old, &new.program], &sites),
+        (Ok(old), Ok(new)) => {
+            same_program([old, &new.program], &sites);
+            let lints = |warnings: &[Diagnostic], sources: &SourceMap, sites: &Sites| {
+                let shown = warnings.iter().filter(|w| {
+                    is_lint(w)
+                        && (root.starts_with("std/")
+                            || !sources.file(w.span.start).1.starts_with("std/"))
+                });
+                shown
+                    .map(|w| (w.code, w.message.clone(), sites.line(w.span.start)))
+                    .collect::<Vec<_>>()
+            };
+            let old = lints(&legacy.warnings, &legacy.sources, &sites[0]);
+            let new = lints(&new.program.warnings, &unified.sources, &sites[1]);
+            assert_eq!(old, new, "legacy and unified lints of\n{}", sites[0].text);
+        }
         (Err(old), Err(new)) => same_errors([old, new], &sites),
         (old, new) => panic!(
             "only one frontend accepts this: {:?}, {:?}\n{}",
@@ -31,6 +46,16 @@ pub fn compile_root(root: &str, resolve: impl Fn(&str) -> Option<String>) -> Loa
         ),
     }
     legacy
+}
+
+/// Whether the legacy loader gives this warning, which it keeps apart from those of the checker.
+fn is_lint(warning: &Diagnostic) -> bool {
+    [
+        codes::UNUSED_IMPORT,
+        codes::UNUSED_ITEM,
+        codes::DUPLICATE_MODULE,
+    ]
+    .contains(&warning.code)
 }
 
 /// The errors that the unified frontend reports under another code: the first legacy code, the
@@ -88,7 +113,9 @@ fn same_program(programs: [&Program; 2], sites: &[Sites; 2]) {
 /// the modules that a root imports.
 fn parts(program: &Program, sites: &Sites) -> [(&'static str, String); 9] {
     let warnings = program.warnings.iter();
-    let warnings: Vec<_> = warnings.filter(|w| w.span.start < sites.root).collect();
+    let warnings: Vec<_> = warnings
+        .filter(|w| w.span.start < sites.root && !is_lint(w))
+        .collect();
     [
         ("structures", sites.shown(&program.structs)),
         ("fields", sites.shown(&program.fields)),

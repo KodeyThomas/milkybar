@@ -145,7 +145,14 @@ fn an_imported_protocol_has_generators_of_its_own() {
     let lines = format!("{LINE} group K = Ristretto255; group H = Ristretto255;");
     for lines in [lines, format!("{SECP256K1} {SECP256K1_H}")] {
         let source = format!("import \"peer.mb\" as peer; {}", protocol(&lines, body));
-        assert_eq!(found(&source), []);
+        let checked = load(&source).checked;
+        let checked = checked.unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let [unused] = &checked.program.warnings[..] else {
+            panic!("{source}: {:?}", checked.program.warnings)
+        };
+        assert_eq!(unused.code, codes::UNUSED_IMPORT);
+        assert_eq!(unused.message, "unused import `peer`");
+        assert_eq!(unused.span.start, 0);
     }
 }
 
