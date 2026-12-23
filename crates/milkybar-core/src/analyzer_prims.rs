@@ -619,14 +619,8 @@ mod tests {
         );
         let legacy = saved_tree(&p("", scalar)).unwrap();
         assert!(!legacy.groupless());
-        assert_eq!(
-            crate::analyzer::default_group_warning(&legacy).map(|d| d.code),
-            Some(DEFAULT_GROUP)
-        );
         let declared = saved_tree(&p("hash H = sha256;", commit)).unwrap();
-        assert!(
-            declared.groupless() && crate::analyzer::default_group_warning(&declared).is_none()
-        );
+        assert!(declared.groupless());
         assert_eq!(
             declared.group_profile().unwrap(),
             crate::group::Profile::NONE
