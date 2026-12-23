@@ -13,7 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/src"
 cp "$root/Cargo.lock" "$work/"
-cp "$root/scripts/measured_program.rs" "$work/src/"
+cp "$root/scripts/measured_program.rs" "$root/scripts/measured_source.rs" "$work/src/"
 cat >"$work/Cargo.toml" <<EOF
 [package]
 name = "profile-crypto-gas"
@@ -34,6 +34,7 @@ cat >"$work/src/main.rs" <<'EOF'
 //! under the WS11 precompile scenarios of crates/milkybar-vm/README.md.
 
 mod measured_program;
+mod measured_source;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -381,7 +382,7 @@ fn suite(root: &str, files: &[&str], profile: &Profile) -> Totals {
             skip &= line != "}";
         }
     }
-    let program = milkybar_lang::compile(&source).expect("compile");
+    let program = measured_source::compile(&source).expect("compile");
     let mut total = Totals::default();
     for test in milkybar_lower::lower_test_drivers(&program, profile) {
         let l = test.driver.expect("lowers");

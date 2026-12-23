@@ -21,6 +21,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src/bin"
 cp "$root/Cargo.lock" "$work/"
+cp "$root/scripts/measured_source.rs" "$work/src/"
 cat >"$work/Cargo.toml" <<TOML
 [package]
 name = "measure-secret-taint"
@@ -40,9 +41,13 @@ cat >"$work/src/main.rs" <<'RUST'
 //! (which parameter leaves must be public, which flow to the result), then the secrets of each
 //! bundle's entry points pushed top-down.
 
+mod measured_source;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use milkybar_lang::ir::{BinOp, Block, Expr, Place, Program, Stmt, Type, expr_type};
+use milkybar_lang::ir::{
+    BinOp, Block, Builtin, Expr, FieldFn, Place, Program, Stmt, Type, expr_type,
+};
 use milkybar_lang::span::Span;
 
 type Mask = u128;
@@ -213,9 +218,11 @@ impl Cx<'_> {
 
     fn expr(&mut self, e: &Expr) -> T {
         match e {
-            Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {
-                T::Leaf(0)
-            }
+            Expr::Int { .. }
+            | Expr::Wide { .. }
+            | Expr::Bool { .. }
+            | Expr::Bytes { .. }
+            | Expr::Unit { .. } => T::Leaf(0),
             Expr::Const { ty, .. } => shape(self.prog, ty, T::Leaf(0)),
             Expr::Local { name, .. } => self.env.get(name).cloned().unwrap_or(T::Leaf(0)),
             Expr::Unary { operand, .. } | Expr::Cast { value: operand, .. } => {
@@ -257,6 +264,7 @@ impl Cx<'_> {
             Expr::Call {
                 name, args, span, ..
             } => {
+                let name: &str = name;
                 let args: Vec<T> = args.iter().map(|a| self.expr(a)).collect();
                 if name == "target_isa" {
                     return T::Leaf(0);
@@ -281,7 +289,7 @@ impl Cx<'_> {
                 if is_prim(name) {
                     return T::Leaf(args.iter().fold(0, |a, t| a | t.flat()));
                 }
-                let g = self.idx[name.as_str()];
+                let g = self.idx[name];
                 let map: Vec<Mask> = self.atoms[g]
                     .iter()
                     .map(|a| {
@@ -346,6 +354,15 @@ impl Cx<'_> {
             Expr::Declassify { value, .. } => {
                 self.expr(value);
                 shape(self.prog, &expr_type(value), T::Leaf(0))
+            }
+            Expr::Match { span, .. }
+            | Expr::Builtin {
+                builtin: Builtin::Field(_, FieldFn::Inv),
+                span,
+                ..
+            } => panic!("no rule for the expression at {}", self.files.at(*span)),
+            Expr::Builtin { args, .. } => {
+                T::Leaf(args.iter().fold(0, |a, x| a | self.expr(x).flat()))
             }
         }
     }
@@ -431,7 +448,7 @@ impl Cx<'_> {
                     self.ret = self.ret.join(&t);
                 }
             }
-            Stmt::Assert { cond, span } => {
+            Stmt::Assert { cond, span, .. } => {
                 let c = self.expr(cond).flat();
                 self.sink(c, Why::Local("`assert` condition (trap)", *span));
             }
@@ -579,10 +596,32 @@ fn chain(a: &Analysis, files: &Files, mut f: usize, mut atom: usize) -> String {
     }
 }
 
+/// Stops unless a secret in any argument of `select` reaches the branch on its result, and one in
+/// the argument of `saturating_add`, whose result no branch reads, reaches no sink.
+fn check_builtin_rule() {
+    let source = "fn f(a: bool, b: u8, c: u8, d: u8) -> u8 {
+    if select(a, b, c) > 3u8 { return 0u8; }
+    return saturating_add(d, 1u8);
+}
+";
+    let files = Files {
+        parts: vec![(0, "control".to_string())],
+        source: source.to_string(),
+    };
+    let prog = measured_source::compile(source).unwrap_or_else(|d| panic!("control: {d:?}"));
+    let a = analyse(prog, &files, &HashSet::new());
+    let f = a.prog.funcs.iter().position(|f| f.name == "f").unwrap();
+    let reach_a_sink: Vec<bool> = a.sums[f].sinks.iter().map(Option::is_some).collect();
+    assert_eq!(reach_a_sink, [true, true, true, false], "sinks of a, b, c, d");
+    assert_eq!(a.sums[f].ret.flat(), 0b1000, "only d is in the result");
+    println!("control: built-ins pass on the secret of each argument, and no other");
+}
+
 fn main() {
     let root = std::env::args()
         .nth(1)
         .expect("usage: measure-secret-taint ROOT");
+    check_builtin_rule();
     // (lib/lang root file, [(entry, secret params)])
     let roots: Vec<(&str, Vec<(&str, Vec<&str>)>)> = vec![
         (
@@ -675,7 +714,7 @@ fn main() {
             files.source.push('\n');
         }
         let prog =
-            milkybar_lang::compile(&files.source).unwrap_or_else(|d| panic!("{bundle}: {d:?}"));
+            measured_source::compile(&files.source).unwrap_or_else(|d| panic!("{bundle}: {d:?}"));
         let a = analyse(prog, &files, &skip);
         let key = |f: usize| {
             format!(
@@ -856,6 +895,9 @@ RUST
 cat >"$work/src/bin/timing.rs" <<'RUST'
 //! Throwaway dudect-style probe: host wall time of the VM running one lowered function, fixed
 //! versus random secret class, Welch t-test. Also checks the VM-level channel (gas) per class.
+#[path = "../measured_source.rs"]
+mod measured_source;
+
 use std::time::Instant;
 
 use milkybar_vm::{Outcome, Profile, U256, VerifiedArtifact};
@@ -916,7 +958,7 @@ fn main() {
         .map_or(100_000, |s| s.parse().unwrap());
     let profile = Profile::researcher(1_000_000);
     let lang = |src: &str| {
-        let prog = milkybar_lang::compile(src).unwrap();
+        let prog = measured_source::compile(src).unwrap();
         let l = milkybar_lower::lower_program(&prog, "f", &profile).unwrap();
         (l.artifact, l.entry)
     };
