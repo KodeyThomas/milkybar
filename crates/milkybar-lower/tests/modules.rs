@@ -231,17 +231,11 @@ fn an_unused_import_changes_no_byte() {
     }
     let mut entries = 0;
     for (name, files, root) in cases {
-        let load = |files: &HashMap<String, String>, in_both: bool| {
-            let resolve = |p: &str| files.get(p).cloned().or_else(|| module::std_file(p));
-            let loaded = if in_both {
-                compile_root(&root, resolve)
-            } else {
-                milkybar_lang::compile_root(&root, resolve)
-            };
-            let program = loaded.program.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
-            (program, loaded.warnings)
+        let find = |files: &HashMap<String, String>, p: &str| {
+            files.get(p).cloned().or_else(|| module::std_file(p))
         };
-        let (program, _) = load(&files, true);
+        let loaded = compile_root(&root, |p| find(&files, p));
+        let program = loaded.program.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
         let fns: Vec<String> = program
             .funcs
             .iter()
@@ -258,14 +252,23 @@ fn an_unused_import_changes_no_byte() {
             .collect();
         let a = artifacts(&program, &fns);
         entries += a.0.iter().filter(|e| e.is_ok()).count();
-        for (extra, in_both) in [(extra, false), (importable, true)] {
+        let with = |extra: &[&str]| {
             let mut more = files.clone();
-            more.insert(root.clone(), with_imports(&files[&root], &extra));
-            let (imported, warnings) = load(&more, in_both);
-            let unused = warnings.iter().filter(|w| w.code == "L0450");
-            assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
+            more.insert(root.clone(), with_imports(&files[&root], extra));
+            more
+        };
+        let more = with(&extra);
+        let legacy = milkybar_lang::compile_root(&root, |p| find(&more, p));
+        let warnings = legacy.warnings;
+        let unused = warnings.iter().filter(|w| w.code == "L0450");
+        assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
+        let legacy = (legacy.program).unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
+        let more = with(&importable);
+        let unified = preview::check(&root, |p| find(&more, p)).checked;
+        let unified = unified.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
+        for imported in [&legacy, &unified.program] {
             assert!(imported.funcs.len() > program.funcs.len(), "{name}");
-            assert_eq!(a, artifacts(&imported, &fns), "{name}");
+            assert_eq!(a, artifacts(imported, &fns), "{name}");
         }
     }
     assert!(entries > 50, "{entries} entries lower");
