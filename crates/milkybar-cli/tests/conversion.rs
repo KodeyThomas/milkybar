@@ -5,6 +5,8 @@ mod expression;
 mod frontend;
 #[path = "common/frozen.rs"]
 mod frozen;
+#[path = "common/generated.rs"]
+mod generated;
 #[path = "common/input.rs"]
 mod input;
 #[allow(dead_code)]
@@ -116,7 +118,7 @@ fn the_legacy_generator_still_gives_the_kept_sessions() {
     let sessions = Frozen::read("sessions");
     let failures = judge_all(&protocol_files(&old_texts()), |name| {
         let old = saved::legacy(name, read(old_texts().join(name)));
-        old.same_as_kept(sessions.records.get(name).map(|kept| &kept.lines[..]))
+        generated::same_as_kept(&old, sessions.records.get(name).map(|kept| &kept.lines[..]))
             .err()
             .map(|difference| format!("{name}: {difference}"))
     });

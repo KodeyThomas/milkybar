@@ -9,6 +9,8 @@ mod judge;
 #[path = "common/stream.rs"]
 #[allow(dead_code)]
 mod stream;
+#[path = "../../milkybar-core/tests/common/trees.rs"]
+mod trees;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,12 +19,16 @@ use common::{protocol_files, repo_root, run_at_repo_root, temp_path, text};
 use frozen::{Frozen, Record};
 use json::Json;
 use judge::judge_all;
-use milkybar_core::parser;
+use milkybar_core::ast::{BindingKind, BindingStmt, LocalStmt, Protocol, StepItem};
+use milkybar_core::{ast, span};
 use milkybar_lang::{Severity, secrecy};
 use milkybar_proto::artifact::prepare;
+use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::{generate, program_line};
 use stream::{Site, Stream, assert_build_manifest};
+use trees::entries;
 
+const TREES: &str = include_str!("../../milkybar-core/tests/trees/legacy.txt");
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
 const SEED: &str = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 const PROFILE: [&str; 2] = ["--profile", "default"];
@@ -375,10 +381,103 @@ fn every_converted_root_builds_or_is_refused_for_a_listed_reason() {
     report(&roots, |name| inspect(&frozen, name));
 }
 
-/// Each secrecy error in the code generated for a legacy protocol, with the statement behind it.
-fn generated_leaks(old: &str) -> Vec<(String, String)> {
-    let protocol = parser::parse_str(old).expect("a protocol");
-    let generated = generate(&protocol).expect("generated code");
+/// What each root of `RELEASED` leaked: the statement, and the declaration that makes its operand
+/// secret, with one that does not.
+fn stopped_by(root: &str) -> (&'static str, Declaration, Declaration) {
+    if root == "primitives/signed_dh_bip340.mb" {
+        let statement = "let t = S.sign(ssk, \"dh\", e);";
+        (
+            statement,
+            (BindingKind::Let, "e"),
+            (BindingKind::Public, "e"),
+        )
+    } else {
+        let statement = "Client -> Server: n;";
+        (
+            statement,
+            (BindingKind::Nonce, "n"),
+            (BindingKind::Let, "n"),
+        )
+    }
+}
+
+type Declaration = (BindingKind, &'static str);
+
+fn declared((kind, name): Declaration) -> String {
+    let keyword = match kind {
+        BindingKind::Secret => "secret",
+        BindingKind::Public => "public",
+        BindingKind::Nonce => "nonce",
+        BindingKind::Let => "let",
+    };
+    format!("{keyword} {name}")
+}
+
+fn with_public(root: &str, declaration: Declaration) -> String {
+    format!("{root} with `{}`", declared(declaration))
+}
+
+fn old_text(root: &str) -> String {
+    fs::read_to_string(repo_root().join(OLD_TEXTS).join(root)).expect("an old text")
+}
+
+/// E3: each kept error is at the statement that sends the nonce or signs the product, and the
+/// first one is why `compile` stopped. The unified text releases that operand.
+#[test]
+fn only_a_sent_nonce_or_a_signed_product_stopped_compile() {
+    let (leaks, compiled) = (Frozen::read("leaks"), Frozen::read("compile"));
+    assert_eq!(leaks.records.len(), 2 * RELEASED.len());
+    for (root, reason) in RELEASED {
+        let (statement, from, to) = stopped_by(root);
+        let old = old_text(root);
+        assert_eq!(
+            old.matches(&format!("{} = ", declared(from))).count(),
+            1,
+            "{root}"
+        );
+        let kept = leaks.get(root).unwrap();
+        assert_eq!(kept.exit, 1, "{root}");
+        let errors: Vec<Vec<_>> = (kept.lines.iter())
+            .map(|line| line.splitn(3, " | ").collect())
+            .collect();
+        for error in &errors {
+            let line: usize = error[0].parse().expect("a line");
+            let found = old.lines().nth(line - 1).map(str::trim);
+            assert_eq!((found, error[1]), (Some(statement), statement), "{root}");
+        }
+        let messages: Vec<_> = errors.iter().map(|error| error[2]).collect();
+        assert_eq!(messages[0], reason, "{root}");
+        assert_eq!(
+            compiled.get(root).unwrap().lines,
+            [format!("leaks {reason}")]
+        );
+        let challenge = "in `std/bip340.mb::bip340_challenge`";
+        let is_signed = from.0 == BindingKind::Let;
+        assert_eq!(messages.len(), if is_signed { 2 } else { 1 }, "{root}");
+        assert!(messages[1..].iter().all(|m| m.ends_with(challenge)));
+        let public = leaks.get(&with_public(root, to)).unwrap();
+        assert_eq!((public.exit, public.lines.len()), (0, 0), "{root}");
+
+        let file = format!("examples/{root}");
+        let released = if is_signed {
+            "let e = es * G;"
+        } else {
+            statement
+        };
+        let new = fs::read_to_string(repo_root().join(&file)).expect("an example");
+        let line = new.lines().position(|line| line.trim() == released);
+        let line = line.expect("the released statement") + 1;
+        let audit = run_at_repo_root(&["audit", &file]);
+        assert!(audit.status.success(), "{}", text(&audit));
+        let audit = text(&audit);
+        let release = format!("declassify {file}:{line}:");
+        assert!(audit.contains(&release), "{release}\n{audit}");
+    }
+}
+
+/// Each secrecy error in the code generated for a legacy protocol, as `leaks.txt` has it.
+fn generated_leaks(protocol: &Protocol, old: &str) -> Vec<String> {
+    let generated = generate(protocol).expect("generated code");
     let prepared = prepare(&generated).expect("typed code");
     (secrecy::check(prepared.program()).iter())
         .filter(|d| d.severity == Severity::Error)
@@ -387,36 +486,47 @@ fn generated_leaks(old: &str) -> Vec<(String, String)> {
             let at = generated
                 .span_at(line)
                 .expect("a statement of the protocol");
-            let line = old.lines().nth(at.line_col(old).0 - 1);
-            let statement = line.expect("a line of the protocol").trim();
-            (statement.to_string(), d.message.clone())
+            let line = at.line_col(old).0;
+            let statement = old.lines().nth(line - 1).expect("a line").trim();
+            format!("{line} | {statement} | {}", d.message)
         })
         .collect()
 }
 
+fn bindings(protocol: &mut Protocol) -> impl Iterator<Item = &mut BindingStmt> {
+    let items = protocol.steps.iter_mut().flat_map(|step| &mut step.items);
+    let stmts = items.filter_map(|item| match item {
+        StepItem::RoleBlock(block) => Some(&mut block.stmts),
+        StepItem::Send(_) => None,
+    });
+    stmts.flatten().filter_map(|stmt| match stmt {
+        LocalStmt::Binding(binding) => Some(binding),
+        LocalStmt::Assert(_) | LocalStmt::Set(_) => None,
+    })
+}
+
 #[test]
-fn only_a_sent_nonce_or_a_signed_product_stopped_compile() {
-    let nonce = ("Client -> Server: n;", "nonce n = random", "let n = random");
-    let product = (
-        "let t = S.sign(ssk, \"dh\", e);",
-        "let e = es * G",
-        "public e = es * G",
-    );
-    for (root, reason) in RELEASED {
-        let is_signed = root == "primitives/signed_dh_bip340.mb";
-        let (stopped, from, to) = if is_signed { product } else { nonce };
-        let path = repo_root().join(OLD_TEXTS).join(root);
-        let old = fs::read_to_string(path).expect("an old text");
-        let leaks = generated_leaks(&old);
-        let (statement, message) = &leaks[0];
-        assert_eq!((statement.as_str(), message.as_str()), (stopped, reason));
-        let challenge = "in `std/bip340.mb::bip340_challenge`";
-        let is_same = |(at, why): &(String, String)| at == stopped && why.ends_with(challenge);
-        assert_eq!(leaks.len(), if is_signed { 2 } else { 1 }, "{leaks:?}");
-        assert!(leaks[1..].iter().all(is_same), "{leaks:?}");
-        assert_eq!(old.matches(from).count(), 1, "{root}");
-        let public = old.replace(from, to);
-        assert_eq!(generated_leaks(&public), [], "{root}");
+fn the_legacy_generator_still_leaks_where_it_did() {
+    let (leaks, trees) = (Frozen::read("leaks"), entries(TREES));
+    for (root, _) in RELEASED {
+        let (_, from, to) = stopped_by(root);
+        let old = old_text(root);
+        let entry = trees.iter().find(|entry| entry.name == root).unwrap();
+        assert_eq!(entry.sha256, sha256_hex(old.as_bytes()), "{root}");
+        let mut protocol = entry.tree().expect("a tree");
+        let kept = leaks.get(root).unwrap();
+        assert_eq!(generated_leaks(&protocol, &old), kept.lines, "{root}");
+
+        let mut changed = 0;
+        for binding in bindings(&mut protocol) {
+            if (binding.kind, binding.name.name.as_str()) == from {
+                binding.kind = to.0;
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 1, "{root}");
+        let kept = leaks.get(&with_public(root, to)).unwrap();
+        assert_eq!(generated_leaks(&protocol, &old), kept.lines, "{root}");
     }
 }
 
