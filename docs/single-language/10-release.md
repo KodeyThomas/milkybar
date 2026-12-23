@@ -58,6 +58,17 @@ After the switch the unified frontend is the only one, and commands no longer ta
 - [ ] All checks in [AGENTS.md](../../AGENTS.md) pass, including the release assembly check on its supported CI target. Confirm the MSRV and certificate dependency guard in [CI](../../.github/workflows/ci.yml).
 - [ ] Publish a grammar reference and known limitations. Update the root quickstart only when the proposed commands work.
 - [ ] Artifacts made before the switch are handled as [O7](SPEC.md#persistent-artifact-compatibility) says at that point. An artifact that is no longer supported is refused with a clear diagnostic, never misread.
+- [ ] The maintainer has reviewed the exceptions below.
+
+### Compatibility exceptions
+
+[unified_builds.rs](../../crates/milkybar-cli/tests/unified_builds.rs) compares `compile` with `build` for every converted root. It fails on any difference that is not one of these.
+
+| Difference | Roots | Reason |
+|---|---|---|
+| `compile` publishes and `build` is unsupported (`L0460`) | The five in `examples/concurrent`, the three in `examples/timed`, `corpus/or_proof_hvzk_inexpressible.mb` and `docs/unsupported_goals.mb` | The legacy manifest leaves out `interleave`, `rom`, the step of a compromise and the expression of `never`. A unified build drops no declaration ([J7](SPEC.md#threats-and-goals), [O9](SPEC.md#persistent-artifact-compatibility), C129). `check --all` passes, because recording belongs to publication ([O5](SPEC.md#unified-diagnostic-stream)), and `run` and `scan` work from source. |
+| `compile` is refused by its generated secrecy check and `build` publishes | `kdf_confusion`, `kdf_labels`, `nonce_reuse`, `psk_channel` and `psk_corrupt` in `examples/primitives` | The legacy generator labels the nonce of an AEAD secret and refuses to send it. It is public ([E3](SPEC.md#labels-in-sequential-protocols)). |
+| The same | `primitives/signed_dh_bip340.mb` | The legacy generator labels the product of the generator with a secret scalar secret, and refuses to sign it. It is public (E3). |
 
 ## Retire duplicate internals
 
