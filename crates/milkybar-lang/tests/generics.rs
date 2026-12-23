@@ -1,7 +1,7 @@
 #[path = "common/frontends.rs"]
 mod frontends;
 
-use frontends::{compile, compile_root};
+use frontends::compile;
 use milkybar_lang::preview::{self, Checked, check};
 use milkybar_lang::{
     Diagnostic, InterpOptions, Outcome, Span, codes, ir, pretty_program, run_tests, secrecy,
@@ -30,14 +30,19 @@ fn runs(program: &ir::Program, source: &str) {
     }
 }
 
+fn legacy(files: Files) -> Result<ir::Program, Vec<Diagnostic>> {
+    milkybar_lang::compile_root(files[0].0, |path| find(files, path)).program
+}
+
+fn compared(files: Files) -> Result<Checked, Vec<Diagnostic>> {
+    frontends::check(files[0].0, |path| find(files, path)).checked
+}
+
 fn passes_files(files: Files) -> Checked {
-    let checked = unified(files).unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
+    let checked = compared(files).unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
     runs(&checked.program, files[0].1);
-    let loaded = compile_root(files[0].0, |path| find(files, path));
-    let program = loaded
-        .program
-        .unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
-    runs(&program, files[0].1);
+    let legacy = legacy(files).unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
+    runs(&legacy, files[0].1);
     checked
 }
 
@@ -50,11 +55,11 @@ fn only_error(source: &str) -> Diagnostic {
         Ok([error]) => error,
         Err(errors) => panic!("expected one error for {source}: {errors:?}"),
     };
-    let unified = only(unified(&[("main.mb", source)]).expect_err(source));
-    let other = only(compile(source).expect_err(source));
+    let unified = only(compile(source).expect_err(source));
+    let legacy = only(milkybar_lang::compile(source).expect_err(source));
     assert_eq!(
         (unified.code, &unified.message),
-        (other.code, &other.message),
+        (legacy.code, &legacy.message),
         "{source}"
     );
     unified
@@ -238,7 +243,6 @@ fn m12_equal_sizes_are_those_with_one_normal_form() {
 fn f<const N: usize, const M: usize>(xs: [u8; {left}]) -> [u8; {right}] {{ return xs; }}"
         );
         if equal {
-            assert!(unified(&[("main.mb", &source)]).is_ok(), "{source}");
             assert!(compile(&source).is_ok(), "{source}");
         } else {
             rejects(&source, codes::TYPE_MISMATCH, "xs", "type mismatch");
@@ -305,13 +309,9 @@ fn a_definition_is_checked_without_a_use() {
             "N",
         ),
     ] {
-        let first = |errors: Vec<Diagnostic>| {
-            assert_eq!(errors[0].code, code, "{source}: {errors:?}");
-            errors[0].span
-        };
-        let span = first(unified(&[("main.mb", source)]).expect_err(source));
-        first(compile(source).expect_err(source));
-        assert_eq!(text(source, span), site, "{source}");
+        let errors = compile(source).expect_err(source);
+        assert_eq!(errors[0].code, code, "{source}: {errors:?}");
+        assert_eq!(text(source, errors[0].span), site, "{source}");
     }
 }
 
@@ -514,9 +514,8 @@ test \"t\" {{ let p: Poly<2>= poly([1, 2]); let q: Poly<1 + 1> = p; assert(p == 
             "not allowed in a constant expression",
         ),
     ] {
-        let errors = unified(&[("main.mb", source)]).expect_err(source);
+        let errors = compile(source).expect_err(source);
         assert!(errors[0].message.contains(message), "{source}: {errors:?}");
-        assert!(compile(source).is_err(), "{source}");
     }
 }
 
@@ -1043,11 +1042,9 @@ fn malformed_type_arguments_are_one_error() {
         ("f::<>(x)", ">"),
     ] {
         let source = format!("fn g(x: u8) -> u8 {{ return {call}; }}");
-        let errors = unified(&[("main.mb", &source)]).unwrap_err();
+        let errors = compile(&source).unwrap_err();
         assert_eq!((errors.len(), errors[0].code), (1, codes::SYNTAX), "{call}");
         assert_eq!(text(&source, errors[0].span), site, "{call}");
-        let errors = compile(&source).unwrap_err();
-        assert_eq!(errors[0].code, codes::SYNTAX, "{call}");
     }
 }
 
@@ -1066,7 +1063,6 @@ fn f<T>(x: T, xs: [T; 2], n: Nest<T>, i: u64) -> T {{ {body} return x; }}"
         "let count = len(xs);",
     ] {
         let source = source(body);
-        assert!(unified(&[("main.mb", &source)]).is_ok(), "{source}");
         assert!(compile(&source).is_ok(), "{source}");
     }
     for (body, code, site) in [
@@ -1290,18 +1286,12 @@ pub struct Box<T> { value: T }
 pub fn f(b: [Box<Hidden>; 1]) -> u64 { return 1; }";
     let main = "import \"p.mb\" as p;\ntest \"t\" { assert(true); }";
     let files = [("main.mb", main), ("p.mb", exposed)];
-    let errors = unified(&files).unwrap_err();
-    assert_eq!(
-        (errors.len(), errors[0].code),
-        (1, codes::PRIVATE_IN_PUBLIC)
-    );
-    let errors = compile_root("main.mb", |path| find(&files, path))
-        .program
-        .unwrap_err();
-    assert_eq!(
-        (errors.len(), errors[0].code),
-        (1, codes::PRIVATE_IN_PUBLIC)
-    );
+    for errors in [compared(&files).unwrap_err(), legacy(&files).unwrap_err()] {
+        assert_eq!(
+            (errors.len(), errors[0].code),
+            (1, codes::PRIVATE_IN_PUBLIC)
+        );
+    }
 }
 
 #[test]
@@ -1615,17 +1605,12 @@ fn a_private_type_beside_a_parameter_of_its_name_is_still_private() {
             "struct N {{ q: u8 }}\npub struct Q<T, const M: usize> {{ v: [T; M] }}\n{item}"
         );
         let files = [("main.mb", main), ("m.mb", module.as_str())];
-        let errors = unified(&files).unwrap_err();
-        assert_eq!(
-            (errors.len(), errors[0].code),
-            (1, codes::PRIVATE_IN_PUBLIC)
-        );
-        let errors = compile_root("main.mb", |path| find(&files, path)).program;
-        let errors = errors.unwrap_err();
-        assert_eq!(
-            (errors.len(), errors[0].code),
-            (1, codes::PRIVATE_IN_PUBLIC)
-        );
+        for errors in [compared(&files).unwrap_err(), legacy(&files).unwrap_err()] {
+            assert_eq!(
+                (errors.len(), errors[0].code),
+                (1, codes::PRIVATE_IN_PUBLIC)
+            );
+        }
     }
     let module = "struct N { q: u8 }\npub struct Q<T, const M: usize> { v: [T; M] }
 pub fn f<const N: usize>(x: Q<u8, N>) -> u64 { return N; }

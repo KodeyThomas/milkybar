@@ -1,12 +1,13 @@
 #[path = "common/frontends.rs"]
 mod frontends;
 
-use frontends::{compile, compile_root};
+use frontends::compile;
 use milkybar_lang::interpret::Outcome;
-use milkybar_lang::{Diagnostic, InterpOptions, Loaded, codes, pretty_program, preview, run_tests};
+use milkybar_lang::preview::{self, Loaded};
+use milkybar_lang::{Diagnostic, InterpOptions, codes, pretty_program, run_tests};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
-    compile_root(files[0].0, |path| {
+    frontends::check(files[0].0, |path| {
         files
             .iter()
             .find(|(name, _)| *name == path)
@@ -16,11 +17,12 @@ fn load(files: &[(&str, &str)]) -> Loaded {
 
 fn passes(files: &[(&str, &str)]) {
     let loaded = load(files);
-    let program = loaded.program.unwrap_or_else(|errors| {
+    let checked = loaded.checked.unwrap_or_else(|errors| {
         let rendered: String = errors.iter().map(|d| loaded.sources.render(d)).collect();
         panic!("{rendered}")
     });
-    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    let program = checked.program;
+    assert!(program.warnings.is_empty(), "{:?}", program.warnings);
     let tests = run_tests(&program, &InterpOptions::default());
     assert!(!tests.is_empty(), "no tests in {files:?}");
     for test in tests {
@@ -187,7 +189,7 @@ fn a_usize_constant_is_an_exact_size_and_a_u64_value() {
             assert(MAX +% 1 == 0);
         }";
     let lib =
-        "const ORDER: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+        "const ORDER: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
         pub const BYTES: usize = word_bits(ORDER) / 8;";
     passes(&[("m.mb", root), ("lib/a.mb", lib)]);
 }
@@ -205,7 +207,7 @@ fn size_functions_are_lengths() {
             assert(len([0u8; word_bits(N) / 64]) == 4);
             assert(len(a::limbs([0; 8])) == 8);
         }";
-    let lib = "const M: u256 = 0x1_0000_0000_0000_0000;
+    let lib = "const M: u256 = 0x1_0000_0000_0000_0000u256;
         fn bit_len(x: u64) -> u64 { return x; }
         pub fn limbs(x: [u32; word_bits(M) / 32]) -> [u32; 8] { return x; }
         pub const USED: u64 = 1;
@@ -348,7 +350,7 @@ fn a_bad_length_is_one_error_at_the_expression() {
             "const N: usize = 4; const M: usize = 8 / (N - 4);",
             codes::NOT_CONSTANT,
             "division by zero in a constant expression",
-            "8 / (N - 4",
+            "8 / (N - 4)",
         ),
         (
             &format!("const N: usize = {max};"),
@@ -422,7 +424,6 @@ fn a_cyclic_length_is_reported_at_the_length() {
             "A -> B -> A",
             "C",
         ),
-        ("const N: [u64; N] = [1];", "N -> N", "N"),
         (
             "const T: [S; 1] = [S { a: [1] }]; const N: u64 = len(T); struct S { a: [u8; N] }",
             "N -> T -> S -> N",
@@ -446,21 +447,26 @@ fn a_cyclic_length_is_reported_at_the_length() {
 }
 
 #[test]
-fn a_cycle_is_reported_at_a_length_in_a_body_and_across_a_type() {
-    for (src, line) in [
+fn a_cycle_outside_every_signature_is_reported_at_its_first_constant() {
+    for (src, chain, name, line) in [
+        ("const N: [u64; N] = [1];", "N -> N", "N", 1),
         (
             "const A: u64 = B;\nconst B: u64 = A;\nfn f() -> u8 {\nlet a: [u8; A] = [0; 1];\nreturn a[0]; }",
-            4,
+            "A -> B -> A",
+            "A",
+            1,
         ),
         (
             "const B: u64 = 1;\nconst X: [u64; Y] = [1];\nconst Y: u64 = len(X);",
+            "X -> Y -> X",
+            "X",
             2,
         ),
     ] {
-        let errors = errors(src);
-        let error = (errors.iter())
-            .find(|d| d.code == codes::RECURSION)
-            .unwrap_or_else(|| panic!("{src}: {errors:?}"));
+        let message = format!("`{name}` has a cyclic definition");
+        assert_eq!(only_error(src), (codes::RECURSION, message, name), "{src}");
+        let error = &errors(src)[0];
+        assert_eq!(error.notes[0].0, chain, "{src}");
         assert_eq!(error.span.line_col(src).0, line, "{src}");
     }
 }
@@ -480,7 +486,7 @@ fn errors_across_imports_point_into_the_file_with_the_length() {
             "import \"a.mb\" as a;\nfn f() -> u8 { return a::g([1], 1); }",
             "pub fn g(x: [u8; n], n: u64) -> u8 { return x[0]; }",
             codes::NOT_CONSTANT,
-            "`n` is a parameter, not a constant",
+            "`a.mb::n` is a parameter, not a constant",
             "a.mb:1:18",
         ),
         (
@@ -493,8 +499,8 @@ fn errors_across_imports_point_into_the_file_with_the_length() {
         (
             user,
             "pub fn M() -> u64 { return 1; }",
-            codes::UNRESOLVED_PATH,
-            "no item `N` in `a.mb`",
+            codes::UNKNOWN_NAME,
+            "unresolved constant `a::N`",
             "m.mb:2:14",
         ),
         (
@@ -508,33 +514,33 @@ fn errors_across_imports_point_into_the_file_with_the_length() {
             user,
             "pub const N: u64 = M; const M: u64 = N;",
             codes::RECURSION,
-            "array length `a::N` has a cyclic definition",
+            "array length `a.mb::N` has a cyclic definition",
             "m.mb:2:14",
         ),
         (
             user,
             "pub const N: [u64; N] = [1];",
             codes::RECURSION,
-            "array length `a::N` has a cyclic definition",
+            "array length `a.mb::N` has a cyclic definition",
             "m.mb:2:14",
         ),
         (
             "import \"a.mb\" as a;\nfn f(x: a::S) -> u8 { return x.a[0]; }",
             "pub const N: [u64; N] = [1]; pub struct S { a: [u8; 1] }",
             codes::RECURSION,
-            "array length `N` has a cyclic definition",
-            "a.mb:1:20",
+            "`a.mb::N` has a cyclic definition",
+            "a.mb:1:11",
         ),
         (
             "import \"a.mb\" as a;\npub const N: u64 = a::N;",
             "import \"m.mb\" as m;\npub const N: u64 = m::N; pub fn f(x: [u8; N]) -> u8 { return x[0]; }",
             codes::IMPORT_CYCLE,
-            "import cycle",
+            "import cycle through `m.mb`",
             "a.mb:1:1",
         ),
     ] {
         let loaded = load(&[("m.mb", root), ("a.mb", lib)]);
-        let errors = loaded.program.expect_err(lib);
+        let errors = loaded.checked.expect_err(lib);
         let [error] = &errors[..] else {
             panic!("expected one error for {lib}: {errors:?}")
         };
@@ -546,7 +552,15 @@ fn errors_across_imports_point_into_the_file_with_the_length() {
 #[test]
 fn deep_nesting_through_lengths_is_a_syntax_limit() {
     let chain = " as u64".repeat(200);
-    let nested = format!("1 as [u8; 1{chain}]{chain}");
-    let src = format!("fn f() -> u8 {{ return {nested}; }}");
-    assert_eq!(errors(&src)[0].code, codes::TOO_DEEP);
+    for deep in [
+        format!("fn f(x: [u8; [1; 1{chain}][0]{chain}]) -> u8 {{ return 1; }}"),
+        format!("fn f() -> u8 {{ let x: [u8; 1{chain}{chain}] = [1]; return 1; }}"),
+    ] {
+        assert_eq!(only_error(&deep).0, codes::TOO_DEEP);
+    }
+    let cast = format!("fn f() -> u8 {{ return 1 as [u8; 1{chain}]{chain}; }}");
+    let (code, message, site) = only_error(&cast);
+    assert_eq!((code, site), (codes::SYNTAX, "as"));
+    let expected = "expected `]` after array type, found identifier `as`";
+    assert_eq!(message, expected);
 }

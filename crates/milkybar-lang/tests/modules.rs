@@ -1,12 +1,13 @@
 #[path = "common/frontends.rs"]
 mod frontends;
 
-use frontends::{compile, compile_root};
+use frontends::compile;
 use milkybar_lang::module::{canonical, check_entry, relative};
-use milkybar_lang::{Loaded, compile_bundle, module, pretty_program, preview, stdlib};
+use milkybar_lang::preview::{self, Loaded};
+use milkybar_lang::{codes, compile_bundle, module, pretty_program, stdlib};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
-    compile_root(files[0].0, |p| {
+    frontends::check(files[0].0, |p| {
         files
             .iter()
             .find(|(n, _)| *n == p)
@@ -16,7 +17,7 @@ fn load(files: &[(&str, &str)]) -> Loaded {
 
 fn errors(files: &[(&str, &str)]) -> String {
     let loaded = load(files);
-    match &loaded.program {
+    match &loaded.checked {
         Ok(_) => panic!("expected an error for {files:?}"),
         Err(ds) => ds.iter().map(|d| loaded.sources.render(d)).collect(),
     }
@@ -67,7 +68,7 @@ fn a_diamond_shares_one_module() {
         ("lib/a.mb", A),
     ];
     let loaded = load(&files);
-    let program = loaded.program.expect("checks");
+    let program = loaded.checked.expect("checks").program;
     let names = |it: Vec<&str>| it.join(" ");
     assert_eq!(
         names(program.structs.iter().map(|s| s.name.as_str()).collect()),
@@ -84,7 +85,11 @@ fn a_diamond_shares_one_module() {
             .all(|t| matches!(t.outcome, milkybar_lang::interpret::Outcome::Ok { .. })),
         "{run:?}"
     );
-    let warnings: Vec<_> = loaded.warnings.iter().map(|w| w.message.as_str()).collect();
+    let warnings: Vec<_> = program
+        .warnings
+        .iter()
+        .map(|w| w.message.as_str())
+        .collect();
     assert_eq!(warnings, ["function `hidden` is never used"]);
     assert_eq!(
         loaded.sources.paths().collect::<Vec<_>>(),
@@ -101,8 +106,9 @@ fn locals_shadow_items_and_aliases() {
         A,
     ];
     let program = load(&[("m.mb", files[0]), ("a.mb", files[1])])
-        .program
-        .expect("checks");
+        .checked
+        .expect("checks")
+        .program;
     let run = milkybar_lang::run_tests(&program, &Default::default());
     assert!(
         matches!(run[0].outcome, milkybar_lang::interpret::Outcome::Ok { .. }),
@@ -117,12 +123,12 @@ fn spans_are_global_and_render_per_file() {
     let err = errors(&[("m.mb", root), ("a.mb", a)]);
     assert!(err.contains("--> a.mb:1:27"), "{err}");
     let loaded = load(&[("m.mb", "fn f() -> u8 { return nope; }")]);
-    let span = loaded.program.unwrap_err()[0].span;
+    let span = loaded.checked.unwrap_err()[0].span;
     assert_eq!(span.start, 22, "the root starts at offset 0");
 }
 
 #[test]
-fn diagnostics_name_items_as_the_module_wrote_them() {
+fn diagnostics_name_an_item_by_the_path_of_another_module() {
     let root = "import \"lib/math.mb\" as m;\nfn f() -> u8 { return m::g(); }";
     let math = "pub fn g() -> u8 { return y; }";
     let err = errors(&[("m.mb", root), ("lib/math.mb", math)]);
@@ -130,11 +136,10 @@ fn diagnostics_name_items_as_the_module_wrote_them() {
     assert!(!err.contains("lib/math.mb::"), "{err}");
     let root = "import \"a.mb\" as a;\nfn f() -> u8 { let p = a::make(1u8); return p.y; }";
     let err = errors(&[("m.mb", root), ("a.mb", A)]);
-    assert!(err.contains("`a::P`"), "{err}");
-    assert!(!err.contains("a.mb::"), "{err}");
+    assert!(err.contains("no field `y` on struct `a.mb::P`"), "{err}");
 }
 
-fn bundle(line: &[&str], root: &str, files: &[(&str, &str)]) -> Loaded {
+fn bundle(line: &[&str], root: &str, files: &[(&str, &str)]) -> milkybar_lang::Loaded {
     compile_bundle(line, root, |p| {
         files
             .iter()
@@ -192,6 +197,23 @@ fn a_file_that_imports_sees_only_its_imports() {
 }
 
 #[test]
+fn an_imported_module_sees_only_its_own_imports() {
+    let root = "import \"a.mb\" as a;\nimport \"b.mb\" as b;\n\
+                fn f() -> u8 { return a::h() + b::g(); }";
+    let a = "pub fn h() -> u8 { return 1u8; }";
+    for (call, message) in [
+        ("h()", "unresolved function `h`"),
+        ("a::h()", "unresolved function `a::h`"),
+        ("f()", "unresolved function `f`"),
+    ] {
+        let b = format!("import \"a.mb\" as c;\npub fn g() -> u8 {{ return c::h() + {call}; }}");
+        let err = errors(&[("m.mb", root), ("a.mb", a), ("b.mb", &b)]);
+        assert!(err.contains(message), "{err}");
+        assert!(err.contains("--> b.mb:2:"), "{err}");
+    }
+}
+
+#[test]
 fn l0448_a_legacy_name_from_two_files() {
     let files = [
         ("root.mb", "fn f() -> u8 { return g(); }"),
@@ -223,7 +245,7 @@ fn l0440_import_not_found() {
     expect(
         "L0440",
         &[("m.mb", "import \"missing.mb\" as x;")],
-        "import not found: \"missing.mb\"",
+        "import not found: `missing.mb`",
     );
     let err = compile("import \"a.mb\" as a;\nfn f() -> u8 { return 1; }").unwrap_err();
     assert_eq!(err[0].code, "L0440");
@@ -242,20 +264,27 @@ fn l0441_import_cycle() {
             ("b.mb", "import \"c.mb\" as c;"),
             ("c.mb", "import \"a.mb\" as a;"),
         ],
-        "note: a.mb -> b.mb -> c.mb -> a.mb",
+        "import cycle through `a.mb`\n  --> c.mb:1:1",
     );
     expect(
         "L0441",
         &[("a.mb", "import \"a.mb\" as a;")],
-        "a.mb -> a.mb",
+        "import cycle through `a.mb`\n  --> a.mb:1:1",
     );
 }
 
 #[test]
 fn l0442_invalid_import_path() {
-    for path in ["", "/abs/a.mb", "a.txt", "std/../a.mb", "C:a.mb"] {
+    let absolute = "an absolute path builds differently on every machine";
+    for (path, reason) in [
+        ("", "the path is empty"),
+        ("/abs/a.mb", absolute),
+        ("a.txt", "a module path ends in `.mb`"),
+        ("std/../a.mb", "the path leaves the standard library"),
+        ("C:a.mb", absolute),
+    ] {
         let root = format!("import \"{path}\" as x;");
-        expect("L0442", &[("m.mb", &root)], "invalid import path");
+        expect("L0442", &[("m.mb", &root)], reason);
     }
     expect(
         "L0442",
@@ -291,12 +320,12 @@ fn relative_paths_do_not_depend_on_the_checkout() {
 #[test]
 fn l0443_alias_clash_or_late_import() {
     expect(
-        "L0443",
+        codes::DUPLICATE,
         &[
             ("m.mb", "import \"a.mb\" as f;\nfn f() -> u8 { return 1; }"),
             ("a.mb", A),
         ],
-        "`f` is already defined",
+        "duplicate item `f`",
     );
     expect(
         "L0443",
@@ -307,7 +336,7 @@ fn l0443_alias_clash_or_late_import() {
         "`a` is already defined",
     );
     expect(
-        "L0443",
+        codes::SYNTAX,
         &[
             ("m.mb", "fn f() -> u8 { return 1; }\nimport \"a.mb\" as a;"),
             ("a.mb", A),
@@ -317,15 +346,18 @@ fn l0443_alias_clash_or_late_import() {
 }
 
 #[test]
-fn l0444_unresolved_path() {
+fn an_unresolved_path_is_an_unknown_name() {
     let root = |body: &str| format!("import \"a.mb\" as a;\nfn f() -> u8 {{ {body} }}");
     for (body, message) in [
-        ("return a::mak(1).x;", "no item `mak` in `a.mb`"),
-        ("return a::mak(1).x;", "did you mean `a::make`?"),
-        ("return b::K;", "`b` is not an import alias of `m.mb`"),
-        ("return a::P::K;", "unresolved path `a::P::K`"),
+        ("return a::mak(1).x;", "unresolved function `a::mak`"),
+        ("return b::K;", "unresolved constant `b::K`"),
+        ("return a::P::K;", "unresolved constant `a::P::K`"),
     ] {
-        expect("L0444", &[("m.mb", &root(body)), ("a.mb", A)], message);
+        expect(
+            codes::UNKNOWN_NAME,
+            &[("m.mb", &root(body)), ("a.mb", A)],
+            message,
+        );
     }
 }
 
@@ -348,18 +380,18 @@ fn l0446_private_type_in_a_pub_signature() {
         &[("m.mb", root), ("a.mb", a)],
         "private type `S` in a `pub` signature",
     );
-    assert!(load(&[("a.mb", a)]).program.is_ok());
+    assert!(load(&[("a.mb", a)]).checked.is_ok());
 }
 
 #[test]
 fn l0447_pub_on_a_test_local_or_import() {
-    for src in [
-        "pub test \"t\" {}",
-        "pub import \"a.mb\" as a;",
-        "fn f() -> u8 { pub let x = 1u8; return x; }",
+    for (src, code) in [
+        ("pub test \"t\" {}", "L0447"),
+        ("pub import \"a.mb\" as a;", "L0447"),
+        ("fn f() -> u8 { pub let x = 1u8; return x; }", codes::SYNTAX),
     ] {
         let err = compile(src).unwrap_err();
-        assert!(err.iter().any(|d| d.code == "L0447"), "{src}: {err:?}");
+        assert_eq!((err.len(), err[0].code), (1, code), "{src}: {err:?}");
     }
 }
 
@@ -382,8 +414,8 @@ fn l0452_one_file_through_two_paths() {
         ("copy/a.mb", A),
     ];
     let loaded = load(&files);
-    assert!(loaded.program.is_ok());
-    let w = loaded.sources.render(&loaded.warnings[0]);
+    let warnings = loaded.checked.expect("checks").program.warnings;
+    let w = loaded.sources.render(&warnings[0]);
     assert!(w.starts_with("warning[L0452]"), "{w}");
     assert!(w.contains("`copy/a.mb` has the same text as `a.mb`"), "{w}");
 }
@@ -403,7 +435,7 @@ fn field_types_are_per_module() {
              assert(y == F::from_u256(12).v); return 3; }",
         ),
     ]);
-    if let Err(ds) = &loaded.program {
+    if let Err(ds) = &loaded.checked {
         panic!(
             "{}",
             ds.iter()
@@ -411,16 +443,6 @@ fn field_types_are_per_module() {
                 .collect::<String>()
         );
     }
-}
-
-fn warnings(files: &[(&str, &str)]) -> Vec<String> {
-    let loaded = load(files);
-    assert!(loaded.program.is_ok(), "{:?}", loaded.program);
-    loaded
-        .warnings
-        .iter()
-        .map(|w| format!("{}: {}", w.code, w.message))
-        .collect()
 }
 
 #[test]
@@ -441,9 +463,10 @@ fn l0450_unused_import() {
              test \"t\" { assert(a::K == 1u8); }",
         ),
     ];
-    assert_eq!(warnings(&files), ["L0450: unused import `b`"]);
+    assert_eq!(lints(&files), ["L0450 m.mb:2:1 unused import `b`"]);
     let loaded = load(&files);
-    let w = loaded.sources.render(&loaded.warnings[0]);
+    let warnings = loaded.checked.expect("checks").program.warnings;
+    let w = loaded.sources.render(&warnings[0]);
     assert!(w.starts_with("warning[L0450]"), "{w}");
     assert!(w.contains("import \"b.mb\" as b;"), "{w}");
 }
@@ -465,21 +488,22 @@ fn l0451_private_item_never_used() {
         ),
     ];
     assert_eq!(
-        warnings(&files),
+        lints(&files),
         [
-            "L0451: struct `Unused` is never used",
-            "L0451: constant `DEAD` is never used",
-            "L0451: function `chain0` is never used",
-            "L0451: function `chain1` is never used",
+            "L0451 a.mb:1:8 struct `Unused` is never used",
+            "L0451 a.mb:3:7 constant `DEAD` is never used",
+            "L0451 a.mb:7:4 function `chain0` is never used",
+            "L0451 a.mb:8:4 function `chain1` is never used",
         ]
     );
     let loaded = load(&files);
-    let w = loaded.sources.render(&loaded.warnings[0]);
+    let warnings = loaded.checked.expect("checks").program.warnings;
+    let w = loaded.sources.render(&warnings[0]);
     assert!(w.starts_with("warning[L0451]"), "{w}");
-    assert!(w.contains("--> a.mb:1:1"), "{w}");
+    assert!(w.contains("--> a.mb:1:8"), "{w}");
 }
 
-/// The code, the message and the place of each warning of the unified frontend.
+/// The code, the place and the message of each warning.
 fn lints(files: &[(&str, &str)]) -> Vec<String> {
     let loaded = preview::check(files[0].0, |path| {
         let file = files.iter().find(|(name, _)| *name == path);
@@ -648,10 +672,11 @@ fn l0451_not_in_a_transitional_bundle() {
 
 fn passes(files: &[(&str, &str)]) {
     let loaded = load(files);
-    let program = loaded.program.unwrap_or_else(|ds| {
+    let checked = loaded.checked.unwrap_or_else(|ds| {
         let rendered: String = ds.iter().map(|d| loaded.sources.render(d)).collect();
         panic!("{rendered}")
     });
+    let program = checked.program;
     let run = milkybar_lang::run_tests(&program, &Default::default());
     assert!(
         run.iter()
@@ -685,9 +710,9 @@ fn a_path_names_another_modules_field_type() {
     for path in ["f::K::reduce", "f::F::reduce::x"] {
         let body = format!("return to_u256({path}(9u256));");
         expect(
-            "L0444",
+            codes::UNKNOWN_NAME,
             &[("m.mb", &root(&body)), ("f.mb", f)],
-            &format!("unresolved path `{path}`"),
+            &format!("unresolved function `{path}`"),
         );
     }
     let f = "field G = 7;\npub fn get() -> Checked<G> { return G::from_u256(1u256); }";
@@ -730,7 +755,7 @@ fn builtins_keep_their_names_in_an_imported_module() {
              let r = try_inv(x.v + x.v); return select(r.ok, to_u256(r.v * x.v), 0u256); }",
         ),
     ]);
-    let program = loaded.program.unwrap_or_else(|ds| {
+    let checked = loaded.checked.unwrap_or_else(|ds| {
         panic!(
             "{}",
             ds.iter()
@@ -738,7 +763,7 @@ fn builtins_keep_their_names_in_an_imported_module() {
                 .collect::<String>()
         )
     });
-    let printed = pretty_program(&program);
+    let printed = pretty_program(&checked.program);
     assert!(
         printed.contains("select(") && printed.contains("try_inv("),
         "{printed}"

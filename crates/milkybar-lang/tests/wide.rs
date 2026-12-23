@@ -33,10 +33,8 @@ fn only_error(src: &str) -> Diagnostic {
 }
 
 fn programs(src: &str) -> [Program; 2] {
-    let source = |path: &str| (path == "m.mb").then(|| src.to_string());
-    let unified = preview::check("m.mb", source).checked;
-    let unified = unified.map(|checked| checked.program);
-    [compile(src), unified].map(|p| p.unwrap_or_else(|errors| panic!("{src}: {errors:?}")))
+    [milkybar_lang::compile(src), compile(src)]
+        .map(|p| p.unwrap_or_else(|errors| panic!("{src}: {errors:?}")))
 }
 
 fn result(items: &str, ty: &str, body: &str) -> Result<String, TrapKind> {
@@ -128,7 +126,7 @@ fn a_width_is_a_public_constant_expression() {
         ),
         (
             "fn f(x: UInt<true>) -> bool { return true; }",
-            codes::SYNTAX,
+            codes::UNKNOWN_NAME,
         ),
         (
             "fn f(x: UInt) -> bool { return true; }",
@@ -526,6 +524,7 @@ fn a_wide_type_argument_has_the_limits_and_errors_of_the_type() {
          }}"
     );
     let errors = errors_within(DEFAULT_INTEGER_BITS, &src);
+    assert!(!errors.is_empty());
     assert!(errors.iter().all(|e| e.code == codes::LIMIT), "{errors:?}");
     let source = |path: &str| (path == "m.mb").then(|| src.clone());
     assert!(

@@ -2,6 +2,7 @@
 mod frontends;
 
 use frontends::compile;
+use milkybar_lang::codes;
 
 fn errors(src: &str) -> Vec<String> {
     let diags = compile(src).expect_err("rejected");
@@ -10,10 +11,7 @@ fn errors(src: &str) -> Vec<String> {
 
 #[test]
 fn tokens_are_named_as_written() {
-    assert_eq!(
-        errors("fn h() -> u8 { return 1u8 }"),
-        ["expected `;`, found `}`"]
-    );
+    assert_eq!(errors("fn h() -> u8 { return 1u8 }"), ["expected `;`"]);
     assert_eq!(
         errors("fn h() -> u8 { return 1u8 + ; }"),
         ["expected an expression, found `;`"]
@@ -58,6 +56,70 @@ fn a_failed_let_does_not_cascade() {
         errors("struct P { x: u64 } fn f(p: P) -> u64 { let q: Nope = p; let r = q.x; return r; }"),
         ["unknown type `Nope`"]
     );
+}
+
+/// Errors that the legacy frontend reports under the first code and the unified one under the
+/// second.
+const RECODED: [(&str, &str, &str, &str); 8] = [
+    (
+        codes::NOT_CONSTANT,
+        codes::RECURSION,
+        "const A: u64 = B; const B: u64 = A;",
+        "`A` has a cyclic definition",
+    ),
+    (
+        codes::UNRESOLVED_PATH,
+        codes::UNKNOWN_NAME,
+        "fn f() -> u8 { return b::K; }",
+        "unresolved constant `b::K`",
+    ),
+    (
+        codes::IMPORT_ALIAS,
+        codes::DUPLICATE,
+        "import \"std/prims.mb\" as f; fn f() -> u8 { return 1; }",
+        "duplicate item `f`",
+    ),
+    (
+        codes::IMPORT_ALIAS,
+        codes::SYNTAX,
+        "fn f() -> u8 { return 1; } import \"std/prims.mb\" as p;",
+        "`import` after an item",
+    ),
+    (
+        codes::PUB_MISPLACED,
+        codes::SYNTAX,
+        "fn f() -> u8 { pub let x = 1u8; return x; }",
+        "expected a statement",
+    ),
+    (
+        codes::NO_EFFECT,
+        codes::SYNTAX,
+        "fn f() -> u8 { 1u8 + 2u8; return 3u8; }",
+        "expected a statement",
+    ),
+    (
+        codes::QUALIFIER,
+        codes::UNSUPPORTED,
+        "fn f() -> secret () { return (); }",
+        "the value `()` is not supported in the Preview subset",
+    ),
+    (
+        codes::SYNTAX,
+        codes::UNKNOWN_NAME,
+        "fn f(x: UInt<true>) -> bool { return true; }",
+        "unknown constant `true` in an integer width",
+    ),
+];
+
+#[test]
+fn an_error_with_another_code_than_before_is_reported_once() {
+    for (was, code, source, message) in RECODED {
+        let legacy = milkybar_lang::compile(source).expect_err(source);
+        assert_eq!(legacy[0].code, was, "{source}: {legacy:?}");
+        let found = compile(source).expect_err(source);
+        let found: Vec<_> = found.iter().map(|d| (d.code, d.message.as_str())).collect();
+        assert_eq!(found, [(code, message)], "{source}");
+    }
 }
 
 #[test]

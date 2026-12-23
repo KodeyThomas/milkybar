@@ -476,7 +476,7 @@ fn operations_on_secrets_run_the_same_trace_for_every_value() {
     ] {
         let source = format!(
             "field Small = 17;
-             field Fe = 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed;
+             field Fe = 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedu256;
              fn f(a: secret {name}, b: secret {name}, n: u64) -> {ret} {{ {body} }}"
         );
         let program = compile_ok(&source);

@@ -51,7 +51,7 @@ fn arithmetic_is_mod_m() {
     passes(
         "
 test \"ring\" {
-    let a: Fe = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEC;
+    let a: Fe = 57896044618658097711785492504343953926634992332820282019728792003956564819948;
     assert(a + 1 == 0);
     assert(0 - a == 1);
     assert(-a == 1);
@@ -98,7 +98,7 @@ test \"conversions\" {
     assert(b[0] == 2u8 && b[1] == 1u8 && b[31] == 0u8);
     let c: [u8; 32] = to_be_bytes(Fe::reduce(0x0102u256));
     assert(c[31] == 2u8 && c[30] == 1u8);
-    assert(Fe::from_le_bytes(b).v == 0x0102 && Fe::from_be_bytes(c).ok);
+    assert(Fe::from_le_bytes(b).v == 258 && Fe::from_be_bytes(c).ok);
     let k: [u8; 2] = to_le_bytes(Zq::reduce(3328u256));
     assert(k[0] == 0x00u8 && k[1] == 0x0Du8);
     let big: [u8; 2] = [0x01u8, 0x0Du8];
@@ -248,7 +248,7 @@ fn l0424_operators_fields_do_not_have() {
 fn l0425_literals_are_canonical() {
     let m = one_error(
         "L0425",
-        "fn f() -> Scalar { return 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EE; }",
+        "fn f() -> Scalar { return 7237005577332262213973186563042994240857116359379907606001950938285454250990; }",
     );
     assert!(m.contains("not below the modulus of `Scalar`"), "{m}");
     one_error("L0425", "const X: Zq = 3329;");

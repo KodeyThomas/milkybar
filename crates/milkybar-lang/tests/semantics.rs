@@ -637,7 +637,7 @@ fn rejected_programs_report_the_expected_diagnostic() {
         ),
         (
             "fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }",
-            "duplicate definition",
+            "duplicate item `f`",
         ),
         (
             "fn f(a: Widget) -> u8 { return 1u8; }",
@@ -661,13 +661,16 @@ fn rejected_programs_report_the_expected_diagnostic() {
         ),
         (
             "fn f() -> u8 { return nope(1u8); }",
-            "unknown function `nope`",
+            "unresolved function `nope`",
         ),
         (
             "fn f(a: u8) -> u8 { if a { return 1u8; } return 0u8; }",
             "expected `bool`",
         ),
-        ("fn f() -> u8 { 1u8 + 2u8; return 3u8; }", "no effect"),
+        (
+            "fn f() -> u8 { 1u8 + 2u8; return 3u8; }",
+            "expected a statement",
+        ),
         (
             "fn f(a: u64) -> u8 { return a[0]; }",
             "cannot index into `u64`",
@@ -682,7 +685,7 @@ fn rejected_programs_report_the_expected_diagnostic() {
         ),
         (
             "test \"a\" { assert(true); }\ntest \"b\" { a(); assert(true); }",
-            "unknown function `a`",
+            "unresolved function `a`",
         ),
     ];
     for (src, want) in cases {
@@ -909,7 +912,7 @@ fn slice_with_reversed_bounds_traps() {
 fn duplicate_struct_is_a_diagnostic_not_a_panic() {
     let err =
         compile_errors("struct S { a: u8 }\nstruct S { b: u8 }\nfn f() -> u8 { return 1u8; }");
-    assert!(err.contains("duplicate definition of `S`"), "{err}");
+    assert!(err.contains("duplicate item `S`"), "{err}");
     assert_tests_pass(
         r#"
         struct S { a: u8 }
@@ -921,9 +924,9 @@ fn duplicate_struct_is_a_diagnostic_not_a_panic() {
 #[test]
 fn duplicate_const_and_fn_are_diagnostics_not_panics() {
     let err = compile_errors("const K: u8 = 1;\nconst K: u8 = 2;");
-    assert!(err.contains("duplicate definition of `K`"), "{err}");
+    assert!(err.contains("duplicate item `K`"), "{err}");
     let err = compile_errors("fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }");
-    assert!(err.contains("duplicate definition of `f`"), "{err}");
+    assert!(err.contains("duplicate item `f`"), "{err}");
     let err = compile_errors("struct P { a: u8, a: u8 }\nfn f() -> u8 { return 1u8; }");
     assert!(err.contains("duplicate field `a`"), "{err}");
 }
@@ -1472,7 +1475,7 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
 fn checked_and_saturating_builtins() {
     assert_tests_pass(
         r#"
-const MAX: u256 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff;
+const MAX: u256 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffu256;
 fn add(a: u256, b: u256) -> Checked<u256> { return checked_add(a, b); }
 test "u256" {
     let r = add(MAX, 2u256);
@@ -1498,9 +1501,13 @@ test "u8" {
 }
 "#,
     );
+    let redefined = compile_errors("fn checked_add(a: u8) -> u8 { return a; }");
+    assert!(
+        redefined.contains("`checked_add` is a built-in and cannot be redefined"),
+        "{redefined}"
+    );
     let errors = compile_errors(
-        "fn checked_add(a: u8) -> u8 { return a; }
-fn f(a: u8, b: u16, c: bool) -> u8 {
+        "fn f(a: u8, b: u16, c: bool) -> u8 {
     let x = checked_sub(a, b);
     let y = saturating_mul(c, c);
     let z = checked_mul(a);
@@ -1509,7 +1516,6 @@ fn f(a: u8, b: u16, c: bool) -> u8 {
 }",
     );
     for message in [
-        "`checked_add` is a built-in and cannot be redefined",
         "expected `u8`, found `u16`",
         "`saturating_mul` takes unsigned integers, found `bool`",
         "`checked_mul` expects 2 argument(s), found 1",

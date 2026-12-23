@@ -463,5 +463,5 @@ fn proven_wrapping_operators_warn() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     let w = &warnings[0];
     assert_eq!(w.code, "L0428");
-    assert_eq!(&src[w.span.start..w.span.end], "x +% 1u64");
+    assert_eq!(&src[w.span.start..w.span.end], "(x +% 1u64)");
 }

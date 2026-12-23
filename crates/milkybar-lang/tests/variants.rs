@@ -74,8 +74,8 @@ fn a_variant_value_has_one_label() {
             "fn f(s: secret u64) -> u64 { let e = two(P { a: s, b: false }); assert(e.tag == 2u32); assert(e.v == 0u64); return 0u64; }",
         ),
         &[
-            (codes::SECRET_ASSERT, "e.tag == 2u32"),
-            (codes::SECRET_ASSERT, "e.v == 0u64"),
+            (codes::SECRET_ASSERT, "(e.tag == 2u32)"),
+            (codes::SECRET_ASSERT, "(e.v == 0u64)"),
         ],
     );
     is(

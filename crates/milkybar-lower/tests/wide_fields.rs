@@ -245,7 +245,7 @@ fn a_reduction_or_an_exponent_may_have_any_unsigned_width() {
             )
             .replace(
                 "p256",
-                "0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+                "0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffu256",
             )
         };
         for ty in ["u8", "u256", "UInt<512>", "UInt<1024>"] {

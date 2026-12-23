@@ -111,10 +111,7 @@ fn declassify_needs_a_string_literal_reason() {
 #[test]
 fn misplaced_or_doubled_qualifiers_are_l0411() {
     for (src, message) in [
-        (
-            "fn f() -> secret () { return (); }",
-            "`()` cannot be `secret`",
-        ),
+        ("fn f() -> secret () { return; }", "`()` cannot be `secret`"),
         (
             "fn f(x: secret public u8) -> u8 { return x; }",
             "`public` on a type that is already `secret`",

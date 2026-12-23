@@ -627,7 +627,7 @@ fn first(n: u8) -> u8 {
 }
 fn id(a: u64) -> u64 { return a; }
 fn discard(a: u64) -> u64 { id(a); return a + 1u64; }
-fn touch(a: u64) -> () { assert(a > 0u64); }
+fn touch(a: u64) { assert(a > 0u64); }
 fn caller(a: u64) -> u64 { touch(a); return a; }
 fn guarded(a: u64) -> u64 {
     if a > 0u64 { assert(a < 10u64); }
@@ -700,9 +700,9 @@ fn guarded(a: u64) -> u64 {
 #[test]
 fn unit_call_positions_are_preserved() {
     let source = r"
-fn g() -> () { return; }
+fn g() { return; }
 fn as_statement() -> u64 { g(); return 1u64; }
-fn as_return() -> () { return g(); }
+fn as_return() { return g(); }
 ";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "as_statement");
@@ -714,7 +714,7 @@ fn as_return() -> () { return g(); }
 #[test]
 fn unit_entry_differential() {
     let source = r"
-fn run(a: u64) -> () {
+fn run(a: u64) {
     assert(a > 0u64);
 }
 ";
