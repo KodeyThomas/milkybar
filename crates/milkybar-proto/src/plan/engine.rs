@@ -8,10 +8,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use milkybar_core::analyzer::{self, RESERVED_NAMES};
 use milkybar_core::ast::{
-    self, AssertStmt, BinaryOp, BindingStmt, ExprKind, Ident, LocalStmt, PrimKind, RoleBlock,
-    RoleItem, StepItem, UnaryOp,
+    self, AssertStmt, BinaryOp, BindingStmt, ExprKind, Ident, LocalStmt, MAX_EXPAND_DEPTH,
+    MAX_EXPAND_NODES, PrimKind, RoleBlock, RoleItem, StepItem, UnaryOp,
 };
-use milkybar_core::expand::{MAX_EXPAND_DEPTH, MAX_EXPAND_NODES};
 use milkybar_core::{codes as engine_codes, span};
 use milkybar_lang::ast::{BinOp, UnOp};
 use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};

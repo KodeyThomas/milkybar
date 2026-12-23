@@ -5,10 +5,6 @@ use crate::ast::*;
 use crate::codes;
 use crate::span::{Diagnostic, Span, drop_repeated_unknown_names};
 
-pub const MAX_EXPAND_DEPTH: usize = 32;
-
-pub const MAX_EXPAND_NODES: usize = 8192;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FnTy {
     Scalar,
