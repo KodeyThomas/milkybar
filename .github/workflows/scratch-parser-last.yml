@@ -1,0 +1,49 @@
+name: Scratch last parser records
+
+on:
+  push:
+    branches: [scratch/r7-parser-last]
+
+permissions:
+  contents: read
+
+jobs:
+  records:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RECORDS: ${{ github.workspace }}/records
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: mkdir records
+      - name: Every comparison with the live parser
+        run: |
+          git log --oneline -4
+          sha256sum crates/milkybar-core/src/{lexer,token,parser,expand}.rs
+          cargo test --release --locked -p milkybar-core --test saved_trees --test kept_expressions --test false_holds_gen
+          cargo test --release --locked -p milkybar-core --lib -- lexer:: parser:: expand::
+      - name: The generated trees of a fresh seed
+        run: |
+          seed=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+          echo "seed $seed, 3000 cases"
+          mkdir fresh
+          RECORDS=$PWD/fresh MILKYBAR_FALSE_HOLDS_SEED=$seed MILKYBAR_FALSE_HOLDS_CASES=3000 \
+            cargo test --release --locked -p milkybar-core --test false_holds_gen
+      - name: Write the records
+        run: |
+          cargo test --release --locked -p milkybar-cli --test frontend_smoke write_the -- --nocapture
+          cargo test --release --locked -p milkybar-proto --test core_trees
+          cd records && sha256sum -- * && wc -c -- *
+          grep '^== ' generated.txt | awk '{print $2}' | sort | uniq -c
+          grep '^== ' mutated.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: records
+          path: records
+      - name: Mutated trees
+        if: ${{ !cancelled() }}
+        run: cargo test --release --locked -p milkybar-core --test mutated_trees -- --nocapture

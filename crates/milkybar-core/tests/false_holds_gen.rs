@@ -2,6 +2,8 @@
 mod false_holds;
 #[path = "common/rendered.rs"]
 mod rendered;
+#[path = "common/trees.rs"]
+mod trees;
 
 use std::collections::BTreeMap;
 
@@ -46,6 +48,23 @@ fn the_generated_trees_are_those_of_the_legacy_parser() {
             assert_eq!(parser::parse_str(&source), Ok(tree(&source)), "{source}");
         }
     }
+}
+
+#[test]
+fn write_the_generated_protocols() {
+    use sha2::{Digest, Sha256};
+    let mut master = Drbg::new(env_seed());
+    let mut text = String::new();
+    for _ in 0..case_count() {
+        let case = generate(master.sub_seed());
+        let source = case.proto.render(&[]);
+        let tree = parser::parse_str(&source).unwrap();
+        let digest = Sha256::digest(trees::write(&tree));
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        text += &format!("== {} {digest}\n{source}\n", case.shape);
+    }
+    let records = std::path::PathBuf::from(std::env::var_os("RECORDS").expect("RECORDS"));
+    std::fs::write(records.join("generated.txt"), text).unwrap();
 }
 
 #[test]

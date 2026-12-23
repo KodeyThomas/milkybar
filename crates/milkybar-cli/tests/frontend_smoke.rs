@@ -1,9 +1,12 @@
 #[path = "common/old_text.rs"]
 mod old_text;
+#[path = "../../milkybar-core/tests/common/trees.rs"]
+mod trees;
 
 use std::path::{Path, PathBuf};
 
 use milkybar_core::runtime::OsRng;
+use milkybar_core::{analyzer, ast, parser, span};
 use milkybar_host::SplitMix64;
 use milkybar_host::oracle::RunOptions;
 use milkybar_lang::value::Value;
@@ -120,6 +123,87 @@ fn mutated_sources() {
             );
         }
     }
+}
+
+fn findings(source: &str, tree: &ast::Protocol) -> (Vec<&'static str>, String) {
+    let errors: Vec<_> = (analyzer::analyze(tree).into_iter())
+        .filter(|d| d.severity == span::Severity::Error)
+        .collect();
+    let codes = errors.iter().map(|d| d.code).collect();
+    let shown: Vec<_> = (errors.iter())
+        .map(|d| {
+            let at = source.get(d.span.start..d.span.end).unwrap_or_default();
+            format!("{} `{}`", d.code, at.lines().next().unwrap_or_default())
+        })
+        .collect();
+    let shown = match shown.is_empty() {
+        true => "accepted".to_string(),
+        false => shown.join("; "),
+    };
+    (codes, shown)
+}
+
+/// What the legacy parser read of the mutated texts that this test gave it before #525, and of the
+/// next ones of the same seed.
+#[test]
+fn write_the_mutated_protocols() {
+    on_main_stack(record_the_mutated_protocols);
+}
+
+fn record_the_mutated_protocols() {
+    use milkybar_proto::manifest::sha256_hex;
+    use std::collections::{BTreeMap, BTreeSet};
+    const END: &str = "\n%%%%\n";
+    let mut rng = SplitMix64(0x6d69_6c6b_7962_6172);
+    let seeds = sources(&["examples"], old_text::legacy_form);
+    let mut kept: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut codes = BTreeSet::new();
+    let (mut read, mut refused, mut unified) = (0, 0, 0);
+    let (mut texts, mut trees_text) = (String::new(), String::new());
+    for n in 0..60_000 {
+        if n == 2000 {
+            println!(
+                "before #525: {read} of 2000 texts read, {refused} with errors, {unified} programs"
+            );
+            println!("before #525: {} codes: {codes:?}", codes.len());
+        }
+        let seed = &seeds[below(&mut rng, seeds.len())];
+        let src = mutate(&mut rng, seed);
+        let Ok(tree) = parser::parse_str(&src) else {
+            continue;
+        };
+        if n < 2000 {
+            read += 1;
+            unified += usize::from(program(&src).is_some());
+            codes.extend(analyzer::analyze(&tree).iter().map(|d| d.code));
+        }
+        let (mut found, name) = findings(&src, &tree);
+        if n < 2000 {
+            refused += usize::from(!found.is_empty());
+        }
+        if src.len() > 3000 || src.contains("%%%%") || src.contains("\n== ") {
+            continue;
+        }
+        if found.is_empty() {
+            found.push("accepted");
+        }
+        if found
+            .iter()
+            .all(|code| kept.get(code).is_some_and(|&n| n >= 2))
+        {
+            continue;
+        }
+        for code in found.into_iter().collect::<BTreeSet<_>>() {
+            *kept.entry(code).or_default() += 1;
+        }
+        let sha256 = sha256_hex(src.as_bytes());
+        texts += &format!("{src}{END}");
+        trees_text += &format!("== {name} {sha256}\n{}\n", trees::write(&tree));
+    }
+    println!("kept: {} codes: {kept:?}", kept.len());
+    let records = PathBuf::from(std::env::var_os("RECORDS").expect("RECORDS"));
+    std::fs::write(records.join("mutated_sources.txt"), texts).unwrap();
+    std::fs::write(records.join("mutated.txt"), trees_text).unwrap();
 }
 
 fn too_deep(src: &str) {
