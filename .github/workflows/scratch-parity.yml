@@ -1,0 +1,58 @@
+name: Scratch parity of #497
+
+on:
+  push:
+    branches: [scratch/r7-helpers-parity]
+
+permissions:
+  contents: read
+
+env:
+  BASE: 226c1c11f
+  HEAD: 822fda698a54417b136e8b860931f9883a0c05fc
+
+jobs:
+  parity:
+    name: builds of every example at both commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: scratch
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check out both commits
+        working-directory: scratch
+        run: |
+          git worktree add --detach "$GITHUB_WORKSPACE/base" "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/head" "$HEAD"
+          base=$(git -C "$GITHUB_WORKSPACE/base" rev-parse HEAD)
+          head=$(git -C "$GITHUB_WORKSPACE/head" rev-parse HEAD)
+          [[ "$base" == "$BASE"* && "$head" == "$HEAD" && "$base" != "$head" ]]
+          echo "base $base, head $head"
+          git diff --stat "$base" "$head"
+          git diff --exit-code "$base" "$head" -- examples lib Cargo.lock
+      - name: Build the base
+        working-directory: base
+        run: cargo build --release --locked -p milkybar-cli
+      - name: Build the head
+        working-directory: head
+        run: cargo build --release --locked -p milkybar-cli
+      - name: Compare
+        run: |
+          rustc --version
+          python3 scratch/.github/parity.py base/target/release/milkybar head/target/release/milkybar \
+            head "$RUNNER_TEMP/parity" "$RUNNER_TEMP/parity.json"
+      - name: Leave both trees clean
+        run: |
+          test -z "$(git -C base status --porcelain)"
+          test -z "$(git -C head status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity
+          path: ${{ runner.temp }}/parity.json
