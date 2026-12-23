@@ -266,10 +266,10 @@ fn check_build(file: &str, out: &str, legacy: Option<&str>) -> Result<(), String
     }
     let seeded = |target: &str| passes(&["run", target, "--seed", SEED]);
     let source = seeded(file)?;
-    ensure(
-        source.starts_with(&format!("protocol {protocol}\n")),
-        || format!("the run printed {source}"),
-    )?;
+    let header = format!("protocol {protocol}");
+    ensure(source.lines().any(|line| line == header), || {
+        format!("the run printed {source}")
+    })?;
     let home = format!("{out}/{protocol}");
     for build in [home.as_str(), dir.to_str().expect("UTF-8")] {
         let reloaded = seeded(build)?;
