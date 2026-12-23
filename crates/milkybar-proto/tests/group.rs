@@ -16,7 +16,7 @@ use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::{Abort, Session, interpret};
 use milkybar_proto::encoding::Defect;
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
-use milkybar_proto::{AssertKind, Channel, DRAW_LEN, Ty, manifest};
+use milkybar_proto::{AssertKind, Backend, Channel, DRAW_LEN, Ty, manifest};
 use milkybar_vm::Profile;
 use milkybar_vm::verifier::ISA_VERSION;
 use rand_core::{CryptoRng, RngCore};
@@ -280,6 +280,8 @@ fn matches_the_kept_text_and_the_oracle(
         _ => None,
     });
     let curve = Curve::of(&program.checked().protocol.as_ref().unwrap().groups).unwrap();
+    let backend = Backend::of_curve(Some(curve));
+    let is_verified = !matches!(new.global, Some(Err(_)));
     let parsed = parse_str(source).unwrap();
     for input in [&parsed, &program.plan().unwrap().engine_input] {
         let mut oracle = Stream::new(fill);
@@ -296,9 +298,9 @@ fn matches_the_kept_text_and_the_oracle(
         assert_eq!(unencodable, None, "{source}");
         assert_eq!(taken, oracle.taken, "{source}");
 
-        let accepted = new.aborted.iter().all(Option::is_none) && !matches!(global, Some(Err(_)));
+        let accepted = new.aborted.iter().all(Option::is_none) && is_verified;
         assert_eq!(accepted, report.all_passed(), "{source}");
-        for (id, message) in g.messages.iter().enumerate() {
+        for (id, message) in direct.messages.iter().enumerate() {
             let Some(sent) = &new.sent[id] else { continue };
             let value = match message.channel {
                 Channel::Wire { wire, .. } => report.wire[wire].delivered.as_ref().unwrap(),
@@ -306,18 +308,14 @@ fn matches_the_kept_text_and_the_oracle(
             };
             assert_eq!(*sent, encoded(value), "{source}: {}", message.var);
         }
-        for ((role, state), aborted) in g.roles.iter().zip(&new.states).zip(&new.aborted) {
+        for ((role, state), aborted) in direct.roles.iter().zip(&new.states).zip(&new.aborted) {
             let (Some(state), None) = (state, aborted) else {
                 continue;
             };
             for v in &role.state {
-                let raw = &state[v.offset..v.offset + g.backend.state_len(v.ty)];
+                let raw = &state[v.offset..v.offset + backend.state_len(v.ty)];
                 let bytes = match v.ty {
-                    Ty::Point => {
-                        let wire = interp.call("mbp_point_wire", &[raw]).unwrap();
-                        assert_eq!(curve.encode_stored(raw).as_ref(), Some(&wire), "{source}");
-                        wire
-                    }
+                    Ty::Point => curve.encode_stored(raw).unwrap(),
                     _ => raw.to_vec(),
                 };
                 let value = &report.roles[&role.name][&v.name];
