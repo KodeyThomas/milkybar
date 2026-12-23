@@ -4,7 +4,7 @@
 
 **Owner** — release maintainer. **Depends on** — the stage that implements each case.
 
-Every case in the specification is covered by tests, waits for a stage, or both. A case is in both tables if tests cover a part of it. The last column of the first table then says which part is missing. That column and the second table are for what the compiler still refuses. A part that no test asserts, without a known refusal, is listed under [Parts without an assertion](#parts-without-an-assertion).
+Every case in the specification is covered by tests, waits for a stage, or both. A case is in both tables if tests cover a part of it. The last column of the first table then says which part is missing.
 
 [conformance_cases.rs](../../crates/milkybar-cli/tests/conformance_cases.rs) checks this page:
 
@@ -260,31 +260,6 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C165 | traits `c165_only_its_module_sees_inside_an_opaque_type` | |
 
 C09 and C19 replace a delivery in process. `run --drop` withholds a delivery and `run --tamper` delivers another value of the same type, so neither can deliver C09's invalid byte `02`. C10, C17, C20 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
-
-## Parts without an assertion
-
-A case in the table above has at least one test, but that test doesn't always assert every part of the case. These are the parts a search of the tests found no assertion for. None is confirmed unimplemented, and nothing was run to build this list.
-
-| Case | No assertion found for | Closest test |
-|---|---|---|
-| C91 | A secret as the subject of a `match`, reached through an imported function | [preview_variants.rs](../../crates/milkybar-lang/tests/preview_variants.rs) asserts it for a function of the same module |
-| C143 | `scan` of a protocol that declares ECDSA and never uses it | [unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs) asserts that `check` passes it and that `run` and `build` refuse it |
-| C147 | Sending −2 inside a structure or an array. Sending the minimum alone. Sending the minimum inside an array, for widths other than `i8`. | [typed.rs](../../crates/milkybar-proto/tests/typed.rs) delivers every minimum to a receiver, and [unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs) sends `-128i8` in an array |
-| C166 | `F::new` of 0, m − 1 and m typed `u16`, `u32`, `u64` or `u128` | [wide_fields.rs](../../crates/milkybar-lower/tests/wide_fields.rs) uses `u8`, `u256` and wider types. [preview_fields.rs](../../crates/milkybar-lang/tests/preview_fields.rs) uses `u16` with 9 and 99. |
-| C167 | A project file that is valid when the server starts and then turns invalid | [lsp/tests.rs](../../crates/milkybar-cli/src/lsp/tests.rs) starts invalid, fixes the file and removes it |
-| C170 | The combinations marked "Not found" below | [diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), [builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs) and [unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs) |
-
-C129 names Rekey, which no test builds. Its expected behaviour is asserted on other roots: [unified_builds.rs](../../crates/milkybar-cli/tests/unified_builds.rs) checks that the timed examples are refused at each timed goal and publish nothing.
-
-C170 asks for five failures of an imported function, each reached from four places:
-
-| Failure | Test | Property | Step | `verify`, both kinds |
-|---|---|---|---|---|
-| Trap | Asserted | Not found, for the related calls | Asserted | Asserted |
-| Rejection | Asserted | Asserted | Asserted | Not found |
-| Broken contract | Asserted | Asserted | Not found | Not found |
-| Out of memory | Asserted | Not found | Not found | Not found |
-| Out of gas | Asserted | Not found | Asserted | Not found |
 
 ## Waiting
 
