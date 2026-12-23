@@ -281,16 +281,40 @@ function openHelp() {
   pal.innerHTML = `<div class="card" role="dialog" aria-label="Keyboard shortcuts" tabindex="-1"><div class="sheet"><h2>Step through</h2>${dl([['← →', 'Step back or forward'], ['↑ ↓', 'Bigger or smaller steps. ↓ also opens a fold'], ['space', 'Play or pause'], ['f Home', 'Where it ends, or the start']])}<h2>Change the attack</h2>${dl([['r c s', 'Change what the attacker does to that message'], ['j k', 'Next or previous case']])}<h2>Look around</h2>${dl([['1 2 3', 'Messages, Code, Compare. You stay on the same instruction'], ['⌘K', 'Search cases, lines and commands'], ['b i', 'Sidebar, explanation'], ['y', 'Copy the command for this case'], ['t', 'Light or dark']])}<h2>Marks</h2><dl><dt class="mono"><span class="ink-s">s′</span></dt><dd>A value that changed on the way</dd><dt class="bad">≠</dt><dd>Differs from the honest run at the same instruction</dd><dt class="leg"><i></i></dt><dd>Red grain: this part was altered. On the timeline, the stack differs from the honest run there</dd></dl></div></div>`;
   document.body.append(pal); pal.onclick = ev => { if (ev.target === pal) close(); }; pal.firstChild.focus();
 }
+const openTrace = $('#open-trace'), traceFile = $('#trace-file');
+openTrace.onclick = () => traceFile.click();
+traceFile.onchange = async () => {
+  const file = traceFile.files[0];
+  if (!file) return;
+  traceFile.value = '';
+  if (file.size > 8 * 1024 * 1024) return toast('Trace exceeds the 8 MiB limit.');
+  openTrace.disabled = true;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    const trace = JSON.parse(text);
+    window.MilkybarTrace.validate(trace);
+    stop();
+    setNoting(false);
+    draw();
+    window.MilkybarTrace.open(trace, () => openTrace.focus());
+  } catch {
+    toast('Could not open trace. Choose a JSON file made by milkybar debug.');
+  } finally {
+    openTrace.disabled = false;
+  }
+};
 addEventListener('keydown', ev => {
+  if ($('dialog.trace-view[open]') || (ev.target === openTrace && ev.key === ' ')) return;
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); Light.hit('⌘k'); pal ? close() : openPalette(); return; }
   if (ev.metaKey || ev.ctrlKey || ev.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) return; if (pal) { if (ev.key === 'Escape' || ev.key === '?') close(); return; }
   const k = ev.key; if (ev.target.tagName === 'BUTTON' && k === 'Enter') return; const f = { ArrowRight: ACT.next, ArrowLeft: ACT.prev, ArrowDown: () => { if (S.z === 3 && S.i < 0 && blk().s.length) S.i = 0; else setUnit(S.z + 1); }, ArrowUp: () => { if (S.z === 3 && S.i >= 0 && blk().k !== 'math') S.i = -1; else setUnit(S.z - 1); }, ' ': play, f: ACT.last, End: ACT.last, Home: ACT.first, 1: () => view('messages'), 2: () => view('code'), 3: () => view('compare'), r: () => cycle('R'), c: () => cycle('c'), s: () => cycle('s'), j: () => nextCase(1), k: () => nextCase(-1), y: ACT.copycmd, i: ACT.insp, b: ACT.side, t: ACT.theme, '?': ACT.help, '/': ACT.palette, Escape: () => setNoting(false) }[k];
   if (!f) return; ev.preventDefault(); if (k === ' ') rim.press(); if (S.play && /^Arrow(Up|Down)$/.test(k)) { stop(); f(); play(); } else f(); draw(); Light.hit(k);
 });
 document.addEventListener('click', ev => {
+  if ($('dialog.trace-view[open]')) return;
   if (S.noting && !ev.target.closest('.rev, #nform, #nlist')) { ev.preventDefault(); ev.stopPropagation(); noteAt(ev); return; }
   const q = s => ev.target.closest(s); let el; if (q('.dim') || q('.rev') || q('#nform') || q('#nlist')) return;
-  if ((el = q('[data-move]'))) setMove(el.dataset.move[0], el.dataset.move[1]); else if ((el = q('[data-case]'))) loadCase(el.dataset.case); else if ((el = q('[data-goal]'))) { if (el.dataset.goal === '2' && goal(2)[0] === 'violated') loadCase('sds'); else { view('code'); draw(); const l = $(`[data-line="${GOALS[el.dataset.goal][1]}"]`); l.scrollIntoView({ block: 'center' }); l.animate([{ background: 'var(--fill-4)' }, { background: 'transparent' }], 1200); return; } } else if ((el = q('button[data-view]'))) view(el.dataset.view); else if ((el = q('[data-unit]'))) setUnit(+el.dataset.unit); else if ((el = q('[data-act]'))) ACT[el.dataset.act]();
+  if ((el = q('[data-move]'))) setMove(el.dataset.move[0], el.dataset.move[1]); else if ((el = q('[data-case]'))) loadCase(el.dataset.case); else if ((el = q('[data-goal]'))) { if (el.dataset.goal === '2' && goal(2)[0] === 'violated') loadCase('sds'); else { view('code'); draw(); const l = $(`[data-line="${GOALS[el.dataset.goal][1]}"]`); l.scrollIntoView({ block: 'center' }); if (!matchMedia('(prefers-reduced-motion: reduce)').matches) l.animate([{ background: 'var(--fill-4)' }, { background: 'transparent' }], 1200); return; } } else if ((el = q('button[data-view]'))) view(el.dataset.view); else if ((el = q('[data-unit]'))) setUnit(+el.dataset.unit); else if ((el = q('[data-act]'))) ACT[el.dataset.act]();
   else if ((el = q('.val'))) { const [r, v] = el.dataset.val.split(' '); copy(run().roles[r][v], `${v} copied`); return; } else if ((el = q('.sl.can'))) { const l = +el.dataset.line, u = units(2).filter(p => run().es[p.e].nav[p.b].l === l); go(u.find(p => cmp(p, here()) > 0) || u[0]); } else if ((el = q('[data-i]'))) { S.i = +el.dataset.i; S.z = 3; } else if ((el = q('[data-b]'))) { const j = +el.dataset.b, same = j === S.b && el.classList.contains('ir'); S.b = j; if (same && blk().k !== 'math') S.i = S.i < 0 ? 0 : -1; else S.i = land(blk()); if (S.z < 2) S.z = 2; } else return; if (el && el.blur && ev.detail) el.blur(); draw();
 }, true);
 document.addEventListener('change', ev => { const k = ev.target.dataset && ev.target.dataset.model; if (!k) return; S.model[k] = ev.target.value; if (S.model.network === 'passive') { S.m = movesOf('ddd'); go(endPos()); } ev.target.blur(); draw(); });
