@@ -40,14 +40,23 @@ fn codes_of(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
-fn both(files: Files, expected: &[&str]) {
+/// The code and the text of every error, which are all in the first file.
+fn placed<'a>(files: Files<'a>, errors: &[Diagnostic]) -> Vec<(&'static str, &'a str)> {
+    let text = files[0].1;
+    (errors.iter())
+        .map(|d| (d.code, &text[d.span.start..d.span.end]))
+        .collect()
+}
+
+/// Checks the errors of the unified frontend, and that the legacy one reports the same codes at
+/// places that contain them or lie in them.
+fn reports(files: Files, expected: &[(&str, &str)]) {
     let (old, new) = (legacy(files), unified(files));
+    assert_eq!(placed(files, &new), expected, "{files:?}");
     assert!(
         old.len() == new.len() && old.iter().zip(&new).all(|(old, new)| corresponds(old, new)),
         "{files:?}\n{old:?}\n{new:?}"
     );
-    let found: Vec<_> = new.iter().map(|d| d.code).collect();
-    assert_eq!(found, expected, "{files:?}\n{new:?}");
 }
 
 const PRIMS: &str = "
@@ -57,54 +66,80 @@ fn prim_sha256_block(h: u256, w: u256) -> u256 { return h ^ w; }
 ";
 
 #[test]
-fn both_frontends_report_the_same_sinks_at_the_same_places() {
+fn each_sink_is_reported_at_its_place() {
     let sinks = [
-        ("if k == 1u256 { return 1u256; }", codes::SECRET_BRANCH),
-        ("for i in 0u64..(k as u64) { }", codes::SECRET_BRANCH),
+        (
+            "if k == 1u256 { return 1u256; }",
+            codes::SECRET_BRANCH,
+            "k == 1u256",
+        ),
+        (
+            "for i in 0u64..(k as u64) { }",
+            codes::SECRET_BRANCH,
+            "(k as u64)",
+        ),
         (
             "if k == 1u256 && p == 1u256 { return 1u256; }",
             codes::SECRET_BRANCH,
+            "k == 1u256 && p == 1u256",
         ),
-        ("let b = k == 1u256 || p == 1u256;", codes::SECRET_BRANCH),
-        ("assert(k != 0u256);", codes::SECRET_ASSERT),
+        (
+            "let b = k == 1u256 || p == 1u256;",
+            codes::SECRET_BRANCH,
+            "k == 1u256",
+        ),
+        ("assert(k != 0u256);", codes::SECRET_ASSERT, "(k != 0u256)"),
         (
             "let a = [0u8; 4]; let x = a[k as u64];",
             codes::SECRET_INDEX,
+            "k as u64",
         ),
         (
             "let mut a = [0u8; 4]; a[k as u64] = 1u8;",
             codes::SECRET_INDEX,
+            "k as u64",
         ),
-        ("let x = k / p;", codes::SECRET_DIVISION),
-        ("let x = p % k;", codes::SECRET_DIVISION),
-        ("let x = p << k;", codes::SECRET_SHIFT_OR_ORDER),
-        ("let x = k < p;", codes::SECRET_SHIFT_OR_ORDER),
-        ("let x = prim_fmul(k, p, p);", codes::SECRET_PRECOMPILE),
+        ("let x = k / p;", codes::SECRET_DIVISION, "k"),
+        ("let x = p % k;", codes::SECRET_DIVISION, "k"),
+        ("let x = p << k;", codes::SECRET_SHIFT_OR_ORDER, "k"),
+        ("let x = k < p;", codes::SECRET_SHIFT_OR_ORDER, "k < p"),
+        (
+            "let x = prim_fmul(k, p, p);",
+            codes::SECRET_PRECOMPILE,
+            "prim_fmul(k, p, p)",
+        ),
         (
             "let x = prim_sw_smul_vt(p, k, p);",
             codes::SECRET_PRECOMPILE,
+            "prim_sw_smul_vt(p, k, p)",
         ),
-        ("let x: public u256 = k +% p;", codes::SECRET_TO_PUBLIC),
-        ("let x = k + p;", codes::SECRET_CHECKED),
-        ("let x = p - k;", codes::SECRET_CHECKED),
-        ("let x = k * p;", codes::SECRET_CHECKED),
-        ("let x = k as u8;", codes::SECRET_CHECKED),
+        (
+            "let x: public u256 = k +% p;",
+            codes::SECRET_TO_PUBLIC,
+            "k +% p",
+        ),
+        ("let x = k + p;", codes::SECRET_CHECKED, "k + p"),
+        ("let x = p - k;", codes::SECRET_CHECKED, "p - k"),
+        ("let x = k * p;", codes::SECRET_CHECKED, "k * p"),
+        ("let x = k as u8;", codes::SECRET_CHECKED, "k as u8"),
         (
             "let x = declassify(k < p, \"the order\");",
             codes::SECRET_SHIFT_OR_ORDER,
+            "k < p",
         ),
         (
             "let c = checked_add(k, p); if c.ok { return 1u256; }",
             codes::SECRET_BRANCH,
+            "c.ok",
         ),
     ];
-    for (body, code) in sinks {
+    for (body, code, site) in sinks {
         let source =
             format!("{PRIMS}fn f(k: secret u256, p: u256) -> u256 {{ {body} return 0u256; }}");
-        both(&[("main.mb", &source)], &[code]);
+        reports(&[("main.mb", &source)], &[(code, site)]);
     }
 
-    let modules: &[(&str, &[&str])] = &[
+    let modules: &[(&str, &[(&str, &str)])] = &[
         (
             "fn f(k: secret u256, p: u256) -> u256 {
                 let e = k == p;
@@ -116,7 +151,7 @@ fn both_frontends_report_the_same_sinks_at_the_same_places() {
         ),
         (
             "fn f(k: secret u256) -> public u8 { return (k == 0u256) as u8; }",
-            &["L0409"],
+            &[("L0409", "(k == 0u256) as u8")],
         ),
         (
             "fn f(k: u256) -> u256 { if k == 1u256 { return k / 3u256; } return k; }",
@@ -126,7 +161,7 @@ fn both_frontends_report_the_same_sinks_at_the_same_places() {
             "fn leaf(b: u256) -> u256 { if b == 0u256 { return 1u256; } return b; }
             fn mid(a: u256, b: u256) -> u256 { return leaf(b) +% a; }
             fn top(k: secret u256) -> u256 { return mid(k, 1u256) +% mid(1u256, k); }",
-            &["L0402"],
+            &[("L0402", "mid(1u256, k)")],
         ),
         (
             "fn sel(a: u256, b: u256) -> u256 { return a ^ b; }
@@ -135,7 +170,7 @@ fn both_frontends_report_the_same_sinks_at_the_same_places() {
                 if sel(k, p) == 0u256 { return 1u256; }
                 return 2u256;
             }",
-            &["L0401"],
+            &[("L0401", "sel(k, p) == 0u256")],
         ),
         (
             "fn f(k: secret u256, p: u256) -> public u256 {
@@ -143,28 +178,28 @@ fn both_frontends_report_the_same_sinks_at_the_same_places() {
                 let q = declassify(p +% 7u256, \"a parameter\") ^ declassify(7u256, \"public\");
                 return declassify(k ^ q, \"test\");
             }",
-            &["L0412"],
+            &[("L0412", "declassify(7u256, \"public\")")],
         ),
         (
             "fn f(k: secret u256) -> public u256 { return k; }",
-            &["L0409"],
+            &[("L0409", "k")],
         ),
         (
             "fn s() -> secret u256 { return 1u256; }
             fn f() -> u256 { if s() == 1u256 { return 1u256; } return 0u256; }",
-            &["L0401"],
+            &[("L0401", "s() == 1u256")],
         ),
         (
             "fn f(o: Out) -> u256 { if o.outbox == 0u256 { return 1u256; } if o.state == 0u256 { return 2u256; } return 0u256; }",
-            &["L0401"],
+            &[("L0401", "o.state == 0u256")],
         ),
         (
             "fn f(k: secret u256) -> Out { return Out { state: k, outbox: k }; }",
-            &["L0409"],
+            &[("L0409", "k")],
         ),
         (
             "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.outbox = k; return p; }",
-            &["L0409"],
+            &[("L0409", "k")],
         ),
         (
             "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.state = k; return p; }",
@@ -172,18 +207,18 @@ fn both_frontends_report_the_same_sinks_at_the_same_places() {
         ),
         (
             "fn f(k: secret u256) -> u256 { let mut x: public u256 = 0u256; x = k; return 0u256; }",
-            &["L0409"],
+            &[("L0409", "k")],
         ),
         (
             "fn g(x: public u256) -> u256 { return x; } fn f(k: secret u256) -> u256 { return g(k); }",
-            &["L0402"],
+            &[("L0402", "g(k)")],
         ),
         (
             "fn f(a: secret u256, b: secret u256) -> u256 {
                 if a >= 7u256 || b >= 7u256 { return 1u256; }
                 return 0u256;
             }",
-            &["L0401"],
+            &[("L0401", "a >= 7u256 || b >= 7u256")],
         ),
         (
             "fn f(k: secret u64, p: u64) -> secret u64 {
@@ -191,15 +226,15 @@ fn both_frontends_report_the_same_sinks_at_the_same_places() {
                 return saturating_add(c.v, k) +% saturating_sub(p, k);
             }
             fn g(k: secret u64) -> public bool { return checked_add(k, 1u64).ok; }",
-            &["L0409"],
+            &[("L0409", "checked_add(k, 1u64).ok")],
         ),
         (
             "field Fe = 17; fn f(k: secret Fe, p: Fe) -> secret Fe { return p / k; }",
-            &["L0427"],
+            &[("L0427", "k")],
         ),
         (
             "field Fe = 17; fn f(k: secret Fe) -> secret Fe { return inv(k); }",
-            &["L0427"],
+            &[("L0427", "k")],
         ),
         (
             "field Fe = 17; fn f(k: secret Fe, p: Fe) -> secret Fe {
@@ -212,43 +247,61 @@ fn both_frontends_report_the_same_sinks_at_the_same_places() {
     for (source, expected) in modules {
         let source =
             format!("{PRIMS}struct Out {{ state: secret u256, outbox: public u256 }}\n{source}");
-        both(&[("main.mb", &source)], expected);
+        reports(&[("main.mb", &source)], expected);
     }
 }
 
 #[test]
-fn both_frontends_report_the_same_misplaced_labels_and_reasons() {
-    for source in [
-        "fn f(x: secret public u8) -> u8 { return x; }",
-        "fn f(x: secret [public u8; 2]) -> u8 { return x[0u64]; }",
-        "fn f(x: [public [secret u8; 2]; 2]) -> u8 { return 0u8; }",
-        "const C: secret u8 = 1u8;",
-        "const C: [public u8; 2] = [1u8; 2];",
-        "fn f(x: u16) -> u8 { return x as secret u8; }",
-        "fn f(x: Checked<secret u64>) -> u8 { return 0u8; }",
-        "fn f() -> u8 { let x: secret [public u8; 2] = [1u8; 2]; return 0u8; }",
-        "struct S { x: secret [public u8; 2] }",
-        "fn f() -> secret () { return; }",
+fn a_misplaced_label_or_reason_is_reported_at_its_place() {
+    for (source, site) in [
+        ("fn f(x: secret public u8) -> u8 { return x; }", "x"),
+        (
+            "fn f(x: secret [public u8; 2]) -> u8 { return x[0u64]; }",
+            "x",
+        ),
+        (
+            "fn f(x: [public [secret u8; 2]; 2]) -> u8 { return 0u8; }",
+            "x",
+        ),
+        ("const C: secret u8 = 1u8;", "C"),
+        ("const C: [public u8; 2] = [1u8; 2];", "C"),
+        (
+            "fn f(x: u16) -> u8 { return x as secret u8; }",
+            "x as secret u8",
+        ),
+        ("fn f(x: Checked<secret u64>) -> u8 { return 0u8; }", "x"),
+        (
+            "fn f() -> u8 { let x: secret [public u8; 2] = [1u8; 2]; return 0u8; }",
+            "let x: secret [public u8; 2] = [1u8; 2];",
+        ),
+        ("struct S { x: secret [public u8; 2] }", "x"),
+        ("fn f() -> secret () { return; }", "f"),
     ] {
-        both(&[("main.mb", source)], &[codes::QUALIFIER]);
+        reports(&[("main.mb", source)], &[(codes::QUALIFIER, site)]);
     }
     let twice = "fn f(x: u16) -> u8 { return x as public secret u8; }";
-    both(&[("main.mb", twice)], &[codes::QUALIFIER; 2]);
-    let table = "table T: secret [u8; 2] = [1u8; 2];";
-    assert_eq!(codes_of(table), [codes::QUALIFIER]);
-    for reason in ["x", "x, \"\"", "x, 7u8", "x, x"] {
+    let label = (codes::QUALIFIER, "x as public secret u8");
+    reports(&[("main.mb", twice)], &[label; 2]);
+    let table: Files = &[("main.mb", "table T: secret [u8; 2] = [1u8; 2];")];
+    assert_eq!(placed(table, &unified(table)), [(codes::QUALIFIER, "T")]);
+    for (reason, site) in [
+        ("x", ")"),
+        ("x, \"\"", "\"\""),
+        ("x, 7u8", "7u8"),
+        ("x, x", "x"),
+    ] {
         let source = format!("fn f(x: u8) -> u8 {{ return declassify({reason}); }}");
-        let (old, new) = (
-            legacy(&[("main.mb", &source)]),
-            unified(&[("main.mb", &source)]),
-        );
+        let files: Files = &[("main.mb", &source)];
+        let (old, new) = (legacy(files), unified(files));
         assert!(corresponds(&old[0], &new[0]), "{old:?}\n{new:?}");
-        assert_eq!(codes_of(&source), [codes::DECLASSIFY_REASON]);
+        assert_eq!(placed(files, &new), [(codes::DECLASSIFY_REASON, site)]);
     }
     let constant = "const C: u8 = declassify(1u8, \"r\");";
-    both(&[("main.mb", constant)], &[codes::NOT_CONSTANT]);
+    let release = "declassify(1u8, \"r\")";
+    reports(&[("main.mb", constant)], &[(codes::NOT_CONSTANT, release)]);
     let statement = "fn f(x: u8) -> u8 { declassify(x, \"r\"); return x; }";
-    both(&[("main.mb", statement)], &[codes::NO_EFFECT]);
+    let release = "declassify(x, \"r\")";
+    reports(&[("main.mb", statement)], &[(codes::NO_EFFECT, release)]);
     for arguments in ["", "x, \"r\", x", "x, \"r\","] {
         let source = format!("fn f(x: u8) -> u8 {{ return declassify({arguments}); }}");
         assert_eq!(codes_of(&source), [codes::SYNTAX], "{arguments}");
@@ -428,36 +481,42 @@ const SHARED: &str = "pub struct Key { bytes: secret [u8; 2], id: public u8, not
 
 #[test]
 fn c91_c94_labels_cross_an_import() {
-    let cases: [(&str, &[&str]); 14] = [
-        ("if s::made() == 1 { }", &["L0401"]),
-        ("let x = s::open(k);", &["L0402"]),
-        ("let x = s::branch(k);", &["L0402"]),
-        ("if s::plain(k) == 1 { }", &["L0401"]),
+    let cases: [(&str, &[(&str, &str)]); 14] = [
+        ("if s::made() == 1 { }", &[("L0401", "s::made() == 1")]),
+        ("let x = s::open(k);", &[("L0402", "s::open(k)")]),
+        ("let x = s::branch(k);", &[("L0402", "s::branch(k)")]),
+        ("if s::plain(k) == 1 { }", &[("L0401", "s::plain(k) == 1")]),
         ("if s::plain(1) == 1 { }", &[]),
         ("if s::release(k) == 1 { }", &[]),
-        ("if s::key().bytes[0] == 1 { }", &["L0401"]),
-        ("let v = s::key(); if v.bytes[0] == 1 { }", &["L0401"]),
+        (
+            "if s::key().bytes[0] == 1 { }",
+            &[("L0401", "s::key().bytes[0] == 1")],
+        ),
+        (
+            "let v = s::key(); if v.bytes[0] == 1 { }",
+            &[("L0401", "v.bytes[0] == 1")],
+        ),
         (
             "let v = [s::key(); 2]; if v[1].bytes[0] == 1 { }",
-            &["L0401"],
+            &[("L0401", "v[1].bytes[0] == 1")],
         ),
         ("let v = s::key(); if v.id == 1 && v.note == 1 { }", &[]),
         (
             "let v = s::Key { bytes: [k; 2], id: k, note: 1 };",
-            &["L0409"],
+            &[("L0409", "k")],
         ),
         ("let v = s::Key { bytes: [k; 2], id: 1, note: 1 };", &[]),
-        ("let mut v = s::key(); v.id = k;", &["L0409"]),
+        ("let mut v = s::key(); v.id = k;", &[("L0409", "k")]),
         (
             "let v: secret s::Key = s::key(); if v.note == 1 { }",
-            &["L0401"],
+            &[("L0401", "v.note == 1")],
         ),
     ];
     for (body, expected) in cases {
         let main =
             format!("import \"shared.mb\" as s;\nfn f(k: secret u8) -> u8 {{ {body} return 0; }}");
         let files = [("main.mb", main.as_str()), ("shared.mb", SHARED)];
-        both(&files, expected);
+        reports(&files, expected);
     }
 
     let prims = |body: &str| {
@@ -470,13 +529,19 @@ fn f(k: secret u256) -> u256 {{
 }}"
         )
     };
-    let cases: [(&str, &[&str]); 3] = [
-        ("p::prim_sw_smul_vt(c, k, g).p.x", &["L0407"]),
-        ("p::prim_fmul(k, 1u256, 1u256).v", &["L0407"]),
+    let cases: [(&str, &[(&str, &str)]); 3] = [
+        (
+            "p::prim_sw_smul_vt(c, k, g).p.x",
+            &[("L0407", "p::prim_sw_smul_vt(c, k, g)")],
+        ),
+        (
+            "p::prim_fmul(k, 1u256, 1u256).v",
+            &[("L0407", "p::prim_fmul(k, 1u256, 1u256)")],
+        ),
         ("p::prim_sw_smul(c, k, g).p.x", &[]),
     ];
     for (body, expected) in cases {
-        both(&[("main.mb", &prims(body))], expected);
+        reports(&[("main.mb", &prims(body))], expected);
     }
 }
 
