@@ -83,8 +83,8 @@ assertions. The other work counts were those of today.
 
 Both frontends read the same protocol, so the figures compare directly. Unified artifacts, source maps
 and total output are below the pre-switch record at every size. For 80 steps the artifacts take 167,437
-bytes. In these figures the unified frontend is above the record, and the release maintainer has to
-accept or reject each:
+bytes. In these figures the unified frontend is above the record. The release maintainer has accepted
+all four, because the additional passes and the additional file serve validation:
 
 | Figure | Legacy | Unified |
 |---|---:|---:|

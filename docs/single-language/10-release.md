@@ -54,7 +54,7 @@ The unified frontend is the only one, and commands do not take `--unified`. Old 
 
 - [ ] Every example and library module is [converted](01c-legacy-retirement.md#convert-an-example) and keeps its meaning: accepted or rejected for the same reason, with the same secrecy result, run outcome, delivered values and verdicts. Include invalid examples and expected failures.
 - [ ] No verdict is weaker, no `HOLDS` is new and no secrecy check is lost. Every test that used old syntax has a converted counterpart. An unsupported combination has a clear diagnostic.
-- [ ] [Performance fixtures](01b-scaling.md) report phase times, output sizes and deterministic work counts. No unreviewed regressions against the pre-switch implementation. The [gate](01b-scaling.md#gate) keeps both sets of figures.
+- [x] [Performance fixtures](01b-scaling.md) report phase times, output sizes and deterministic work counts. No unreviewed regressions against the pre-switch implementation. The [gate](01b-scaling.md#gate) keeps both sets of figures, and the [increases](01b-scaling.md#for-the-default-switch-review) are accepted.
 - [ ] All checks in [AGENTS.md](../../AGENTS.md) pass, including the release assembly check on its supported CI target. Confirm the MSRV and certificate dependency guard in [CI](../../.github/workflows/ci.yml).
 - [ ] Publish a grammar reference and known limitations. Update the root quickstart only when the proposed commands work.
 - [ ] Artifacts made before the switch are handled as [O7](SPEC.md#persistent-artifact-compatibility) says at that point. An artifact that is no longer supported is refused with a clear diagnostic, never misread.
