@@ -1,0 +1,68 @@
+name: Scratch script frontend
+
+on:
+  push:
+    branches: [scratch/r7-script-frontend]
+
+permissions:
+  contents: read
+
+env:
+  OLD: "56688fe1225a310b7e8816403ff5b18d3c965ef2"
+  NEW: "7bfed2b8d4d9061a1ce530507442cc9f264289c8"
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compare both scripts before and after the switch
+        shell: bash -uo pipefail {0}
+        run: |
+          failures=0
+          fail() { echo "FAIL $*"; failures=$((failures + 1)); }
+          expect() { [ "$2" = "$3" ] && echo "ok $1: $2" || fail "$1: $2, not $3"; }
+          for rev in "$OLD" "$NEW"; do
+            out="$RUNNER_TEMP/out/$rev"
+            tree="$RUNNER_TEMP/$rev"
+            mkdir -p "$out"
+            git worktree add --quiet --detach "$tree" "$rev" || exit 1
+            cd "$tree"
+            echo "== $rev"
+            time scripts/measure-secret-taint.sh taint >"$out/taint.txt"
+            expect "taint exit" $? 0
+            # 200 samples cannot give a timing verdict, which is exit 1. Only the rows and the gas count.
+            time scripts/measure-secret-taint.sh timing 200 >"$out/timing.raw"
+            status=$?
+            [ "$status" -le 1 ] && echo "ok timing ran" || fail "timing exit $status"
+            sed -nE 's/^(ok|FAIL|info) +(.* gas [0-9]+\/[0-9]+) .*/\2/p' "$out/timing.raw" >"$out/timing-gas.txt"
+            time scripts/profile-crypto-gas.sh >"$out/crypto-gas.md"
+            expect "crypto-gas exit" $? 0
+            cd "$GITHUB_WORKSPACE"
+            head -n 1 "$out/taint.txt"
+            expect "control" "$(grep -c '^control: ' "$out/taint.txt")" 1
+            expect "bundles" "$(grep -c '^== .* functions)$' "$out/taint.txt")" 9
+            expect "summary" "$(grep -c '^== Summary over all bundles$' "$out/taint.txt")" 1
+            expect "timing rows" "$(wc -l <"$out/timing-gas.txt")" 11
+            expect "suites" "$(grep -c '^suite .*: ' "$out/crypto-gas.md")" 10
+            expect "roles" "$(grep -cE '^(Schnorr|DiffieHellman) [A-Za-z_]+: ' "$out/crypto-gas.md")" 5
+            cat "$out/timing-gas.txt"
+            wc -l "$out"/*
+          done
+          for file in taint.txt timing-gas.txt crypto-gas.md; do
+            if [ -s "$RUNNER_TEMP/out/$OLD/$file" ] && diff -u "$RUNNER_TEMP/out/$OLD/$file" "$RUNNER_TEMP/out/$NEW/$file"; then
+              echo "same: $file $(sha256sum <"$RUNNER_TEMP/out/$NEW/$file")"
+            else
+              fail "$file differs"
+            fi
+          done
+          [ "$failures" -eq 0 ]
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: script-frontend
+          path: ${{ runner.temp }}/out
