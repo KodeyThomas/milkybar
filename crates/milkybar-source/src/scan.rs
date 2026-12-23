@@ -373,14 +373,7 @@ impl<'src> Scanner<'src> {
                     closed = true;
                     break;
                 }
-                b'\n' => {
-                    self.errors.push(ScanDiagnostic::error(
-                        "UNTERMINATED",
-                        "unterminated string literal",
-                        Span::new(start, self.pos),
-                    ));
-                    break;
-                }
+                b'\n' => break,
                 b'\\' => {
                     let esc_start = self.pos;
                     self.pos += 1;
@@ -1829,6 +1822,11 @@ mod tests {
         assert_eq!(errors[0].code, "BAD_ESCAPE");
         let errors = scan("\"abc").unwrap_err();
         assert!(errors.iter().any(|d| d.code == "UNTERMINATED"));
+        for source in ["\"abc\nx", "b\"abc\nx"] {
+            let errors = scan(source).unwrap_err();
+            assert_eq!(errors.len(), 1, "{source:?}: {errors:?}");
+            assert_eq!(errors[0].span, Span::new(0, source.len() - 2));
+        }
         let errors = scan("0x_1").unwrap_err();
         assert_eq!(errors[0].code, "BAD_LITERAL");
     }
