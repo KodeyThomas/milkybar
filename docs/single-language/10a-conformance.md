@@ -171,12 +171,12 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C87 | families `c87_a_profile_limits_what_an_entry_sends` (no command takes a custom profile yet, so the limits are given in process), families `c87_seventy_parties_finish_within_the_default_limit`, families `c87_seventy_one_parties_reach_the_default_limit` | |
 | C88 | families `c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run` | |
 | C89 | families `c89_an_early_or_wrong_opening_stops_the_replay`, families `c89_fifo_delivers_what_a_replay_is_supplied_with_by_hand` | |
-| C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
+| C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `a_misplaced_label_or_reason_is_reported_at_its_place` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink`, variants `c91_the_subject_of_a_match_is_a_sink_in_an_imported_function` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
-| C93 | labels `c93_a_release_covers_its_result_only`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` (reasons and constants) | |
+| C93 | labels `c93_a_release_covers_its_result_only`, labels `a_misplaced_label_or_reason_is_reported_at_its_place` (reasons and constants) | |
 | C94 | labels `c91_c94_labels_cross_an_import`, labels `e11_the_audit_finds_the_sites_of_every_module` | |
-| C95 | typed `c95_c96_built_in_results_agree_on_the_interpreter_and_the_vm`, labels `both_frontends_report_the_same_sinks_at_the_same_places` (a secret result) | |
+| C95 | typed `c95_c96_built_in_results_agree_on_the_interpreter_and_the_vm`, labels `each_sink_is_reported_at_its_place` (a secret result) | |
 | C96 | builtins `c96_every_declaration_with_a_built_in_name_is_rejected_at_the_name`, builtins `x8_a_call_always_means_the_built_in`, typed `c95_c96_built_in_results_agree_on_the_interpreter_and_the_vm` | |
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
