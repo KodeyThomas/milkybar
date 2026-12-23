@@ -1,6 +1,7 @@
 mod support;
 
 use milkybar_vm::opcode::*;
+use milkybar_vm::precompile::{EC_SMUL, KECCAK_F1600, XopOp};
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256;
 use milkybar_vm::{Outcome, VerifiedArtifact};
@@ -33,6 +34,27 @@ fn returned_word(outcome: Outcome) -> U256 {
     match outcome {
         Outcome::Success { output, .. } => U256::from_be_slice(&output),
         other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn opcodes_display_as_their_assembly_names() {
+    for (byte, name) in [
+        (MSTORE8, "MSTORE8"),
+        (CSELECT, "CSELECT"),
+        (PUSH0, "PUSH0"),
+        (PUSH1, "PUSH1"),
+        (PUSH32, "PUSH32"),
+        (DUP1, "DUP1"),
+        (DUP16, "DUP16"),
+        (SWAP1, "SWAP1"),
+        (SWAP16, "SWAP16"),
+        (XOP, "XOP"),
+    ] {
+        assert_eq!(Op::decode(byte).unwrap().to_string(), name);
+    }
+    for (byte, name) in [(EC_SMUL, "EC_SMUL"), (KECCAK_F1600, "KECCAK_F1600")] {
+        assert_eq!(XopOp::decode(byte).unwrap().to_string(), name);
     }
 }
 

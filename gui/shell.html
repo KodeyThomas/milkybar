@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Milkybar debugger, GUI mockup</title>
+<title>Milkybar debugger</title>
 <style>/*CSS*/</style>
 </head>
 <body>
@@ -21,11 +21,12 @@
 <div class="zoom"><span class="who"></span><div class="blocks"></div><span class="leg"><i></i>stack differs from the honest run</span></div>
 </footer>
 </div>
-<div class="rev"><p>Mockup. Every value, stack and instruction was recorded from a real run; state packing keeps only its first 14 instructions.</p><a href="components.html">Components</a><button id="nadd" aria-pressed="false">Add note</button><button id="ncount">Notes</button><button id="ncopy">Copy notes</button></div>
+<div class="rev"><button id="open-trace" type="button">Open trace</button><input id="trace-file" type="file" accept=".json,application/json" hidden><p>Recorded demo. State packing shows the first 14 instructions.</p><a href="components.html">Components</a><button id="nadd" aria-pressed="false">Add note</button><button id="ncount">Notes</button><button id="ncopy">Copy notes</button></div>
 <form id="nform" hidden><label class="sr" for="ntext">Note</label><textarea id="ntext" rows="3" placeholder="What works, what doesn't?"></textarea><div><button class="btn" type="submit">Save</button><button class="btn quiet" type="button" id="ncancel">Cancel</button></div></form>
 <section id="nlist" aria-label="Notes" hidden><div id="nitems"></div><button class="btn quiet" id="nclose">Close</button></section>
 <script type="application/octet-stream" id="data">/*DATA*/</script>
 <script>/*LIGHT*/</script>
+<script>/*TRACE*/</script>
 <script>/*JS*/</script>
 </body>
 </html>

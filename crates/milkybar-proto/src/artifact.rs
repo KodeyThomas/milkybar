@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Span, U256};
 use milkybar_lower::{LoweredSet, Manifest, RejectTag};
-use milkybar_vm::{Outcome, Profile};
+use milkybar_vm::{NoObserver, Observer, Outcome, Profile};
 
 use crate::drive::{Executor, Rejection, Stop, byte_arrays};
 use crate::events::Halt;
@@ -121,7 +121,8 @@ impl<'a> Vm<'a> {
 
     fn output(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop<&'a RejectTag>> {
         let fault = |m: String| Stop::Fault(format!("{symbol}: {m}"));
-        let (_, manifest, outcome) = self.outcome(symbol, args).map_err(fault)?;
+        let ran = self.outcome(symbol, args, &mut NoObserver);
+        let (_, manifest, outcome) = ran.map_err(fault)?;
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
@@ -136,8 +137,18 @@ impl<'a> Vm<'a> {
 
     /// As `execute`, and tells a trap from an exhausted resource.
     pub fn attempt(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Halt<Span>> {
+        self.attempt_observed(symbol, args, &mut NoObserver)
+    }
+
+    /// As `attempt`, and shows `observer` each event of the execution.
+    pub fn attempt_observed(
+        &mut self,
+        symbol: &str,
+        args: &[&[u8]],
+        observer: &mut impl Observer,
+    ) -> Result<Vec<u8>, Halt<Span>> {
         let fault = |m: String| Halt::Fault(format!("{symbol}: {m}"));
-        let (set, manifest, outcome) = self.outcome(symbol, args).map_err(fault)?;
+        let (set, manifest, outcome) = self.outcome(symbol, args, observer).map_err(fault)?;
         let start = || {
             let entry = set.functions.iter().find(|f| f.name == symbol);
             entry.map_or_else(|| Span::new(0, 0), |f| f.span)
@@ -162,14 +173,19 @@ impl<'a> Vm<'a> {
         }
     }
 
-    fn outcome(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Executed<'a>, String> {
+    fn outcome(
+        &mut self,
+        symbol: &str,
+        args: &[&[u8]],
+        observer: &mut impl Observer,
+    ) -> Result<Executed<'a>, String> {
         let (set, manifest) = *self.entries.get(symbol).ok_or("no artifact")?;
         let words = manifest
             .encode_args(&byte_arrays(args))
             .map_err(|e| format!("{e:?}"))?;
         let outcome = set
             .artifact
-            .execute(manifest.function_index, &words, &self.profile)
+            .execute_observed(manifest.function_index, &words, &self.profile, observer)
             .map_err(|e| format!("{e:?}"))?;
         self.gas.push((symbol.to_string(), outcome.gas_used()));
         Ok((set, manifest, outcome))

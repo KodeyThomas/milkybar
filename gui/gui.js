@@ -125,6 +125,7 @@ function drawMessages(fresh) {
   const r = run(), id = r.id, V = r.es[8];
   for (const el of $$('[data-val]')) {
     const [role, v] = el.dataset.val.split(' '), on = holds(role, v), h = on && r.roles[role][v], ch = altered(id, role).includes(v), key = el.dataset.val, was = shown[key], now = h || '';
+    el.disabled = !on;
     el.className = `val${on ? '' : ' off'}${ch ? ' ch' : ''}${on && now !== was && !fresh ? ' fresh' : ''}`; el.innerHTML = `<b class="ink-${v}">${v}${ch && on ? '′' : ''}</b><span class="hex">${on ? sh(h) : ''}</span>`; el.title = on ? `${h}\nClick to copy` : 'Not known yet'; shown[key] = now;
   }
   for (const el of $$('[data-wire]')) {
@@ -270,27 +271,63 @@ const nextCase = d => { const i = LISTED.indexOf(idOf(S.m)); loadCase(LISTED[i <
 const ACT = { play, prev: () => { stop(); step(-1); }, next: () => { stop(); step(1); }, first: () => { stop(); go(P(0, 0, -1)); }, last: () => { stop(); go(endPos()); }, side: () => { if (innerWidth <= 1040) S.pin = !S.pin; else S.side = !S.side; trackKey = ''; }, insp: () => { S.insp = !S.insp; }, theme: () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; }, copycmd: () => { const c = command(run().id); if (c) copy(c, 'Command copied'); else toast('No command for this case yet'); }, palette: () => openPalette(), help: () => openHelp(), wide: () => { S.wide = !S.wide; }, open: () => { S.z = 3; if (S.i < 0) S.i = 0; }, before: () => { S.after = false; }, after: () => { S.after = true; }, lastran: () => { stop(); const e = S.e - 1, B = run().es[e]; go(P(e, B.nav.length - 1, -1)); }, cases: () => openPalette('cases '), copyfix: () => copy(PATCH, 'Patch copied, use git apply'), resetmodel: () => { S.model = { sessions: '2', network: 'active', corrupt: 'none' }; } };
 const view = v => { S.view = v; };
 function items() { const mv = v => v === 'R' ? [['d', 'Deliver'], ['s', 'Add G to'], ['X', 'Add X to'], ['x', 'Drop']] : [['d', 'Deliver'], ['s', 'Add 1 to'], ['x', 'Drop']]; return [...LISTED.map(id => ['Cases', title(id), outcome(id)[0], () => loadCase(id), forged(id) ? 'attack violated forgery agreement' : 'tamper change', outcome(id)[1]]), ...'Rcs'.split('').flatMap(v => mv(v).map(([k, t]) => ['Attacker', `${t} ${v}`, v.toLowerCase(), () => { if (usable(v)) setMove(v, k); }, 'tamper params'])), ['Views', 'Stack and instructions', '2', () => view('code'), 'vm trace gas memory'], ['Views', 'Messages', '1', () => view('messages')], ['Views', 'Code', '2', () => view('code')], ['Views', 'Compare with the honest run', '3', () => view('compare')], ['Go to', 'Where it ends', 'f', ACT.last], ['Go to', 'The start', 'Home', ACT.first], ...[...new Set(units(1).slice(1).map(p => run().es[p.e].nav[p.b].l))].map(l => ['Go to', `Line ${l}: ${LINES[l - 1].trim()}`, '', () => { view('code'); go(units(1).find(p => run().es[p.e].nav[p.b].l === l)); }]), ['Do', 'Play from the start', '', () => { ACT.first(); play(); }], ['Do', 'Copy the command for this case', 'y', ACT.copycmd], ['Do', 'Switch light or dark', 't', ACT.theme], ['Do', 'Show or hide the sidebar', 'b', ACT.side], ['Do', 'Show or hide the explanation', 'i', ACT.insp], ['Do', 'Keyboard shortcuts', '?', ACT.help]]; }
-let pal = null; function close() { if (pal) { pal.remove(); pal = null; if (back) back.focus(); } } let back = null;
+let pal = null, back = null;
+function showPanel() {
+  pal.firstChild.setAttribute('aria-modal', 'true');
+  for (const el of $$('.app, .rev, #nform, #nlist')) el.inert = true;
+  document.body.append(pal);
+}
+function close() {
+  if (!pal) return;
+  pal.remove();
+  pal = null;
+  for (const el of $$('.app, .rev, #nform, #nlist')) el.inert = false;
+  back?.focus();
+}
 function openPalette(q0 = '') {
-  close(); back = document.activeElement; pal = document.createElement('div'); pal.className = 'dim'; pal.innerHTML = '<div class="card" role="dialog" aria-label="Commands"><input placeholder="Search cases, lines and commands" aria-label="Search commands"><div class="plist" role="listbox"></div></div>'; document.body.append(pal); const all = items(), inp = pal.querySelector('input'), box = pal.querySelector('.plist'); let cur = 0, now = [];
+  close(); back = document.activeElement; pal = document.createElement('div'); pal.className = 'dim'; pal.innerHTML = '<div class="card" role="dialog" aria-label="Commands"><input placeholder="Search cases, lines and commands" aria-label="Search commands"><div class="plist" role="listbox"></div></div>'; showPanel(); const all = items(), inp = pal.querySelector('input'), box = pal.querySelector('.plist'); let cur = 0, now = [];
   const fill = () => { const q = inp.value.toLowerCase().split(/\s+/).filter(Boolean); now = all.filter(x => q.every(w => (x[0] + ' ' + x[1] + ' ' + (x[4] || '')).toLowerCase().includes(w))); cur = Math.min(cur, Math.max(0, now.length - 1)); let g = ''; box.innerHTML = now.map((x, i) => (x[0] !== g ? `<div class="g">${g = x[0]}</div>` : '') + `<button class="pi" role="option" data-pi="${i}" aria-selected="${i === cur}">${x[0] === 'Cases' ? `<span class="dot ${x[5]}"></span>` : ''}<span>${tx(x[1])}</span><span class="meta">${x[2] && x[0] !== 'Cases' ? `<kbd>${esc(x[2])}</kbd>` : esc(x[2])}</span></button>`).join('') || '<p class="hint" style="padding:22px 10px;text-align:center">Nothing matches. Try a line number or a message name.</p>'; const s = box.querySelector('[aria-selected=true]'); if (s) s.scrollIntoView({ block: 'nearest' }); };
   const run_ = i => { const x = now[i]; if (!x) return; close(); x[3](); draw(); }; inp.oninput = () => { cur = 0; fill(); }; pal.onclick = ev => { const b = ev.target.closest('[data-pi]'); if (b) run_(+b.dataset.pi); else if (ev.target === pal) close(); }; inp.onkeydown = ev => { if (ev.key === 'ArrowDown') { cur = (cur + 1) % Math.max(1, now.length); fill(); ev.preventDefault(); } else if (ev.key === 'ArrowUp') { cur = (cur + now.length - 1) % Math.max(1, now.length); fill(); ev.preventDefault(); } else if (ev.key === 'Enter') run_(cur); else if (ev.key === 'Escape') close(); ev.stopPropagation(); }; inp.value = q0; fill(); inp.focus();
 }
 function openHelp() {
   close(); back = document.activeElement; pal = document.createElement('div'); pal.className = 'dim'; const dl = a => `<dl>${a.map(([k, t]) => `<dt>${k.split(' ').map(x => `<kbd>${x}</kbd>`).join('')}</dt><dd>${tx(t)}</dd>`).join('')}</dl>`;
   pal.innerHTML = `<div class="card" role="dialog" aria-label="Keyboard shortcuts" tabindex="-1"><div class="sheet"><h2>Step through</h2>${dl([['← →', 'Step back or forward'], ['↑ ↓', 'Bigger or smaller steps. ↓ also opens a fold'], ['space', 'Play or pause'], ['f Home', 'Where it ends, or the start']])}<h2>Change the attack</h2>${dl([['r c s', 'Change what the attacker does to that message'], ['j k', 'Next or previous case']])}<h2>Look around</h2>${dl([['1 2 3', 'Messages, Code, Compare. You stay on the same instruction'], ['⌘K', 'Search cases, lines and commands'], ['b i', 'Sidebar, explanation'], ['y', 'Copy the command for this case'], ['t', 'Light or dark']])}<h2>Marks</h2><dl><dt class="mono"><span class="ink-s">s′</span></dt><dd>A value that changed on the way</dd><dt class="bad">≠</dt><dd>Differs from the honest run at the same instruction</dd><dt class="leg"><i></i></dt><dd>Red grain: this part was altered. On the timeline, the stack differs from the honest run there</dd></dl></div></div>`;
-  document.body.append(pal); pal.onclick = ev => { if (ev.target === pal) close(); }; pal.firstChild.focus();
+  showPanel(); pal.onclick = ev => { if (ev.target === pal) close(); }; pal.firstChild.focus();
 }
+const openTrace = $('#open-trace'), traceFile = $('#trace-file');
+openTrace.onclick = () => traceFile.click();
+traceFile.onchange = async () => {
+  const file = traceFile.files[0];
+  if (!file) return;
+  traceFile.value = '';
+  if (file.size > 8 * 1024 * 1024) return toast('Trace exceeds the 8 MiB limit.');
+  openTrace.disabled = true;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    const trace = JSON.parse(text);
+    window.MilkybarTrace.validate(trace);
+    stop();
+    setNoting(false);
+    draw();
+    window.MilkybarTrace.open(trace, () => openTrace.focus());
+  } catch {
+    toast('Could not open trace. Choose a JSON file made by milkybar debug.');
+  } finally {
+    openTrace.disabled = false;
+  }
+};
 addEventListener('keydown', ev => {
+  if ($('dialog.trace-view[open]') || (ev.target === openTrace && ev.key === ' ')) return;
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); Light.hit('⌘k'); pal ? close() : openPalette(); return; }
   if (ev.metaKey || ev.ctrlKey || ev.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) return; if (pal) { if (ev.key === 'Escape' || ev.key === '?') close(); return; }
   const k = ev.key; if (ev.target.tagName === 'BUTTON' && k === 'Enter') return; const f = { ArrowRight: ACT.next, ArrowLeft: ACT.prev, ArrowDown: () => { if (S.z === 3 && S.i < 0 && blk().s.length) S.i = 0; else setUnit(S.z + 1); }, ArrowUp: () => { if (S.z === 3 && S.i >= 0 && blk().k !== 'math') S.i = -1; else setUnit(S.z - 1); }, ' ': play, f: ACT.last, End: ACT.last, Home: ACT.first, 1: () => view('messages'), 2: () => view('code'), 3: () => view('compare'), r: () => cycle('R'), c: () => cycle('c'), s: () => cycle('s'), j: () => nextCase(1), k: () => nextCase(-1), y: ACT.copycmd, i: ACT.insp, b: ACT.side, t: ACT.theme, '?': ACT.help, '/': ACT.palette, Escape: () => setNoting(false) }[k];
   if (!f) return; ev.preventDefault(); if (k === ' ') rim.press(); if (S.play && /^Arrow(Up|Down)$/.test(k)) { stop(); f(); play(); } else f(); draw(); Light.hit(k);
 });
 document.addEventListener('click', ev => {
+  if ($('dialog.trace-view[open]')) return;
   if (S.noting && !ev.target.closest('.rev, #nform, #nlist')) { ev.preventDefault(); ev.stopPropagation(); noteAt(ev); return; }
   const q = s => ev.target.closest(s); let el; if (q('.dim') || q('.rev') || q('#nform') || q('#nlist')) return;
-  if ((el = q('[data-move]'))) setMove(el.dataset.move[0], el.dataset.move[1]); else if ((el = q('[data-case]'))) loadCase(el.dataset.case); else if ((el = q('[data-goal]'))) { if (el.dataset.goal === '2' && goal(2)[0] === 'violated') loadCase('sds'); else { view('code'); draw(); const l = $(`[data-line="${GOALS[el.dataset.goal][1]}"]`); l.scrollIntoView({ block: 'center' }); l.animate([{ background: 'var(--fill-4)' }, { background: 'transparent' }], 1200); return; } } else if ((el = q('button[data-view]'))) view(el.dataset.view); else if ((el = q('[data-unit]'))) setUnit(+el.dataset.unit); else if ((el = q('[data-act]'))) ACT[el.dataset.act]();
+  if ((el = q('[data-move]'))) setMove(el.dataset.move[0], el.dataset.move[1]); else if ((el = q('[data-case]'))) loadCase(el.dataset.case); else if ((el = q('[data-goal]'))) { if (el.dataset.goal === '2' && goal(2)[0] === 'violated') loadCase('sds'); else { view('code'); draw(); const l = $(`[data-line="${GOALS[el.dataset.goal][1]}"]`); l.scrollIntoView({ block: 'center' }); if (!matchMedia('(prefers-reduced-motion: reduce)').matches) l.animate([{ background: 'var(--fill-4)' }, { background: 'transparent' }], 1200); return; } } else if ((el = q('button[data-view]'))) view(el.dataset.view); else if ((el = q('[data-unit]'))) setUnit(+el.dataset.unit); else if ((el = q('[data-act]'))) ACT[el.dataset.act]();
   else if ((el = q('.val'))) { const [r, v] = el.dataset.val.split(' '); copy(run().roles[r][v], `${v} copied`); return; } else if ((el = q('.sl.can'))) { const l = +el.dataset.line, u = units(2).filter(p => run().es[p.e].nav[p.b].l === l); go(u.find(p => cmp(p, here()) > 0) || u[0]); } else if ((el = q('[data-i]'))) { S.i = +el.dataset.i; S.z = 3; } else if ((el = q('[data-b]'))) { const j = +el.dataset.b, same = j === S.b && el.classList.contains('ir'); S.b = j; if (same && blk().k !== 'math') S.i = S.i < 0 ? 0 : -1; else S.i = land(blk()); if (S.z < 2) S.z = 2; } else return; if (el && el.blur && ev.detail) el.blur(); draw();
 }, true);
 document.addEventListener('change', ev => { const k = ev.target.dataset && ev.target.dataset.model; if (!k) return; S.model[k] = ev.target.value; if (S.model.network === 'passive') { S.m = movesOf('ddd'); go(endPos()); } ev.target.blur(); draw(); });

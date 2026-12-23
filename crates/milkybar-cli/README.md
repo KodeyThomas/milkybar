@@ -224,12 +224,12 @@ file that does not compile.
 
 `check`, `run`, `test`, `build`, `audit` and `inspect` read a root of the
 [Milkybar language](../../docs/single-language/SPEC.md), as do `scan`, `fuzz`, `lower ct`,
-[`fmt`](#milkybar-fmt) and the [language server](#language-server). There is one frontend, so a
+[`debug`](#milkybar-debug), [`fmt`](#milkybar-fmt) and the [language server](#language-server). There is one frontend, so a
 rejected root is never retried in another way. The
 [release notes](../../docs/single-language/10-release.md#retired-commands) say what took the place
 of each command and flag of the former protocol and implementation languages.
 
-All of them but `scan`, `fuzz`, `fmt`, `lsp` and `lower ct` accept `-` to read the root from
+All of them but `scan`, `fuzz`, `debug`, `fmt`, `lsp` and `lower ct` accept `-` to read the root from
 standard input (use `./-` for a file named `-`) and `--stdin-filename PATH`, valid only with `-`,
 to name it. Imports are then read from the folder of PATH.
 
@@ -1045,6 +1045,63 @@ says what is wrong, and another `format` or `language` is reported as unsupporte
 project file by itself. The [language server](#language-server) reads the one in the folder
 that the editor names. The rules are
 [O10 to O12](../../docs/single-language/SPEC.md#project-files).
+
+### `milkybar debug`
+
+```sh
+milkybar debug examples/goals/schnorr.mb --out trace.json
+```
+
+`debug` checks and lowers the protocol as `run` does, runs one honest session on the VM under the
+default profile, and writes what ran to a file for the [debugger](../../gui/README.md). It takes no
+seed, profile or fault, opens no viewer and no connection, and prints `wrote trace.json`.
+
+`--out` is required and names a file that does not exist yet. An existing file or symlink is an
+error and stays as it is, and a missing directory is not created. The file is created only after
+the session has been recorded, and is removed if it cannot be written in full. Neither the source
+nor `--out` can be `-`.
+
+| Code | Meaning |
+|---|---|
+| 0 | The trace was written. An entry in it can still have failed: read its `status`. |
+| 1 | Usage, read, check or write error, or nothing to record. There is no new file. |
+
+A root without a protocol, a protocol with [handlers](#handlers-and-events), one that does not fit
+the default profile and a build directory cannot be recorded.
+
+The trace holds no values. It has no message contents, stack words, seed or source text, and no
+flag adds them. It does show names, message sizes and the order of the instructions, so treat the
+trace of an unpublished protocol like its source.
+
+The file is one JSON object on one line. Every field is always present:
+
+| Object | Field | Type | |
+|---|---|---|---|
+| trace | `version` | string | `milkybar-debug-1` |
+| | `protocol` | string | its name |
+| | `files` | array of strings | the file name of the root, then the modules, relative to its directory or as `std/..` |
+| | `entries` | array | the entries that ran, in order |
+| entry | `role` | string or `null` | `null` for a `verify` without a role |
+| | `entry` | string | its symbol, such as `Prover_step_commit_0` |
+| | `status` | string | `ok` or `failed` |
+| | `failure` | object or `null` | not `null` exactly if `status` is `failed` |
+| | `span` | span or `null` | its place in the source |
+| | `messages` | array | the messages it receives and sends |
+| | `instruction_count` | number | the instructions that ran |
+| | `instructions` | array | the first of them, in order |
+| failure | `kind` | string | `rejected`, `trapped` or `exhausted` |
+| | `span` | span or `null` | where it stopped |
+| message | `direction` | string | `receive` or `send` |
+| | `name`, `peer` | string | the value sent and the other role |
+| | `bytes` | number | its size |
+| instruction | `pc` | number | its offset in the code |
+| | `op` | string | its assembler name, such as `MSTORE`, without an operand |
+| | `span` | span or `null` | the source it was generated from |
+| span | `file` | number | an index into `files` |
+| | `start`, `end` | number | 0-based half-open UTF-8 byte offsets in that file |
+
+A trace has at most 4,096 entries and 8 MiB, and a longer one is an error. It keeps the first
+65,536 instructions of the session. After that `instructions` is shorter than `instruction_count`.
 
 ### `milkybar fmt`
 

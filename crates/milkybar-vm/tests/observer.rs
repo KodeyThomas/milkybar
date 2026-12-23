@@ -2,9 +2,12 @@ mod support;
 
 use std::time::Instant;
 
-use milkybar_vm::asm::Program;
+use milkybar_vm::asm::{FuncAsm, Program};
 use milkybar_vm::opcode::*;
-use milkybar_vm::{Event, Observer, Profile, TraceDigest, TraceRecorder, U256, VerifiedArtifact};
+use milkybar_vm::{
+    Event, Observer, Outcome, Profile, RevertOrigin, TraceDigest, TraceRecorder, TrapKind, U256,
+    VerifiedArtifact,
+};
 use support::programs::keccak_f_program;
 
 fn profile() -> Profile {
@@ -105,6 +108,92 @@ fn traces_are_deterministic_and_input_sensitive() {
     assert_eq!(first, run(&args));
     args[0] = U256::from_u64(0xdead_beef);
     assert_eq!(first.1, run(&args).1);
+}
+
+fn traced_steps(gas_limit: u64, body: impl FnOnce(&mut FuncAsm)) -> (Vec<(u32, u8, u64)>, Outcome) {
+    let profile = Profile::researcher(gas_limit);
+    let art = support::single(0, body)
+        .build(&profile, Some(0))
+        .expect("verifies");
+    let mut recorder = TraceRecorder::new(usize::MAX);
+    let outcome = art
+        .execute_observed(0, &[], &profile, &mut recorder)
+        .expect("executes");
+    assert_eq!(art.execute(0, &[], &profile), Ok(outcome.clone()));
+    let steps = recorder
+        .events
+        .into_iter()
+        .filter_map(|event| {
+            if let Event::Step {
+                pc,
+                opcode,
+                gas_before,
+                ..
+            } = event
+            {
+                Some((pc, opcode, gas_before))
+            } else {
+                None
+            }
+        })
+        .collect();
+    (steps, outcome)
+}
+
+#[test]
+fn steps_end_at_the_instruction_that_ends_the_run() {
+    let add = |f: &mut FuncAsm| {
+        f.push_u64(1).push_u64(2).op(ADD).op(POP).op(STOP);
+    };
+    let (steps, outcome) = traced_steps(1_000, add);
+    let full = [
+        (0, PUSH1, 0),
+        (2, PUSH1, 3),
+        (4, ADD, 6),
+        (5, POP, 9),
+        (6, STOP, 11),
+    ];
+    assert_eq!(steps, full);
+    assert_eq!(
+        outcome,
+        Outcome::Success {
+            output: Vec::new(),
+            gas_used: 11
+        }
+    );
+
+    let (steps, outcome) = traced_steps(8, add);
+    assert_eq!(steps, full[..3]);
+    assert_eq!(outcome, Outcome::OutOfGas { gas_used: 8 });
+
+    let (steps, outcome) = traced_steps(1_000, |f| {
+        f.push_u64(0).push_u64(0).op(REVERT);
+    });
+    assert_eq!(steps, [(0, PUSH0, 0), (1, PUSH0, 2), (2, REVERT, 4)]);
+    assert_eq!(
+        outcome,
+        Outcome::Revert {
+            output: Vec::new(),
+            gas_used: 9,
+            origin: RevertOrigin {
+                function: 0,
+                offset: 2
+            },
+        }
+    );
+
+    let (steps, outcome) = traced_steps(1_000, |f| {
+        f.push_u64(1).op(POP).trap(9);
+    });
+    assert_eq!(steps, [(0, PUSH1, 0), (2, POP, 3), (3, TRAP, 5)]);
+    assert_eq!(
+        outcome,
+        Outcome::Trap {
+            kind: TrapKind::User(9),
+            pc: 3,
+            gas_used: 5
+        }
+    );
 }
 
 #[test]

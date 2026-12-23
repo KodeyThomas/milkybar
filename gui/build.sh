@@ -15,7 +15,8 @@ js = lambda source: source.replace('</script', '<\\/script')
 
 debugger = text('shell.html')
 for slot, content in {
-    '/*CSS*/': css('gui.css'),
+    '/*CSS*/': css('gui.css') + '\n' + css('trace.css'),
+    '/*TRACE*/': js(text('trace.js')),
     '/*LIGHT*/': js(text('icons.js') + text('light.js')),
     '/*DATA*/': text('data.b64'),
     '/*JS*/': js(text('gui.js').replace("/*PATCH*/''", json.dumps(text('fix.patch')))),
