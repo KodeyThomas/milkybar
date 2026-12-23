@@ -339,11 +339,11 @@ never a program. The secrecy check then runs on the whole.
   entries call turned into assertions, by `milkybar_lang::contract::enforce`.
 - `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
   for a draw when an entry that takes it or a later one starts, so the order is that of the
-  source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts
-  and a rejection returns none of them (SPEC E7). E7 also skips a draw that follows the
-  failed assertion in the same entry; that draw is consumed here, unless the entry
-  [draws on demand](#draws-on-demand). Each draw gets its whole slots,
-  `slots_len(Draw::len)` bytes, and a source that gives any other number ends the run.
+  source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts,
+  so a draw written after a failed assertion is consumed too, and a rejection returns none of them
+  (SPEC E7). An entry that [draws on demand](#draws-on-demand) takes each one only when it reaches it.
+  Each draw gets its whole slots, `slots_len(Draw::len)` bytes, and a source that gives any other
+  number ends the run.
 - `Direct::run(exec, network)` drives one session through the scheduler that
   `drive::run` uses. `exec` is `drive::interpret` or `Vm::execute`. A rejection is
   a `Site`: the failed `assert`, in the function that holds it, or the sent name

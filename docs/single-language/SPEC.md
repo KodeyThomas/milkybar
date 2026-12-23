@@ -837,7 +837,19 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 | Verification | Final values and pure computations | Writes, draws, communication and time-dependent helpers |
 | Test, contract or property | Explicit test values and pure computations | Capturing live protocol state |
 
-**E7. Target.** A handler's `now()` returns the supplied logical time as a `u64`. Reading it twice during one dispatch yields the same value. A helper reading both a field and the timestamp declares `effects(state, time)`. A role draw consumes exactly one value at the executed draw site. This holds in a role declaration, a step and a handler. Skipped draws consume nothing. A rejected entry never rewinds a consumed draw or delivered event. Replay uses the original ordered input stream. H15 fixes that stream and its order for event protocols. A protocol with steps draws the `psk` values first (Y6), then in the role declarations, then in the steps, each in source order.
+**E7. Target.** A handler's `now()` returns the supplied logical time as a `u64`. Reading it twice during one dispatch yields the same value. A helper reading both a field and the timestamp declares `effects(state, time)`.
+
+Each draw that is consumed takes exactly one value from the stream. When an entry takes it depends on the kind of entry.
+
+| Entry | Takes a draw | A draw written after a failed assertion in the entry |
+|---|---|---|
+| Entry of a protocol with steps that doesn't draw on demand | All its draws when it starts | Consumed |
+| Entry of a protocol with steps that draws on demand, because one of its draws is inside an `if`, a `for` or a nested block | Each draw only when it is reached | Not consumed |
+| Event handler (H15) | Each draw only when it is reached | Not consumed |
+
+An entry that never starts, because it is blocked or its role has stopped, takes no draw. A rejection returns nothing: a consumed draw stays consumed, a delivered event stays delivered, and no drawn value leaves a rejected entry (V1). The interpreter and the VM consume the same draws. Entries with steps take their draws at the start because changing that would move every later draw in recorded sessions and builds, and would gain nothing for safety.
+
+Replay uses the original ordered input stream. H15 fixes that stream and its order for event protocols. A protocol with steps draws the `psk` values first (Y6), then in the role declarations, then in the steps, each in source order.
 
 **E8. Target.** If a permission check fails, report the caller, its allowed set, the missing permission and the declaration or operation requiring it. For a pure wrapper calling `increment`, point first to the call, relate the declaration and identify the owning role. Never infer permission by editing the caller's signature automatically.
 
