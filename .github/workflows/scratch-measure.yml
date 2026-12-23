@@ -1,0 +1,49 @@
+name: Scratch measurements
+
+on:
+  push:
+    branches: [scratch/r7-measure]
+
+permissions:
+  contents: read
+
+env:
+  REVS: "4436ba50c"
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [vm-coverage, lift-cost, crypto-gas, isa2-pic]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Measure each revision
+        shell: bash -euo pipefail {0}
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir "$out"
+          for rev in $REVS; do
+            tree="$RUNNER_TEMP/$rev"
+            git worktree add --quiet --detach "$tree" "$rev"
+            cd "$tree"
+            case "${{ matrix.script }}" in
+              vm-coverage) scripts/measure-vm-coverage.sh >"$out/$rev.tsv" 2>"$out/$rev.err" || echo "exit $?" >"$out/$rev.exit" ;;
+              lift-cost) scripts/measure-lift-cost.sh 4 >"$out/$rev.tsv" 2>"$out/$rev.err" || echo "exit $?" >"$out/$rev.exit" ;;
+              crypto-gas) scripts/profile-crypto-gas.sh >"$out/$rev.md" 2>"$out/$rev.err" || echo "exit $?" >"$out/$rev.exit" ;;
+              isa2-pic) scripts/measure-isa2-pic.sh "$out/$rev" >"$out/$rev.txt" 2>"$out/$rev.err" || echo "exit $?" >"$out/$rev.exit" ;;
+            esac
+            cd "$GITHUB_WORKSPACE"
+          done
+          ls -lR "$out"
+          ! ls "$out"/*.exit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.script }}
+          path: ${{ runner.temp }}/out
