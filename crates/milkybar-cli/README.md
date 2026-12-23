@@ -943,9 +943,9 @@ header counts them, and the attack that they permit is found and replayed. After
 of `check`, `scan` prints the diagnostics, gives no verdict and exits 1. In a protocol with handlers
 every error does so, because no analysis could show the attack.
 
-The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
-and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
-`if` or a mutable variable, every goal is `UNSUPPORTED`
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes,
+declared primitives and persistent fields of these types. If the protocol uses anything else, such as
+an integer, `!`, `if` or a mutable variable, every goal is `UNSUPPORTED`
 and the reason names the first such construct
 ([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
 
@@ -953,6 +953,29 @@ and the reason names the first such construct
   line 19: secrecy Client.x  UNSUPPORTED
       no analysis exists for `!` at line 11
 ```
+
+Every goal of a protocol with handlers is `UNSUPPORTED` too, as is every goal when the protocol holds
+values of a group that no `group` line names.
+
+The engines can read some constructs that they do not analyse yet. They search nothing and report
+every goal as `UNKNOWN`, also `zero_knowledge`, `never` and a goal about a corrupted role, if the
+protocol
+
+- keeps persistent state: `state`, `set`, `Counter`, an ordering or `be_bytes`, or
+- builds byte strings, with a literal, `++` or a slice, and also declares a primitive or a `psk`.
+
+In any other protocol that the engines read:
+
+| Goal | Verdict |
+|---|---|
+| `zero_knowledge`, `never` | `UNSUPPORTED` |
+| Secrecy of `R.x` with `corrupt R;` | `VACUOUS` |
+| Agreement of V with P with `corrupt` for V or P, also `after step` | `VACUOUS` |
+| Soundness for V with `corrupt` for V, also `after step` | `VACUOUS` |
+
+With a declared primitive or a `psk`, only secrecy can be `HOLDS`: an agreement or soundness goal
+that would otherwise hold is `UNKNOWN`. A `VIOLATED` stands only if the VM replays the attack. With
+`--no-confirm-vm`, or if the replay is skipped or does not confirm it, the goal is `UNKNOWN`.
 
 ### Integers above 256 bits
 
