@@ -18,15 +18,17 @@ mod kept;
 mod meaning;
 #[path = "../../milkybar-cli/tests/common/parsed.rs"]
 mod parsed;
+#[path = "../../milkybar-core/tests/common/rendered.rs"]
+mod rendered;
 #[path = "../../milkybar-core/tests/common/trees.rs"]
 mod trees;
 
 use std::path::Path;
 
-use frontend::{Settled, settle};
+use frontend::settle;
 use judge::judge_all;
 use kept::Pair;
-use meaning::{Finding, compare_analysis, unified_findings};
+use meaning::{Finding, Legacy, compare_analysis, unified_findings};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
@@ -66,14 +68,26 @@ fn analysed(text: &str) -> Option<Program> {
 fn converted(source: &str) -> Option<Pair> {
     let tokens = lexer::lex(source).ok()?;
     parser::parse_raw(&tokens).ok()?;
-    let text = milkybar_convert::convert(source).map_err(|error| match error {
-        milkybar_convert::Error::Unconvertible(missing) => missing.construct,
-        milkybar_convert::Error::Source(errors) => panic!("{errors:?}\n{source}"),
-    });
     Some(Pair {
         old: parsed::legacy(source.into()),
-        text,
+        text: canonical(source),
     })
+}
+
+/// What the converter prints for a legacy or a converted text, or what has no unified form.
+fn canonical(text: &str) -> Result<String, String> {
+    milkybar_convert::convert(text).map_err(|error| match error {
+        milkybar_convert::Error::Unconvertible(missing) => missing.construct,
+        milkybar_convert::Error::Source(errors) => panic!("{errors:?}\n{text}"),
+    })
+}
+
+/// The pair of a protocol that `false_holds` rendered.
+fn rendered_pair(source: &str) -> Pair {
+    Pair {
+        old: Legacy::new(source.into(), rendered::tree(source)),
+        text: Ok(rendered::unified(source)),
+    }
 }
 
 /// Parts of the recorded protocols that have no unified form, and what replaces them so that the
@@ -335,7 +349,7 @@ fn verdicts(protocol: &Protocol) -> Result<Vec<(String, &'static str)>, &'static
 #[derive(Clone, Copy)]
 enum Origin {
     Kept,
-    Converter,
+    Rendered,
 }
 
 /// The operands of `inv` in a protocol that only the unified frontend refuses.
@@ -347,7 +361,11 @@ fn no_inverses(_: &Protocol) -> Vec<Span> {
 
 /// Requires the comparisons that need neither the legacy parser nor the converter to give the
 /// answers of those that use them.
-fn expect_same_answers(source: &str, text: &str, settled: &Settled, program: Option<&Program>) {
+fn expect_same_answers(source: &str, text: &str) {
+    let Ok(settled) = settle(ROOT, text) else {
+        return;
+    };
+    let program = analysed(text);
     let expect_shown = |text: Option<&str>| {
         let text = text.unwrap_or_default();
         assert_eq!(expression::plain(text), parsed::printed(text), "{source}");
@@ -363,7 +381,7 @@ fn expect_same_answers(source: &str, text: &str, settled: &Settled, program: Opt
     for error in settled.as_ref().err().into_iter().flatten() {
         expect_shown(text.get(error.span.start..error.span.end));
     }
-    if let (Ok(tree), Some(plan)) = (&tree, program.and_then(Program::plan))
+    if let (Ok(tree), Some(plan)) = (&tree, program.as_ref().and_then(Program::plan))
         && let Some(is_same) = parsed::same_print(tree, &plan.engine_input)
     {
         let compared = input::same_engine_input(tree, &plan.engine_input);
@@ -377,7 +395,7 @@ fn expect_same_answers(source: &str, text: &str, settled: &Settled, program: Opt
 fn judge(source: &str, origin: Origin, inverses: Inverses) -> Judged {
     let pair = match origin {
         Origin::Kept => kept::pair(source),
-        Origin::Converter => converted(source),
+        Origin::Rendered => Some(rendered_pair(source)),
     };
     let Some(Pair { old, text }) = pair else {
         let declares = |program: &Program| program.checked().protocol.is_some();
@@ -407,9 +425,6 @@ fn judge(source: &str, origin: Origin, inverses: Inverses) -> Judged {
         Err(missing) => return differs(Some(missing.code), missing.message),
     };
     let program = analysed(&text);
-    if matches!(origin, Origin::Converter) {
-        expect_same_answers(source, &text, &settled, program.as_ref());
-    }
     let unrepresented = (program.iter())
         .filter_map(Program::plan)
         .find_map(|plan| plan.unrepresented.first());
@@ -571,10 +586,8 @@ fn the_kept_results_are_those_of_the_legacy_parser_and_the_converter() {
     kept::expect_only(sources.iter().map(|(_, source)| source.as_str()));
     let differences = judge_all(&sources, |(name, source)| {
         let (kept, now) = (kept::pair(source), converted(source));
-        if let Some(Ok(text)) = now.as_ref().map(|pair| &pair.text)
-            && let Ok(settled) = settle(ROOT, text)
-        {
-            expect_same_answers(source, text, &settled, analysed(text).as_ref());
+        if let Some(Ok(text)) = now.as_ref().map(|pair| &pair.text) {
+            expect_same_answers(source, text);
         }
         let (kept, now) = (kept.as_ref().map(parts), now.as_ref().map(parts));
         (kept != now).then(|| format!("{name}: kept {kept:?}, now {now:?}\n{source}"))
@@ -588,21 +601,40 @@ fn the_kept_results_are_those_of_the_legacy_parser_and_the_converter() {
     );
 }
 
-#[test]
-fn the_generated_protocols_have_the_same_engine_input() {
+fn generated() -> Vec<(String, String)> {
     let seed = false_holds::env_seed();
     let mut master = false_holds::Drbg::new(seed);
-    let sources: Vec<_> = (0..false_holds::case_count())
+    (0..false_holds::case_count())
         .map(|case| {
             let case_seed = master.sub_seed();
             let text = false_holds::generate(case_seed).proto.render(&[]);
             let name = format!("case {case}, seed {}", false_holds::hex(&case_seed));
             (name, text)
         })
-        .collect();
-    let (same, differences) = judge_every(&sources, Origin::Converter, inverses::refused);
+        .collect()
+}
+
+#[test]
+fn the_generated_protocols_have_the_same_engine_input() {
+    let sources = generated();
+    let (same, differences) = judge_every(&sources, Origin::Rendered, inverses::refused);
     expect_none(&differences.iter().collect::<Vec<_>>());
     assert_eq!(same, sources.len());
+}
+
+fn expect_live_pair(source: &str) {
+    let now = converted(source).expect("the generator writes legacy protocols");
+    let pair = rendered_pair(source);
+    assert_eq!(pair.old.tree(), now.old.tree(), "{source}");
+    assert_eq!(pair.old.findings(), now.old.findings(), "{source}");
+    let text = pair.text.expect("a unified text");
+    assert_eq!(canonical(&text), now.text, "{source}\n{text}");
+    expect_same_answers(source, &text);
+}
+
+#[test]
+fn the_generated_pairs_are_those_of_the_legacy_parser_and_the_converter() {
+    judge_all(&generated(), |(_, source)| expect_live_pair(source));
 }
 
 /// A case of the nightly job: `t` inverts `w0` twice and then the sum that `w0` is bound to.
@@ -627,8 +659,7 @@ fn with_public_scalar(target: &str) -> String {
 }
 
 fn operands(source: &str) -> Vec<&str> {
-    let protocol = parser::parse_str(source).unwrap_or_else(|errors| panic!("{errors:?}"));
-    (inverses::refused(&protocol).iter())
+    (inverses::refused(&rendered::tree(source)).iter())
         .map(|at| &source[at.start..at.end])
         .collect()
 }
@@ -638,7 +669,8 @@ fn elsewhere(protocol: &Protocol) -> Vec<Span> {
 }
 
 fn expect_same(source: &str) {
-    match judge(source, Origin::Converter, inverses::refused) {
+    expect_live_pair(source);
+    match judge(source, Origin::Rendered, inverses::refused) {
         Judged::SameInput => {}
         Judged::BothRefuse => panic!("both refuse {source}"),
         Judged::Differs(difference) => panic!("{}\n{source}", difference.what),
@@ -655,7 +687,7 @@ fn a_generated_inverse_of_a_secret_is_refused_at_its_operand() {
     expect_same(&last);
     for inverses in [no_inverses as Inverses, elsewhere] {
         assert!(matches!(
-            judge(&secret, Origin::Converter, inverses),
+            judge(&secret, Origin::Rendered, inverses),
             Judged::Differs(_)
         ));
     }
@@ -667,7 +699,7 @@ fn a_generated_inverse_of_a_public_scalar_is_accepted() {
     assert_eq!(operands(&public), [""; 0]);
     expect_same(&public);
     assert!(matches!(
-        judge(&public, Origin::Converter, elsewhere),
+        judge(&public, Origin::Rendered, elsewhere),
         Judged::Differs(_)
     ));
 }
