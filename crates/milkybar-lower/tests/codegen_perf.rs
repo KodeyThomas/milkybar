@@ -103,6 +103,31 @@ fn pick_order(c: bool, x: u64, y: u64) -> u64 {
 }
 
 #[test]
+fn nested_literals_are_built_in_place() {
+    let src = r"
+struct Point { x: u64, y: u64 }
+struct Pair { p: Point, b: [u8; 4], n: u64 }
+fn point(x: u64) -> Point { return Point { x: x, y: x }; }
+fn nested(x: u64) -> u64 {
+    let a = Pair { p: Point { x: x, y: 1u64 }, b: [1u8, 2u8, 3u8, 4u8], n: x };
+    return a.p.y;
+}
+fn repeated(x: u64) -> u64 {
+    let a = [point(x); 3];
+    return a[2].y;
+}
+";
+    let program = compile_ok(src);
+    let count = |symbol: &str, wanted: u8| {
+        let lowered = lower_program(&program, symbol, &profile()).expect("lowers");
+        let ops = func_ops(&lowered, symbol);
+        ops.iter().filter(|&&(op, _)| op == wanted).count()
+    };
+    assert_eq!(count("nested", opcode::MCOPY), 1, "only the `let` copies");
+    assert_eq!(count("repeated", opcode::CALL), 1, "the element runs once");
+}
+
+#[test]
 fn field_modulus_is_initialized_once_in_prologue() {
     let mod_bytes: [u8; 32] = VmU256(
         U256::parse(
