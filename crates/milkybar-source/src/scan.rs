@@ -373,14 +373,7 @@ impl<'src> Scanner<'src> {
                     closed = true;
                     break;
                 }
-                b'\n' => {
-                    self.errors.push(ScanDiagnostic::error(
-                        "UNTERMINATED",
-                        "unterminated string literal",
-                        Span::new(start, self.pos),
-                    ));
-                    break;
-                }
+                b'\n' => break,
                 b'\\' => {
                     let esc_start = self.pos;
                     self.pos += 1;
@@ -1784,6 +1777,27 @@ mod tests {
     }
 
     #[test]
+    fn x2_the_operators_of_a_protocol_group_as_in_the_table() {
+        for (written, grouped) in [
+            ("s * G == R + c * X", "(s * G) == (R + (c * X))"),
+            ("-(a + b) == -a - b", "(-(a + b)) == ((-a) - b)"),
+            ("a - b - c", "(a - b) - c"),
+            ("a - b + c", "(a - b) + c"),
+            ("-a * b", "(-a) * b"),
+            ("x ++ y[0..1] ++ z", "(x ++ (y[0..1])) ++ z"),
+            ("x ++ y == z", "(x ++ y) == z"),
+            ("n + 1 > m", "(n + 1) > m"),
+            ("a == b < c", "a == (b < c)"),
+            ("a < b != c", "(a < b) != c"),
+        ] {
+            assert_eq!(parse(written), parse(grouped), "{written}");
+        }
+        assert_ne!(parse("a - (b - c)"), parse("a - b - c"));
+        assert_ne!(parse("(x ++ y)[0..1]"), parse("x ++ y[0..1]"));
+        assert_ne!(parse("-(a * b)"), parse("-a * b"));
+    }
+
+    #[test]
     fn malformed_expressions_report_one_diagnostic() {
         for (src, start) in [
             ("1 +", 3),
@@ -1829,6 +1843,11 @@ mod tests {
         assert_eq!(errors[0].code, "BAD_ESCAPE");
         let errors = scan("\"abc").unwrap_err();
         assert!(errors.iter().any(|d| d.code == "UNTERMINATED"));
+        for source in ["\"abc\nx", "b\"abc\nx"] {
+            let errors = scan(source).unwrap_err();
+            assert_eq!(errors.len(), 1, "{source:?}: {errors:?}");
+            assert_eq!(errors[0].span, Span::new(0, source.len() - 2));
+        }
         let errors = scan("0x_1").unwrap_err();
         assert_eq!(errors[0].code, "BAD_LITERAL");
     }
