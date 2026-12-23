@@ -315,6 +315,45 @@ fn c161_every_command_rejects_a_lone_carriage_return() {
 }
 
 #[test]
+fn l1_every_command_rejects_a_root_that_is_not_utf8() {
+    let ws = Workspace::new("not-utf8");
+    let write = |accent: &[u8]| {
+        let source = example("approval.mb");
+        let source = [source.as_bytes(), b"// caf", accent, b"\n"].concat();
+        fs::write(ws.0.join("approval.mb"), source).unwrap();
+    };
+    write("é".as_bytes());
+    assert_eq!(ws.passes("run approval.mb"), TRANSCRIPT);
+
+    write(b"\xe9");
+    let explains = |message: &str| {
+        message.starts_with("failed to read approval.mb: ") && message.contains("UTF-8")
+    };
+    for command in [
+        "check approval.mb",
+        "test approval.mb",
+        "build approval.mb --out built",
+        "run approval.mb",
+    ] {
+        let stream = ws.stream(command);
+        let [error] = &stream.diagnostics[..] else {
+            panic!("{command}: {stream:?}")
+        };
+        assert_eq!((&error.stage[..], &error.code[..]), ("parse", "L0463"));
+        assert!(error.site.is_none(), "{command}: {error:?}");
+        assert!(explains(&error.message), "{command}: {error:?}");
+        let mut expected = vec!["failed"];
+        expected.resize(stream.stages.len(), "skipped");
+        assert_eq!(statuses(&stream), expected, "{command}");
+    }
+    let errors = ws.fails("scan approval.mb", 1);
+    let shown = errors.lines().next().unwrap();
+    let message = shown.strip_prefix("error[L0463]: ").expect(&errors);
+    assert!(explains(message), "{errors}");
+    assert!(!ws.0.join("built").exists());
+}
+
+#[test]
 fn c07_a_skipped_call_does_not_reject() {
     let ws = Workspace::new("skip");
     ws.write(

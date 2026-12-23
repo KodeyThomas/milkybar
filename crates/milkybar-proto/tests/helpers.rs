@@ -366,6 +366,37 @@ fn a_helper_belongs_to_its_role_and_its_names_are_its_own() {
 }
 
 #[test]
+fn n5_a_role_cannot_call_a_helper_of_another_role() {
+    let source = |in_helper: &str, in_step: &str| {
+        format!(
+            "protocol P {{
+              role A {{ fn f(x: u8) -> u8 {{ return x; }} }}
+              role B {{ fn g(x: u8) -> u8 {{ return x; }}
+                fn h(x: u8) -> u8 {{ return {in_helper}(x); }} }}
+              step s {{ A {{ let x = f(1u8); }} A -> B: x;
+                B {{ let y = {in_step}(x); let z = h(x); }} }} }}"
+        )
+    };
+    let ran = sessions(&program(&source("g", "g")), 1, &honest);
+    assert_eq!(ran[0].sent[0].as_deref(), Some(&[1][..]));
+    for source in [source("f", "g"), source("g", "f")] {
+        let found = errors(&source);
+        let [error] = &found[..] else {
+            panic!("{source}: {found:?}")
+        };
+        assert_eq!(
+            (error.code, text(&source, error.span)),
+            (codes::EFFECT, "f(x)"),
+            "{source}"
+        );
+        assert_eq!(
+            error.message,
+            "`f` is a helper of `A`, which only `A` can call"
+        );
+    }
+}
+
+#[test]
 fn a_helper_gives_no_permission_to_send_a_secret() {
     let source = |keep: &str| {
         format!(
