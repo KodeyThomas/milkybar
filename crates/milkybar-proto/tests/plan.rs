@@ -1,5 +1,6 @@
 mod common;
 
+use common::expected::{Expected, lines};
 use common::replay::{self, Frontend, Root};
 use common::{APPROVAL, RULES, imported};
 use milkybar_core::ast::Protocol;
@@ -57,6 +58,21 @@ struct Shape {
     messages: Vec<(String, String, String, Option<String>, bool)>,
     draws: Vec<(String, String)>,
     state: Vec<Vec<(String, bool)>>,
+}
+
+/// A shape, and what each transition reads and writes.
+fn shape_text<C>(shape: &Shape, s: &Sequence<C>) -> String {
+    let bindings: Vec<_> = (s.transitions.iter())
+        .map(|t| (&t.reads, &t.writes))
+        .collect();
+    [
+        lines(&shape.entries, "entry"),
+        lines(&bindings, "reads and writes"),
+        lines(&shape.messages, "message"),
+        lines(&shape.draws, "draw"),
+        lines(&shape.state, "state"),
+    ]
+    .concat()
 }
 
 fn planned<C>(s: &Sequence<C>) -> Shape {
@@ -249,7 +265,8 @@ fn preview_entry_boundaries_match_the_generator() {
             ],
         ),
     ];
-    for (body, verify, symbols) in cases {
+    let expected = Expected::read("plan", "case");
+    for (case, (body, verify, symbols)) in cases.into_iter().enumerate() {
         let source = format!(
             "protocol P {{ role Client {{}} role Server {{}} step s {{ {body} }} {verify} }}"
         );
@@ -265,7 +282,13 @@ fn preview_entry_boundaries_match_the_generator() {
         for (a, b) in s.transitions.iter().zip(&translated.transitions) {
             assert_eq!((&a.reads, &a.writes), (&b.reads, &b.writes), "{source}");
         }
+        expected.same(
+            &case.to_string(),
+            &shape_text(&generated(&g), &translated),
+            &shape_text(&planned(s), s),
+        );
     }
+    expected.finish();
 }
 
 fn runs(proto: &Protocol) -> bool {

@@ -1,5 +1,6 @@
 mod common;
 
+use common::expected::Expected;
 use common::passing::passing;
 use common::replay::{self, Frontend, on_both};
 use milkybar_core::group::Profile as Group;
@@ -85,15 +86,21 @@ fn source_map_covers_every_assert() {
 #[test]
 fn every_runnable_example_runs_from_its_unified_text() {
     let unified = [replay::examples(), replay::twins()].concat();
+    let expected = Expected::read("runnable", "over");
     let names = [
-        (common::runnable(), Group::LEGACY),
-        (common::secp256k1(), Group::SECP256K1),
+        ("ristretto255", common::runnable(), Group::LEGACY),
+        ("secp256k1", common::secp256k1(), Group::SECP256K1),
     ]
-    .map(|(examples, group)| {
-        let names = examples.into_iter().map(|(name, ..)| (name, group));
+    .map(|(curve, examples, group)| {
+        let runs: String = (examples.iter())
+            .flat_map(|(name, ..)| [name.as_str(), "\n"])
+            .collect();
+        let kept = expected.kept(curve, &runs);
+        let names = kept.lines().map(|name| (name.to_string(), group));
         names.collect::<Vec<_>>()
     })
     .concat();
+    expected.finish();
     assert!(names.len() >= 180, "only {} runnable examples", names.len());
     let missing = replay::in_parallel(&names, |(name, group)| {
         let source = unified.iter().find(|(n, _)| n == name);

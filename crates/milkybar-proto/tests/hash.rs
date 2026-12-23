@@ -1,5 +1,6 @@
 mod common;
 
+use common::expected::Expected;
 use common::session::{Run, blocked_or_rejected, on_both, program, replayed, text};
 use milkybar_core::parser::parse_str;
 use milkybar_lang::{codes, module};
@@ -226,7 +227,12 @@ fn the_manifest_has_the_capacity_of_the_longest_digest_input() {
         let (_, rest) = json.split_once(field).unwrap();
         rest.split_once(',').unwrap().0.parse::<u64>().unwrap()
     };
-    for lines in [RISTRETTO255, SECP256K1, HASH] {
+    let expected = Expected::read("manifests", "hash");
+    for (suite, lines) in [
+        ("ristretto255", RISTRETTO255),
+        ("secp256k1", SECP256K1),
+        ("sha256", HASH),
+    ] {
         let source = OPERANDS
             .replace("LINES", lines)
             .replace("Bytes<31>", "Bytes<32>");
@@ -238,7 +244,10 @@ fn the_manifest_has_the_capacity_of_the_longest_digest_input() {
         let new = direct_to_json(&direct, &direct.lower(&profile).unwrap(), &profile).unwrap();
         assert_eq!(capacity(&new), capacity(&old), "{lines}");
         assert!(capacity(&new) > 1, "{lines}");
+        let [old, new] = [&old, &new].map(|json| format!("{field}{}", capacity(json)));
+        expected.same(suite, &old, &new);
     }
+    expected.finish();
     let program =
         program("protocol P { role A { let on = true; } role B {} step s { A -> B: on; } }");
     let direct = program.direct().unwrap().unwrap();

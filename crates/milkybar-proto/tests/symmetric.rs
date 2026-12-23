@@ -1,5 +1,6 @@
 mod common;
 
+use common::expected::Expected;
 use common::session::{Run, Script, blocked_or_rejected, on_both, program, replayed, text};
 use milkybar_core::attack::{AttackOptions, Schemes, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
@@ -347,4 +348,7 @@ fn the_manifest_records_the_declarations_as_the_generator_does() {
         json[start..end].to_string()
     };
     assert_eq!(recorded(&new), recorded(&old));
+    let expected = Expected::read("manifests", "symmetric");
+    expected.same("declarations", &recorded(&old), &recorded(&new));
+    expected.finish();
 }
