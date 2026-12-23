@@ -135,6 +135,22 @@ No code reads an old protocol any more. These tests still have old texts, with w
 
 No test writes these files. Never write an entry again to remove a difference. A new protocol in a test of `milkybar-core` gets its tree from the unified frontend, in [files of its own](../../crates/milkybar-core/README.md#protocols-in-tests), since it is no evidence about that frontend.
 
+### Checks that ended with the old code
+
+**Awaiting the maintainer's decision.** The [release rules](10-release.md#retire-duplicate-internals) say that a deletion must not reduce what the tests cover. For these checks it did, because each needed a second implementation. Nobody has accepted this yet.
+
+| Check that ended | What remains |
+|---|---|
+| Two separate frontends gave the same typed program for the library, `examples/lang`, the precompile contracts and the runtime functions | The checks in the table above. All of them read the source with the one parser that is left. |
+| The unified parser read a type at every token of the repository as the old parser did | It reads each of those types the same without the text after it. What the old parser gave is kept for 237,747 fixed texts. |
+| `literal.rs` and the old lexer gave the same for 1,456,169 numbers | That ran once. Now `literal.rs` has tests with stated values. |
+| Generated expressions with nested operators had the same structure in both grammars | Tests with stated structures, such as `precedence_follows_spec_table` in `milkybar-source` |
+| The saved trees, errors and expressions were compared with the parser that gave them | The files, their digests and the runs in their provenance. Logs and artifacts of a run expire after 90 days. |
+| Mutated texts were read by the old parser | The trees of some of them are kept. For the rest, a test only requires that the unified frontend does not panic. |
+| Direct lowering was compared with the generator for any protocol | The kept results for the protocols in the tests. New protocols are compared with the reference runtime, which has no bytecode or gas. |
+
+More tests of the parser that is left cannot replace a second one. The tests of the converter and of the transitional bundles ended too, but what they tested is gone.
+
 ### Keep as an independent reference
 
 - **`milkybar-core` `runtime.rs`.** It runs a protocol on separate curve libraries without the lowering or the VM. Feed it the engine input. It is the only independent answer for whole sessions.
