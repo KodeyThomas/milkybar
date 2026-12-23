@@ -317,26 +317,37 @@ fn comparison_and_equality_levels_diverge_in_core() {
 
 #[test]
 fn lang_only_operators_agree_with_shared_and_core_rejects_them() {
-    for src in [
-        "a && b",
-        "a | b",
-        "a << 2",
-        "1 +% 2",
-        "x as u64",
-        "x as u64 < b",
-        "a % b",
-        "a[0]",
-        "f::<3, N + 1>(a) > b",
-        "a::f::<(N - 1) * 2>()",
-        "f::<T, [u8; N + 1], a::P<Q<3>, T>>(a) > b",
-        "f::<P<Q<u8>>, (), 2>()",
-        "f::<P<[Q<u8>; 2]>>(a)",
+    for (src, expected) in [
+        ("a && b", "(&& name:a name:b)"),
+        ("a | b", "(| name:a name:b)"),
+        ("a << 2", "(<< name:a int:10:2)"),
+        ("1 +% 2", "(+% int:10:1 int:10:2)"),
+        ("x as u64", "cast:u64(name:x)"),
+        ("x as u64 < b", "(< cast:u64(name:x) name:b)"),
+        ("a % b", "(% name:a name:b)"),
+        ("a[0]", "index:name:a[int:10:0]"),
+        (
+            "f::<3, N + 1>(a) > b",
+            "(> call:f::<int:10:3, (+ name:N int:10:1)>(name:a) name:b)",
+        ),
+        (
+            "a::f::<(N - 1) * 2>()",
+            "call:a::f::<(* (- name:N int:10:1) int:10:2)>()",
+        ),
+        (
+            "f::<T, [u8; N + 1], a::P<Q<3>, T>>(a) > b",
+            "(> call:f::<name:T, type:7..18, type:20..33>(name:a) name:b)",
+        ),
+        (
+            "f::<P<Q<u8>>, (), 2>()",
+            "call:f::<type:4..12, type:14..16, int:10:2>()",
+        ),
+        ("f::<P<[Q<u8>; 2]>>(a)", "call:f::<type:4..17>(name:a)"),
     ] {
-        assert_eq!(
-            lang_show(&lang_expr(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))),
-            scan_show(&shared_expr(src).unwrap_or_else(|d| panic!("{src}: {d:?}"))),
-            "{src}"
-        );
+        let shared = shared_expr(src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
+        assert_eq!(scan_show(&shared), expected, "{src}");
+        let lang = lang_expr(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        assert_eq!(lang_show(&lang), expected, "{src}");
         assert!(
             core_expr(src).is_err(),
             "{src} should not parse as a protocol expression"

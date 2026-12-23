@@ -7,7 +7,7 @@ use frontends::compile;
 use marks::{assert_places, unmarked};
 use milkybar_lang::preview::{self, Checked, check};
 use milkybar_lang::{
-    Diagnostic, InterpOptions, Outcome, Span, codes, ir, pretty_program, run_tests, secrecy,
+    Diagnostic, InterpOptions, Outcome, Span, audit, codes, ir, pretty_program, run_tests, secrecy,
 };
 
 type Files<'a> = &'a [(&'a str, &'a str)];
@@ -1547,15 +1547,20 @@ test \"t\" {{
     assert(p.inner == 1 && twice(true) && twice(Leaf {{}}) == Leaf {{}});
 }}"
     );
-    let bundle = milkybar_lang::audit::Bundle::new([("main.mb", source.as_str())]);
-    let report = bundle.audit(&[]).unwrap();
-    for release in [
-        "in `unused`: \"never called\"",
-        "in `twice`: \"called twice\"",
-    ] {
-        assert_eq!(report.matches(release).count(), 1, "{report}");
+    let files = [("main.mb", source.as_str())];
+    let loaded = check("main.mb", |path| find(&files, path));
+    let checked = loaded.checked.unwrap();
+    let unified = audit::report(&loaded.sources, &[&*checked.audited()], &[]);
+    let legacy = audit::Bundle::new(files).audit(&[]).unwrap();
+    for report in [unified, legacy] {
+        for release in [
+            "in `unused`: \"never called\"",
+            "in `twice`: \"called twice\"",
+        ] {
+            assert_eq!(report.matches(release).count(), 1, "{report}");
+        }
+        assert!(report.ends_with("2 declassification(s), 0 secrecy error(s), 0 warning(s)\n"));
     }
-    assert!(report.ends_with("2 declassification(s), 0 secrecy error(s), 0 warning(s)\n"));
 }
 
 #[test]

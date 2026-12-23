@@ -1,9 +1,8 @@
-use milkybar_source::scan::{self, TokenKind};
+use milkybar_source::scan::{self, MAX_DEPTH, TokenKind};
 
 use super::{Parser, integer};
 use crate::ast::{CertFactor, Expr, FieldDecl};
 use crate::codes;
-use crate::parser::MAX_DEPTH;
 use crate::preview::TokenRole;
 use crate::span::Diagnostic;
 use crate::types::ByteOrder;
