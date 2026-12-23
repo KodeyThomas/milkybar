@@ -1,9 +1,10 @@
 use std::ops::Range;
 
+use crate::codes;
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::preview::Curve;
-use crate::span::Span;
+use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, ByteOrder, Label, Variant};
 use crate::u256::U256;
 
@@ -473,6 +474,28 @@ pub enum Place {
 }
 
 impl Place {
+    /// The place that `target` names, if it can be assigned to.
+    pub(crate) fn of(target: Expr) -> Result<Self, Diagnostic> {
+        match target {
+            Expr::Local { name, span } => Ok(Self::Local { name, span }),
+            Expr::Field { base, field, span } => Ok(Self::Field {
+                base: Box::new(Self::of(*base)?),
+                field,
+                span,
+            }),
+            Expr::Index { base, index, span } => Ok(Self::Index {
+                base: Box::new(Self::of(*base)?),
+                index: *index,
+                span,
+            }),
+            other => Err(Diagnostic::error(
+                codes::SYNTAX,
+                "invalid assignment target (expected a variable, field, or index)",
+                other.span(),
+            )),
+        }
+    }
+
     /// The variable that an assignment to this place changes, and where it is written.
     pub fn root(&self) -> (&str, Span) {
         match self {

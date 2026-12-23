@@ -485,6 +485,11 @@ pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
     parse::parse(source, 0).map(|module| module.imports)
 }
 
+#[cfg(test)]
+pub(crate) fn functions(source: &str) -> Result<Vec<FuncDef>, Vec<Diagnostic>> {
+    parse::parse(source, 0).map(|module| module.funcs)
+}
+
 /// What there is at the path of a module.
 pub enum ModuleText {
     Found(String),

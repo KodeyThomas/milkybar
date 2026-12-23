@@ -2,9 +2,36 @@ mod libs;
 
 use libs::{BUNDLES, unified};
 use milkybar_lang::audit::{self, Bundle};
-use milkybar_lang::stdlib;
+use milkybar_lang::{preview, stdlib};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+#[test]
+fn an_audit_lists_each_release_and_flow_in_its_file() {
+    let root = "import \"b.mb\" as b;
+fn f(k: secret u256) -> u256 {
+    if declassify(k == 0u256, \"zero is rejected\") { return 0u256; }
+    return b::g(k);
+}
+test \"t\" { let y = declassify(1u256, \"why\"); assert(y == 1u256); }";
+    let imported = "pub fn g(x: u256) -> u256 {\n    return x / 3u256;\n}";
+    let loaded = preview::check("a.mb", |path| match path {
+        "a.mb" => Some(root.to_string()),
+        "b.mb" => Some(imported.to_string()),
+        _ => None,
+    });
+    let checked = loaded.checked.unwrap();
+    assert_eq!(
+        audit::report(&loaded.sources, &[&*checked.audited()], &[]),
+        "audit: a.mb b.mb\n\
+         declassify a.mb:3:8 in `f`: \"zero is rejected\"\n\
+         declassify a.mb:6:20 in test \"t\": \"why\"\n\
+         error[L0402] a.mb:4:12 in `f`: a secret argument reaches the dividend of `/` or `%` in `b.mb::g`\n  \
+         flow: b.mb::g(x) -> the dividend of `/` or `%` in `b.mb::g` (b.mb:2:12)\n\
+         warning[L0412] a.mb:6:20 in test \"t\": `declassify` of a value that is already public\n\
+         2 declassification(s), 1 secrecy error(s), 1 warning(s)\n"
+    );
+}
 
 #[test]
 fn lib_audits_match_the_golden_lists() {

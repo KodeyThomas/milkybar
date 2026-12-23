@@ -524,6 +524,44 @@ fn r1_two_steps_cannot_share_a_name() {
 }
 
 #[test]
+fn a_malformed_import_path_or_item_is_one_error_at_its_place() {
+    for (source, site) in [
+        ("import a as a;", "a as"),
+        ("import \"a.mb\";", ";"),
+        ("import \"a.mb\" as;", ";"),
+        ("import \"a.mb\" as a", ""),
+        ("fn f() -> u8 { return a::; }", "; }"),
+        ("fn f() -> u8 { return a::1; }", "1"),
+        ("fn f(x: a::) -> u8 { return 1; }", ") ->"),
+        ("fn f() -> u8 { return ::a; }", "::"),
+        ("fn f( -> u8 {}", "->"),
+        ("oops field = 7; fn g() -> u8 { return 1; }", "oops"),
+    ] {
+        let start = match site {
+            "" => source.len(),
+            _ => source.find(site).unwrap(),
+        };
+        refused(source, Stage::Parse, codes::SYNTAX, start);
+    }
+    let twice = "pub pub fn f() -> u8 { return 1; }";
+    refused(twice, Stage::Parse, codes::PUB_MISPLACED, 0);
+}
+
+#[test]
+fn only_a_variable_and_its_parts_can_be_assigned_to() {
+    for target in ["f()", "f().x[0]"] {
+        let source = format!("fn g() -> u8 {{ {target} = 1; return 1; }}");
+        let start = source.find(target).unwrap();
+        let error = refused(&source, Stage::Parse, codes::SYNTAX, start);
+        assert_eq!(text(&source, &error), "f()", "{source}");
+        assert_eq!(
+            error.message,
+            "invalid assignment target (expected a variable, field, or index)"
+        );
+    }
+}
+
+#[test]
 fn n3_an_unknown_name_is_reported_once_in_each_function() {
     let source = "fn f(y: u8) -> u8 { return x + y * x; }
         fn g(y: u8) -> u8 { return y - x; }
