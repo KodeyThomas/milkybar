@@ -97,7 +97,6 @@ These have no replacement:
 | Several files in one `test` | One command for each, or a [project file](11a-project.md) |
 | `lang audit --secret FN.PARAM` | A `secret` label on the parameter |
 | Sidecars that hold their own tables, and generated source | Every build has one source map for each artifact. Older artifacts [keep their readers](SPEC.md#persistent-artifact-compatibility). |
-| The warnings L0450, L0451 and L0452 | None. These lints are [missing](12a-known-limitations.md#missing-warnings). |
 
 ## Retire duplicate internals
 

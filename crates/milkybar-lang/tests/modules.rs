@@ -3,7 +3,7 @@ mod frontends;
 
 use frontends::{compile, compile_root};
 use milkybar_lang::module::{canonical, check_entry, relative};
-use milkybar_lang::{Loaded, compile_bundle, pretty_program, preview};
+use milkybar_lang::{Loaded, compile_bundle, module, pretty_program, preview, stdlib};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
     compile_root(files[0].0, |p| {
@@ -477,6 +477,154 @@ fn l0451_private_item_never_used() {
     let w = loaded.sources.render(&loaded.warnings[0]);
     assert!(w.starts_with("warning[L0451]"), "{w}");
     assert!(w.contains("--> a.mb:1:1"), "{w}");
+}
+
+/// The code, the message and the place of each warning of the unified frontend.
+fn lints(files: &[(&str, &str)]) -> Vec<String> {
+    let loaded = preview::check(files[0].0, |path| {
+        let file = files.iter().find(|(name, _)| *name == path);
+        file.map(|(_, text)| text.to_string())
+            .or_else(|| module::std_file(path))
+    });
+    let checked = loaded
+        .checked
+        .unwrap_or_else(|e| panic!("{files:?}: {e:?}"));
+    let warnings = checked.program.warnings.iter();
+    warnings
+        .map(|w| format!("{} {} {}", w.code, loaded.sources.locate(w.span), w.message))
+        .collect()
+}
+
+#[test]
+fn unified_warnings_name_their_place() {
+    let main = "import \"a.mb\" as a;\nimport \"b.mb\" as b;\nimport \"copy/a.mb\" as c;\n\
+                fn f() -> u8 { return a::g() + c::g(); }\nfn root() -> u8 { return 0; }";
+    let a = "const DEAD: u8 = 1;\npub fn g() -> u8 { return 2; }";
+    let files = [
+        ("m.mb", main),
+        ("a.mb", a),
+        ("b.mb", "pub const K: u8 = 1;"),
+        ("copy/a.mb", a),
+    ];
+    assert_eq!(
+        lints(&files),
+        [
+            "L0452 m.mb:3:1 `copy/a.mb` has the same text as `a.mb`, loaded as another module",
+            "L0450 m.mb:2:1 unused import `b`",
+            "L0451 a.mb:1:7 constant `DEAD` is never used",
+            "L0451 copy/a.mb:1:7 constant `DEAD` is never used",
+        ]
+    );
+}
+
+#[test]
+fn a_use_in_any_unified_item_keeps_a_private_item() {
+    let uses = [
+        "field F = K;",
+        "type A = [u8; K];",
+        "enum E { None, Some([u8; K]) } pub fn e() -> bool { return E::None == E::None; }",
+        "type D = distinct [u8; K]; pub fn d(x: [u8; 13]) -> bool { let y = D(x); return true; }",
+        "pub fn f() -> u64 requires K > 0 { return 1; }",
+        "pub fn f() -> u64 ensures result < K { return 1; }",
+        "pub fn f<const N: usize>(x: [u8; N]) -> u64 where N < K { return 1; }",
+        "property p(x: u8) { assert (x as u64) < 256 || K == 0; }",
+        "trait T { fn t(x: Self) -> u64; } impl T for u8 { fn t(x: Self) -> u64 { return K; } }",
+    ];
+    for used in uses {
+        let module = format!("const K: u64 = 13;\n{used}");
+        let main = "import \"a.mb\" as a;\ntest \"t\" { assert(true); }";
+        let found = lints(&[("m.mb", main), ("a.mb", &module)]);
+        let unused_item = found.iter().find(|w| w.starts_with("L0451"));
+        assert_eq!(unused_item, None, "{used}");
+    }
+}
+
+#[test]
+fn each_kind_of_unused_unified_type_is_named() {
+    let module = "enum Choice { No, Yes }\ntype Id = distinct u64;\nstruct Pair { id: Id }";
+    let main = "import \"a.mb\" as a;\nfn f() -> u8 { return 1; }";
+    assert_eq!(
+        lints(&[("m.mb", main), ("a.mb", module)]),
+        [
+            "L0450 m.mb:1:1 unused import `a`",
+            "L0451 a.mb:1:6 enum `Choice` is never used",
+            "L0451 a.mb:2:6 type `Id` is never used",
+            "L0451 a.mb:3:8 struct `Pair` is never used",
+        ]
+    );
+}
+
+#[test]
+fn an_import_that_brings_an_implementation_is_not_unused() {
+    let main = "import \"a.mb\" as a;\nimport \"b.mb\" as b;\n\
+                fn f() -> u64 { return b::P::size(b::P { x: 3 }); }\ntest \"t\" { assert(f() == 3); }";
+    let shape = "import \"b.mb\" as b;\npub trait Size { fn size(p: Self) -> u64; }\n\
+                 impl Size for b::P { fn size(p: Self) -> u64 { return p.x; } }";
+    let pair = "pub struct P { x: u64 }";
+    let files = [("m.mb", main), ("a.mb", shape), ("b.mb", pair)];
+    assert_eq!(lints(&files), [""; 0]);
+    let without = main.replace("import \"a.mb\" as a;\n", "");
+    let loaded = preview::check("m.mb", |path| match path {
+        "m.mb" => Some(without.clone()),
+        _ => files.iter().find(|f| f.0 == path).map(|f| f.1.to_string()),
+    });
+    assert!(loaded.checked.is_err(), "the import has an effect");
+}
+
+#[test]
+fn only_the_functions_that_operators_call_are_kept_in_the_algebra_module() {
+    let unused = |files: &[(&str, &str)]| -> Vec<String> {
+        let found = lints(files).into_iter();
+        found
+            .map(|w| {
+                let mut parts = w.splitn(3, ' ');
+                let (code, place) = (parts.next().unwrap(), parts.next().unwrap());
+                let file = place.split(':').next().unwrap();
+                format!("{code} {file} {}", parts.next().unwrap())
+            })
+            .collect()
+    };
+    let algebra = module::std_file("std/algebra.mb").unwrap();
+    let encoding = module::std_file("std/encoding.mb").unwrap();
+    let helpers = "\nfn idle() -> u8 { return spare(); }\nfn spare() -> u8 { return 1; }\n";
+    let extended = format!("{algebra}{helpers}");
+    assert_eq!(
+        unused(&[
+            ("std/encoding.mb", &encoding),
+            ("std/algebra.mb", &extended)
+        ]),
+        [
+            "L0451 std/algebra.mb function `idle` is never used",
+            "L0451 std/algebra.mb function `spare` is never used",
+        ]
+    );
+
+    let main = "import \"./std/algebra.mb\" as a;\nfn f() -> u8 { return a::g(); }";
+    let own = "fn divide() -> u8 { return 1; }\nfn encoded() -> u8 { return 2; }\n\
+               pub fn g() -> u8 { return 3; }";
+    assert_eq!(
+        unused(&[("m.mb", main), ("./std/algebra.mb", own)]),
+        [
+            "L0451 ./std/algebra.mb function `divide` is never used",
+            "L0451 ./std/algebra.mb function `encoded` is never used",
+        ]
+    );
+}
+
+#[test]
+fn a_library_module_has_no_unused_item() {
+    let main = "import \"std/secp256k1.mb\" as s;\nfn f() -> u256 { return s::G.x; }";
+    assert_eq!(lints(&[("m.mb", main)]), [""; 0]);
+    let mut found = Vec::new();
+    for (name, _) in stdlib::FILES {
+        let root = format!("std/{name}");
+        let checked = preview::check(&root, module::std_file).checked;
+        let checked = checked.unwrap_or_else(|e| panic!("{root}: {e:?}"));
+        let warnings = checked.program.warnings.into_iter();
+        let warnings = warnings.filter(|w| ["L0450", "L0451", "L0452"].contains(&w.code));
+        found.extend(warnings.map(|w| format!("{root}: {}", w.message)));
+    }
+    assert_eq!(found, [""; 0]);
 }
 
 #[test]

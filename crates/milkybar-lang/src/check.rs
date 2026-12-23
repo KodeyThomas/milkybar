@@ -54,6 +54,14 @@ use operator::{Choice, Purpose, Supplied};
 use traits::{Definition, This, Traits};
 pub(crate) use variant::EMPTY;
 
+/// The private functions of `std/algebra.mb` that operators and derived encodings call.
+pub(crate) const IMPLICIT_CALLS: [&str; 4] = [
+    codec::ENCODED,
+    codec::DECODED,
+    operator::DIVIDE,
+    operator::SCALE_LEFT,
+];
+
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
 const SHIFT_AMOUNT: &str = "shift amount must be an unsigned integer";

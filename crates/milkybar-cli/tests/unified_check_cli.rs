@@ -586,6 +586,7 @@ fn a_protocol_over_scalars_needs_its_group_line() {
 /// One frontend reads modules and protocols, so no error suggests the command for the other kind.
 #[test]
 fn no_check_takes_a_file_for_the_other_kind() {
+    const UNUSED_IMPORT: &str = "L0450";
     let ws = Workspace::new("kinds");
     let protocol =
         "protocol P {\n  group G = Ristretto255;\n  role A { secret x = random(Scalar); }\n}\n";
@@ -606,18 +607,23 @@ fn no_check_takes_a_file_for_the_other_kind() {
         (&unknown, Some("L0203")),
         (
             "import \"p.mb\" as b;\nfn main() -> u64 { return 1u64; }\n",
-            None,
+            Some(UNUSED_IMPORT),
         ),
         ("import \"nope.mb\" as n;\n", Some("L0440")),
     ] {
         let (records, stream) = records(&ws.0, &["-"], source);
         let found = stream.diagnostics.first().map(|d| d.code.as_str());
         assert_eq!(found, code, "{source}: {stream:?}");
-        assert_eq!(stream.ok, code.is_none(), "{source}: {stream:?}");
+        let ok = code.is_none_or(|code| code == UNUSED_IMPORT);
+        assert_eq!(stream.ok, ok, "{source}: {stream:?}");
+        if ok {
+            let count = usize::from(code.is_some());
+            assert_eq!(stream.diagnostics.len(), count, "{source}: {stream:?}");
+        }
         assert!(!records.contains(HINT), "{records}");
         for env in [&[][..], &[TTY]] {
             let out = check(&ws.0, &["-"], source, env);
-            assert_eq!(out.status.code(), Some(i32::from(code.is_some())));
+            assert_eq!(out.status.code(), Some(i32::from(!ok)));
             assert!(!text(&out).contains(HINT), "{}", text(&out));
         }
     }

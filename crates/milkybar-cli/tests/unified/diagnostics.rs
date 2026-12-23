@@ -46,7 +46,8 @@ pub fn recorded(stream: &Stream) -> Vec<Report> {
 pub fn printed(text: &str) -> Vec<Report> {
     let mut found: Vec<Report> = Vec::new();
     for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("error[") {
+        let heading = (line.strip_prefix("error[")).or_else(|| line.strip_prefix("warning["));
+        if let Some(rest) = heading {
             let (code, _) = rest.split_once(']').unwrap();
             found.push((code.to_string(), Vec::new()));
             continue;
@@ -216,18 +217,22 @@ fn sum(a: u64, b: u64) -> u64 {
 test "sum" { assert sum(1, 0) == 1; }
 "#;
     let (operator, call) = ("p.mb:11:13", "p.mb:14:21");
-    for (quotient, sites) in [
-        ("a.v / b.v", &[operator, "p.mb:7:27", call][..]),
+    let unused: (&str, &[&str]) = ("L0450", &["p.mb:2:1"]);
+    for (quotient, found) in [
+        (
+            "a.v / b.v",
+            &[unused, ("V0001", &[operator, "p.mb:7:27", call][..])][..],
+        ),
         (
             "rates::per_head(a.v, b.v)",
-            &[operator, "rates.mb:2:12", "p.mb:7:27", call],
+            &[("V0001", &[operator, "rates.mb:2:12", "p.mb:7:27", call][..])],
         ),
     ] {
         ws.write("p.mb", &source.replace("QUOTIENT", quotient));
         for engine in ENGINES {
             assert_eq!(
                 reports(&ws, &format!("test p.mb{engine}")),
-                expected(&[("V0001", sites)]),
+                expected(found),
                 "{quotient}{engine}"
             );
         }

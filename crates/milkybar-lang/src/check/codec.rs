@@ -12,8 +12,8 @@ use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type};
 
 const SIZE: &str = "SIZE";
-const ENCODED: &str = "encoded";
-const DECODED: &str = "decoded";
+pub(super) const ENCODED: &str = "encoded";
+pub(super) const DECODED: &str = "decoded";
 
 const VALUE: &str = "value";
 const WIRE: &str = "wire";

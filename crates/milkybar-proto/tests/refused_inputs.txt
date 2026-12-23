@@ -1,0 +1,2750 @@
+== 6de136f2257959c93a9b7a082717edb55c4568d3110ca244c1dd44ca2b893710
+M0405 93:95
+M0405 1:45 -x
+fn my_inv(x: Scalar) -> Scalar { return inv(-x); }
+
+protocol InvNegZeroViaFn {
+    group G = Ristretto255;
+
+    role Alice { let y = my_inv(0); }
+}
+== 26e38eb9d00c4f3452f7112aa220e9d5ec2dec191dbbaf5a38fcd1495e86bad9
+M0405 81:83
+M0405 4:30 -0
+protocol InvNegZeroViaFn {
+    group G = Ristretto255;
+
+    role Alice { let y = inv(-0); }
+}
+== 875e1efd1b2af2156e98ebedc42aea9255e40e8a512482557af1a257885e3d57
+M0405 90:91
+M0405 1:45 x
+fn my_inv(x: Scalar) -> Scalar { return inv(x); }
+
+protocol InvZeroViaFn {
+    group G = Ristretto255;
+
+    role Alice { let y = my_inv(0); }
+}
+== 6258defcfbc68aed20502bcbaf2cd4e0e6da0910ec84d92cc2d068438e59b1f1
+M0405 78:79
+M0405 4:30 0
+protocol InvZeroViaFn {
+    group G = Ristretto255;
+
+    role Alice { let y = inv(0); }
+}
+== f415d7946403c559b70b4bc401908e6c4a955070aae22af7d2710be0e8d2c581
+M0304 81:82
+L0101 2:5 verify
+protocol Prec {
+    verify { assert s * G == R + c * X; }
+}
+== 39fb5f40342ac540d65b83df3f3780aad82cdf79c8f729ab90de79ccee3c48e3
+M0304 84:85
+L0101 2:5 verify
+protocol Unary {
+    verify { assert -(a + b) == -a - b; }
+}
+== 1e4d9bc5c6c1af129261397b8bde8c00a51ec03f787690dbecaa822e1673d536
+M0401 210:211
+L0204 6:36 2
+fn keep_first(a: Scalar, b: Point) -> Scalar { return a; }
+
+protocol UnusedParam {
+    group G = Ristretto255;
+
+    role A { let y = keep_first(1, 2); }
+}
+== 6403e0c553bc9b163ebc40143e6288746dc59a82814c7a8dc02bca6426602bd6
+M0601 1533:1543
+L0201 31:23 commitment
+// Ground truth (derived by hand):
+//   Hash-based commit-reveal with a trusted commitment: Bob knows Alice.commitment in
+//   advance; commitment = H("cr-trusted", choice*G, blind*H) (hash of DLP images of the
+//   secrets, allowed as a public binding); Alice later opens choice, blind; Bob checks
+//   H("cr-trusted", choice*G, blind*H) == commitment.
+//   Expected verdict — secrecy Alice.choice / Alice.blind: VIOLATED. The opening explicitly
+//     reveals both; points choice*G/blind*H are public commitments hiding them only before
+//     opening.
+//   Expected verdict — agreement Bob accepts with Alice on { commitment, choice, blind }:
+//     HOLDS. Bob's commitment is pre-shared and cannot be changed by the network; any
+//     tampering of the opening breaks the hash equality (collision resistance and
+//     independent generators G,H); every accepting Bob session matches Alice's values.
+//     This is the authenticated commitment fix for the untrusted-commitment failure in
+//     round-1 commit_reveal.mb.
+// Expected engine: check accepts (warnings allowed); secrecy VIOLATED (x2); agreement HOLDS.
+protocol CommitRevealTrusted {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret choice = random(Scalar);
+        nonce blind = random(Scalar);
+        public commitment = hash("cr-trusted", choice * G, blind * H);
+    }
+
+    role Bob { knows Alice.commitment; }
+
+    step open {
+        reveal Alice -> Bob: choice;
+        reveal Alice -> Bob: blind;
+        Alice -> Bob: commitment;
+    }
+
+    verify Bob { assert hash("cr-trusted", choice * G, blind * H) == commitment; }
+
+    threat {
+        sessions Alice = 1, Bob = 1;
+        network active;
+    }
+
+    goal secrecy Alice.choice;
+    goal secrecy Alice.blind;
+    goal agreement Bob accepts with Alice on { commitment, choice, blind };
+}
+== 4a6fb289b72b16e7352fd9a017175805bc419b3c6116939c2e3f09fa3f47b37b
+M0704 75:79
+M0704 3:15 P256
+// Interactive Schnorr Proof of Knowledge
+protocol Schnorr {
+    group G = P256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+}
+== 7545ca10611c4e13d91f3424648924cdf6ab85f14581669d69290bded93408ed
+M0702 89:146
+M0702 4:5 group H = Secp256k1 encoding sec1_compressed hash sha256;
+// Interactive Schnorr Proof of Knowledge
+protocol Schnorr {
+    group G = Ristretto255;
+    group H = Secp256k1 encoding sec1_compressed hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+}
+== d2308f4763d0272fb6e81c3d1b61d59ea813bdcede1bff0e3594f896d677773e
+M0704 75:84
+M0704 3:15 Secp256k1
+// Interactive Schnorr Proof of Knowledge
+protocol Schnorr {
+    group G = Secp256k1;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+}
+== ae9652217ec8137621f9e0a56ec3314c83821be0a1370beb73782ceef594e0cb
+M0222 179:180
+L0204 8:44 b
+fn narrow(v: Bytes<32>) -> Bytes<32> { return v; }
+
+protocol A {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role A {
+        secret b = random(Bytes<1>);
+        secret x = hash_scalar("k", narrow(b));
+        public X = x * G;
+    }
+
+    role B { knows A.X; }
+
+    step x {
+        A { let r = random(Scalar); }
+        A -> B: r;
+    }
+
+    verify B { assert r == r; }
+
+    goal secrecy A.x;
+}
+== 60807e1068cbfc605c7ab60267bbe0e6ea3c42818febae59cbd024e3a68348e1
+M0210 146:162
+M0210 7:24 K.expand(b, "k")
+protocol A {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    kdf K = hkdf_sha256;
+
+    role A {
+        secret b = random(Bytes<32>);
+        secret short = K.expand(b, "k")[0..1];
+        secret x = hash_scalar("k", short);
+        public X = x * G;
+    }
+
+    role B { knows A.X; }
+
+    step x {
+        A { let r = random(Scalar); }
+        A -> B: r;
+    }
+
+    verify B { assert r == r; }
+
+    goal secrecy A.x;
+}
+== 57666b725ed0da9b07a9f316de1c40c36d8b6719d06d78f0b6d026ac2d757eda
+M0306 189:190
+L0464 12:17 b
+protocol A {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role A {
+        secret b = random(Bytes<1>);
+        secret x = hash_scalar("k", b);
+        public X = x * G;
+    }
+
+    role B {
+        knows A.X;
+        knows A.b;
+    }
+
+    step x {
+        A { let r = random(Scalar); }
+        A -> B: r;
+    }
+
+    verify B { assert r == r; }
+
+    goal secrecy B.b;
+}
+== bd147b135a5765fcc4913957aa0bc4f14b5f7cad0602752f3af6e372a621f704
+M0302 390:391
+L0201 16:13 let m = tmp;
+protocol AbortedSenderTempRebind {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step s1 {
+        Prover {
+            let m = random(Scalar);
+            assert false;
+            let tmp = random(Scalar) * G;
+            let m = tmp;
+        }
+        Prover -> Verifier: m;
+        Verifier { let n = m + G; }
+    }
+
+    verify Verifier { assert n == n; }
+
+    goal secrecy Prover.x;
+}
+== 19f038d18056a7ac6849f8ccf4e50612632a6daf582c40e17c99308a459a65d6
+M0302 282:283
+L0201 15:13 let m = random(Scalar) * G;
+protocol AbortedSenderTypeMismatch {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step s1 {
+        Prover {
+            let m = random(Scalar);
+            assert false;
+            let m = random(Scalar) * G;
+        }
+        Prover -> Verifier: m;
+        Verifier { let n = m + G; }
+    }
+
+    verify Verifier { assert n == n; }
+
+    goal secrecy Prover.x;
+}
+== 5f4a8643b47c806f6af1d003361c6690fa0d325636bb04efd63ccb3c9fd7e3c3
+M0306 302:303
+L0464 16:22 x
+protocol BudgetCutSwallowedByNonBudget {
+    group G = Ristretto255;
+
+    role Params {
+        public p0 = random(Scalar);
+        public p1 = random(Scalar);
+        public p2 = random(Scalar);
+    }
+
+    role Prover {
+        secret x = random(Scalar);
+        knows Params.p0;
+    }
+
+    role Verifier {
+        knows Prover.x;
+        knows Params.p0;
+    }
+
+    step chall {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+
+    step resp {
+        Prover {
+            let e0 = random(Scalar);
+            let s = c * x;
+        }
+        Prover -> Verifier: s;
+        Prover -> Verifier: e0;
+    }
+
+    verify Verifier { assert s == c * x; }
+
+    goal agreement Verifier accepts with Prover on { c, s };
+}
+== d2e50e5e3b2daaf2345beb1c2f50d653ac5becf915b76b15d21929359e812951
+M0306 161:162
+L0464 7:22 h
+protocol CorruptHelperNeeded {
+    group G = Ristretto255;
+
+    role Helper { secret h = random(Scalar); }
+
+    role Prover {
+        knows Helper.h;
+        secret x = random(Scalar);
+    }
+
+    role Verifier { knows Helper.h; }
+
+    step prove {
+        Prover { let m = x; }
+        Prover -> Verifier: m;
+    }
+
+    verify Verifier { assert m == h; }
+
+    threat { corrupt Helper; }
+
+    goal agreement Verifier accepts with Prover on { m };
+}
+== e25a5a4a8a8dd45c47bfa5c042007f80b9259f1c58085dcbc7681364ae0d7907
+M0303 105:106
+L0201 4:28 G
+protocol GeneratorShadowCubicFalseHolds {
+    group G = Ristretto255;
+
+    role Verifier { secret G = random(Scalar); }
+
+    role Prover {}
+
+    step s1 { Verifier -> Prover: G; }
+
+    step s2 {
+        Prover { let m = random(Scalar); }
+        Prover -> Verifier: m;
+    }
+
+    verify Verifier { assert m == G * G * G; }
+
+    goal agreement Verifier accepts with Prover on { m, G };
+}
+== e4e528e3557c60b9245de15557261627e96f3249c863b249a2339f1a7b0c14bf
+M0303 99:100
+L0201 6:13 G
+protocol GeneratorShadowDoS {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Prover {
+        let G = random(Scalar);
+        let H = random(Scalar);
+        let p0 = G + H;
+        let p1 = p0 * p0;
+        let p2 = p1 * p1;
+        let p3 = p2 * p2;
+        let p4 = p3 * p3;
+        let p5 = p4 * p4;
+        let p6 = p5 * p5;
+        let p7 = p6 * p6;
+        let p8 = p7 * p7;
+        let p9 = p8 * p8;
+        let p10 = p9 * p9;
+        let p11 = p10 * p10;
+        let p12 = p11 * p11;
+        let p13 = p12 * p12;
+        let m = p13;
+    }
+
+    role Verifier { knows Prover.m; }
+
+    step s1 { Prover -> Verifier: m; }
+
+    verify Verifier { assert m == m; }
+
+    goal agreement Verifier accepts with Prover on { m };
+}
+== a0187817822efd63f48c5a6ec6301bc3d95a02c0d6d15357a654ac61309c7aa9
+M0302 281:282
+L0201 20:13 let r = y;
+protocol H {
+    group G = Ristretto255;
+
+    role A { secret s = random(Scalar); }
+
+    role B {}
+
+    step s0 {
+        A {
+            let x = random(Scalar);
+            let r = x;
+        }
+        B { let m = random(Scalar); }
+        B -> A: m;
+    }
+
+    step s1 {
+        A {
+            let y = random(Scalar);
+            let r = y;
+        }
+    }
+}
+== d55d618a9c3b3a7bab23ac1cc70cf54499310144a3af6f5a5e999e0ec4ec1a08
+M0306 212:213
+L0464 12:17 p
+protocol HashOfASquareRoot {
+    group G = Ristretto255;
+
+    role A {
+        secret m = random(Scalar);
+        public M = m * G;
+        secret p = random(Scalar);
+    }
+
+    role B {
+        knows A.M;
+        knows A.p;
+    }
+
+    step one {
+        A { let w = p * p; }
+        A -> B: w;
+    }
+
+    step resp {
+        A {
+            let d = random(Scalar);
+            let s = m + hash_scalar("h", p) * d;
+        }
+        A -> B: d;
+        reveal A -> B: s;
+    }
+
+    verify B { assert s * G == M + hash_scalar("h", p) * d * G; }
+
+    threat {
+        sessions A = 1, B = 1;
+        network active;
+    }
+
+    goal agreement B accepts with A on { d };
+}
+== 2ac291c2b0aa7ff22083c5b1c88fd65c0d4c7b90827bc6bd3325e1f6c81b12dc
+M0306 107:108
+L0464 4:22 b
+protocol HashOfDeliveredUnmasks {
+    group G = Ristretto255;
+
+    role A { knows B.b; }
+
+    role B { secret b = random(Scalar); }
+
+    step one {
+        A { let n = random(Scalar); }
+        A -> B: n;
+    }
+
+    step two {
+        B { let u = hash_scalar("h", n) + b; }
+        B -> A: u;
+    }
+
+    step three {
+        A {
+            let m = random(Scalar);
+            let s = b * m + b * b;
+        }
+        A -> B: m;
+        A -> B: s;
+    }
+
+    verify B { assert s == b * m + b * b; }
+
+    threat {
+        sessions A = 1, B = 1;
+        network active;
+    }
+
+    goal agreement B accepts with A on { m };
+}
+== 4cb54aa4f5c2c47a292cf9684c2b240544f52fa8f51558a30d01b69958864fb4
+M0403 37:42
+L0207 4:22 inv()
+protocol InvPanic {
+    group G = Ristretto255;
+
+    role A { let x = inv(); }
+
+    role B {}
+
+    goal secrecy A.x;
+}
+== fb2140b1522c4f91af20e57cd75e8d887e566514b351ada90d0e65223816f0b8
+M0306 239:240
+L0464 11:21 x
+protocol KnowsShadowsPublicSecrecy {
+    group G = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Bob {
+        public x = random(Scalar);
+        knows Alice.x;
+    }
+
+    step s1 {
+        Alice { let y = random(Scalar); }
+        Alice -> Bob: y;
+    }
+
+    goal secrecy Alice.x;
+}
+== af5446a8f794ba11e21baa9985bd46d9a100c6ad9a777357afededbb70bc721f
+M0306 227:228
+L0464 11:22 x
+protocol KnowsShadowsPublicValidCheck {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Helper {
+        public x = random(Scalar);
+        knows Prover.x;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step s1 {
+        Prover { let m = random(Scalar); }
+        Prover -> Verifier: m;
+    }
+
+    verify Verifier { assert m * G == X; }
+
+    goal agreement Verifier accepts with Prover on { m };
+}
+== 1e3c2d26bd0141fec7b34ac189bc81d6c53b36530b5e28cdad37db57bedc6b6c
+M0306 462:463
+L0464 20:22 a
+protocol MaxDerivSeeds {
+    group G = Ristretto255;
+
+    role Params {
+        public p1 = random(Scalar);
+        public p2 = random(Scalar);
+        public p3 = random(Scalar);
+        public p4 = random(Scalar);
+        public p5 = random(Scalar);
+    }
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+        secret a = random(Scalar);
+    }
+
+    role Verifier {
+        knows Prover.X;
+        knows Prover.a;
+        secret c1 = random(Scalar);
+        secret c2 = random(Scalar);
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let u = a;
+            let R = k * G;
+            let s = 2 * k + x;
+        }
+        Prover -> Verifier: u;
+        Prover -> Verifier: R;
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert u == a;
+        assert (c1 + c2) * s * G == (c1 + c2) * (2 * R + X);
+    }
+
+    goal agreement Verifier accepts with Prover on { u, R, s };
+}
+== 7fce5db252a7a9f6e980461dcc9f392cd27cc0e754bfc4b15453e59417e4f0cb
+M0302 327:330
+L0201 20:20 let tag = 2 * b;
+protocol OverwrittenOnVar {
+    group G = Ristretto255;
+
+    role Prover {}
+
+    role Verifier {}
+
+    step s1 {
+        Prover {
+            let a = random(Scalar);
+            let b = 2 * a + 1;
+            let tag = 2 * b;
+        }
+        Prover -> Verifier: tag;
+        Prover -> Verifier: a;
+        Prover -> Verifier: b;
+    }
+
+    step s2 {
+        Verifier { let tag = 2 * b; }
+    }
+
+    verify Verifier { assert b == 2 * a + 1; }
+
+    goal agreement Verifier accepts with Prover on { tag };
+}
+== ef5a91637fca0408c7e9faf9dd28dd9d383106f252abe87b517b675caa97b293
+M0304 312:316
+M0304 17:41 nope
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    role B {}
+
+    step s0 {
+        A { let k = random(Scalar); }
+        A -> B: k;
+    }
+
+    step s1 {
+        A { let j = random(Scalar); }
+    }
+
+    goal secrecy A.j forward after step nope;
+}
+== 5cc5696f7a65a274912e29fbdeb6139b940afb186fd14a6c7fb60f09909533e2
+M0304 306:310
+M0304 17:35 nope
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    role B {}
+
+    step s0 {
+        A { let k = random(Scalar); }
+        A -> B: k;
+    }
+
+    step s1 {
+        A { let j = random(Scalar); }
+    }
+
+    threat { corrupt B after step nope; }
+}
+== fa3d75cc4430f1cd77eb9bcc5d36542dad14fe7dead1c5d0dd9c4a52f7decb0e
+M0304 305:309
+M0304 17:34 nope
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    role B {}
+
+    step s0 {
+        A { let k = random(Scalar); }
+        A -> B: k;
+    }
+
+    step s1 {
+        A { let j = random(Scalar); }
+    }
+
+    threat { leak A.x after step nope; }
+}
+== 201454d5b3086288be2d962a6d4a9c49050b1eb20bbf70b70237c2cf8045fc8e
+M0304 164:168
+L0203 14:14 C
+protocol P {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            let y = nope * G;
+            let z = y + nope;
+            let v = inv(nope);
+        }
+        A -> C: y;
+        A -> C: z;
+    }
+}
+== 9367a92e0ffbe6df8fd3708337c1bc2c7b0c75bd4671cb522560e0717df5d41f
+M0302 205:206
+L0201 13:13 let r = random(Scalar);
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    role B {}
+
+    step s0 {
+        B { let r = random(Scalar); }
+    }
+
+    step s1 {
+        B { let r = random(Scalar); }
+    }
+
+    threat {
+        network passive;
+        corrupt B after step s0;
+    }
+
+    goal secrecy A.x;
+}
+== 0d297781a45e000aea06ff01be176e776fa520caaaa600375bd1a7d5f3f6ca45
+M0304 528:531
+L0203 25:38 esk
+protocol P {
+    group G = Ristretto255;
+    sig S = ed25519;
+    kem Q = dhkem_x25519_hkdf_sha256;
+
+    role Server {
+        secret ssk = random(S.Sk);
+        public vk = S.pk(ssk);
+    }
+
+    role Client { knows Server.vk; }
+
+    step offer {
+        Server {
+            secret esk = random(Q.Sk);
+            let epk = Q.pk(esk);
+            let t = S.sign(ssk, epk, esk);
+        }
+        Server -> Client: epk;
+        Server -> Client: t;
+    }
+
+    step answer {
+        Client {
+            assert S.verify(vk, epk, esk, t);
+            secret r = random(Q.Coins);
+            let c = Q.encaps(epk, r);
+            secret k = Q.key(epk, r);
+        }
+        Client -> Server: c;
+    }
+
+    threat {
+        sessions Client = 2, Server = 2;
+        network active;
+    }
+
+    goal secrecy Server.esk;
+}
+== 0bc4f4b03760e2af5150aa6789757d74a208481a71da2fc23baf4701ec3e8568
+M0203 46:47
+L0201 3:10 E
+protocol P {
+    aead E = chacha20_poly1305;
+    aead E = chacha20_poly1305;
+    psk k: E.Key shared A, B;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(E.Nonce);
+            let c = E.enc(k, n, "ad", x);
+        }
+        A -> B: n;
+        A -> B: c;
+    }
+
+    step r {
+        B { let p: Bytes<32> = E.dec(k, n, "ad", c); }
+    }
+
+    goal secrecy A.x;
+}
+== eaebe879b85abeb63687d93d5108ea7a42eb33d483dc3b2b5803a3ed5c4f30f8
+M0210 152:172
+M0209 13:30 c
+protocol P {
+    aead E = chacha20_poly1305;
+    mac M = hmac_sha256;
+    psk k: E.Key shared A, B;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            let c = random(Bytes<32>);
+            let p = E.dec(k, c, "ad", c);
+        }
+    }
+
+    step z {
+        A { secret x = random(Bytes<32>); }
+    }
+
+    goal secrecy A.x;
+}
+== de9daffddfb55a04f2578cbaa3747579703c8bcfe8a6a25c9ded2848a8bb853f
+M0209 185:186
+M0209 14:27 j
+protocol P {
+    aead E = chacha20_poly1305;
+    mac M = hmac_sha256;
+    psk k: E.Key shared A, B;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            let j = random(Bytes<32>);
+            nonce n = random(E.Nonce);
+            let c = E.enc(j, n, "ad", j);
+        }
+    }
+
+    step z {
+        A { secret x = random(Bytes<32>); }
+    }
+
+    goal secrecy A.x;
+}
+== 6f4e4b2c48da0897904a30cf947fe4852e7edba46afbc717c24462c49515cbaf
+M0208 129:137
+M0208 11:21 M.mac(k)
+protocol P {
+    aead E = chacha20_poly1305;
+    mac M = hmac_sha256;
+    psk k: E.Key shared A, B;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A { let t = M.mac(k); }
+    }
+
+    step z {
+        A { secret x = random(Bytes<32>); }
+    }
+
+    goal secrecy A.x;
+}
+== 5d6738b4d270608e4ce6125a867f6119758d93d1e8b1676e260f44f80715bde5
+M0206 136:141
+M0206 11:28 M.Tag
+protocol P {
+    aead E = chacha20_poly1305;
+    mac M = hmac_sha256;
+    psk k: E.Key shared A, B;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A { let t = random(M.Tag); }
+    }
+
+    step z {
+        A { secret x = random(Bytes<32>); }
+    }
+
+    goal secrecy A.x;
+}
+== d6129d6e0fd8bd8aec5b2f855148eb6c0093667b41d952e4704b8ec816cdc139
+M0205 64:65
+M0205 3:28 C
+protocol P {
+    aead E = chacha20_poly1305;
+    psk k: E.Key shared A, C;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(E.Nonce);
+            let c = E.enc(k, n, "ad", x);
+        }
+        A -> B: n;
+        A -> B: c;
+    }
+
+    step r {
+        B { let p: Bytes<32> = E.dec(k, n, "ad", c); }
+    }
+
+    goal secrecy A.x;
+}
+== fa5f33d05b4d7d98d4ef4d6de506f80bfd3aa39c525770c30f3896fb3b179cd8
+M0205 41:63
+M0205 3:5 psk k: E.Key shared A;
+protocol P {
+    aead E = chacha20_poly1305;
+    psk k: E.Key shared A;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(E.Nonce);
+            let c = E.enc(k, n, "ad", x);
+        }
+        A -> B: n;
+        A -> B: c;
+    }
+
+    step r {
+        B { let p: Bytes<32> = E.dec(k, n, "ad", c); }
+    }
+
+    goal secrecy A.x;
+}
+== 61c6a136acc32438cbb969f544229da0bb0b3d55362d2dcee1c0b9055ea7d80a
+M0205 48:55
+M0205 3:12 E.Nonce
+protocol P {
+    aead E = chacha20_poly1305;
+    psk k: E.Nonce shared A, B;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(E.Nonce);
+            let c = E.enc(k, n, "ad", x);
+        }
+        A -> B: n;
+        A -> B: c;
+    }
+
+    step r {
+        B { let p: Bytes<32> = E.dec(k, n, "ad", c); }
+    }
+
+    goal secrecy A.x;
+}
+== e6e564989af8e8b2c1efef4de4d873178fa0cae11226db2e687c29533145b414
+M0202 22:33
+M0202 2:14 hkdf_sha256
+protocol P {
+    aead E = hkdf_sha256;
+    psk k: E.Key shared A, B;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(E.Nonce);
+            let c = E.enc(k, n, "ad", x);
+        }
+        A -> B: n;
+        A -> B: c;
+    }
+
+    step r {
+        B { let p: Bytes<32> = E.dec(k, n, "ad", c); }
+    }
+
+    goal secrecy A.x;
+}
+== f3c84a4b20d25e2f861f748486202e005ad35f84eabdc08160119e5cbfe6b959
+M0704 23:30
+M0704 2:15 Ed25519
+protocol P {
+    group G = Ed25519;
+
+    role A {}
+}
+== ccbda09ff831153729b9ff77a2a3417c59467f539d14481a553280d177a826d6
+M0704 23:27
+M0704 2:15 P256
+protocol P {
+    group G = P256 encoding sec1_compressed hash sha256;
+
+    role A {}
+}
+== 233060551ad177aa391bbe5533ecb22a67528e4b10edb4a23fc8053760d8a3c8
+M0205 72:79
+M0205 4:12 E.Nonce
+protocol P {
+    group G = Ristretto255;
+    aead E = chacha20_poly1305;
+    psk k: E.Nonce shared A, B;
+
+    role A {}
+
+    role B {}
+
+    goal secrecy A.x;
+}
+== b4a42d3a51b0b09440352111719ff255bad5cd3851017ef4f7d52a27305eb634
+M0209 138:139
+M0209 12:27 x
+protocol P {
+    group G = Ristretto255;
+    aead E = chacha20_poly1305;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            let c = E.enc(x, x, "ad", x);
+        }
+    }
+
+    goal secrecy A.x;
+}
+== 62e7cde26ae162384779c2b40d7a83a2c5d7afc58ae0feab1a504417c62b7548
+M0208 132:138
+M0208 12:21 E.seal(x)
+protocol P {
+    group G = Ristretto255;
+    aead E = chacha20_poly1305;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            let y = E.seal(x);
+        }
+    }
+
+    goal secrecy A.x;
+}
+== 395114dad08c76aa8adbd20040fbc256e957e64a954f532519df48250092a1de
+M0206 116:120
+M0206 10:31 E.Ct
+protocol P {
+    group G = Ristretto255;
+    aead E = chacha20_poly1305;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A { secret x = random(E.Ct); }
+    }
+
+    goal secrecy A.x;
+}
+== 269ae595892fc0f824e0f0f4a061d713ca61fe53d42451e68e99bda03c5a1c03
+M0210 189:209
+M0210 14:21 E.dec(x, n, "ad", c)
+protocol P {
+    group G = Ristretto255;
+    aead E = chacha20_poly1305;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(E.Key);
+            nonce n = random(E.Nonce);
+            let c = E.enc(x, n, "ad", x);
+            let y = E.dec(x, n, "ad", c);
+        }
+    }
+
+    goal secrecy A.x;
+}
+== 16e9cb0998901b82259cb10e9507291e871a7b67f21747142bab6642719e1b56
+M0202 46:52
+M0202 3:14 sha256
+protocol P {
+    group G = Ristretto255;
+    aead E = sha256;
+
+    role A {}
+
+    role B {}
+
+    goal secrecy A.x;
+}
+== ba1ceaa8c1ca716cef3730a4de2ef095df293a53c8383518eaa064f8acf0c299
+M0702 37:94
+M0702 3:5 group H = Secp256k1 encoding sec1_compressed hash sha256;
+protocol P {
+    group G = Ristretto255;
+    group H = Secp256k1 encoding sec1_compressed hash sha256;
+
+    role A {}
+}
+== 553fb4375bd0afc7483dee0b4b78c3fd3dd17171e86537fa3ed88c582b21361c
+M0203 42:43
+L0201 3:10 G
+protocol P {
+    group G = Ristretto255;
+    hash G = sha256;
+
+    role A { secret x = random(Scalar); }
+
+    goal secrecy A.x;
+}
+== 77a4b9f56d4c2b11cade86afa5b5acbd953e983e5be783527b26d11e8508e499
+M0226 134:135
+M0226 12:17 p
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { set p = p; }
+    }
+}
+== 94610e64916e22e789b366e6634eff4fb3018c89220c43d9962226ab1f55db3b
+M0226 179:180
+M0226 14:21 t
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        secret t = k * G;
+        state public q = 0 * G;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { set q = t; }
+    }
+}
+== 39741cf9108216f9858864eef8010f7cb6aa831c857b094ab32234c74ca3881c
+M0225 91:107
+L0101 7:15 let
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state let q = p;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let on = true; }
+    }
+}
+== ed4aa92c5c105195fcf00990bf6840b738a39f8a91327040b2dfeead82ed75e0
+M0226 161:162
+M0226 13:17 c
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step b {
+        B { set c = 1; }
+    }
+
+    step go {
+        A { let on = true; }
+    }
+}
+== bc4fb3ad1ef69199ea2dff4e0f267fe87db2f4d1ab15ecead2b085c38d04f744
+M0227 165:170
+unrepresented `<`
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { assert 1 < 2; }
+    }
+}
+== a2b74300138f844b4755eac74d6c720357b0c6de39007a53bf5d15628dd8016f
+M0227 165:170
+L0424 13:20 k < k
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { assert k < k; }
+    }
+}
+== 12b8d1b2ac12048c56be9f3e831c2296b7dffe7af9c2fce3f446e6971f5f57ad
+M0226 174:176
+M0226 15:17 c2
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A {
+            let c2 = c;
+            set c2 = c;
+        }
+    }
+}
+== 5e45d3a925159c8bda26fb1d10e24b25f21478d0819b9d7eaab7921a534ed914
+M0227 166:171
+M0227 13:21 1 + c
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let d = 1 + c; }
+    }
+}
+== b92b284b7c1832c81e33356093372c067a106de931e0c61f28452a301bec754b
+M0227 166:177
+M0227 13:30 k
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let d = be_bytes(k); }
+    }
+}
+== 912a25920cf9c5931987d9fd0d24fa3dca9c97be7a881196cf6192e406316034
+M0227 166:171
+M0227 13:21 c * c
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let d = c * c; }
+    }
+}
+== a95691e14cec458734bd6994d0a93506d0c301f2a5a3f118f618c452494e7d25
+M0227 166:171
+M0227 13:21 c + 2
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let d = c + 2; }
+    }
+}
+== fda6c27a9fe11c0b1191de2d8804bd90cf16865662c4b3a62fb46f3211f3691a
+M0227 166:171
+M0227 13:21 c + c
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let d = c + c; }
+    }
+}
+== acafe3dbcf3a22bd9e4371b0b765aebb549eb4f3af9db5f7c9b0e7fead38bd6b
+M0227 166:171
+M0227 13:21 c + k
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let d = c + k; }
+    }
+}
+== a966749a1afc432167c00822c6c2ab422aad60d3e82af7f75ea3132a41a58868
+M0227 166:171
+M0227 13:21 c - 1
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let d = c - 1; }
+    }
+}
+== d9210fee8d6a345916a7177ae17638fc03d6aea27481decc96db75c47352574a
+M0226 173:187
+M0226 15:13 set c = c + 1;
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A {
+            set c = c + 1;
+            set c = c + 1;
+        }
+    }
+}
+== bdbbee87295748691de2c56678cbe24abda92184b9f5e0c4bb357c379000a6e3
+M0226 166:167
+L0423 13:21 k
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret k = random(Scalar);
+        public p = k * G;
+        state public c: Counter = 0;
+    }
+
+    role B { knows A.p; }
+
+    step go {
+        A { set c = k; }
+    }
+}
+== 5bc2eea6a505c15a6f064e6b2451bffd2a36b03ff6cb332fbe011fe1b9de538b
+M0221 113:121
+L0205 9:34 0
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let n = random(Bytes<0>); }
+    }
+}
+== c503f994e2e88a25acfd9b63cc0eafe46e1c7ce4627e00505014466a5407ca06
+M0222 133:139
+L0204 11:26 s
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A {
+            let n = random(Bytes<16>);
+            let t = n == s;
+        }
+    }
+}
+== 3debbc3ddb5c094916ccdca877d79ff762db82e5c7c021577d0efcfb64571883
+M0224 113:122
+L0460 9:28 Bytes<65>
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let n = random(Bytes<65>); }
+    }
+}
+== ad555949d2c865a740e386e7df0d3b88a955b28706501d098cd6e2e178723eb9
+M0222 106:112
+L0204 9:26 3
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let n = s ++ 3; }
+    }
+}
+== c457c713ed6208cd8f8f9f590c84fbeeb348a028407788b04c633375feae4ac9
+M0223 106:114
+L0205 9:21 s[0..33]
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let n = s[0..33]; }
+    }
+}
+== 5b15443ec8701a010b0ede73db701c535f9662cf003985c4148d63093c13038b
+M0223 106:113
+L0205 9:21 s[4..4]
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let n = s[4..4]; }
+    }
+}
+== 5fa5ffde3227ad23c584a106dd8c164fec264c7bb6e5365c2f8c657caa1a53fa
+M0222 105:114
+L0204 9:32 s
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let n: Bytes<16> = s; }
+    }
+}
+== 4213fbab14528d68f762c850fa933a6b6484d6240c020ed02a1ef960e4c9f82e
+M0221 105:117
+L0205 9:26 65537
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let n: Bytes<65537> = s; }
+    }
+}
+== 0560b3a20f07024462b10952b9474bb5d3357909bcd39b50943e2154720e1337
+M0222 351:362
+L0205 23:21 w11 ++ b"\x00"
+protocol P {
+    group G = Ristretto255;
+
+    role A { secret s = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A {
+            let w0 = s;
+            let w1 = w0 ++ w0;
+            let w2 = w1 ++ w1;
+            let w3 = w2 ++ w2;
+            let w4 = w3 ++ w3;
+            let w5 = w4 ++ w4;
+            let w6 = w5 ++ w5;
+            let w7 = w6 ++ w6;
+            let w8 = w7 ++ w7;
+            let w9 = w8 ++ w8;
+            let w10 = w9 ++ w9;
+            let w11 = w10 ++ w10;
+            let full: Bytes<65536> = w11;
+            let x = w11 ++ b"\x00";
+        }
+    }
+}
+== f0cb6daf3a0089dbea393a0810421cd4ac0b6880248e9a95ba799b40ee3ff528
+M0304 158:162
+M0404 19:30 x
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B { knows A.X; }
+
+    verify B { assert X == X; }
+
+    goal secrecy A.nope;
+    goal agreement B accepts with C on { X };
+    goal secrecy A.X;
+    goal secrecy B.X;
+    goal soundness D accepts => knows A.x;
+    goal secrecy A.x;
+    goal never { A.y == hash(x) * G + Z.q };
+    goal never { typo(A.x) == hash(A.x) };
+    goal never { A.x * G == B.X };
+}
+== 6103c072ff4dea24071dc4d0df47ce54aaa5f5a647c88a998dc5622f173a9f71
+M0304 142:143
+M0304 13:22 C
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { corrupt C after step s; }
+}
+== 5aeb7e0643719da337272f79dc30978fd7183fc468a592e9545b6448a292aab3
+M0304 142:143
+M0304 13:22 C
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { corrupt C; }
+}
+== 90a0fac31e4c000f5a68188b998717e0be312cc95899a49baa300db4da7333bd
+M0304 141:142
+M0304 13:21 y
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { leak A.y; }
+}
+== ee07871793873bb1ab1c79dc9d3139cd390f81569e18b7c88da6273858830e95
+M0304 141:142
+M0304 13:21 x
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { leak B.x after step s; }
+}
+== d54157adac772d4e3770cad37444da51ced19690d5141d07166a9cf04a0af85f
+M0304 139:140
+M0304 13:19 C
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { leak C.x; }
+}
+== c9793a88c7245dad47c6930455004c33adbac88680a6270e817246f6069c464a
+M0304 143:144
+M0304 13:23 C
+protocol P {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { sessions C = 1; }
+}
+== 0401abf2ddbb3f2cfd6b4d7911f88c83765eb9e39e1705b472703ebaf03fd39f
+M0225 89:90
+M0225 6:22 p
+protocol P {
+    group G = Ristretto255;
+
+    role A { state public p = 0 * G; }
+
+    role B { knows A.p; }
+
+    step go {
+        A { let q = p; }
+    }
+}
+== 9a94833f89a729110375106577e9f61700c74b520cd05390d191c9bb485055cd
+M0704 42:54
+M0704 2:34 bip340_xonly
+protocol P {
+    group G = Secp256k1 encoding bip340_xonly hash sha256;
+
+    role A {}
+}
+== 1038f67920220092621d0cf86b785bf34e6f784d6992d168fd3d90e1da451ba7
+M0704 42:54
+M0704 2:34 ristretto255
+protocol P {
+    group G = Secp256k1 encoding ristretto255 hash sha256;
+
+    role A {}
+}
+== 1c2220af007c93bdbb12fbeb158b5319fc158bf13a298b8f2e8499dd07296d40
+M0704 63:66
+M0704 2:55 md5
+protocol P {
+    group G = Secp256k1 encoding sec1_compressed hash md5;
+
+    role A {}
+}
+== ec32d894a39310c70f9f3ffbf70cb2db744e3e7458bd480d5eeb53a499d11b5f
+M0704 23:32
+M0704 2:15 Secp256k1
+protocol P {
+    group G = Secp256k1;
+
+    role A {}
+}
+== 21a8135963f6a0fba36b87c1759fb30adee7067d5c4c3ad909810dfd595f8908
+M0204 30:46
+M0204 3:5 hash K = sha256;
+protocol P {
+    hash H = sha256;
+    hash K = sha256;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(Bytes<32>);
+            let c = H.hash("t", x, n);
+        }
+        A -> B: c;
+    }
+
+    goal secrecy A.x;
+}
+== 964c826bc56f1096c1fa0ef7684e7d529e921ae61cdad8c1049c47bedfda54fa
+M0203 18:19
+L0201 3:9 H
+protocol P {
+    hash H = sha256;
+    mac H = hmac_sha256;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(Bytes<32>);
+            let c = H.hash("t", x, n);
+        }
+        A -> B: c;
+    }
+
+    goal secrecy A.x;
+}
+== 0b7bd36faf4c98d21761c32d0b6069b5a6f08c82768697a8d01257fc0d6ebdb3
+M0201 98:99
+L0460 10:31 Scalar
+protocol P {
+    hash H = sha256;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Scalar);
+            let y = x * x;
+        }
+    }
+
+    goal secrecy A.x;
+}
+== 45515c991acafa24c814889d05f45c350264c2534e3abaf3bb3bcd134fc30c57
+M0202 22:30
+M0202 2:14 sha3_256
+protocol P {
+    hash H = sha3_256;
+
+    role A {}
+
+    role B {}
+
+    step s {
+        A {
+            secret x = random(Bytes<32>);
+            nonce n = random(Bytes<32>);
+            let c = H.hash("t", x, n);
+        }
+        A -> B: c;
+    }
+
+    goal secrecy A.x;
+}
+== f6751fae9cd62563654959ef003aeda05089c4e5df7b31748212b3b7a2535666
+M0209 109:110
+M0209 9:27 k
+protocol P {
+    mac M = hmac_sha256;
+
+    role A { secret k = random(Bytes<32>); }
+
+    role B {}
+
+    step go {
+        A { let t = M.mac(k, b"x" ++ b"\x01"); }
+        A -> B: t;
+    }
+
+    goal secrecy A.k;
+}
+== e79d92540d7d81ada4ef21b20b19b34fce3beb86c6854b9b9d55aeebe3390e75
+M0302 424:425
+L0201 25:13 let R = R;
+protocol RelayValidAgreement {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Relay {}
+
+    role Verifier { knows Prover.X; }
+
+    step s1 {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + 3 * x;
+        }
+        Prover -> Relay: R;
+        Prover -> Relay: s;
+    }
+
+    step s2 {
+        Relay {
+            let R = R;
+            let s = s;
+        }
+        Relay -> Verifier: R;
+        Relay -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + 5 * X; }
+
+    goal agreement Verifier accepts with Prover on { R, s };
+}
+== fafd3e4661f55c57106d71add40d3dab20769a723073c2f9d2500c812c4f31f4
+M0302 166:167
+L0201 6:9 secret x = random(Scalar);
+protocol RolePublicShadowedBySecret {
+    group G = Ristretto255;
+
+    role Prover {
+        public x = random(Scalar);
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step s1 {
+        Prover { let m = random(Scalar); }
+        Prover -> Verifier: m;
+    }
+
+    verify Verifier { assert m * G == X; }
+
+    goal agreement Verifier accepts with Prover on { m };
+}
+== e8635e04488b871237f71ee6843233da35b584b095e6504d87081276ae122935
+M0107 650:664
+M0404 32:40 "bob-to-alice"
+protocol SameLabelPayloadDirection {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.A;
+    }
+
+    step key {
+        Alice { let K_a = hash_scalar("rbf-key", a * B); }
+        Bob { let K_b = hash_scalar("rbf-key", b * A); }
+    }
+
+    step hello_a {
+        Alice { let cA = random(Scalar); }
+        Alice -> Bob: cA;
+    }
+
+    step hello_b {
+        Bob { let cB = random(Scalar); }
+        Bob -> Alice: cB;
+    }
+
+    step confirm_b {
+        Bob { let tB = hash("rbf-tag", "bob-to-alice", cA, cB, K_b); }
+        reveal Bob -> Alice: tB;
+    }
+
+    step confirm_a {
+        Alice {
+            assert tB == hash("rbf-tag", "bob-to-alice", cA, cB, K_a);
+            let tA = hash("rbf-tag", "alice-to-bob", cA, cB, K_a);
+        }
+        reveal Alice -> Bob: tA;
+    }
+
+    verify Alice { assert tB == hash("rbf-tag", "bob-to-alice", cA, cB, K_a); }
+
+    verify Bob { assert tA == hash("rbf-tag", "alice-to-bob", cA, cB, K_b); }
+
+    threat {
+        sessions Alice = 1, Bob = 1;
+        network active;
+    }
+
+    goal agreement Alice accepts with Bob on { cA, cB, tB };
+    goal agreement Bob accepts with Alice on { cA, cB, tA };
+}
+== ecff6f5677be96efc935d8e249e89892c678cf3a121523f34bb98e26ad0e55e4
+M0306 295:296
+L0464 11:34 c
+protocol ScaleOnly {
+    group G = Ristretto255;
+
+    role Prover {
+        secret c = random(Scalar);
+        nonce k = random(Scalar);
+        let R = k * G;
+        let s = c * (k - 1) + 1;
+    }
+
+    role Verifier { knows Prover.c; }
+
+    step send {
+        Prover -> Verifier: R;
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert (s - 1) * G == c * (R - G); }
+
+    goal agreement Verifier accepts with Prover on { R, s };
+}
+== 1fae4f2407e12ee96b50e184b22eb5b165de80b5afaa01f205ae92611925844c
+M0302 445:446
+L0201 27:18 let k = random(Scalar);
+protocol SecCompShadow {
+    group G = Ristretto255;
+
+    role Server {
+        secret x = random(Scalar);
+        public X = x * G;
+        secret k = random(Scalar);
+    }
+
+    role Client { knows Server.X; }
+
+    step ask {
+        Client {
+            let u = random(Scalar);
+            let v = random(Scalar);
+        }
+        Client -> Server: u;
+        Client -> Server: v;
+    }
+
+    step answer {
+        Server { let r = k * (u - 2 * v - 3) + x; }
+        reveal Server -> Client: r;
+    }
+
+    step bye {
+        Server { let k = random(Scalar); }
+        Server -> Client: k;
+    }
+
+    threat {
+        sessions Server = 1, Client = 1;
+        network active;
+    }
+
+    goal secrecy Server.x;
+}
+== dc9ae3ee8e11ba6833c63fbc3ba9083ed8b37f4bc86bf7a79beb4d57b6db835d
+M0302 165:166
+L0201 9:17 public x = G;
+protocol StepPublicExecutes {
+    group G = Ristretto255;
+
+    role Alice { secret x = random(Scalar); }
+
+    role Bob {}
+
+    step s1 {
+        Alice { public x = G; }
+    }
+
+    goal secrecy Alice.x;
+}
+== c228cd3f5cfb26bf7956a962a1a95a6704655231bb755a42a89da830715534c2
+M0302 189:190
+L0201 11:13 public x = G;
+protocol StepPublicShadowsRoleSecret {
+    group G = Ristretto255;
+
+    role Alice { secret x = random(Scalar); }
+
+    role Bob {}
+
+    step s1 {
+        Alice {
+            assert false;
+            public x = G;
+        }
+    }
+
+    goal secrecy Alice.x;
+}
+== 500859cc9ac1d144d7eb60603b8f96dcc53a529f61de25ca6c1afbb8e7325cb7
+M0107 234:241
+L0460 13:23 "hello"
+protocol StrMessage {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step s1 {
+        Prover {
+            let tag = "hello";
+            let h = random(Scalar);
+        }
+        Prover -> Verifier: tag;
+        Prover -> Verifier: h;
+    }
+
+    verify Verifier { assert h == h; }
+
+    goal agreement Verifier accepts with Prover on { h };
+}
+== a4ec9058f43c50f6bd5ecda6ecb31a073a7811d88f8ff0508709d102408b45c4
+M0401 67:71
+L0204 4:26 -true
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { let b = -true; }
+
+    role Bob {}
+}
+== cd09fcbde37d3c54f1da9d6861ee55f9a4631e0f2be9452adda4de73931018fc
+M0403 66:88
+L0101 4:39 ,
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { let x = random(Scalar, Scalar); }
+
+    role Bob {}
+}
+== c6272c46f55f57fae87289ec85e82dc31cc9161e4aab4feb852c1fdabd2dd9ac
+M0305 69:70
+L0203 5:20 x
+protocol T {
+    group G = Ristretto255;
+
+    role Alice {
+        public X = x * G;
+        secret x = random(Scalar);
+    }
+
+    role Bob {}
+}
+== f35fa9f910f53e387fe2b0e2c47bee1d23f2a0e41a3412acf85ad56748a0857c
+M0403 69:77
+L0101 4:36 )
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { public p = random(); }
+
+    role Bob {}
+}
+== 90558f758af3fe8eff6bcd5d3f3c1b128992d9a3114aa3148352a6b3bf01b460
+M0305 141:142
+L0203 10:22 b
+protocol T {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+    }
+
+    role Bob {
+        let shared = b * A;
+        knows Alice.A;
+        secret b = random(Scalar);
+    }
+
+    role Charlie {}
+}
+== 279041f80cd24a0c2810fe6569cfe87d23cb3de17ec95bc0a2b9ae93ba1e2595
+M0403 69:77
+L0101 4:36 )
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { secret x = random(); }
+
+    role Bob {}
+}
+== 7061b9208c09bc3a6fcd6c6975a9d75336859ed2e0656034bf4572f30516bce3
+M0304 143:147
+L0203 9:25 nope
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { secret x = random(Scalar); }
+
+    role Bob {}
+
+    step boom {
+        Alice { let y = nope * G; }
+        Alice -> Bob: y;
+    }
+}
+== b9fb52a9799313dedeb0249b42c885bcb65dd089c69b4189d48c02526478cee0
+M0405 146:147
+M0405 9:29 0
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { secret x = random(Scalar); }
+
+    role Bob {}
+
+    step run {
+        Alice { let y = inv(0); }
+    }
+}
+== 09ac97ff0868f16d404d0b5632ab4a8e820d37b2e1bd1a35155586d36b6729ba
+M0601 162:163
+L0201 10:23 x
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { secret x = random(Scalar); }
+
+    role Bob {}
+
+    step run {
+        reveal Alice -> Bob: x;
+        Alice -> Bob: x;
+    }
+}
+== 08359595d0477e1cbb0a06ff8f9e0e8411a6b1682b9d8fc408b583f3cd84fb34
+M1001 96:99
+L0464 8:25 Alice.x
+protocol T {
+    group G = Ristretto255;
+
+    role Alice { secret x = random(Scalar); }
+
+    role Bob {}
+
+    verify Bob { assert Alice.x == Alice.x; }
+}
+== a5b53aa3571351367e4f86928bc68181af3e60093b974514a1057963ee711d93
+M0401 68:73
+L0203 6:9 let tag: String = 1;
+protocol T {
+    group G = Ristretto255;
+
+    role Alice {
+        secret x: Point = random(Scalar);
+        let tag: String = 1;
+    }
+
+    role Bob {}
+}
+== 813008dbd59b04b60900437bfab3cd6d890fb02c8d55e05f4b6dbe2efdf180ae
+M0304 281:282
+L0203 22:36 c
+protocol T {
+    group G = Ristretto255;
+
+    role P {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role V { knows P.X; }
+
+    step prove {
+        P {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("t", X, R);
+            let s = k + c * x;
+        }
+        P -> V: R;
+        P -> V: s;
+    }
+
+    verify V { assert s * G == R * c + hash_scalar("t", X, R) * X; }
+
+    threat {
+        sessions P = 2, V = 2;
+        network active;
+    }
+
+    goal soundness V accepts => knows P.x;
+}
+== b535e225dc2bd67cf4da307881521cbc9d98fb9b8715d9f3a6a30fdef375304e
+M0302 398:399
+L0201 33:13 let s = random(Scalar);
+protocol T {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role P {
+        secret x = random(Scalar);
+        secret y = random(Scalar);
+        public X = x * G;
+        public Z = y * H;
+    }
+
+    role V {
+        knows P.X;
+        knows P.Z;
+    }
+
+    step commit {
+        P {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        P -> V: R;
+    }
+
+    step challenge {
+        V { let c = random(Scalar); }
+        V -> P: c;
+    }
+
+    step respond {
+        P { let s = k + c * x; }
+        P -> V: s;
+        V { let s = random(Scalar); }
+    }
+
+    verify V { assert s * G == R + c * X; }
+
+    threat {
+        sessions P = 1, V = 1;
+        network active;
+    }
+
+    goal soundness V accepts => knows P.x;
+}
+== 9b7f8eb7bc0b597d13113925ea0867f68013f969f6b6be1d33cea37477d0cf3a
+M0601 270:271
+L0201 22:17 X
+protocol T {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role P {
+        secret x = random(Scalar);
+        secret y = random(Scalar);
+        public X = x * G;
+        public Z = y * H;
+    }
+
+    role V {
+        knows P.X;
+        knows P.Z;
+    }
+
+    step commit {
+        P {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        P -> V: X;
+        P -> V: R;
+    }
+
+    step challenge {
+        V { let c = random(Scalar); }
+        V -> P: c;
+    }
+
+    step respond {
+        P { let s = k + c * x; }
+        P -> V: s;
+    }
+
+    verify V { assert s * G == R + c * X; }
+
+    threat {
+        sessions P = 1, V = 1;
+        network active;
+    }
+
+    goal soundness V accepts => knows P.x;
+}
+== b7ab4935a755490e3d6e6daa5b898e025edf173e02b98f72ccbd5a76df57c82f
+M1002 80:88
+L0460 9:20 let c = b + b;
+protocol T {
+    group G = Ristretto255;
+
+    role A { secret a = random(Scalar); }
+
+    role A_step_x { secret b = random(Scalar); }
+
+    step y {
+        A_step_x { let c = b + b; }
+    }
+
+    step x_step_y {
+        A { let d = a + a; }
+    }
+}
+== 475dff141ddd6a3f73074cf8cb66d7e8efc227da01a0acfeb04ab99053f061d3
+M0404 111:112
+M0404 7:29 P
+protocol T {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public P = x * G;
+        let c = hash_scalar(P, x);
+    }
+
+    goal secrecy A.x;
+}
+== c4daff928f9da336d71cbc61064f6782bfd12d82787910e1fea84087dcb53bd6
+M0304 173:174
+M0304 13:21 y
+protocol T {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { leak A.y; }
+
+    goal secrecy A.x;
+}
+== 638ee3776e4115cc106113762e89ffa23c66e00b01b7f84ea6073f80a6e32880
+M0304 173:174
+M0304 13:21 x
+protocol T {
+    group G = Ristretto255;
+
+    role A {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role B {}
+
+    step s { A -> B: X; }
+
+    threat { leak B.x after step s; }
+
+    goal secrecy A.x;
+}
+== 7c3f166e100c8b22a2e374e94cb18d974fac25d8ddc819038b0cbfd943a3fc0a
+M1001 42:43
+accepted
+protocol T {
+    group G = Ristretto255;
+
+    role A {}
+
+    step s {
+        A { assert G == G; }
+    }
+}
+== 0f773d59e994aa28b7c3a8d3b52b22363a7f31cb9a714c58f4efc9a193d83ce2
+M1001 42:43
+accepted
+protocol T {
+    group G = Ristretto255;
+
+    role A {}
+
+    verify A { assert G == G; }
+}
+== 2dd6b2c6e671dbcbc03e436186ef89661aba195adea530f3c78e89c4998009c8
+M0304 126:127
+L0203 9:23 w
+protocol T {
+    group G = Ristretto255;
+
+    role Alice {}
+
+    role Bob { secret x = random(Scalar); }
+
+    step pad {
+        Alice -> Bob: w;
+    }
+
+    step answer {
+        Bob {
+            secret r = random(Scalar);
+            let d1 = random(Bytes<1>);
+            let d2 = random(Bytes<1>);
+            let s1 = r + hash_scalar("c", d1 ++ w) * x;
+            let s2 = r + hash_scalar("c", d2 ++ w) * x;
+        }
+        Bob -> Alice: d1;
+        Bob -> Alice: d2;
+        reveal Bob -> Alice: s1;
+        reveal Bob -> Alice: s2;
+    }
+
+    threat {
+        sessions Alice = 1, Bob = 1;
+        network passive;
+    }
+
+    goal secrecy Bob.x;
+}
+== 57b6ec269404f50a62e134f652cd86a66c6f9683c8c4b40b36b36059284283db
+M0306 114:115
+L0464 6:22 Z
+protocol T {
+    group G = Secp256k1 encoding sec1_compressed hash sha256;
+
+    role A { let Z = G - G; }
+
+    role B { knows A.Z; }
+
+    role C { secret c = random(Scalar); }
+
+    step s {
+        C { let d = c; }
+        C -> B: d;
+    }
+
+    verify B { assert true; }
+
+    verify C { assert true; }
+}
+== 602d7b58c5ffcc7fd898f25a791cedd23b580f3006b23bfadc857df563fdcf35
+M0107 40:44
+M0404 5:27 "bc"
+protocol T {
+    group G = Ristretto255;
+
+    role A {
+        let x = hash("a", "bc");
+        let y = hash("ab", "c");
+    }
+
+    verify A { assert x != y; }
+}
+== 65571605c59bfbc324bcd333372a38b0d8500307db8753932d9de9b605a5361d
+M0304 66:70
+M0304 6:20 nope
+protocol T {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    goal secrecy A.nope;
+}
+== b2bf14d3f0da96b04f35ab2d014e30b2c540fd829fe75848ed17eca9e39ac0cc
+M0304 149:150
+M0304 12:29 s
+protocol T {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    role B {}
+
+    threat {
+        sessions A = 2, B = 3;
+        network passive;
+        corrupt B;
+        leak A.x after step s;
+    }
+
+    goal secrecy A.x forward;
+    goal zero_knowledge A.x;
+    goal never { true };
+}
+== 25f8d01ee56ee5c745c7a89a294a25703e4c92fc169349bd0ffb59552ac57a70
+M0306 156:157
+L0464 6:34 x
+protocol TamperProver {
+    group G = Ristretto255;
+
+    role Prover { secret x = random(Scalar); }
+
+    role Verifier { knows Prover.x; }
+
+    step chall {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+
+    step resp {
+        Prover { let s = c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s == c * x; }
+
+    goal agreement Verifier accepts with Prover on { c, s };
+}
+== d3a64075f8f2303a42d7574c4ec2ace3a1c1a6c9de0ae35a430f5193d9118b36
+M0304 147:152
+L0203 6:14 Ghost
+protocol UnknownRoleInSendSourcePanic {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    step s { Ghost -> A: x; }
+
+    goal secrecy A.x;
+}
+== 4aeb2e54f3e5fcdc3e706953c9bc662f3843fcc994c03604cda87a51fa17ff8d
+M0304 152:157
+L0203 6:19 Ghost
+protocol UnknownRoleInSendTargetPanic {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    step s { A -> Ghost: x; }
+
+    goal secrecy A.x;
+}
+== b8906c0d10d90cee01326d4798e7c2025ccd4f11c90fd80269e3a75842db14b6
+M0304 141:146
+L0203 7:9 Ghost
+protocol UnknownRoleInStepPanic {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    step s {
+        Ghost { let y: Scalar = 1; }
+    }
+
+    goal secrecy A.x;
+}
+== 4ba26099fded77797f3c838ef4cfe01bec4d23f312d0996bb084fdd35eaf3088
+M0304 181:186
+L0203 10:12 Ghost
+protocol UnknownRoleInVerifyPanic {
+    group G = Ristretto255;
+
+    role A { secret x = random(Scalar); }
+
+    step s {
+        A { let y = x; }
+    }
+
+    verify Ghost { assert true; }
+
+    goal secrecy A.x;
+}
+== db304998988991ba6d7c7897daaa5def27f57805616386d7792858c4a70e038a
+M0404 393:407
+M0404 21:55 X
+protocol UntaggedHash {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier { knows Prover.X; }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + x;
+        }
+        Prover -> Verifier: R;
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + hash_scalar(X) * X; }
+
+    goal agreement Verifier accepts with Prover on { R, s };
+}
