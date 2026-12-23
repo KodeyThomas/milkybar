@@ -1,15 +1,11 @@
 mod common;
-#[path = "common/frontend.rs"]
-#[allow(dead_code)]
-mod frontend;
 #[path = "common/frozen.rs"]
 mod frozen;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
-#[path = "common/meaning.rs"]
-#[allow(dead_code)]
-mod meaning;
+#[path = "common/judge.rs"]
+mod judge;
 #[path = "common/stream.rs"]
 #[allow(dead_code)]
 mod stream;
@@ -20,7 +16,7 @@ use std::path::{Path, PathBuf};
 use common::{protocol_files, repo_root, run_at_repo_root, temp_path, text};
 use frozen::{Frozen, Record};
 use json::Json;
-use meaning::judge_all;
+use judge::judge_all;
 use milkybar_core::parser;
 use milkybar_lang::{Severity, secrecy};
 use milkybar_proto::artifact::prepare;

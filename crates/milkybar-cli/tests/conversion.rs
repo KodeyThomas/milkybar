@@ -6,6 +6,8 @@ mod frozen;
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
 mod json;
+#[path = "common/judge.rs"]
+mod judge;
 #[path = "common/meaning.rs"]
 mod meaning;
 
@@ -16,7 +18,8 @@ use common::{protocol_files, repo_root, run_at_repo_root};
 use frontend::settle;
 use frozen::{Frozen, Record};
 use json::Json;
-use meaning::{Difference, Legacy, compare, judge_all};
+use judge::judge_all;
+use meaning::{Difference, Legacy, compare};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
@@ -75,6 +78,22 @@ fn a_converted_example_keeps_its_meaning() {
     let differences = differences.iter().flatten();
     let failures: Vec<_> = differences.map(Difference::to_string).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn print_the_sessions() {
+    let printed = judge_all(&protocol_files(&old_texts()), |name| {
+        let old = Legacy::new(read(old_texts().join(name)));
+        let lines = old.sessions()?.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let exit = i32::from(lines[0].starts_with("refused"));
+        Some(format!("== {name}: {exit}\n{}\n", lines.join("\n")))
+    });
+    for section in printed.into_iter().flatten() {
+        for line in section.lines() {
+            println!("SESSIONS|{line}");
+        }
+    }
+    panic!("printed");
 }
 
 /// What a scan reports for each goal, and what it prints beside them.

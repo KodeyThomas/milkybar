@@ -5,6 +5,8 @@ mod false_holds;
 mod frontend;
 #[path = "common/inverses.rs"]
 mod inverses;
+#[path = "../../milkybar-cli/tests/common/judge.rs"]
+mod judge;
 #[allow(dead_code)]
 #[path = "../../milkybar-cli/tests/common/meaning.rs"]
 mod meaning;
@@ -12,7 +14,8 @@ mod meaning;
 use std::path::Path;
 
 use frontend::settle;
-use meaning::{Finding, Legacy, compare_analysis, judge_all, unified_findings};
+use judge::judge_all;
+use meaning::{Finding, Legacy, compare_analysis, unified_findings};
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
