@@ -3,11 +3,11 @@ use std::collections::{BTreeSet, HashMap};
 use milkybar_core::ast::BindingKind;
 use milkybar_core::span::{Diagnostic, Span};
 
-use crate::generate::{Gen, GlobalAssert, Helper, Op, field};
+use crate::generate::{Gen, GlobalAssert, Helper, Op};
 use crate::labels::{Label, Labelling, Origin};
+use crate::plan::direct::{CHECKED, field, recorded};
 use crate::*;
 
-pub(crate) const CHECKED: &str = "the outcome of a protocol check is public";
 const IDENTITY: &str = "the identity is k = 0 mod N, which every protocol rejects";
 
 #[derive(Default)]
@@ -349,8 +349,8 @@ impl Gen<'_> {
             bytes_capacity: milkybar_lower::ceil_words(self.hash_input as u64).max(1),
             backend: self.backend,
             curve,
-            threat: crate::generate::threat(self.proto),
-            goals: crate::generate::goals(self.proto),
+            threat: recorded::threat(self.proto),
+            goals: recorded::goals(self.proto),
             primitives,
             psks,
         })
