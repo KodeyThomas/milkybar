@@ -52,6 +52,6 @@ for f in $(find lib/lang -name '*.mb' -not -path 'lib/lang/unified/*' | sort); d
     out=$("$mb" test "$f" --interpreter 2>&1)
     code=$?
     echo "BUDGET $f exit=$code $(grep -E '^summary' <<<"$out" | head -1)"
-    [ "$code" -eq 0 ] || grep -vE 'L0428|^ok: |^ |^$|^warning' <<<"$out" | head -12 | sed 's/^/    /'
+    [ "$code" -eq 0 ] || grep -E "^error" <<<"$out" | sort | uniq -c | sed "s/^/   /"
 done
 exit "$fail"
