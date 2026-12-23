@@ -5,10 +5,11 @@ mod rendered;
 #[path = "common/trees.rs"]
 mod trees;
 
-use std::collections::BTreeMap;
-
-use false_holds::{Case, Drbg, case_count, env_seed, generate, hex};
-use milkybar_core::attack::{AttackOptions, Verdict, attack};
+use false_holds::{
+    DEFAULT_SEED, Drawn, Drbg, case_count, compromised, derivable, env_seed, expect_no_proof,
+    only_verdict,
+};
+use milkybar_core::attack::{AttackOptions, attack};
 use milkybar_core::{ast, span};
 use rendered::tree;
 use sha2::{Digest, Sha256};
@@ -19,25 +20,12 @@ const KEPT: &str = include_str!("kept/generated.txt");
 fn verdict(src: &str, seed: [u8; 32]) -> &'static str {
     let report = attack(&tree(src), &AttackOptions::default(), &mut Drbg::new(seed))
         .unwrap_or_else(|e| panic!("generator bug: {e:?}\n{src}"));
-    assert_eq!(report.results.len(), 1, "one goal per protocol\n{src}");
-    match report.results[0].verdict {
-        Verdict::Holds(_) => "HOLDS",
-        Verdict::Violated { .. } => "VIOLATED",
-        Verdict::Unknown(_) => "UNKNOWN",
-        Verdict::Unsupported(_) => "UNSUPPORTED",
-        Verdict::Vacuous(_) => "VACUOUS",
-    }
+    only_verdict(&report, src)
 }
 
-fn minimise(case: &Case, seed: [u8; 32], bad: &str) -> String {
-    let mut drop = Vec::new();
-    for id in 0..case.proto.noise {
-        drop.push(id);
-        if verdict(&case.proto.render(&drop), seed) != bad {
-            drop.pop();
-        }
-    }
-    case.proto.render(&drop)
+fn search(cases: &[Drawn]) {
+    let judged: Vec<_> = cases.iter().map(|case| case.judge(verdict)).collect();
+    expect_no_proof(&judged);
 }
 
 /// `kept/generated.txt` has the first protocols of the default seed, each with the shape that wrote
@@ -52,37 +40,21 @@ fn the_tree_of_each_kept_protocol_is_the_one_of_the_legacy_parser() {
 }
 
 #[test]
+fn the_default_seed_still_gives_the_kept_protocols() {
+    let kept = entries(KEPT);
+    let drawn = derivable(DEFAULT_SEED, kept.len());
+    for (kept, drawn) in kept.iter().zip(&drawn) {
+        assert_eq!(kept.name, drawn.case.shape, "case {}", drawn.at);
+        assert_eq!(kept.text, drawn.text(), "case {}", drawn.at);
+    }
+}
+
+#[test]
 fn derivable_targets_never_hold() {
-    let seed = env_seed();
-    let cases = case_count();
-    let mut master = Drbg::new(seed);
-    let mut tally: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    let mut failures = Vec::new();
-    for i in 0..cases {
-        let case_seed = master.sub_seed();
-        let case = generate(case_seed);
-        let src = case.proto.render(&[]);
-        let v = verdict(&src, case_seed);
-        *tally.entry((case.shape, v)).or_default() += 1;
-        if !matches!(v, "VIOLATED" | "UNKNOWN") {
-            failures.push(format!(
-                "case {i} ({}), case seed {}: {v}\nwhy the target is derivable: {}\n{}",
-                case.shape,
-                hex(&case_seed),
-                case.why,
-                minimise(&case, case_seed, v)
-            ));
-        }
-    }
-    eprintln!("false-holds seed {} cases {cases}", hex(&seed));
-    for ((shape, v), n) in &tally {
-        eprintln!("  {shape:20} {v:8} {n}");
-    }
-    assert!(
-        failures.is_empty(),
-        "seed {}: {} of {cases} derivable targets not VIOLATED/UNKNOWN\n\n{}",
-        hex(&seed),
-        failures.len(),
-        failures.join("\n\n")
-    );
+    search(&derivable(env_seed(), case_count()));
+}
+
+#[test]
+fn goals_of_a_compromised_protocol_never_hold() {
+    search(&compromised(env_seed(), case_count()));
 }

@@ -630,14 +630,13 @@ fn a_named_expression_loses_only_the_parentheses_that_it_does_not_need() {
 }
 
 fn generated() -> Vec<(String, String)> {
-    let seed = false_holds::env_seed();
-    let mut master = false_holds::Drbg::new(seed);
-    (0..false_holds::case_count())
-        .map(|case| {
-            let case_seed = master.sub_seed();
-            let text = false_holds::generate(case_seed).proto.render(&[]);
-            let name = format!("case {case}, seed {}", false_holds::hex(&case_seed));
-            (name, text)
+    let (seed, count) = (false_holds::env_seed(), false_holds::case_count());
+    let derivable = false_holds::derivable(seed, count).into_iter();
+    (derivable.chain(false_holds::compromised(seed, count)))
+        .map(|drawn| {
+            let (shape, seed) = (drawn.case.shape, false_holds::hex(&drawn.seed));
+            let name = format!("case {} ({shape}), seed {seed}", drawn.at);
+            (name, drawn.text())
         })
         .collect()
 }
