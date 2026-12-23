@@ -12,8 +12,7 @@ use milkybar_core::group::{self, twin};
 use milkybar_lang::value::Value;
 use milkybar_lang::{U256, ir, module, preview};
 use milkybar_lower::{LoweredSet, Manifest};
-use milkybar_proto::Generated;
-use milkybar_proto::drive::{self, Executor, Stop};
+use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_vm::{Event, HostError, Observer, Outcome, Profile, U256 as Word, VerifiedArtifact};
 use replay::{Frontend, on_both};
 
@@ -216,7 +215,6 @@ fn protocols() -> Vec<(String, String)> {
 
 struct Both<'a> {
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
-    record: &'a Generated,
     profile: Profile,
     runs: usize,
 }
@@ -235,9 +233,8 @@ impl Executor for Both<'_> {
         match compare(symbol, &set.artifact, entry, &words, p).expect("runs") {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
-                let tag = manifest.rejection_tag_from_output(origin, &output);
-                match tag.and_then(|tag| self.record.rejected(symbol, tag)) {
-                    Some(site) => Err(Stop::Reject(self.record.program_line(site.line))),
+                match manifest.rejection_tag_from_output(origin, &output) {
+                    Some(tag) => Err(Stop::Reject(Rejection::Tag(tag.clone()))),
                     None => Err(Stop::Fault("REVERT without a tag".into())),
                 }
             }
@@ -262,7 +259,6 @@ fn sessions(frontend: Frontend, name: &str, source: &str) -> usize {
                     .map(move |m| (m.symbol.as_str(), (set, m)))
             })
             .collect(),
-        record: &g,
         profile: profile(),
         runs: 0,
     };

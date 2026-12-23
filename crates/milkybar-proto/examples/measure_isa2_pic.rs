@@ -12,7 +12,7 @@ use milkybar_lang::stdlib::strip_tests;
 use milkybar_lang::value::Value;
 use milkybar_lower::{LoweredFunction, LoweredSet, Manifest, TEST_DRIVER_PREFIX};
 use milkybar_proto::artifact::Artifacts;
-use milkybar_proto::drive::{self, Executor, Stop};
+use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_vm::opcode::{
     CALL, JUMP, JUMPI, MSTORE, PUSH0, PUSH1, PUSH32, REVERT, info as raw_info,
 };
@@ -364,7 +364,6 @@ struct Exec<'a> {
     entries: HashMap<&'a str, (usize, &'a LoweredSet, &'a Manifest)>,
     io: Vec<Vec<(u64, u64)>>,
     rows: Vec<Row>,
-    source: &'a str,
     profile: Profile,
 }
 
@@ -393,7 +392,7 @@ impl Executor for Exec<'_> {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
                 match manifest.rejection_tag_from_output(origin, &output) {
-                    Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
+                    Some(tag) => Err(Stop::Reject(Rejection::Tag(tag.clone()))),
                     None => Err(fault("REVERT without a rejection tag".into())),
                 }
             }
@@ -435,7 +434,6 @@ fn measure_protocol(name: &str, text: &str, lib: &Lib) -> Option<(Vec<Row>, Vec<
         entries: HashMap::new(),
         io: Vec::new(),
         rows: Vec::new(),
-        source: &artifacts.source,
         profile,
     };
     for (at, (label, set)) in labelled.iter().enumerate() {

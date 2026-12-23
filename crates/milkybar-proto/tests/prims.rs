@@ -25,7 +25,7 @@ fn example(frontend: Frontend, name: &str) -> Root {
 }
 
 fn generate(root: &Root) -> Generated {
-    let (record, _) = root.numbered(&isa_2()).unwrap_or_else(|e| panic!("{e}"));
+    let (record, _) = root.lower(&isa_2()).unwrap_or_else(|e| panic!("{e}"));
     root.interpreted(&record).unwrap()
 }
 

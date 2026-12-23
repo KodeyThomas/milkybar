@@ -12,7 +12,7 @@ use milkybar_core::runtime::{self, Fault, Replay};
 use milkybar_core::term::Value;
 use milkybar_host::oracle::{RunOptions, RunReport};
 use milkybar_lang::InterpOptions;
-use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::artifact::{Artifacts, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Network, Session};
 use milkybar_proto::{AssertKind, Channel, Generated, Ty};
 use milkybar_vm::Profile;
@@ -368,7 +368,7 @@ impl Case<'_> {
 
 fn check(name: &str, root: &Root, vm: Option<&Profile>, n: &mut Flips) -> Result<(), String> {
     let profile = vm.cloned().unwrap_or_else(Profile::default_profile);
-    let (recorded, artifacts) = root.numbered(&profile)?;
+    let (recorded, artifacts) = root.lower(&profile)?;
     let g = if vm.is_some() {
         recorded
     } else {
@@ -387,7 +387,7 @@ fn check(name: &str, root: &Root, vm: Option<&Profile>, n: &mut Flips) -> Result
         proto: root.protocol(),
         g: &g,
         group: g.backend.profile.group,
-        vm: vm.map(|_| root.vm(&g, &artifacts, profile)),
+        vm: vm.map(|_| Box::new(Vm::new(&artifacts, profile)) as Box<dyn Executor + '_>),
         interp: root.interpreter(&g, options)?,
         encoder: match root {
             Root::Legacy(_) => Encoder::GeneratedText,
@@ -610,7 +610,7 @@ fn inverse_of_zero_traps() {
         let run = milkybar_host::oracle::run(root.protocol(), &options, &mut Recorder::new(1));
         assert!(run.is_err());
         let profile = Profile::researcher(1 << 40);
-        let (g, artifacts) = root.numbered(&profile).unwrap();
+        let (g, artifacts) = root.lower(&profile).unwrap();
         let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
         let mut interp = root.interpreter(&g, InterpOptions::default()).unwrap();
         let err = drive::run(&g, interp.as_mut(), &[[7; 64]], honest).unwrap_err();
@@ -619,8 +619,8 @@ fn inverse_of_zero_traps() {
             Frontend::Unified => "DivisionByZero",
         };
         assert!(err.contains(trap), "{err}");
-        let mut vm = root.vm(&g, &artifacts, profile);
-        let err = drive::run(&g, vm.as_mut(), &[[7; 64]], honest).unwrap_err();
+        let mut vm = Vm::new(&artifacts, profile);
+        let err = drive::run(&g, &mut vm, &[[7; 64]], honest).unwrap_err();
         assert!(err.contains("Trap"), "{err}");
     });
 }
@@ -664,9 +664,9 @@ fn secp256k1_identity_reverts(frontend: Frontend) {
         );
 
         let profile = Profile::researcher(1 << 40);
-        let (g, artifacts) = root.numbered(&profile).unwrap();
+        let (g, artifacts) = root.lower(&profile).unwrap();
         let interp = root.interpreter(&g, unlimited()).unwrap();
-        let execs = [interp, root.vm(&g, &artifacts, profile)];
+        let execs: [Box<dyn Executor>; 2] = [interp, Box::new(Vm::new(&artifacts, profile))];
         let mut draw = [0u8; 64];
         draw[47] = 5;
         for mut exec in execs {
@@ -709,9 +709,9 @@ fn secp256k1_import_of_the_identity_aborts(frontend: Frontend) {
     assert_eq!(replay.accepted[0], BTreeSet::from(["C".to_string()]));
 
     let profile = Profile::researcher(1 << 40);
-    let (g, artifacts) = root.numbered(&profile).unwrap();
+    let (g, artifacts) = root.lower(&profile).unwrap();
     let interp = root.interpreter(&g, unlimited()).unwrap();
-    let execs = [interp, root.vm(&g, &artifacts, profile)];
+    let execs: [Box<dyn Executor>; 2] = [interp, Box::new(Vm::new(&artifacts, profile))];
     let (mut a, mut c) = ([0u8; 64], [0u8; 64]);
     (a[47], c[47]) = (3, 4);
     for mut exec in execs {
