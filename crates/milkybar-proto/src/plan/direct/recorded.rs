@@ -1,10 +1,10 @@
+use milkybar_core::ast::{Expr, ExprKind, GoalKind, Ident, Protocol};
 use milkybar_lang::preview::{Checked, Claim, Goal as SourceGoal, Threat as SourceThreat};
 use milkybar_lang::{Diagnostic, Span, codes};
 
 use super::{Drawn, Plan};
-use crate::generate;
 use crate::plan::as_written;
-use crate::{Goal, Threat};
+use crate::{Goal, Leak, Threat};
 
 #[derive(Debug)]
 pub(crate) struct Recorded {
@@ -15,7 +15,7 @@ pub(crate) struct Recorded {
 
 impl Recorded {
     pub(super) fn new(plan: &Plan, checked: &Checked) -> Self {
-        let mut threat = generate::threat(&plan.engine_input);
+        let mut threat = threat(&plan.engine_input);
         if let Some(Threat {
             sessions,
             corrupt,
@@ -31,7 +31,7 @@ impl Recorded {
                 leak.after_step.iter_mut().for_each(as_written);
             }
         }
-        let mut goals = generate::goals(&plan.engine_input);
+        let mut goals = goals(&plan.engine_input);
         for goal in &mut goals {
             goal.roles.iter_mut().for_each(as_written);
             goal.vars.iter_mut().for_each(as_written);
@@ -53,6 +53,100 @@ impl Recorded {
             refused,
         }
     }
+}
+
+pub(crate) fn threat(proto: &Protocol) -> Option<Threat> {
+    let name = |i: &Ident| i.name.clone();
+    proto.threat.as_ref().map(|t| Threat {
+        sessions: t.sessions.iter().map(|(r, n)| (name(r), *n)).collect(),
+        network: t.network.as_ref().map(name),
+        passive: t.passive,
+        corrupt: t.corrupt.iter().map(name).collect(),
+        leaks: t
+            .leaks
+            .iter()
+            .map(|l| Leak {
+                owner: name(&l.owner),
+                var: name(&l.var),
+                after_step: l.after_step.as_ref().map(name),
+            })
+            .collect(),
+    })
+}
+
+fn names(e: &Expr, roles: &mut Vec<String>, vars: &mut Vec<String>) {
+    let add = |out: &mut Vec<String>, n: &str| {
+        if !out.iter().any(|v| v == n) {
+            out.push(n.to_string());
+        }
+    };
+    match &e.kind {
+        ExprKind::Ident(n) => add(vars, n),
+        ExprKind::Qualified { role, var } => {
+            add(roles, &role.name);
+            add(vars, &var.name);
+        }
+        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => names(expr, roles, vars),
+        ExprKind::Binary { left, right, .. } => {
+            names(left, roles, vars);
+            names(right, roles, vars);
+        }
+        ExprKind::Call { args, .. } => args.iter().for_each(|a| names(a, roles, vars)),
+        ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => {}
+    }
+}
+
+pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
+    let name = |i: &Ident| i.name.clone();
+    proto
+        .goals
+        .iter()
+        .map(|d| {
+            let goal = |kind, roles: &[&Ident], vars: &[&Ident]| Goal {
+                kind,
+                roles: roles.iter().map(|i| name(i)).collect(),
+                vars: vars.iter().map(|i| name(i)).collect(),
+                injective: false,
+                forward: false,
+                span: d.span,
+            };
+            match &d.kind {
+                GoalKind::Secrecy {
+                    owner,
+                    var,
+                    forward,
+                    ..
+                } => Goal {
+                    forward: *forward,
+                    ..goal("secrecy", &[owner], &[var])
+                },
+                GoalKind::Agreement {
+                    verifier,
+                    peer,
+                    vars,
+                    injective,
+                } => Goal {
+                    injective: *injective,
+                    ..goal(
+                        "agreement",
+                        &[verifier, peer],
+                        &vars.iter().collect::<Vec<_>>(),
+                    )
+                },
+                GoalKind::Soundness {
+                    verifier,
+                    owner,
+                    var,
+                } => goal("soundness", &[verifier, owner], &[var]),
+                GoalKind::ZeroKnowledge { owner, var } => goal("zero_knowledge", &[owner], &[var]),
+                GoalKind::Never { expr } => {
+                    let mut g = goal("never", &[], &[]);
+                    names(expr, &mut g.roles, &mut g.vars);
+                    g
+                }
+            }
+        })
+        .collect()
 }
 
 fn unrecorded_draw(drawn: &Drawn) -> Option<(&'static str, Span)> {

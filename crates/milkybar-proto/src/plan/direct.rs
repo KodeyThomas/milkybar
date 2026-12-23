@@ -1,5 +1,6 @@
+pub(crate) mod curve;
 mod event;
-mod recorded;
+pub(crate) mod recorded;
 mod replay;
 mod repr;
 mod size;
@@ -31,7 +32,6 @@ use super::{Action, Drawn, Global, Lifetime, Plan, Transition, Types, engine, in
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop, interpret};
 use crate::encoding::{Defect, Encoding};
-use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
     NOGROUP, Origin, Psk, Role, Slot, Ty, Var, slots_len,
@@ -44,6 +44,7 @@ use repr::{Offset, Source, Target};
 pub use size::Oversized;
 use stmt::Lowering;
 
+pub(crate) const CHECKED: &str = "the outcome of a protocol check is public";
 const PRODUCT: &str = "the product of a generator with a scalar is public";
 const INVERSE: &str = "`inv` shows only whether its operand is zero";
 const OPERATION: &str = "this operation of a declared primitive releases its result";
@@ -61,6 +62,14 @@ const UNLIMITED: InterpOptions = InterpOptions {
     call_depth: 256,
     isa: ISA_VERSION,
 };
+
+/// The name of a value in the state structure of a role.
+pub(crate) fn field(name: &str) -> String {
+    match name.strip_prefix('$') {
+        Some(rest) => format!("h_{rest}"),
+        None => format!("v_{name}"),
+    }
+}
 
 #[derive(Debug)]
 pub struct Direct<'p> {

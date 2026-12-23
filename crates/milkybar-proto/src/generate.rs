@@ -1,12 +1,12 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
-use std::sync::OnceLock;
 
 use milkybar_core::ast::*;
 use milkybar_core::span::{Diagnostic, Span};
-use milkybar_lang::U256;
 use milkybar_lang::value::Value;
 
+use crate::plan::direct::curve::{curve, points};
+use crate::plan::direct::field;
 use crate::*;
 
 #[path = "prims.rs"]
@@ -20,13 +20,6 @@ pub(crate) fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
         msg,
         span,
     ))
-}
-
-pub(crate) fn field(name: &str) -> String {
-    match name.strip_prefix('$') {
-        Some(rest) => format!("h_{rest}"),
-        None => format!("v_{name}"),
-    }
 }
 
 pub(crate) enum Op {
@@ -168,7 +161,8 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             span,
         );
     };
-    let (generators, consts, points) = generator_points(backend, &proto.groups)?;
+    let points = points(backend, &proto.groups)?;
+    let (generators, consts) = declare_generators(backend, &proto.groups, &points);
     let curve = curve(backend, &proto.groups, &points)?;
     let mut g = Gen {
         proto,
@@ -227,234 +221,23 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
     g.emit(consts, global, curve, &labels)
 }
 
-pub(crate) fn threat(proto: &Protocol) -> Option<Threat> {
-    let name = |i: &Ident| i.name.clone();
-    proto.threat.as_ref().map(|t| Threat {
-        sessions: t.sessions.iter().map(|(r, n)| (name(r), *n)).collect(),
-        network: t.network.as_ref().map(name),
-        passive: t.passive,
-        corrupt: t.corrupt.iter().map(name).collect(),
-        leaks: t
-            .leaks
-            .iter()
-            .map(|l| Leak {
-                owner: name(&l.owner),
-                var: name(&l.var),
-                after_step: l.after_step.as_ref().map(name),
-            })
-            .collect(),
-    })
-}
-
-fn names(e: &Expr, roles: &mut Vec<String>, vars: &mut Vec<String>) {
-    let add = |out: &mut Vec<String>, n: &str| {
-        if !out.iter().any(|v| v == n) {
-            out.push(n.to_string());
-        }
-    };
-    match &e.kind {
-        ExprKind::Ident(n) => add(vars, n),
-        ExprKind::Qualified { role, var } => {
-            add(roles, &role.name);
-            add(vars, &var.name);
-        }
-        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => names(expr, roles, vars),
-        ExprKind::Binary { left, right, .. } => {
-            names(left, roles, vars);
-            names(right, roles, vars);
-        }
-        ExprKind::Call { args, .. } => args.iter().for_each(|a| names(a, roles, vars)),
-        ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => {}
-    }
-}
-
-pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
-    let name = |i: &Ident| i.name.clone();
-    proto
-        .goals
-        .iter()
-        .map(|d| {
-            let goal = |kind, roles: &[&Ident], vars: &[&Ident]| Goal {
-                kind,
-                roles: roles.iter().map(|i| name(i)).collect(),
-                vars: vars.iter().map(|i| name(i)).collect(),
-                injective: false,
-                forward: false,
-                span: d.span,
-            };
-            match &d.kind {
-                GoalKind::Secrecy {
-                    owner,
-                    var,
-                    forward,
-                    ..
-                } => Goal {
-                    forward: *forward,
-                    ..goal("secrecy", &[owner], &[var])
-                },
-                GoalKind::Agreement {
-                    verifier,
-                    peer,
-                    vars,
-                    injective,
-                } => Goal {
-                    injective: *injective,
-                    ..goal(
-                        "agreement",
-                        &[verifier, peer],
-                        &vars.iter().collect::<Vec<_>>(),
-                    )
-                },
-                GoalKind::Soundness {
-                    verifier,
-                    owner,
-                    var,
-                } => goal("soundness", &[verifier, owner], &[var]),
-                GoalKind::ZeroKnowledge { owner, var } => goal("zero_knowledge", &[owner], &[var]),
-                GoalKind::Never { expr } => {
-                    let mut g = goal("never", &[], &[]);
-                    names(expr, &mut g.roles, &mut g.vars);
-                    g
-                }
-            }
-        })
-        .collect()
-}
-
-fn reference(b: &'static Backend) -> Result<&'static milkybar_lang::ir::Program, String> {
-    static PROGRAMS: [OnceLock<Result<milkybar_lang::ir::Program, String>>; 2] =
-        [OnceLock::new(), OnceLock::new()];
-    let slot = usize::from(b.adapter != RISTRETTO255.adapter);
-    PROGRAMS[slot]
-        .get_or_init(|| {
-            let src = format!(
-                "{}fn mbp_base() -> {point} {{ return {}; }}\nfn mbp_curve() -> [u256; 4] {{ return {}; }}\nfn mbp_affine(p: {point}) -> [u256; 2] {{ return {}; }}\nfn mbp_encode(p: {point}) -> [u8; {}] {{ return g::mbg_encode(p); }}\nfn mbp_generator(index: u64, curve: bytes, name: bytes) -> {point} {{ return g::mbg_generator(index, curve, name); }}\n",
-                b.imports(false),
-                b.base,
-                b.curve,
-                b.affine,
-                b.point_len,
-                point = b.point,
-            );
-            milkybar_lang::compile(&src).map_err(|d| d[0].message.clone())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-fn call(b: &'static Backend, name: &str, args: Vec<Value>) -> Option<Value> {
-    let opts = milkybar_lang::InterpOptions {
-        fuel: u64::MAX / 2,
-        ..Default::default()
-    };
-    milkybar_lang::call_function(reference(b).ok()?, name, args, &opts).ok()
-}
-
-fn words<const N: usize>(v: Option<Value>) -> Option<[U256; N]> {
-    let Some(Value::Array(items)) = v else {
-        return None;
-    };
-    let ints: Vec<U256> = items
-        .into_iter()
-        .map(|i| match i {
-            Value::Int(x) => Some(x),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
-    ints.try_into().ok()
-}
-
-pub(crate) fn declared_curve(b: &'static Backend, groups: &[GroupDecl]) -> Res<Curve> {
-    let (.., points) = generator_points(b, groups)?;
-    curve(b, groups, &points)
-}
-
-fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Curve> {
-    let span = groups.first().map_or(Span::new(0, 0), |g| g.span);
-    let [order, p, a, d] = words(call(b, "mbp_curve", vec![])).ok_or_else(|| {
-        Diagnostic::error(
-            milkybar_core::codes::NOT_COMPILABLE,
-            "could not evaluate the group's constants",
-            span,
-        )
-    })?;
-    let generators = groups
-        .iter()
-        .zip(points)
-        .enumerate()
-        .map(|(index, (g, point))| {
-            let failed = || {
-                Diagnostic::error(
-                    milkybar_core::codes::NOT_COMPILABLE,
-                    "could not evaluate this generator",
-                    g.span,
-                )
-            };
-            let affine = words(call(b, "mbp_affine", vec![point.clone()])).ok_or_else(failed)?;
-            let encoding = match call(b, "mbp_encode", vec![point.clone()]) {
-                Some(Value::Array(bytes)) => bytes
-                    .into_iter()
-                    .map(|v| match v {
-                        Value::Int(x) => x.to_u64().and_then(|n| u8::try_from(n).ok()),
-                        _ => None,
-                    })
-                    .collect::<Option<_>>(),
-                Some(Value::Bytes(bytes)) => Some(bytes),
-                _ => None,
-            }
-            .ok_or_else(failed)?;
-            Ok(Generator {
-                name: g.generator.name.clone(),
-                index,
-                affine,
-                encoding,
-            })
-        })
-        .collect::<Res<_>>()?;
-    Ok(Curve {
-        order,
-        shape: b.shape,
-        descriptor: [p, a, d],
-        generators,
-    })
-}
-
-fn generator_points(
-    b: &'static Backend,
+/// The name of each generator in the generated text, and the constants that define them.
+fn declare_generators(
+    b: &Backend,
     groups: &[GroupDecl],
-) -> Res<(HashMap<String, String>, String, Vec<Value>)> {
+    points: &[Value],
+) -> (HashMap<String, String>, String) {
     let curve = b.profile.group.spec().name;
     let mut names = HashMap::new();
     let mut consts = String::new();
-    let mut points = Vec::new();
-    for (i, g) in groups.iter().enumerate() {
+    for (i, (g, point)) in groups.iter().zip(points).enumerate() {
         let code = if i == 0 {
             b.base.to_string()
         } else {
             format!("MBP_GEN_{i}")
         };
-        if names.insert(g.generator.name.clone(), code).is_some() {
-            return reject(
-                format!("duplicate generator `{}`", g.generator.name),
-                g.generator.span,
-            );
-        }
-        let point = match i {
-            0 => call(b, "mbp_base", vec![]),
-            _ => call(
-                b,
-                "mbp_generator",
-                vec![
-                    Value::Int(U256::from_u64(i as u64)),
-                    Value::Bytes(curve.as_bytes().to_vec()),
-                    Value::Bytes(g.generator.name.as_bytes().to_vec()),
-                ],
-            ),
-        };
-        let Some(Value::Struct(coords)) = &point else {
-            return reject("could not evaluate this generator", g.span);
-        };
-        if i > 0 {
+        names.insert(g.generator.name.clone(), code);
+        if let (1.., Value::Struct(coords)) = (i, point) {
             let fields: Vec<String> = b
                 .coords
                 .iter()
@@ -476,9 +259,8 @@ fn generator_points(
                 fields.join(", ")
             );
         }
-        points.extend(point);
     }
-    Ok((names, consts, points))
+    (names, consts)
 }
 
 fn bytes_literal(s: &str) -> String {

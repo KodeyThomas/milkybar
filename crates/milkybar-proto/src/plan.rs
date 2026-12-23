@@ -1,6 +1,6 @@
 mod algebra;
 mod builtin;
-mod direct;
+pub(crate) mod direct;
 mod dump;
 mod engine;
 mod flow;
