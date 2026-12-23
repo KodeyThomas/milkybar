@@ -14,16 +14,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-      - run: cargo build --locked -p milkybar-cli
       - run: cargo build --release --locked -p milkybar-cli
-      - run: python3 .scratch-nesting/explore.py ${{ matrix.shard }} 3
+      - run: python3 .scratch-nesting/focus.py | tee nesting.txt
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
