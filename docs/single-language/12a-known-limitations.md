@@ -135,7 +135,7 @@ A protocol can check, run and still not be analysed. The tables separate the two
 | A goal that depends on ECDSA or on a decapsulation failure of ML-KEM | Never `HOLDS` | [Y11](SPEC.md#declared-primitives), C143 |
 | An attack that cannot be replayed on the VM because a scheme has no implementation | `UNKNOWN` | Y11 |
 
-The engine input holds scalars, points, `Bytes<N>`, counters, declared primitives and their hashes, comparisons and boolean literals. A module function can compute with these if its body is a sequence of `let` bindings and a `return`.
+The engine input holds scalars, points, `Bytes<N>`, counters, declared primitives and their hashes, comparisons and boolean literals. A module function can compute with these if its body is a sequence of `let` bindings and a `return`. `scan` cannot read a call of one in a `verify` block or in `never`, so every goal is `UNSUPPORTED`. Bind the result in a step instead.
 
 ## Limits
 

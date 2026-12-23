@@ -405,6 +405,100 @@ fn a_broken_binding_is_not_reported_again_by_a_goal() {
     assert_eq!(found(&source), expected);
 }
 
+const FUNCTIONS: &str = "import \"std/ed25519.mb\" as ed;
+fn eq(a: Scalar, b: Scalar) -> bool { return a == b; }
+fn twice(a: Scalar) -> Scalar { return a + a; }
+fn outer(a: Scalar) -> bool { return eq(twice(a), a); }
+fn asserted(a: Scalar) { assert a == a; }
+fn part(n: u8) -> bool { return 1 / n == 1; }
+";
+
+/// Loads `condition` in `never` and in a global check, after `functions`.
+fn in_both_places(functions: &str, condition: &str) -> [String; 2] {
+    [
+        changed(SECRECY, &format!("goal never {{ {condition} }};")),
+        changed(
+            "    threat {",
+            &format!("verify {{ assert {condition}; }} threat {{"),
+        ),
+    ]
+    .map(|protocol| format!("{functions}{protocol}"))
+}
+
+#[test]
+fn c122_a_function_can_be_called_in_never_as_in_the_global_check() {
+    for condition in [
+        "eq(Prover.x, Verifier.c)",
+        "twice(Prover.x) == Verifier.c",
+        "eq(twice(Prover.x), Verifier.c)",
+        "outer(Prover.x)",
+        "ed::eq32([1; 32], b\"a\")",
+        "part(0)",
+    ] {
+        for source in in_both_places(FUNCTIONS, condition) {
+            assert_eq!(found(&source), [], "{source}");
+        }
+    }
+}
+
+#[test]
+fn c122_a_wrong_call_in_never_is_refused_as_in_the_global_check() {
+    for (condition, stage, code, at) in [
+        ("eq(Prover.x)", Stage::Type, codes::ARITY, "eq(Prover.x)"),
+        (
+            "eq(Prover.x, Prover.X)",
+            Stage::Type,
+            codes::TYPE_MISMATCH,
+            "Prover.X",
+        ),
+        (
+            "asserted(Prover.x)",
+            Stage::Type,
+            codes::TYPE_MISMATCH,
+            "asserted(Prover.x)",
+        ),
+        (
+            "twice(Prover.x)",
+            Stage::Type,
+            codes::FIELD_MISMATCH,
+            "twice(Prover.x)",
+        ),
+        (
+            "eq(x, Verifier.c)",
+            Stage::Resolve,
+            codes::UNKNOWN_NAME,
+            "x",
+        ),
+        (
+            "missing(Prover.x)",
+            Stage::Resolve,
+            codes::UNKNOWN_NAME,
+            "missing(Prover.x)",
+        ),
+        (
+            "ed::missing(Prover.x)",
+            Stage::Resolve,
+            codes::UNKNOWN_NAME,
+            "ed::missing(Prover.x)",
+        ),
+        (
+            "eq(Prover.x, random(Scalar))",
+            Stage::Secrecy,
+            codes::RANDOM_PLACEMENT,
+            "random(Scalar)",
+        ),
+    ] {
+        for source in in_both_places(FUNCTIONS, condition) {
+            assert_eq!(found(&source), [(stage, code, at)], "{source}");
+        }
+    }
+    let draws = "fn fresh(a: Scalar) -> bool { return a == random(Scalar); }\n";
+    for source in in_both_places(draws, "fresh(Prover.x)") {
+        let expected = [(Stage::Effects, codes::EFFECT, "random(Scalar)")];
+        assert_eq!(found(&source), expected, "{source}");
+    }
+}
+
 #[test]
 fn c122_the_condition_of_never_follows_the_global_check() {
     for (condition, stage, code, at) in [
