@@ -19,6 +19,8 @@ use milkybar_core::attack::{
     AttackOptions, AttackReport, MAX_ATTACK_WORK, MAX_SECRECY_EXTRA, Verdict,
 };
 pub use milkybar_core::drbg::{SEED_ALGORITHM, Sha256CtrDrbg};
+use milkybar_lang::{module, preview, secrecy};
+use milkybar_proto::plan::{Program, as_written};
 
 pub const MODEL_PATH: &str = "models/legacy-v1.json";
 pub const MANIFEST_PATH: &str = "models/legacy-v1/evidence.json";
@@ -56,6 +58,7 @@ fn err(msg: impl Into<String>) -> RecordError {
 pub struct RecordOptions {
     pub root: PathBuf,
     pub source_rel: String,
+    pub unified: bool,
     pub goal_index: usize,
     pub budget: usize,
     pub master: [u8; 32],
@@ -148,6 +151,63 @@ struct SettingsInfo {
     leaks: Vec<String>,
 }
 
+fn legacy_protocol(source: &str) -> Result<Protocol, RecordError> {
+    milkybar_core::parser::parse_str(source).map_err(|diags| {
+        err(format!(
+            "source parse failed: {} diagnostic(s)",
+            diags.len()
+        ))
+    })
+}
+
+/// The engine input of a unified root. A certificate binds one source file, so the root can import
+/// nothing.
+fn unified_protocol(path: &str, source: &str) -> Result<Protocol, RecordError> {
+    if preview::imports(source).is_ok_and(|imports| !imports.is_empty()) {
+        return Err(err(
+            "the source imports a module, which a certificate does not bind",
+        ));
+    }
+    let failed = |count: usize| err(format!("source check failed: {count} diagnostic(s)"));
+    let loaded = preview::check(path, |wanted| {
+        if wanted == path {
+            Some(source.to_string())
+        } else {
+            module::std_file(wanted)
+        }
+    });
+    let checked = loaded.checked.map_err(|diags| failed(diags.len()))?;
+    let mut diagnostics = checked.program.warnings.len();
+    diagnostics += secrecy::check(&checked.audited()).len();
+    let program = Program::new(path, loaded.sources, checked)
+        .map_err(|rejected| failed(rejected.diagnostics.len()))?;
+    let plan = program
+        .plan()
+        .ok_or_else(|| err("the source has no protocol, or one with handlers"))?;
+    if let Some(first) = plan.unrepresented.first() {
+        return Err(err(format!(
+            "no analysis exists for {} in this protocol",
+            first.construct
+        )));
+    }
+    diagnostics += plan.warnings.len();
+    if diagnostics > 0 {
+        return Err(unclean(diagnostics));
+    }
+    Ok(plan.engine_input.clone())
+}
+
+fn unclean(diagnostics: usize) -> RecordError {
+    err(format!(
+        "static analysis is not clean ({diagnostics} diagnostic(s)); refusing to record"
+    ))
+}
+
+fn source_name(mut name: String) -> String {
+    as_written(&mut name);
+    name
+}
+
 fn settings_for(proto: &Protocol) -> SettingsInfo {
     let mut sessions = 1usize;
     let mut passive = false;
@@ -159,10 +219,10 @@ fn settings_for(proto: &Protocol) -> SettingsInfo {
         }
         passive = t.passive;
         for c in &t.corrupt {
-            corrupt.insert(c.name.clone());
+            corrupt.insert(source_name(c.name.clone()));
         }
         for l in &t.leaks {
-            leaks.insert(format!("{}.{}", l.owner.name, l.var.name));
+            leaks.insert(source_name(format!("{}.{}", l.owner.name, l.var.name)));
         }
     }
     SettingsInfo {
@@ -244,21 +304,20 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
     let source_digest = sha256_bytes(&source_bytes);
     let source_sha256 = hex_of_digest(&source_digest);
 
-    let ast = milkybar_core::parser::parse_str(&source).map_err(|diags| {
-        err(format!(
-            "source parse failed: {} diagnostic(s)",
-            diags.len()
-        ))
-    })?;
+    let ast = if options.unified {
+        unified_protocol(&options.source_rel, &source)?
+    } else {
+        legacy_protocol(&source)?
+    };
+    if ast.groupless() {
+        return Err(err("a protocol without a group cannot be recorded"));
+    }
     milkybar_core::group::require_legacy(&ast, "record")
         .map_err(|d| err(d.render(&source_path.display().to_string(), &source)))?;
     let diagnostics = milkybar_core::analyzer::analyze(&ast);
     let static_analysis_clean = diagnostics.is_empty();
     if !static_analysis_clean {
-        return Err(err(format!(
-            "static analysis is not clean ({} diagnostic(s)); refusing to record",
-            diagnostics.len()
-        )));
+        return Err(unclean(diagnostics.len()));
     }
     let goal = ast
         .goals
