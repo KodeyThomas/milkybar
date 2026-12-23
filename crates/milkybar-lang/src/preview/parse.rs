@@ -13,6 +13,7 @@ mod role;
 mod setup;
 mod stmt;
 mod traits;
+mod types;
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -32,12 +33,13 @@ use crate::preview::helper::Helper;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
-use crate::{codes, constant, lexer, parser, token};
+use crate::{codes, constant, lexer};
 
 use family::steps_and_family;
 use group::Algorithms;
 use helper::Effects;
 pub(super) use traits::Impl;
+use types::TypePrefix;
 
 const RESERVED: &[&str] = &[
     "import",
@@ -95,42 +97,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
     for token in &mut tokens {
         token.span = shift(token.span);
     }
-    let roles = vec![TokenRole::default(); tokens.len()];
-    let mut parser = Parser {
-        source,
-        base,
-        tokens,
-        pos: 0,
-        names: HashSet::new(),
-        errors: Vec::new(),
-        depth: 0,
-        returns: false,
-        in_protocol: false,
-        in_helper: false,
-        event_driven: false,
-        in_handler: false,
-        module: Module {
-            imports: Vec::new(),
-            fields: Vec::new(),
-            aliases: Vec::new(),
-            structs: Vec::new(),
-            consts: Vec::new(),
-            funcs: Vec::new(),
-            traits: Vec::new(),
-            impls: Vec::new(),
-            properties: Vec::new(),
-            tests: Vec::new(),
-            templates: Vec::new(),
-            protocol: None,
-            extents: Vec::new(),
-            unsupported: Vec::new(),
-            misnamed: Vec::new(),
-            hashes: false,
-            counters: false,
-            helpers: Vec::new(),
-            roles,
-        },
-    };
+    let mut parser = Parser::new(source, base, tokens);
     if let Err(error) = parser.module() {
         parser.errors.push(error);
     }
@@ -248,46 +215,6 @@ fn binary_operator(op: scan::BinOp) -> Option<BinOp> {
     })
 }
 
-fn type_token(token: &Token<'_>) -> Result<Option<token::Token>, Diagnostic> {
-    use token::TokenKind as Kind;
-
-    let at = span(token.span);
-    let kind = match &token.kind {
-        TokenKind::Ident(name) if name == "as" => Kind::As,
-        TokenKind::Ident(name) => Kind::Ident(name.clone()),
-        TokenKind::Int { .. } | TokenKind::Hex { .. } => {
-            let (value, suffix) = integer(token)?;
-            Kind::Int { value, suffix }
-        }
-        TokenKind::LParen => Kind::LParen,
-        TokenKind::RParen => Kind::RParen,
-        TokenKind::LBracket => Kind::LBracket,
-        TokenKind::RBracket => Kind::RBracket,
-        TokenKind::Lt => Kind::Lt,
-        TokenKind::Gt => Kind::Gt,
-        TokenKind::Ge => Kind::Ge,
-        TokenKind::Comma => Kind::Comma,
-        TokenKind::ColonColon => Kind::ColonColon,
-        TokenKind::Semicolon => Kind::Semicolon,
-        TokenKind::Plus => Kind::Plus,
-        TokenKind::Minus => Kind::Minus,
-        TokenKind::Star => Kind::Star,
-        TokenKind::Slash => Kind::Slash,
-        TokenKind::Percent => Kind::Percent,
-        TokenKind::PlusPercent => Kind::PlusPercent,
-        TokenKind::MinusPercent => Kind::MinusPercent,
-        TokenKind::StarPercent => Kind::StarPercent,
-        TokenKind::Shl => Kind::Shl,
-        TokenKind::Shr => Kind::Shr,
-        TokenKind::And => Kind::And,
-        TokenKind::Or => Kind::Or,
-        TokenKind::Xor => Kind::Xor,
-        TokenKind::Not => Kind::Not,
-        _ => return Ok(None),
-    };
-    Ok(Some(token::Token::new(kind, at)))
-}
-
 fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
     let is_bytes = matches!(token.kind, TokenKind::Bytes(_));
     let mut chars = token.text.char_indices();
@@ -385,6 +312,47 @@ struct Parser<'s> {
     module: Module,
 }
 
+impl<'s> Parser<'s> {
+    fn new(source: &'s str, base: usize, tokens: Vec<Token<'s>>) -> Self {
+        let roles = vec![TokenRole::default(); tokens.len()];
+        Self {
+            source,
+            base,
+            tokens,
+            pos: 0,
+            names: HashSet::new(),
+            errors: Vec::new(),
+            depth: 0,
+            returns: false,
+            in_protocol: false,
+            in_helper: false,
+            event_driven: false,
+            in_handler: false,
+            module: Module {
+                imports: Vec::new(),
+                fields: Vec::new(),
+                aliases: Vec::new(),
+                structs: Vec::new(),
+                consts: Vec::new(),
+                funcs: Vec::new(),
+                traits: Vec::new(),
+                impls: Vec::new(),
+                properties: Vec::new(),
+                tests: Vec::new(),
+                templates: Vec::new(),
+                protocol: None,
+                extents: Vec::new(),
+                unsupported: Vec::new(),
+                misnamed: Vec::new(),
+                hashes: false,
+                counters: false,
+                helpers: Vec::new(),
+                roles,
+            },
+        }
+    }
+}
+
 impl Parser<'_> {
     fn kind(&self) -> &TokenKind {
         &self.tokens[self.pos.min(self.tokens.len() - 1)].kind
@@ -471,50 +439,12 @@ impl Parser<'_> {
     }
 
     fn type_at(&mut self, start: usize) -> Result<(Type, usize), Diagnostic> {
-        let mut tokens = Vec::new();
-        let mut depth = 0usize;
-        let mut angles = 0usize;
-        let mut next = start;
-        let mut ends = Vec::new();
-        while let Some(token) = self.tokens.get(next) {
-            match token.kind {
-                TokenKind::Gt | TokenKind::Ge | TokenKind::Shr if angles == 0 && depth == 0 => {
-                    break;
-                }
-                TokenKind::Lt => angles += 1,
-                TokenKind::Gt | TokenKind::Ge => angles = angles.saturating_sub(1),
-                TokenKind::Shr => angles = angles.saturating_sub(2),
-                TokenKind::Comma if angles == 0 => break,
-                TokenKind::LBracket | TokenKind::LParen => depth += 1,
-                TokenKind::RBracket | TokenKind::RParen | TokenKind::Semicolon if depth == 0 => {
-                    break;
-                }
-                TokenKind::RBracket | TokenKind::RParen => depth -= 1,
-                _ => {}
-            }
-            let read = match self.declared_type(next) {
-                Some(declared) => Some((declared, next + 3)),
-                None => type_token(token)?.map(|token| (token, next + 1)),
-            };
-            let Some((token, end)) = read else {
-                break;
-            };
-            tokens.push(token);
-            ends.push(end);
-            next = end;
-        }
-        let end = &self.tokens[next.min(self.tokens.len() - 1)];
-        tokens.push(token::Token::new(token::TokenKind::Eof, span(end.span)));
-        let parser::TypePrefix { ty, len, splits } =
-            parser::parse_type_prefix(&tokens).map_err(|errors| {
-                let mut error = errors.into_iter().next().expect("a type has an error");
-                if let Some(expected) = error.message.strip_suffix(", found end of file") {
-                    error.message = expected.to_string();
-                }
-                error
-            })?;
-        let mut at = tokens[0].span.merge(tokens[len - 1].span);
-        let next = ends[len - 1];
+        let TypePrefix {
+            ty,
+            span: mut at,
+            next,
+            splits,
+        } = self.type_prefix(start)?;
         self.mark_type(start, next);
         if splits {
             at.end = self.split_angle(next);
