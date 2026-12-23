@@ -1,3 +1,6 @@
+[profile.workspace.junit]
+path = "junit.xml"
+
 [[profile.sweeps.overrides]]
 filter = '''
     binary_id(milkybar-proto::differential)
