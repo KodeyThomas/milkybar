@@ -300,16 +300,6 @@ error: cannot fuzz: role Alice receives no wire message
 error: cannot fuzz: role Bob receives no wire message
 == corpus/dh_static_key.mb --role Bob --unchecked: 3
 error: cannot fuzz: role Bob receives no wire message
-== corpus/dh_static_key.mb --role secrets to attacker knowledge), a and b are known and a*B = a*b*G is
-//     derivable, so the old session key is recomputable: no forward secrecy.
-// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, secrecy HOLDS,
-//   secrecy forward VIOLATED.
-protocol DHStaticKey: 1
-== corpus/dh_static_key.mb --role secrets to attacker knowledge), a and b are known and a*B = a*b*G is
-//     derivable, so the old session key is recomputable: no forward secrecy.
-// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, secrecy HOLDS,
-//   secrecy forward VIOLATED.
-protocol DHStaticKey --unchecked: 1
 == corpus/dh_unauth.mb --role Alice: 0
 fuzz DHUnauth role Alice seed 0x0: exchange.B (Point)
   60 cases, 18 accepted, 0 finding(s)
@@ -491,30 +481,6 @@ fuzz NonceReuseCrossSession role Prover seed 0x0: challenge.c (Scalar)
 == corpus/nonce_reuse_cross_session_role.mb --role Verifier --unchecked: 0
 fuzz NonceReuseCrossSession role Verifier seed 0x0: commit.R (Point), respond.s (Scalar)
   60 cases, 0 accepted, 0 finding(s)
-== corpus/nonce_reuse_cross_session_role.mb --role level, so it is a long-term
-//   value reused across the two declared sessions (sessions Prover=2, Verifier=2).
-//   Session transcripts are R = k*G (same R in both), fresh challenges c1 != c2, and
-//   responses s1 = k + c1*x and s2 = k + c2*x.
-//   Expected verdict — secrecy Prover.x: VIOLATED. Subtracting responses cancels the reused
-//     nonce: s1 - s2 = (c1 - c2)*x, so x = (s1 - s2)/(c1 - c2) from public wire values.
-//   Check expectation — check: REJECT (nonce reuse: one nonce masks two separate session
-//     outputs across declared sessions). The static analyzer tracks nonce use syntactically
-//     within a single binding/run and may accept role-level cross-session reuse; if it
-//     accepts, that is a missed nonce-reuse bug (classified in RESULTS.md).
-// Expected engine: check accept (gap) / secrecy VIOLATED (confirmed concrete).
-protocol NonceReuseCrossSession: 1
-== corpus/nonce_reuse_cross_session_role.mb --role level, so it is a long-term
-//   value reused across the two declared sessions (sessions Prover=2, Verifier=2).
-//   Session transcripts are R = k*G (same R in both), fresh challenges c1 != c2, and
-//   responses s1 = k + c1*x and s2 = k + c2*x.
-//   Expected verdict — secrecy Prover.x: VIOLATED. Subtracting responses cancels the reused
-//     nonce: s1 - s2 = (c1 - c2)*x, so x = (s1 - s2)/(c1 - c2) from public wire values.
-//   Check expectation — check: REJECT (nonce reuse: one nonce masks two separate session
-//     outputs across declared sessions). The static analyzer tracks nonce use syntactically
-//     within a single binding/run and may accept role-level cross-session reuse; if it
-//     accepts, that is a missed nonce-reuse bug (classified in RESULTS.md).
-// Expected engine: check accept (gap) / secrecy VIOLATED (confirmed concrete).
-protocol NonceReuseCrossSession --unchecked: 1
 == corpus/okamoto.mb --role Prover: 0
 fuzz Okamoto role Prover seed 0x0: challenge.c (Scalar)
   60 cases, 43 accepted, 0 finding(s)
@@ -661,14 +627,6 @@ fuzz ReflectionTagConfirmation role Bob seed 0x0: respond.tA (Bytes)
 == corpus/reflection_tag_confirmation.mb --role Bob --unchecked: 0
 fuzz ReflectionTagConfirmation role Bob seed 0x0: respond.tA (Bytes)
   60 cases, 0 accepted, 0 finding(s)
-== corpus/reflection_tag_confirmation.mb --role binding in the tag.
-//   Expected verdict — secrecy Alice.a / Bob.b / Alice.K_a: HOLDS. Only points and keyed
-//     hash tags are sent; no scalar or DH shared secret is derivable from them.
-//   Expected verdict — agreement Bob accepts with Alice on: 1
-== corpus/reflection_tag_confirmation.mb --role binding in the tag.
-//   Expected verdict — secrecy Alice.a / Bob.b / Alice.K_a: HOLDS. Only points and keyed
-//     hash tags are sent; no scalar or DH shared secret is derivable from them.
-//   Expected verdict — agreement Bob accepts with Alice on --unchecked: 1
 == corpus/replay_fiat_shamir.mb --role Prover: 3
 error: cannot fuzz: role Prover receives no wire message
 == corpus/replay_fiat_shamir.mb --role Prover --unchecked: 3
@@ -805,20 +763,6 @@ fuzz WeakFiatShamir role Verifier seed 0x0: prove.X (Point), prove.R (Point), pr
 == corpus/weak_fiat_shamir.mb --role Verifier --unchecked: 0
 fuzz WeakFiatShamir role Verifier seed 0x0: prove.X (Point), prove.R (Point), prove.s (Scalar)
   60 cases, 0 accepted, 0 finding(s)
-== corpus/weak_fiat_shamir.mb --role with
-//     a programmed oracle and extracts x from two honest transcripts; it does not model
-//     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS
-//     (mismatch with ground truth VIOLATED; classified (a) in RESULTS.md).
-// Expected milkybar on current main: check accepts; secrecy HOLDS, soundness HOLDS
-//   (ground truth VIOLATED).
-protocol WeakFiatShamir: 1
-== corpus/weak_fiat_shamir.mb --role with
-//     a programmed oracle and extracts x from two honest transcripts; it does not model
-//     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS
-//     (mismatch with ground truth VIOLATED; classified (a) in RESULTS.md).
-// Expected milkybar on current main: check accepts; secrecy HOLDS, soundness HOLDS
-//   (ground truth VIOLATED).
-protocol WeakFiatShamir --unchecked: 1
 == corpus/weak_fs_alias_challenge.mb --role Prover: 3
 error: cannot fuzz: role Prover receives no wire message
 == corpus/weak_fs_alias_challenge.mb --role Prover --unchecked: 3
@@ -1662,20 +1606,6 @@ error: cannot fuzz: role Client receives no wire message
 error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
 == primitives/psk_channel.mb --role Server --unchecked: 3
 error: cannot fuzz: recorded draw for `Client.n#0` is Bytes<12>, not E.Nonce
-== primitives/psk_channel.mb --role is corrupt.
-//   secrecy Client.m: HOLDS, decrypting c needs k.
-//   secrecy Client.k: HOLDS, k is on no wire and in no corrupt role.
-//   secrecy Server.m: HOLDS, Server decrypts either an honest c (whose m is
-//     secret) or aborts: forging a ciphertext under k needs k.
-// Expected milkybar: HOLDS, HOLDS, HOLDS.
-protocol PskChannel: 1
-== primitives/psk_channel.mb --role is corrupt.
-//   secrecy Client.m: HOLDS, decrypting c needs k.
-//   secrecy Client.k: HOLDS, k is on no wire and in no corrupt role.
-//   secrecy Server.m: HOLDS, Server decrypts either an honest c (whose m is
-//     secret) or aborts: forging a ciphertext under k needs k.
-// Expected milkybar: HOLDS, HOLDS, HOLDS.
-protocol PskChannel --unchecked: 1
 == primitives/psk_corrupt.mb --role Client: 3
 error: cannot fuzz: role Client receives no wire message
 == primitives/psk_corrupt.mb --role Client --unchecked: 3

@@ -233,6 +233,7 @@ fn same_fuzzing(frozen: &Frozen, name: &str) -> usize {
     let text = std::fs::read_to_string(repo_root().join(old)).unwrap();
     let mut roles: Vec<&str> = (text.split("role ").skip(1))
         .filter_map(|rest| rest.split_once(" {").map(|(role, _)| role.trim()))
+        .filter(|role| role.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .collect();
     roles.sort_unstable();
     roles.dedup();

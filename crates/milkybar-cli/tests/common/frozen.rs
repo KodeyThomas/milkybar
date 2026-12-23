@@ -20,7 +20,8 @@ impl Display for Record {
 }
 
 /// What the legacy frontend gave for the old text of each root. A section starts with
-/// `== ROOT OPTIONS: EXIT`. No test writes these files, so that no other frontend can.
+/// `== ROOT OPTIONS: EXIT`. No test writes these files, so that no other frontend can, and
+/// `provenance.txt` names the compiler.
 pub struct Frozen {
     path: String,
     pub records: BTreeMap<String, Record>,
