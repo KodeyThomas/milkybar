@@ -41,6 +41,7 @@ FALLBACK_SECONDS = {
     "milkybar-symvm::lockstep": 50,
     "milkybar-host::differential": 20,
     "milkybar-cli::conversion": 280,
+    "milkybar-symvm::mutations": 250,
     "milkybar-proto::core_inputs": 210,
     "milkybar-symvm::direct": 170,
     "milkybar-symvm::runs": 160,
