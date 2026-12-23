@@ -2,7 +2,8 @@ use milkybar_lang::preview::{Checked, Loaded, check};
 use milkybar_lang::property::{Case, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
-    Diagnostic, InterpOptions, Outcome, U256, codes, contract, pretty_program, run_tests, secrecy,
+    Diagnostic, InterpOptions, Outcome, Span, U256, codes, contract, pretty_program, run_tests,
+    secrecy,
 };
 
 const TYPES: &str = "
@@ -158,6 +159,54 @@ fn rejects(files: &[(&str, &str)], code: &str, site: &str) -> Diagnostic {
     let found = &files[0].1[error.span.start..error.span.end];
     assert_eq!(found, site, "{}: {error:?}", files[0].1);
     error.clone()
+}
+
+#[test]
+fn c91_the_subject_of_a_match_is_a_sink_in_an_imported_function() {
+    let library = "pub enum Shape { Empty, Line(u64) }
+        pub fn is_line(s: Shape) -> bool {
+            return match s { Shape::Line(n) => true, Shape::Empty => false };
+        }
+        pub fn through(s: Shape) -> bool { return is_line(s); }";
+    for (call, calls) in [
+        (
+            "lib::is_line(lib::Shape::Line(x))",
+            Some("lib.mb::is_line(s)"),
+        ),
+        (
+            "lib::through(lib::Shape::Line(x))",
+            Some("lib.mb::through(s) -> lib.mb::is_line(s)"),
+        ),
+        ("lib::through(lib::Shape::Line(p))", None),
+        (
+            "lib::through(declassify(lib::Shape::Line(x), \"sent\"))",
+            None,
+        ),
+    ] {
+        let main = format!(
+            "import \"lib.mb\" as lib;
+            fn f(x: secret u64, p: u64) -> bool {{ return {call}; }}
+            test \"runs\" {{ assert f(3, 4) && !lib::through(lib::Shape::Empty); }}"
+        );
+        let checked = passes(&[("main.mb", &main), ("lib.mb", library)]);
+        let found = secrecy::check(&checked.audited());
+        let Some(calls) = calls else {
+            assert_eq!(found, [], "{call}");
+            continue;
+        };
+        let [error] = found.as_slice() else {
+            panic!("{call}: {found:?}");
+        };
+        assert_eq!(error.code, codes::SECRET_IN_CALLEE, "{error:?}");
+        assert_eq!(&main[error.span.start..error.span.end], call, "{error:?}");
+        let related: Vec<_> = (error.notes.iter())
+            .filter_map(|(note, at)| at.map(|at| (note.as_str(), at)))
+            .collect();
+        let note = format!("{calls} -> the subject of `match` in `lib.mb::is_line`");
+        let subject = main.len() + 1 + library.find("s { Shape::Line").unwrap();
+        let site = Span::new(subject, subject + 1);
+        assert_eq!(related, [(note.as_str(), site)], "{error:?}");
+    }
 }
 
 fn changed(from: &str, to: &str) -> String {
