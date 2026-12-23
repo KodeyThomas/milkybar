@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
-use milkybar_lang::preview::{self, FunctionId, ParsedModule, Symbol};
+use milkybar_lang::preview::{self, FunctionId, ModuleText, ParsedModule, Symbol};
+use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{SourceMap, Span};
 use milkybar_proto::plan::Program;
 use milkybar_source::scan::{TokenKind, scan};
@@ -8,6 +9,7 @@ use milkybar_source::{Column, Diagnostic, FileSpan, Severity, SourceId, Stage, l
 
 use super::position::{Encoding, Lines};
 use crate::json::Json;
+use crate::root::Unread;
 use crate::unified::{plain_check, unread};
 
 /// What `check` finds in one root, and the names that it resolves there.
@@ -16,7 +18,7 @@ pub struct Root {
     program: Result<Program, SourceMap>,
     lines: Vec<Lines>,
     pub findings: Vec<Diagnostic>,
-    /// Whether the root or an import was not found.
+    /// Whether the root or an import could not be read.
     pub incomplete: bool,
     modules: Vec<ParsedModule>,
     declarations: Vec<Span>,
@@ -28,19 +30,21 @@ pub fn is_embedded(path: &str) -> bool {
 }
 
 impl Root {
-    pub fn check(path: &str, mut source: impl FnMut(&str) -> Result<String, String>) -> Self {
+    pub fn check(path: &str, mut source: impl FnMut(&str) -> Result<String, Unread>) -> Self {
         let mut incomplete = false;
         let mut unreadable = None;
-        let mut loaded = preview::check(path, |file| match source(file) {
-            Ok(text) => Some(text),
-            Err(message) => {
-                incomplete = true;
-                if file == path {
-                    unreadable = Some(message);
+        let mut loaded =
+            preview::check_within(path, DEFAULT_INTEGER_BITS, |file| match source(file) {
+                Ok(text) => ModuleText::Found(text),
+                Err(unread) => {
+                    incomplete = true;
+                    if file == path {
+                        unreadable = Some(unread.message);
+                        return ModuleText::Missing;
+                    }
+                    unread.into()
                 }
-                None
-            }
-        });
+            });
         let modules = std::mem::take(&mut loaded.modules);
         let (functions, calls) = loaded.resolved().unwrap_or_default();
         let declarations = functions.iter().map(|f| f.span).collect();

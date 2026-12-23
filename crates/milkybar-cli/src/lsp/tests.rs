@@ -823,6 +823,30 @@ fn a_target_is_checked_with_the_open_text_of_what_it_loads() {
 }
 
 #[test]
+fn an_import_that_is_not_utf8_is_shown_at_the_import_until_it_is_open() {
+    let disk = Workspace::new("import-not-utf8");
+    let approval = &disk.write("approval.mb", APPROVAL);
+    let rules = &disk.write("rules.mb", RULES);
+    let wrong = [RULES.as_bytes(), b"// caf\xe9\n"].concat();
+    fs::write(disk.0.join("rules.mb"), wrong).unwrap();
+    let session = in_steps(vec![
+        &|| vec![initialize_in(&disk.uri())],
+        &|| vec![open(approval, APPROVAL), symbols(1, approval)],
+        &|| vec![open(rules, RULES), symbols(2, rules)],
+    ]);
+    let [error] = session.shown(approval, 1) else {
+        panic!("one finding")
+    };
+    assert_eq!(text_of(error, "code"), "L0463");
+    let message = text_of(error, "message");
+    assert!(message.starts_with("failed to read "), "{message}");
+    assert!(message.contains("rules.mb: ") && message.contains("UTF-8"));
+    let range = error.get("range").unwrap();
+    assert_eq!(selected(APPROVAL, range, Utf16), "import");
+    assert!(session.shown(approval, 2).is_empty());
+}
+
+#[test]
 fn a_refused_project_file_is_shown_once_and_read_again() {
     let disk = Workspace::new("refused");
     let wrong = "test \"t\" { assert x; }";

@@ -57,6 +57,7 @@ pub const UNUSED_IMPORT: &str = "L0450";
 pub const UNUSED_ITEM: &str = "L0451";
 pub const DUPLICATE_MODULE: &str = "L0452";
 pub const UNSUPPORTED: &str = "L0460";
+pub const UNREADABLE_FILE: &str = "L0463";
 pub const EFFECT: &str = "L0464";
 
 pub const GOAL_SYNTAX: &str = "M0101";
@@ -157,6 +158,7 @@ pub const ALL: &[&str] = &[
     UNUSED_ITEM,
     DUPLICATE_MODULE,
     UNSUPPORTED,
+    UNREADABLE_FILE,
     EFFECT,
     CONST_OVERFLOW,
     CONST_CAST_OVERFLOW,

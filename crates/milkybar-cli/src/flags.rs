@@ -377,7 +377,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.\n\nThe root is resolved and type-checked first, and a failure exits 1 without a verdict.\nA secrecy error of `check` does not stop the scan. If the protocol uses a construct that the\nengine cannot read, such as an integer or `if`, every goal is UNSUPPORTED and names it. So is every goal of a protocol with handlers, where any error stops the scan.",
+        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed. If the protocol declares a primitive or a `psk`, an attack that\nthe VM does not confirm is UNKNOWN instead, also with --no-confirm-vm.\n\nThe root is resolved and type-checked first, and a failure exits 1 without a verdict.\nA secrecy error of `check` does not stop the scan. If the protocol uses a construct that the\nengine cannot read, such as an integer or `if`, every goal is UNSUPPORTED and names it. So is every goal of a protocol with handlers, where any error stops the scan.",
     },
     Command {
         group: Group::Programs,

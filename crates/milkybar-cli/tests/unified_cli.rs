@@ -314,6 +314,77 @@ fn c161_every_command_rejects_a_lone_carriage_return() {
     assert_eq!(ws.passes("run approval.mb"), TRANSCRIPT);
 }
 
+fn write_with_accent(ws: &Workspace, file: &str, accent: &[u8]) {
+    let source = example(file);
+    let source = [source.as_bytes(), b"// caf", accent, b"\n"].concat();
+    fs::write(ws.0.join(file), source).unwrap();
+}
+
+fn says_not_utf8(message: &str, file: &str) -> bool {
+    message.starts_with(&format!("failed to read {file}: ")) && message.contains("UTF-8")
+}
+
+#[test]
+fn l1_every_command_says_why_it_cannot_read_an_import() {
+    let ws = Workspace::new("import-not-utf8");
+    write_with_accent(&ws, "rules.mb", "é".as_bytes());
+    assert_eq!(ws.passes("run approval_imported.mb"), TRANSCRIPT);
+
+    write_with_accent(&ws, "rules.mb", b"\xe9");
+    for command in [
+        "check approval_imported.mb",
+        "test approval_imported.mb",
+        "build approval_imported.mb --out built",
+        "run approval_imported.mb",
+    ] {
+        let stream = ws.stream(command);
+        assert_eq!(stream.sites(), [("resolve", "L0463", 1, 1)], "{command}");
+        let error = &stream.diagnostics[0];
+        assert_eq!(error.site.as_ref().unwrap().path, "approval_imported.mb");
+        assert!(says_not_utf8(&error.message, "rules.mb"), "{error:?}");
+        let mut expected = vec!["passed", "failed"];
+        expected.resize(stream.stages.len(), "skipped");
+        assert_eq!(statuses(&stream), expected, "{command}");
+    }
+    assert!(!ws.0.join("built").exists());
+
+    fs::remove_file(ws.0.join("rules.mb")).unwrap();
+    let stream = ws.stream("check approval_imported.mb");
+    assert_eq!(stream.sites(), [("resolve", "L0440", 1, 1)]);
+}
+
+#[test]
+fn l1_every_command_rejects_a_root_that_is_not_utf8() {
+    let ws = Workspace::new("not-utf8");
+    write_with_accent(&ws, "approval.mb", "é".as_bytes());
+    assert_eq!(ws.passes("run approval.mb"), TRANSCRIPT);
+
+    write_with_accent(&ws, "approval.mb", b"\xe9");
+    let explains = |message: &str| says_not_utf8(message, "approval.mb");
+    for command in [
+        "check approval.mb",
+        "test approval.mb",
+        "build approval.mb --out built",
+        "run approval.mb",
+    ] {
+        let stream = ws.stream(command);
+        let [error] = &stream.diagnostics[..] else {
+            panic!("{command}: {stream:?}")
+        };
+        assert_eq!((&error.stage[..], &error.code[..]), ("parse", "L0463"));
+        assert!(error.site.is_none(), "{command}: {error:?}");
+        assert!(explains(&error.message), "{command}: {error:?}");
+        let mut expected = vec!["failed"];
+        expected.resize(stream.stages.len(), "skipped");
+        assert_eq!(statuses(&stream), expected, "{command}");
+    }
+    let errors = ws.fails("scan approval.mb", 1);
+    let shown = errors.lines().next().unwrap();
+    let message = shown.strip_prefix("error[L0463]: ").expect(&errors);
+    assert!(explains(message), "{errors}");
+    assert!(!ws.0.join("built").exists());
+}
+
 #[test]
 fn c07_a_skipped_call_does_not_reject() {
     let ws = Workspace::new("skip");

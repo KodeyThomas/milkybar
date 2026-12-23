@@ -572,7 +572,7 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
                     }
                     (_, ("Nonce", d)) => {
                         return Some(format!(
-                            "`{}` encrypts under a nonce that is not a fresh `random({}.Nonce)` of its own block used once, and the AEAD theory knows nothing of nonce reuse (WS20 part a §3.3)",
+                            "`{}` encrypts under a nonce that is not a fresh `random({}.Nonce)` of its own block used once, and the AEAD theory knows nothing of nonce reuse",
                             callee.name, d.name.name
                         ));
                     }
@@ -712,13 +712,10 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
             .prims
             .iter()
             .any(|d| matches!(d.kind, PrimKind::Mac | PrimKind::Kdf | PrimKind::Aead));
-    let (model, theories, ws) = match asym {
-        true => ("the declared primitives", "the primitives' theories", "M5"),
-        false => (
-            "the symmetric primitives",
-            "the symmetric theories",
-            "M3/M4",
-        ),
+    let (model, theories) = if asym {
+        ("the declared primitives", "the primitives' theories")
+    } else {
+        ("the symmetric primitives", "the symmetric theories")
     };
     let probabilistic = super::asym::probabilistic(proto, kind);
     let ideal_only: Vec<String> = (proto.prims.iter())
@@ -747,7 +744,7 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
         (Verdict::Violated { summary, .. }, _) => {
             let replay = match replayable {
                 false => format!(
-                    "an attack holds in the ideal model of {model}, but it cannot replay on the VM, which has no implementation of {} yet (WS20 {ws}): {summary}",
+                    "an attack holds in the ideal model of {model}, but it cannot replay on the VM, which has no implementation of {} yet: {summary}",
                     ideal_only.join(", ")
                 ),
                 true => format!(
@@ -770,7 +767,7 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
             } else {
                 let mut parts = Vec::new();
                 if symmetric {
-                    parts.push("symmetric theories (attack README, M15.8): `mac` and `kdf` are free functions (HMAC under one key, HKDF length-indexed), `aead` has dec(k, n, ad, enc(k, n, ad, m)) = m with unique nonces, and a `psk` is uniformly random".to_string());
+                    parts.push("symmetric theories (attack README): `mac` and `kdf` are free functions (HMAC under one key, HKDF length-indexed), `aead` has dec(k, n, ad, enc(k, n, ad, m)) = m with unique nonces, and a `psk` is uniformly random".to_string());
                 }
                 if asym {
                     parts.push(super::asym::holds_note(proto));

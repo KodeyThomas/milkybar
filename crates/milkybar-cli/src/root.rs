@@ -1,9 +1,33 @@
 use std::fs;
 use std::io::{self, Read as _};
 
+use milkybar_lang::preview::ModuleText;
 use milkybar_lang::{SourceMap, Span, module};
 
 pub(crate) const STDIN_DISPLAY: &str = "<stdin>";
+
+/// Why there is no text for a file.
+pub(crate) struct Unread {
+    pub message: String,
+    pub is_missing: bool,
+}
+
+impl From<Unread> for ModuleText {
+    fn from(unread: Unread) -> Self {
+        if unread.is_missing {
+            Self::Missing
+        } else {
+            Self::Unreadable(unread.message)
+        }
+    }
+}
+
+pub(crate) fn read_file(path: &str) -> Result<String, Unread> {
+    fs::read_to_string(path).map_err(|err| Unread {
+        message: format!("failed to read {path}: {err}"),
+        is_missing: err.kind() == io::ErrorKind::NotFound,
+    })
+}
 
 pub(crate) fn read_input(
     path: &str,
@@ -17,8 +41,7 @@ pub(crate) fn read_input(
             .map_err(|err| format!("failed to read {display}: {err}"))?;
         Ok((display, text))
     } else {
-        let text =
-            fs::read_to_string(path).map_err(|err| format!("failed to read {path}: {err}"))?;
+        let text = read_file(path).map_err(|unread| unread.message)?;
         Ok((path.to_string(), text))
     }
 }
@@ -31,13 +54,13 @@ pub(crate) fn logical_root(display: String) -> String {
     }
 }
 
-pub(crate) fn module_text(root: &str, text: &str, path: &str) -> Option<String> {
+pub(crate) fn module_text(root: &str, text: &str, path: &str) -> ModuleText {
     if path == root {
-        Some(text.to_string())
+        ModuleText::Found(text.to_string())
     } else if path.starts_with("std/") {
-        module::std_file(path)
+        module::std_file(path).into()
     } else {
-        fs::read_to_string(path).ok()
+        read_file(path).map_or_else(ModuleText::from, ModuleText::Found)
     }
 }
 

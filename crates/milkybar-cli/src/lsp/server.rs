@@ -11,7 +11,7 @@ use super::root::{Root, is_embedded, severity};
 use super::uri::{path_of, uri_of};
 use super::wire::{Incoming, send};
 use crate::json::Json;
-use crate::root::read_input;
+use crate::root::{Unread, read_file};
 use crate::unified::project;
 
 const PARSE_ERROR: i32 = -32700;
@@ -422,11 +422,15 @@ impl<W: Write> Server<W> {
     }
 
     fn check(&mut self, path: &str) {
+        let missing = || Unread {
+            message: String::new(),
+            is_missing: true,
+        };
         let root = Root::check(path, |file| match self.documents.get(file) {
             Some(document) => Ok(document.text.clone()),
-            None if is_embedded(file) => module::std_file(file).ok_or_else(String::new),
-            None if file.starts_with('/') => read_input(file, None).map(|(_, text)| text),
-            None => Err(String::new()),
+            None if is_embedded(file) => module::std_file(file).ok_or_else(missing),
+            None if file.starts_with('/') => read_file(file),
+            None => Err(missing()),
         });
         self.replace(path.to_string(), Some(root));
     }

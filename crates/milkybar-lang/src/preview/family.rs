@@ -62,7 +62,7 @@ impl Template {
     }
 }
 
-impl<R: FnMut(&str) -> Option<String>> Loader<R> {
+impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
     fn keep_value(&mut self, name: &str, at: Span, scope: &Scope) {
         if scope.names.consts.contains_key(name) || scope.roles.iter().any(|role| role == name) {
             let message = format!("`{name}` is already defined");

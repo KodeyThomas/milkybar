@@ -446,6 +446,82 @@ fn g3_a_function_has_no_statement_of_a_role() {
 }
 
 #[test]
+fn g3_g4_a_declaration_is_refused_inside_a_function_and_inside_a_step() {
+    let source = |place: &str, declaration: &str| {
+        let at = |here: &str| if here == place { declaration } else { "" };
+        format!(
+            "{} fn f(x: u8) -> u8 {{ {} return x; }}
+            protocol P {{
+                role A {{ {} }}
+                role B {{}}
+                {}
+                step s {{ {} A {{ {} let x = f(1); }} A -> B: x; }}
+                {}
+            }}",
+            at("module"),
+            at("function"),
+            at("role"),
+            at("roles"),
+            at("step"),
+            at("role block"),
+            at("steps"),
+        )
+    };
+    let function = "fn g() -> u8 { return 1; }";
+    let role = "role C {}";
+    let step = "step next { B { let y = x; } }";
+    for (declaration, place) in [
+        (function, "module"),
+        (function, "role"),
+        (role, "roles"),
+        (step, "steps"),
+    ] {
+        accepted(&source(place, declaration));
+    }
+    for (declaration, place, code, site) in [
+        (function, "function", codes::SYNTAX, "fn"),
+        (function, "step", codes::SYNTAX, "fn"),
+        (function, "role block", codes::SYNTAX, "fn"),
+        (role, "step", codes::UNKNOWN_NAME, "role"),
+        (role, "role block", codes::SYNTAX, "C"),
+        (step, "step", codes::UNKNOWN_NAME, "step"),
+        (step, "role block", codes::SYNTAX, "next"),
+    ] {
+        let source = source(place, declaration);
+        let start = source.find(declaration).unwrap() + declaration.find(site).unwrap();
+        let error = refused(&source, Stage::Parse, code, start);
+        assert_eq!(text(&source, &error), site, "{source}");
+    }
+}
+
+#[test]
+fn n2_a_module_has_at_most_one_protocol() {
+    let other = "protocol Q { role A {} role B {} }";
+    accepted(EXCHANGE);
+    accepted(other);
+    for (first, second, name) in [(EXCHANGE, other, "Q"), (other, EXCHANGE, "P")] {
+        let source = format!("{first}\n{second}");
+        let start = source.rfind("protocol ").unwrap() + "protocol ".len();
+        let error = refused(&source, Stage::Parse, codes::DUPLICATE, start);
+        assert_eq!(text(&source, &error), name);
+        assert_eq!(error.message, "only one protocol is allowed per module");
+    }
+}
+
+#[test]
+fn r1_two_steps_cannot_share_a_name() {
+    let source = |name: &str| {
+        let step = format!("step {name} {{ B {{ let y = x; }} }}\n    verify B");
+        EXCHANGE.replace("verify B", &step)
+    };
+    accepted(&source("t"));
+    let source = source("s");
+    let start = source.rfind("step s").unwrap() + "step ".len();
+    let error = refused(&source, Stage::Parse, codes::DUPLICATE, start);
+    assert_eq!(text(&source, &error), "s");
+}
+
+#[test]
 fn n3_an_unknown_name_is_reported_once_in_each_function() {
     let source = "fn f(y: u8) -> u8 { return x + y * x; }
         fn g(y: u8) -> u8 { return y - x; }

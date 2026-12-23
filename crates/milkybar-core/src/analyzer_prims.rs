@@ -74,7 +74,7 @@ impl Ctx<'_> {
                     format!("`{}` is not a scheme for `hash` (expected `{}`)", h.scheme.name, ast::HASH_SCHEMES.join("`, `")),
                     h.scheme.span,
                 )
-                .with_help("`sha3_256` and `keccak_256` wait for the engine and the runtime to hash with them; a protocol has one hash (WS20 part a, decision 2)");
+                .with_help("`sha3_256` and `keccak_256` wait for the engine and the runtime to hash with them; a protocol has one hash");
                 self.diags.push(d);
             }
         }

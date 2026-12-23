@@ -626,6 +626,42 @@ fn c125_a_timed_compromise_takes_effect_after_its_step() {
     }
 }
 
+#[test]
+fn j7_soundness_is_vacuous_if_the_verifier_is_corrupted_after_a_step() {
+    let corrupt = |role: &str, step: &str| {
+        let setting = format!("network active; corrupt {role} after step {step};");
+        login("network active;", &setting)
+    };
+    for engine in ["ast", "vm"] {
+        let scan = |source: &str| Scan::unified(source, &["--engine", engine]);
+        let honest = scan(LOGIN);
+        assert_eq!(honest.kinds()[1], "HOLDS", "{engine}: {}", honest.stdout);
+        let prover = scan(&corrupt("Prover", "respond"));
+        assert_ne!(prover.kinds()[1], "VACUOUS", "{engine}: {}", prover.stdout);
+        for step in ["commit", "challenge", "respond"] {
+            let verifier = scan(&corrupt("Verifier", step));
+            let shown = &verifier.stdout;
+            assert_eq!(verifier.kinds()[1], "VACUOUS", "{engine}: {step}: {shown}");
+            let why = format!("Verifier is corrupted after step {step}, before any role accepts\n");
+            assert!(shown.contains(&why), "{engine}: {step}: {shown}");
+        }
+    }
+}
+
+#[test]
+fn r9_a_tautology_after_the_schnorr_equation_leaves_soundness_unknown() {
+    let equation = "assert s * G == R + c * X;";
+    let with_tautology = login(equation, &format!("{equation} assert R == R;"));
+    for engine in ["ast", "vm"] {
+        for (source, soundness) in [(LOGIN, "HOLDS"), (&with_tautology, "UNKNOWN")] {
+            let scan = Scan::unified(source, &["--engine", engine]);
+            let expected = ["HOLDS", soundness, "VIOLATED"];
+            assert_eq!(scan.kinds(), expected, "{engine}: {}", scan.stdout);
+            assert_eq!(scan.code, Some(2), "{engine}: {source}");
+        }
+    }
+}
+
 const REKEY: &str = r#"protocol Rekey {
     group G = Ristretto255;
 

@@ -287,7 +287,7 @@ pub fn default_group_warning(proto: &Protocol) -> Option<Diagnostic> {
             "no `group` line: this protocol uses Ristretto255 + SHA-256 by default",
             proto.name.span,
         )
-        .with_help("write `group G = Ristretto255;`, an exact alias of the default, before it goes (WS20 part a, phase N)")
+        .with_help("write `group G = Ristretto255;`, an exact alias of the default, before it goes")
     })
 }
 

@@ -31,6 +31,6 @@ pub(super) fn outside(proto: &Protocol) -> Option<&'static str> {
         || (super::bytes::exprs(proto).into_iter())
             .any(|(_, e)| super::bytes::any_node(e, &mut counter));
     uses.then_some(
-        "the protocol keeps persistent state (`state`, `set`, `Counter`, an ordering or `be_bytes`), which the engine does not yet analyse (WS20 part b, M4)",
+        "the protocol keeps persistent state (`state`, `set`, `Counter`, an ordering or `be_bytes`), which the engine does not yet analyse",
     )
 }

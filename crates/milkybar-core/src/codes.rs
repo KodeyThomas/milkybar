@@ -81,7 +81,7 @@ pub const DUPLICATE_MODULE: &str = "L0452";
 pub const LANG_UNSUPPORTED: &str = "L0460";
 pub const NO_SELECTION: &str = "L0461";
 pub const NOT_LOWERED: &str = "L0462";
-pub const UNREADABLE_ROOT: &str = "L0463";
+pub const UNREADABLE_FILE: &str = "L0463";
 pub const LANG_EFFECT: &str = "L0464";
 pub const INT_OVERFLOW: &str = "M0001";
 pub const UNTERMINATED_STRING: &str = "M0002";
@@ -485,9 +485,9 @@ pub const REGISTRY: &[Code] = &[
         explanation: "The program is well typed, but an entry has no VM code: the lowering does not support a construct, or the entry needs more words than the ISA allows. The message says which.",
     },
     Code {
-        code: UNREADABLE_ROOT,
-        title: "root file cannot be read",
-        explanation: "The file named on the command line does not exist, is not readable or is not UTF-8. Fix the path or the file.",
+        code: UNREADABLE_FILE,
+        title: "file cannot be read",
+        explanation: "The file named on the command line does not exist, or that file or an imported one is not readable or is not UTF-8. The message names the file and the reason. An imported file that does not exist is L0440. Fix the path or the file.",
     },
     Code {
         code: LANG_EFFECT,
@@ -570,7 +570,7 @@ language, such as `@`, `$` or a lone `!`. Remove it; a lone `!` is often a misty
         title: "no `group` line: Ristretto255 + SHA-256 by default",
         explanation: "A protocol with no `group` line and no WS20 declaration (`hash`, `mac`, \
 `kdf`, `aead`, `sig`, `kem`, `psk`) still means Ristretto255 with SHA-256, as it always has. \
-The default is going away (WS20 part a, phase N): write `group G = Ristretto255;`, an exact \
+The default is going away: write `group G = Ristretto255;`, an exact \
 alias of it. Only `milkybar check` reports this warning; no verdict depends on it.",
     },
     Code {
