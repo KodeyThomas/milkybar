@@ -5391,7 +5391,8 @@ fn a_build_refuses_a_result_that_may_be_secret() {
     ws.write("vault.mb", VAULT);
     ws.write("opens.mb", OPENS);
     let stream = ws.stream("build opens.mb --entry raw --out out");
-    assert_eq!(stream.sites(), [("lower", "L0460", 5, 8)]);
+    let unused = ("resolve", "L0451", 10, 4);
+    assert_eq!(stream.sites(), [unused, ("lower", "L0460", 5, 8)]);
     assert_eq!(stream.status("publish"), "skipped");
     assert!(!ws.0.join("out").exists());
     ws.passes("check opens.mb --all");
