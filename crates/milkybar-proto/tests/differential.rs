@@ -367,7 +367,12 @@ impl Case<'_> {
 
 fn check(name: &str, root: &Root, vm: Option<&Profile>, n: &mut Flips) -> Result<(), String> {
     let profile = vm.cloned().unwrap_or_else(Profile::default_profile);
-    let (g, artifacts) = root.numbered(&profile)?;
+    let (recorded, artifacts) = root.numbered(&profile)?;
+    let g = if vm.is_some() {
+        recorded
+    } else {
+        root.interpreted(&recorded)?
+    };
     let options = InterpOptions {
         fuel: u64::MAX / 2,
         mem_bytes: 1 << 32,
@@ -488,6 +493,14 @@ fn compiled_secp256k1_roles_match_the_runtime() {
     sweep(common::secp256k1(), Some(&Profile::default_profile()));
 }
 
+fn unlimited() -> InterpOptions {
+    InterpOptions {
+        fuel: u64::MAX / 2,
+        mem_bytes: 1 << 32,
+        ..InterpOptions::default()
+    }
+}
+
 fn isa_2() -> Profile {
     Profile {
         gas_schedule_id: 2,
@@ -603,7 +616,7 @@ fn secp256k1_identity_reverts(frontend: Frontend) {
 
         let profile = Profile::researcher(1 << 40);
         let (g, artifacts) = root.numbered(&profile).unwrap();
-        let interp = root.interpreter(&g, InterpOptions::default()).unwrap();
+        let interp = root.interpreter(&g, unlimited()).unwrap();
         let execs = [interp, root.vm(&g, &artifacts, profile)];
         let mut draw = [0u8; 64];
         draw[47] = 5;
@@ -648,7 +661,7 @@ fn secp256k1_import_of_the_identity_aborts(frontend: Frontend) {
 
     let profile = Profile::researcher(1 << 40);
     let (g, artifacts) = root.numbered(&profile).unwrap();
-    let interp = root.interpreter(&g, InterpOptions::default()).unwrap();
+    let interp = root.interpreter(&g, unlimited()).unwrap();
     let execs = [interp, root.vm(&g, &artifacts, profile)];
     let (mut a, mut c) = ([0u8; 64], [0u8; 64]);
     (a[47], c[47]) = (3, 4);

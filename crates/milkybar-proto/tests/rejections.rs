@@ -292,11 +292,15 @@ fn a_unified_role_without_state_may_act_and_a_taken_entry_name_is_refused() {
 #[test]
 fn secp256k1_profile_uses_its_backend() {
     let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
-    let src = format!(
-        "protocol T {{ {line} role A {{ secret x = random(Scalar); public X = x * G; }} \
-         role B {{ knows A.X; }} }}"
-    );
     on_both(|frontend| {
+        let kind = match frontend {
+            Frontend::Legacy => "let",
+            Frontend::Unified => "public",
+        };
+        let src = format!(
+            "protocol T {{ {line} role A {{ secret x = random(Scalar); {kind} X = x * G; }} \
+             role B {{ knows A.X; }} }}"
+        );
         let root = frontend.read(&src).unwrap();
         let (g, _) = root
             .lower(&milkybar_vm::Profile::default_profile())

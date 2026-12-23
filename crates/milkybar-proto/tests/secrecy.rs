@@ -1,6 +1,7 @@
 mod common;
 
 use common::replay::{self, Frontend, Root};
+use milkybar_core::codes::SECRET_SENT;
 use milkybar_lang::codes::{NOT_COMPILABLE, SECRET_BRANCH, SECRET_IN_CALLEE, SECRET_TO_PUBLIC};
 use milkybar_lang::{Label, ir::Program, module};
 use milkybar_proto::gaps::known_gap;
@@ -143,8 +144,10 @@ fn a_secret_sink_in_a_unified_role_is_refused() {
              }}"
         );
         let program = replay::load(&source, module::std_file).unwrap();
-        let errors = program.direct().map(|_| ()).err().unwrap_or_default();
-        errors.iter().map(|d| d.code).collect::<Vec<_>>()
+        let in_entries = program.direct().map(|_| ()).err().unwrap_or_default();
+        let leaks = &program.plan().unwrap().leaks;
+        let errors = leaks.iter().chain(&in_entries);
+        errors.map(|d| d.code).collect::<Vec<_>>()
     };
     assert_eq!(refused("let y = x * x;", ""), [""; 0]);
     assert_eq!(refused("", "reveal A -> B: x;"), [""; 0]);
@@ -160,7 +163,7 @@ fn a_secret_sink_in_a_unified_role_is_refused() {
             "",
             SECRET_IN_CALLEE,
         ),
-        ("", "A -> B: x;", SECRET_TO_PUBLIC),
+        ("", "A -> B: x;", SECRET_SENT),
     ] {
         let found = refused(block, sends);
         assert!(found.contains(&code), "{block} {sends}: {found:?}");

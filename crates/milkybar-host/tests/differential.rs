@@ -127,15 +127,6 @@ fn compare(
     Ok(())
 }
 
-/// `expected` without the bindings of inlined functions, which a unified record may not hold.
-fn without_unrecorded(expected: &mut Output, recorded: &Output) {
-    let is_recorded = |line: &&str| {
-        !line.trim_start().starts_with("$fn_") || recorded.stdout.lines().any(|l| l == *line)
-    };
-    let kept = expected.stdout.lines().filter(is_recorded);
-    expected.stdout = kept.map(|line| format!("{line}\n")).collect();
-}
-
 fn check(name: &str, source: &str, root: &Root, strict: bool, n: &mut Tally) -> Result<(), String> {
     let profile = Profile::default_profile();
     let (g, artifacts) = root.numbered(&profile)?;
@@ -144,10 +135,7 @@ fn check(name: &str, source: &str, root: &Root, strict: bool, n: &mut Tally) -> 
     let seed = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
-    let (mut rt, vm) = outputs(&host, proto, source, &[], seed)?;
-    if let (Root::Unified(_), Ok(rt), Ok(vm)) = (root, &mut rt, &vm) {
-        without_unrecorded(rt, vm);
-    }
+    let (rt, vm) = outputs(&host, proto, source, &[], seed)?;
     if rt != vm {
         return Err(format!("honest: runtime {rt:#?}\nvm-run {vm:#?}"));
     }

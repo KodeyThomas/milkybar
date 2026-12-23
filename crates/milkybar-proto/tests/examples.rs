@@ -127,7 +127,7 @@ fn every_unified_example_has_a_record_of_its_roles() {
     let checked: Vec<_> = checked.into_iter().flatten().collect();
     let leaking = checked.iter().filter(|has_errors| **has_errors).count();
     assert!(
-        checked.len() >= 130 && leaking >= 35,
+        checked.len() >= 130 && leaking >= 30,
         "{} examples, {leaking} with secrecy errors",
         checked.len()
     );

@@ -7,7 +7,9 @@ use milkybar_core::attack::{AttackClaim, AttackTrace};
 use milkybar_core::group::{Fq, GroupId};
 use milkybar_core::runtime::{self, Replay, ReplayReport};
 use milkybar_core::term::Value;
-use milkybar_host::{Delivery, Host, Network, RngDraws, Run, SplitMix64, TraceDraws};
+use milkybar_host::{
+    Delivery, HonestNetwork, Host, Network, RngDraws, Run, SplitMix64, TraceDraws,
+};
 use milkybar_proto::Generated;
 use milkybar_vm::Profile;
 use rand_core::RngCore;
@@ -184,15 +186,7 @@ fn an_aborted_entry_keeps_the_state(frontend: Frontend) {
 
 #[test]
 fn a_counter_overflow_is_a_rejection_on_both() {
-    on_both(a_counter_overflow_is_a_rejection);
-}
-
-fn a_counter_overflow_is_a_rejection(frontend: Frontend) {
-    let src = src("assert seq > last;").replace(
-        "state public seq: Counter = 0;",
-        "state public seq: Counter = 18446744073709551614;",
-    );
-    let (report, run, g) = both(frontend, &src, 2, false);
+    let (report, run, g) = both(Frontend::Legacy, &almost_overflowing(), 2, false);
     let client = g.roles.iter().position(|r| r.name == "Client").unwrap();
     assert!(report.accepted[0].contains("Server") && run.sessions[0].accepted[1 - client]);
     assert!(report.accepted[1].is_empty() && !run.sessions[1].accepted[1 - client]);
@@ -200,6 +194,36 @@ fn a_counter_overflow_is_a_rejection(frontend: Frontend) {
         run.sessions[1].aborted[client],
         Some(milkybar_proto::drive::Abort::Rejected(_))
     ));
+}
+
+fn almost_overflowing() -> String {
+    src("assert seq > last;").replace(
+        "state public seq: Counter = 0;",
+        "state public seq: Counter = 18446744073709551614;",
+    )
+}
+
+/// The record of a unified role has no site for the assertion of `Counter`, so the host knows
+/// that the entry stopped but not where. It reports no session at all.
+#[test]
+fn a_counter_overflow_in_a_unified_role_is_unknown() {
+    let profile = Profile::default_profile();
+    let root = Frontend::Unified.read(&almost_overflowing()).unwrap();
+    let (g, artifacts) = root.lower(&profile).unwrap();
+    let mut host = Host::new(&g, &artifacts, profile);
+    let mut run = |sessions| {
+        host.sessions = sessions;
+        host.run(&mut RngDraws(&mut SplitMix64(7)), &mut HonestNetwork)
+    };
+    let last = run(1).unwrap_or_else(|u| panic!("{u}"));
+    assert!(last.sessions[0].all_accepted(&g));
+    let unknown = run(2).unwrap_err();
+    assert_eq!(
+        (unknown.symbol.as_str(), unknown.session),
+        ("Client_step_send_0", Some(1)),
+        "{unknown}"
+    );
+    assert!(!unknown.exhausted, "{unknown}");
 }
 
 #[test]

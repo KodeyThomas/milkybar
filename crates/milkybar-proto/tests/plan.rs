@@ -315,6 +315,11 @@ fn assert_global(name: &str, plan: &Legacy<'_>, g: &Generated) {
     assert_eq!(roles, expected, "{name}");
 }
 
+/// Whether only the engine input and the record of a replay have this binding.
+fn is_part_of_a_call(binding: &str) -> bool {
+    binding.starts_with('$')
+}
+
 #[test]
 fn unified_records_match_their_plans() {
     let compared = replay::in_parallel(&replay::examples(), |(name, source)| {
@@ -328,7 +333,11 @@ fn unified_records_match_their_plans() {
         if (s.bindings.iter()).any(|b| preview::is_misplaced_draw(&b.name)) {
             return None;
         }
-        assert_eq!(planned(s), generated(&g), "{name}");
+        let mut recorded = generated(&g);
+        for state in &mut recorded.state {
+            state.retain(|(binding, _)| !is_part_of_a_call(binding));
+        }
+        assert_eq!(planned(s), recorded, "{name}");
         assert_eq!(plan.engine_input.goals.len(), g.goals.len(), "{name}");
         let declared = plan.engine_input.threat.is_some();
         assert_eq!(declared, g.threat.is_some(), "{name}");

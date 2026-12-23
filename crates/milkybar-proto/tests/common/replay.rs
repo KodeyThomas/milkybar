@@ -115,7 +115,26 @@ impl Root {
         }
     }
 
-    /// The roles on the interpreter. `record` is from `numbered`.
+    /// The record of the roles that `interpreter` runs, from one that `numbered` gives. Only the
+    /// roles of a replay, which `Program::for_replay` lowers for the VM, also hold the parts of
+    /// each inlined call. The interpreter runs those of `Program::direct`, which do not.
+    pub fn interpreted(&self, record: &Generated) -> Result<Generated, String> {
+        let mut record = record.clone();
+        if let Self::Unified(program) = self {
+            let direct = program.direct().map_err(|errors| format!("{errors:?}"))?;
+            let roles = direct.ok_or("no protocol")?.roles;
+            for (role, own) in record.roles.iter_mut().zip(roles) {
+                for (entry, own) in role.entries.iter_mut().zip(own.entries) {
+                    entry.takes_state = own.takes_state;
+                }
+                (role.state, role.state_len, role.labels) = (own.state, own.state_len, own.labels);
+            }
+        }
+        Ok(record)
+    }
+
+    /// The roles on the interpreter. `record` is from `interpreted`, or from `numbered` for roles
+    /// that call no function.
     pub fn interpreter<'a>(
         &self,
         record: &'a Generated,

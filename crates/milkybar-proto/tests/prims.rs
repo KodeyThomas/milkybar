@@ -25,7 +25,8 @@ fn example(frontend: Frontend, name: &str) -> Root {
 }
 
 fn generate(root: &Root) -> Generated {
-    root.numbered(&isa_2()).unwrap_or_else(|e| panic!("{e}")).0
+    let (record, _) = root.numbered(&isa_2()).unwrap_or_else(|e| panic!("{e}"));
+    root.interpreted(&record).unwrap()
 }
 
 /// Whether the roles compute the primitive `name` with the library module `file`.
