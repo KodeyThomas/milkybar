@@ -39,6 +39,14 @@ these tests on `milkybar-proto` would bring a second copy of the types of this c
 protocols of `tests/false_holds_gen.rs` the same check. After a change to a protocol in a test, run
 the test with `MILKYBAR_BLESS=1`, which adds the new text, and delete the old one.
 
+[`tests/trees/legacy.txt`](tests/trees/legacy.txt) holds the tree of each of these texts, by the
+SHA-256 of the text. [`common/trees.rs`](tests/common/trees.rs) writes and reads the format.
+`tests/saved_trees.rs` requires each entry to be the tree of the parser, spans included, and prints
+the entry of a new text. No test writes the file, and an entry is never replaced to remove a
+difference. The engine also attacks trees that the analyzer refuses, for example of a role that
+`knows` a secret. They are kept as they are, and `proto/tests/refused_inputs.rs` has the unified text
+of each with its first error.
+
 ## Byte strings: `Bytes<N>`
 
 `Bytes<N>` is a string of `N` bytes, `1 <= N <= 65536`; `Bytes` is a
