@@ -26,7 +26,7 @@ SWEEP_SHARDS = ["A", "B"]
 WORKSPACE_SHARDS = [1, 2, 3, 4]
 
 COMPILE_SECONDS = 12
-DEFAULT_SECONDS = 15
+DEFAULT_SECONDS = 10
 FALLBACK_SECONDS = {
     f"{PROTO} unified_secp256k1_roles_match_the_runtime": 650,
     f"{PROTO} unified_roles_match_the_runtime": 210,
@@ -36,18 +36,22 @@ FALLBACK_SECONDS = {
     "milkybar-lower::prims": 60,
     "milkybar-symvm::lockstep": 50,
     "milkybar-host::differential": 20,
-    "milkybar-cli::conversion": 1060,
-    "milkybar-proto::core_inputs": 660,
-    "milkybar-cli::unified_tools": 540,
-    "milkybar-symvm::runs": 490,
-    "milkybar-symvm::direct": 390,
-    "milkybar-core": 360,
-    "milkybar-cli::unified_roots": 350,
-    "milkybar-proto::asymmetric": 250,
+    "milkybar-cli::conversion": 1390,
+    "milkybar-cli::unified_tools": 560,
+    "milkybar-proto::core_inputs": 470,
+    "milkybar-symvm::runs": 300,
+    "milkybar-cli::lsp_cli": 270,
+    "milkybar-cli::unified_check_cli": 250,
+    "milkybar-proto::families": 240,
     "milkybar-proto::group": 230,
-    "milkybar-cli::lsp_cli": 170,
-    "milkybar-proto::families": 160,
-    "milkybar-cli::unified_check_cli": 160,
+    "milkybar-proto::asymmetric": 200,
+    "milkybar-cli::unified_roots": 190,
+    "milkybar-proto::labels": 170,
+    "milkybar-cli::unified_counterparts_cli": 170,
+    "milkybar-symvm::pins": 140,
+    "milkybar-symvm::direct": 140,
+    "milkybar-core": 140,
+    "milkybar-proto::goals": 130,
 }
 
 
