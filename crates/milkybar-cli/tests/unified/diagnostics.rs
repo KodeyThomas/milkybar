@@ -1,4 +1,11 @@
+use std::fs;
 use std::process::Command;
+
+use milkybar_lang::ir::Blame;
+use milkybar_lang::value::Value;
+use milkybar_lang::{CallFailure, InterpOptions, Outcome, U256, call_function};
+use milkybar_proto::drive::interpret;
+use milkybar_proto::plan::compile;
 
 use super::Workspace;
 use super::common::text;
@@ -344,14 +351,10 @@ SELECTED
     let (_, found) = limited(gas, "test p.mb --interpreter", "test");
     assert_eq!(found, expected(&[("V0001", &["p.mb:4:1"])]));
 
-    let step = "protocol P { role A { let x = spin(1000000000); } role B {} }";
-    let (message, found) = limited(step, &format!("run p.mb {tight}"), "execute");
+    let setup = "protocol P { role A { let x = spin(1000000000); } role B {} }";
+    let (message, found) = limited(setup, &format!("run p.mb {tight}"), "execute");
     assert!(message.contains(limit), "{message}");
-    let [(code, sites)] = &found[..] else {
-        panic!("{found:?}")
-    };
-    assert_eq!((code.as_str(), sites.len()), ("V0001", 1), "{found:?}");
-    assert!(sites[0].starts_with("p.mb:4:"), "{found:?}");
+    assert_eq!(found, expected(&[("V0001", &["p.mb:4:23"])]));
 
     let memory = r#"test "memory" { assert size(40) == 0; }"#;
     let calls = ["p.mb:2:37", "p.mb:4:24"];
@@ -361,7 +364,250 @@ SELECTED
     let sites = ["lib.mb:8:21", calls[0], calls[1]];
     assert_eq!(found, expected(&[("V0001", &sites)]));
     let (_, found) = limited(memory, "test p.mb --interpreter", "test");
-    assert_eq!(found[0].1[1..], calls, "{found:?}");
+    let sites = ["lib.mb:8:27", calls[0], calls[1]];
+    assert_eq!(found, expected(&[("V0001", &sites)]));
+}
+
+/// Each function fails for zero in its own way.
+const FAILING: &str = "pub fn divided(n: u64) -> u64 {
+    return 100 / n;
+}
+pub fn guarded(n: u64) -> u64 {
+    assert n > 0;
+    return n;
+}
+pub fn required(n: u64) -> u64
+    requires n > 0
+{
+    return n;
+}
+pub fn ensured(n: u64) -> u64
+    ensures result > 0
+{
+    return n;
+}
+pub fn grown(n: u64) -> u64 {
+    let mut out: bytes = b\"milky\";
+    for i in n..40 { out = out + out; }
+    return len(out);
+}
+pub fn spun(n: u64) -> u64 {
+    let mut x = 0u64;
+    for i in n..1000000000 { x = x +% i; }
+    return x;
+}
+";
+const CONTRACTS: &str = " --contracts";
+const IN_OUTER: &str = "p.mb:2:34";
+
+/// Where a root calls its function `outer` with zero.
+struct Place {
+    source: &'static str,
+    /// The declaration that a failure there relates before its calls.
+    declared: &'static [&'static str],
+    entry: &'static str,
+    call: &'static str,
+}
+
+const PLACES: [Place; 4] = [
+    Place {
+        source: "property p(n: u8) { assert outer(n as u64) == 1; }",
+        declared: &["p.mb:3:10"],
+        entry: "p.mb:3:10",
+        call: "p.mb:3:28",
+    },
+    Place {
+        source: "step t { B { let x = outer(n); } }",
+        declared: &[],
+        entry: "p.mb:4:14",
+        call: "p.mb:4:22",
+    },
+    Place {
+        source: "verify B { assert outer(n) == 1; }",
+        declared: &[],
+        entry: "p.mb:4:12",
+        call: "p.mb:4:19",
+    },
+    Place {
+        source: "verify { assert outer(B.n) == 1; }",
+        declared: &[],
+        entry: "p.mb:4:10",
+        call: "p.mb:4:17",
+    },
+];
+
+/// What the entry of the protocol in `p.mb` that stops reports on the interpreter, which `run`
+/// has no option for.
+fn interpreted(ws: &Workspace, has_contracts: bool) -> Report {
+    let read = |path: &str| fs::read_to_string(ws.0.join(path)).ok();
+    let program = compile("p.mb", read).unwrap();
+    let mut direct = program.direct().unwrap().unwrap();
+    if has_contracts {
+        direct = direct.with_contracts();
+    }
+    let (functions, options) = (direct.program(), InterpOptions::default());
+    let mut stopped = Vec::new();
+    let _ = direct.run(
+        |symbol, args| {
+            let result = interpret(functions, &options, symbol, args);
+            if result.is_err() {
+                let byte = |&byte: &u8| Value::Int(U256::from_u64(byte.into()));
+                let array = |arg: &&[u8]| Value::Array(arg.iter().map(byte).collect());
+                let args = args.iter().map(array).collect();
+                let failure = call_function(functions, symbol, args, &options).unwrap_err();
+                stopped.push((functions.function(symbol).unwrap().span, failure));
+            }
+            result
+        },
+        &mut |_, sent| Some(sent.to_vec()),
+    );
+    let [(entry, CallFailure::Exit(outcome))] = &stopped[..] else {
+        panic!("{stopped:?}")
+    };
+    let (code, spans) = match outcome {
+        Outcome::Reject {
+            span, blame, open, ..
+        } => {
+            let judged = blame.and_then(|blame| match blame {
+                Blame::Call(at) => at,
+                Blame::Return(at) => Some(at),
+            });
+            let before = [Some(*span), judged].into_iter().flatten();
+            ("V0002", before.chain(open.sites.clone()).collect())
+        }
+        Outcome::Trap { span, open, .. } => ("V0001", [&[*span][..], &open.sites].concat()),
+        Outcome::OutOfGas { .. } => ("V0001", vec![*entry]),
+        Outcome::Ok { .. } => panic!("{stopped:?}"),
+    };
+    let mut sites = Vec::new();
+    for span in spans {
+        let site = direct.sources().locate(span);
+        if !sites.contains(&site) {
+            sites.push(site);
+        }
+    }
+    (code.to_string(), sites)
+}
+
+/// What the VM and the interpreter report when `outer` calls `function` of `FAILING`.
+fn on_both_engines(
+    ws: &Workspace,
+    (function, options): (&str, &str),
+    place: &Place,
+    is_exhausted: bool,
+) -> [Vec<Report>; 2] {
+    let is_property = place.source.starts_with("property");
+    let source = if is_property {
+        place.source.to_string()
+    } else {
+        format!(
+            "protocol P {{ role A {{ public n: u64 = 0; }} role B {{}} step s {{ A -> B: n; }}
+{}
+}}",
+            place.source
+        )
+    };
+    let root = format!(
+        "import \"lib.mb\" as lib;
+fn outer(n: u64) -> u64 {{ return lib::{function}(n); }}
+{source}
+"
+    );
+    ws.write("p.mb", &root);
+    let (stage, exhausted) = if is_property {
+        ("property", "incomplete")
+    } else {
+        ("execute", "limited")
+    };
+    let status = if is_exhausted { exhausted } else { "failed" };
+    let shown = |command: &str| {
+        let stream = ws.stream(command);
+        assert_eq!(stream.status(stage), status, "{command}: {root}");
+        reports(ws, command)
+    };
+    let has_contracts = options == CONTRACTS;
+    if is_property {
+        let contracts = if has_contracts { CONTRACTS } else { "" };
+        [
+            shown(&format!("test p.mb{options}")),
+            shown(&format!("test p.mb --interpreter{contracts}")),
+        ]
+    } else {
+        let compiled = shown(&format!("run p.mb{options}"));
+        [compiled, vec![interpreted(ws, has_contracts)]]
+    }
+}
+
+#[test]
+fn c170_a_failure_in_an_import_names_its_calls_in_every_place() {
+    let ws = Workspace::new("c170_failures");
+    ws.write("lib.mb", FAILING);
+    let in_outer = &[IN_OUTER][..];
+    for (function, options, code, before, after) in [
+        ("divided", "", "V0001", &["lib.mb:2:12"][..], in_outer),
+        ("guarded", "", "V0002", &["lib.mb:5:5"], in_outer),
+        (
+            "required",
+            CONTRACTS,
+            "V0002",
+            &["lib.mb:9:5", IN_OUTER],
+            &[],
+        ),
+        (
+            "ensured",
+            CONTRACTS,
+            "V0002",
+            &["lib.mb:14:5", "lib.mb:16:5"],
+            in_outer,
+        ),
+    ] {
+        for place in &PLACES {
+            let sites = [before, place.declared, after, &[place.call]].concat();
+            let report = expected(&[(code, &sites)]);
+            assert_eq!(
+                on_both_engines(&ws, (function, options), place, false),
+                [report.clone(), report],
+                "{function}: {}",
+                place.source
+            );
+        }
+    }
+}
+
+#[test]
+fn c170_exhausted_memory_in_an_import_names_its_calls_in_every_place() {
+    let ws = Workspace::new("c170_memory");
+    ws.write("lib.mb", FAILING);
+    for place in &PLACES {
+        // The VM appends in place, so its allocation is the statement and not the operator.
+        let reports = ["lib.mb:20:22", "lib.mb:20:28"].map(|allocation| {
+            let calls = [IN_OUTER, place.call];
+            let sites = [&[allocation][..], place.declared, &calls].concat();
+            expected(&[("V0001", &sites)])
+        });
+        assert_eq!(
+            on_both_engines(&ws, ("grown", ""), place, true),
+            reports,
+            "{}",
+            place.source
+        );
+    }
+}
+
+#[test]
+fn c170_exhausted_gas_in_an_import_names_only_the_entry_in_every_place() {
+    let ws = Workspace::new("c170_gas");
+    ws.write("lib.mb", FAILING);
+    let tight = " --profile researcher --gas 100000";
+    for place in &PLACES {
+        let report = expected(&[("V0001", &[place.entry])]);
+        assert_eq!(
+            on_both_engines(&ws, ("spun", tight), place, true),
+            [report.clone(), report],
+            "{}",
+            place.source
+        );
+    }
 }
 
 #[test]
