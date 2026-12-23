@@ -204,6 +204,40 @@ fn j7_a_compromise_at_any_time_leaves_soundness_unknown_on_every_engine() {
     }
 }
 
+#[test]
+fn j6_soundness_is_proved_only_for_a_witness_declared_secret_on_every_engine() {
+    let sent = "Prover -> Verifier: s; Prover -> Verifier: x;";
+    for (kind, response, soundness) in [
+        ("secret", RESPONSE, "HOLDS"),
+        ("public", RESPONSE, "UNKNOWN"),
+        ("let", RESPONSE, "UNKNOWN"),
+        ("nonce", RESPONSE, "UNKNOWN"),
+        ("public", sent, "UNKNOWN"),
+        ("let", sent, "UNKNOWN"),
+    ] {
+        let source = login("secret x", &format!("{kind} x")).replace(RESPONSE, response);
+        for engine in ["ast", "vm", "both"] {
+            let scan = Scan::unified(&source, &["--engine", engine]);
+            let shown = &scan.stdout;
+            assert_eq!(scan.kinds()[1], soundness, "{engine}: {source}{shown}");
+            assert!(!shown.contains("engines differ"), "{source}{shown}");
+        }
+    }
+}
+
+#[test]
+fn j6_the_engines_agree_on_soundness_for_a_secret_that_is_revealed() {
+    let source = login(
+        RESPONSE,
+        &format!("{RESPONSE} reveal Prover -> Verifier: x;"),
+    );
+    let [ast, vm, both] =
+        ["ast", "vm", "both"].map(|engine| Scan::unified(&source, &["--engine", engine]));
+    assert_eq!(ast.kinds().len(), 3, "{}", ast.stderr);
+    assert_eq!(ast.kinds(), vm.kinds(), "{}{}", ast.stdout, vm.stdout);
+    assert_eq!(ast.kinds(), both.kinds(), "{}{}", ast.stdout, both.stdout);
+}
+
 /// What `scan` of the legacy frontend printed at commit `8ae37164`, with the seed `SEED`.
 fn legacy_scan(name: &str) -> String {
     let path = common::repo_root().join("crates/milkybar-cli/tests/fixtures/legacy_scan");

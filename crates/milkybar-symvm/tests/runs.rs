@@ -585,6 +585,13 @@ fn summary_special_soundness_interactive_mutants() {
                 "network active;",
                 "network active; leak P.x after step commit;",
             )],
+            &[("secret x", "public x")],
+            &[("secret x", "let x")],
+            &[("secret x", "nonce x")],
+            &[
+                ("secret x", "public x"),
+                ("P -> V: s;", "P -> V: s; P -> V: x;"),
+            ],
         ],
     );
 }
