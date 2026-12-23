@@ -19,7 +19,7 @@ fn s_open(key: [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> bytes { return
 
 const KEM: &str = "dhkem_x25519_hkdf_sha256";
 
-fn compile_wrapper(name: &str, source: &str) -> Result<ir::Program, String> {
+pub(crate) fn compile_wrapper(name: &str, source: &str) -> Result<ir::Program, String> {
     let loaded = preview::check(name, |path| {
         if path == name {
             Some(source.to_string())
@@ -407,7 +407,7 @@ impl Schemes for LangSchemes {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn without_spans(program: &ir::Program) -> String {
@@ -419,6 +419,20 @@ mod tests {
         })
     }
 
+    /// The program of the legacy frontend and the same program of the unified one.
+    pub(crate) fn read_by_both(name: &str, source: &str) -> [ir::Program; 2] {
+        let programs = [
+            milkybar_lang::compile(source).unwrap(),
+            compile_wrapper(name, source).unwrap(),
+        ];
+        let [legacy, unified] = programs.each_ref().map(without_spans);
+        for (old, new) in legacy.lines().zip(unified.lines()) {
+            assert_eq!(old, new, "{name}");
+        }
+        assert_eq!(legacy.lines().count(), unified.lines().count(), "{name}");
+        programs
+    }
+
     #[test]
     fn both_frontends_read_the_same_program_from_each_wrapper() {
         for (name, source) in [
@@ -427,13 +441,7 @@ mod tests {
             ("bip340", sig_source("bip340")),
             (KEM, KEM_SOURCE.to_string()),
         ] {
-            let unified = compile_wrapper(name, &source).unwrap();
-            let legacy = milkybar_lang::compile(&source).unwrap();
-            let [legacy, unified] = [&legacy, &unified].map(without_spans);
-            for (old, new) in legacy.lines().zip(unified.lines()) {
-                assert_eq!(old, new, "{name}");
-            }
-            assert_eq!(legacy.lines().count(), unified.lines().count(), "{name}");
+            read_by_both(name, &source);
         }
     }
 
