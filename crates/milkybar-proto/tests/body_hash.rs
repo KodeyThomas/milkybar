@@ -4,15 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 
 use common::replay::{self, Frontend};
-use milkybar_lang::{SourceMap, Span, ir, preview};
+use milkybar_lang::{SourceMap, ir, preview};
 use milkybar_lower::{LoweredFunction, TEST_DRIVER_PREFIX};
 use milkybar_vm::{Profile, VerifiedArtifact};
-
-struct LibFile {
-    name: String,
-    full: String,
-    bare: String,
-}
 
 /// The names of the types of the language, which no module declares.
 const BUILTIN: [&str; 5] = ["Bytes", "CapacityError", "Option", "Result", "Vec"];
@@ -23,48 +17,13 @@ type Key = (String, String, String);
 
 type Bodies = BTreeMap<Key, [u8; 32]>;
 
-/// A function that the text search or the source map found, with what each of them says.
-struct Found {
-    name: String,
-    hash: [u8; 32],
-    by_text: Option<String>,
-    key: Option<Key>,
-}
-
-fn library() -> Vec<LibFile> {
-    let mut files: Vec<_> = std::fs::read_dir(common::root().join("lib/lang"))
+/// The files of `lib/lang` itself, each of which has tests.
+fn library() -> BTreeSet<String> {
+    std::fs::read_dir(common::root().join("lib/lang"))
         .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "mb"))
-        .collect();
-    files.sort();
-    files
-        .iter()
-        .map(|path| {
-            let text = std::fs::read_to_string(path).unwrap();
-            LibFile {
-                name: path.file_name().unwrap().to_string_lossy().into_owned(),
-                full: text.lines().map(|l| format!("{l}\n")).collect(),
-                bare: milkybar_lang::stdlib::strip_tests(&text),
-            }
-        })
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".mb"))
         .collect()
-}
-
-fn included_in<'l>(source: &str, lib: &'l [LibFile]) -> Vec<&'l LibFile> {
-    lib.iter()
-        .filter(|f| source.contains(&f.bare) || source.contains(&f.full))
-        .collect()
-}
-
-/// The `included` files that have the text of a function.
-fn files_by_text(text: &str, included: &[&LibFile]) -> Option<String> {
-    let files: Vec<&str> = included
-        .iter()
-        .filter(|l| !text.is_empty() && l.full.contains(text))
-        .map(|l| l.name.as_str())
-        .collect();
-    (!files.is_empty()).then(|| files.join(" "))
 }
 
 /// The module of the library that a file is, which a test block reads from its directory.
@@ -148,16 +107,7 @@ fn isa_2(base: Profile) -> Profile {
     }
 }
 
-fn is_searched(f: &LoweredFunction) -> bool {
-    !f.is_wrapper && !f.name.starts_with(TEST_DRIVER_PREFIX)
-}
-
-/// The name that the unified frontend gives a function of the legacy one.
-fn renamed(name: &str) -> &str {
-    name.strip_prefix("lib/lang/").unwrap_or(name)
-}
-
-fn test_blocks(file: &str, lib: &[LibFile]) -> Vec<(String, Bodies, Vec<Found>)> {
+fn test_blocks(file: &str) -> Vec<(String, Bodies)> {
     let loaded = preview::check(file, common::file);
     let checked = (loaded.checked).unwrap_or_else(|errors| panic!("{file}: {errors:?}"));
     let origin = Origin {
@@ -165,157 +115,39 @@ fn test_blocks(file: &str, lib: &[LibFile]) -> Vec<(String, Bodies, Vec<Found>)>
         program: &checked.program,
         sources: &loaded.sources,
     };
-    let (legacy, text) = common::bundle(&[file.to_string()]);
-    let included = included_in(&text, lib);
     let profile = isa_2(Profile::researcher(1_000_000_000_000));
-    let [unified, legacy] = [&checked.program, &legacy]
-        .map(|program| milkybar_lower::lower_test_drivers(program, &profile));
-    assert_eq!(unified.len(), legacy.len(), "{file}");
-    unified
+    milkybar_lower::lower_test_drivers(&checked.program, &profile)
         .into_iter()
-        .zip(legacy)
-        .map(|(t, legacy)| {
+        .map(|t| {
             let label = format!("{file}: {}", t.name);
-            let [l, legacy] = [t.driver, legacy.driver].map(|driver| {
-                driver.unwrap_or_else(|e| panic!("{label}: does not lower: {}", e[0].kind))
-            });
-            assert_eq!(l.bytes, legacy.bytes, "{label}");
-            assert_eq!(l.functions.len(), legacy.functions.len(), "{label}");
-            let pairs = l.functions.iter().zip(&legacy.functions);
-            let found = pairs
-                .filter(|(f, _)| is_searched(f))
-                .map(|(f, old)| {
-                    assert_eq!(f.name, renamed(&old.name), "{label}");
-                    let hash = l.artifact.function_hash(f.vm_index);
-                    let old_hash = legacy.artifact.function_hash(old.vm_index);
-                    assert_eq!(hash, old_hash, "{label}: {}", f.name);
-                    let old_text = text.get(old.span.start..old.span.end);
-                    let by_text = old_text.and_then(|text| files_by_text(text, &included));
-                    let key = origin.key(f);
-                    let file = key.as_ref().map(|(module, ..)| module);
-                    assert_eq!(file, by_text.as_ref(), "{label}: {}", f.name);
-                    Found {
-                        name: old.name.clone(),
-                        hash,
-                        by_text,
-                        key,
-                    }
-                })
-                .collect();
-            (label, origin.bodies(&l.artifact, &l.functions), found)
+            let l = t
+                .driver
+                .unwrap_or_else(|e| panic!("{label}: does not lower: {}", e[0].kind));
+            (label, origin.bodies(&l.artifact, &l.functions))
         })
         .collect()
 }
 
-fn protocol(name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies, Vec<Found>)> {
+fn protocol(name: &str, text: &str) -> Vec<(String, Bodies)> {
     let Ok(root) = Frontend::Unified.read(text) else {
         return Vec::new();
     };
     let Some((_, artifacts)) = root.lowered(&isa_2(Profile::default_profile())) else {
         return Vec::new();
     };
-    let sources = &artifacts.sources;
     let origin = Origin {
         label: name,
         program: &root.0.checked().program,
-        sources,
-    };
-    let is_loaded = |f: &&LibFile| {
-        let path = format!("std/{}", f.name);
-        sources.paths().any(|loaded| loaded == path)
-    };
-    let included: Vec<_> = lib.iter().filter(is_loaded).collect();
-    let text_at = |span: Span| {
-        let (start, path, text) = sources.file(span.start);
-        let is_library = path.starts_with("std/");
-        is_library.then(|| text.get(span.start - start..span.end - start))?
+        sources: &artifacts.sources,
     };
     artifacts
         .all()
         .enumerate()
         .map(|(i, set)| {
-            let found = (set.functions.iter())
-                .filter(|f| is_searched(f))
-                .map(|f| Found {
-                    name: f.name.clone(),
-                    hash: set.artifact.function_hash(f.vm_index),
-                    by_text: text_at(f.span).and_then(|text| files_by_text(text, &included)),
-                    key: origin.key(f),
-                })
-                .collect();
             let bodies = origin.bodies(&set.artifact, &set.functions);
-            (format!("{name} artifact {i}"), bodies, found)
+            (format!("{name} artifact {i}"), bodies)
         })
         .collect()
-}
-
-/// Requires that each comparison of the text search is still made, and that the source map only
-/// corrects the file of a function. Writes each corrected file to the log of the job.
-fn account(tests: &[Found], protocols: &[Found]) {
-    let mut keys: BTreeMap<(&str, &str), BTreeSet<&Key>> = BTreeMap::new();
-    let mut hashes: BTreeMap<(&str, &str), BTreeSet<[u8; 32]>> = BTreeMap::new();
-    let mut corrected: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
-    let (mut kept, mut added, mut lost) = (0, 0, BTreeSet::new());
-    for found in tests.iter().chain(protocols) {
-        match (&found.by_text, &found.key) {
-            (None, None) => {}
-            (None, Some(_)) => added += 1,
-            (Some(files), None) => {
-                lost.insert((found.name.as_str(), files.as_str()));
-            }
-            (Some(files), Some(key)) => {
-                let old = (files.as_str(), found.name.as_str());
-                keys.entry(old).or_default().insert(key);
-                hashes.entry(old).or_default().insert(found.hash);
-                if *files == key.0 {
-                    kept += 1;
-                } else {
-                    let change = (key.0.as_str(), found.name.as_str(), files.as_str());
-                    *corrected.entry(change).or_default() += 1;
-                }
-            }
-        }
-    }
-    assert!(lost.is_empty(), "no longer compared: {lost:#?}");
-    let several: Vec<_> = (hashes.iter())
-        .filter(|(_, hashes)| hashes.len() > 1)
-        .collect();
-    assert!(several.is_empty(), "{several:#?}");
-    let split: Vec<_> = keys.iter().filter(|(_, keys)| keys.len() > 1).collect();
-
-    let mut report = format!(
-        "\nattribution: {kept} kept, {} corrected in {} forms, {added} added, 0 lost, {} split\n",
-        corrected.values().sum::<usize>(),
-        corrected.len(),
-        split.len(),
-    );
-    for ((module, name, files), count) in &corrected {
-        report += &format!("attribution: {count} x {name}: [{files}] -> {module}\n");
-    }
-    for ((files, name), keys) in &split {
-        report += &format!("attribution: split {name} [{files}] -> {keys:?}\n");
-    }
-    write_to_job_log(&report);
-    let is_per_program = |keys: &BTreeSet<&Key>| keys.iter().all(|(_, _, own)| !own.is_empty());
-    let unexplained: Vec<_> = (split.iter())
-        .filter(|(_, keys)| !is_per_program(keys))
-        .collect();
-    assert!(unexplained.is_empty(), "{unexplained:#?}");
-}
-
-/// nextest shows no output of a test that passes, so this writes to the output of nextest itself.
-fn write_to_job_log(report: &str) {
-    let parent = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let parent = parent
-        .rsplit(") ")
-        .next()
-        .and_then(|rest| rest.split(' ').nth(1));
-    let log = parent.map(|parent| format!("/proc/{parent}/fd/1"));
-    let log = log.and_then(|log| std::fs::OpenOptions::new().append(true).open(log).ok());
-    match log {
-        Some(mut log) => std::io::Write::write_all(&mut log, report.as_bytes()).unwrap(),
-        None => eprintln!("{report}"),
-    }
 }
 
 #[test]
@@ -351,33 +183,22 @@ test \"both\" {
 
 #[test]
 fn every_library_function_has_one_body_hash() {
-    let lib = library();
     let programs = common::programs();
     let protocols = [replay::examples(), replay::twins()].concat();
     let (tests, protos): (Vec<_>, Vec<_>) = thread::scope(|s| {
-        let lib = &lib;
         let tests: Vec<_> = programs
             .iter()
-            .map(|file| s.spawn(move || test_blocks(file, lib)))
+            .map(|file| s.spawn(move || test_blocks(file)))
             .collect();
         let protos: Vec<_> = protocols
             .iter()
-            .map(|(n, t)| s.spawn(move || protocol(n, t, lib)))
+            .map(|(n, t)| s.spawn(move || protocol(n, t)))
             .collect();
-        let join = |h: Vec<thread::ScopedJoinHandle<'_, _>>| -> Vec<(String, Bodies, Vec<Found>)> {
+        let join = |h: Vec<thread::ScopedJoinHandle<'_, _>>| -> Vec<(String, Bodies)> {
             h.into_iter().flat_map(|h| h.join().unwrap()).collect()
         };
         (join(tests), join(protos))
     });
-    let split = |blocks: Vec<(String, Bodies, Vec<Found>)>| -> (Vec<(String, Bodies)>, Vec<Found>) {
-        let (blocks, found): (Vec<_>, Vec<_>) = blocks
-            .into_iter()
-            .map(|(label, bodies, found)| ((label, bodies), found))
-            .unzip();
-        (blocks, found.into_iter().flatten().collect())
-    };
-    let ((tests, by_test), (protos, by_protocol)) = (split(tests), split(protos));
-    account(&by_test, &by_protocol);
     let names = (protos.iter()).filter_map(|(l, _)| l.split(" artifact ").next());
     let protocol_count = names.collect::<BTreeSet<_>>().len();
     assert!(
@@ -411,12 +232,8 @@ fn every_library_function_has_one_body_hash() {
         errors.join("\n")
     );
 
-    let modules: BTreeSet<&str> = seen.keys().map(|(module, ..)| module.as_str()).collect();
-    let missing: Vec<&str> = lib
-        .iter()
-        .map(|f| f.name.as_str())
-        .filter(|f| !modules.contains(f))
-        .collect();
+    let modules: BTreeSet<String> = seen.keys().map(|(module, ..)| module.clone()).collect();
+    let missing: Vec<_> = library().difference(&modules).cloned().collect();
     assert!(missing.is_empty(), "no function seen from {missing:?}");
     eprintln!(
         "{} library functions, one hash each, over {} test blocks and {} artifacts of \

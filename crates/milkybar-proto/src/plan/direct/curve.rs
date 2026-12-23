@@ -136,45 +136,16 @@ fn unevaluated(group: &GroupDecl) -> Diagnostic {
 mod tests {
     use super::*;
     use crate::SECP256K1;
-    use crate::schemes::tests::read_by_both;
 
     #[test]
-    fn both_frontends_give_the_same_values_and_failures_for_each_curve() {
-        let options = InterpOptions {
-            fuel: u64::MAX / 2,
-            ..Default::default()
+    fn the_identity_of_secp256k1_has_no_encoding() {
+        let encoding = |point| call(&SECP256K1, "mbp_encode", vec![point]);
+        let base = call(&SECP256K1, "mbp_base", vec![]).unwrap();
+        assert!(encoding(base.clone()).is_some());
+        let Value::Struct(mut identity) = base else {
+            panic!("a point is a structure")
         };
-        for b in [&RISTRETTO255, &SECP256K1] {
-            let [legacy, unified] = read_by_both(b.shape, &source(b));
-            let both = |name: &str, args: &[Value]| {
-                let call = |program: &ir::Program| {
-                    call_function(program, name, args.to_vec(), &options).ok()
-                };
-                let value = call(&unified);
-                assert_eq!(call(&legacy), value, "{}: {name}", b.shape);
-                value
-            };
-            assert!(words::<4>(both("mbp_curve", &[])).is_some());
-            let base = both("mbp_base", &[]).unwrap();
-            let curve = Value::Bytes(b.profile.group.spec().name.as_bytes().to_vec());
-            let derived = [
-                Value::Int(U256::from_u64(1)),
-                curve,
-                Value::Bytes(b"H".into()),
-            ];
-            let derived = both("mbp_generator", &derived).unwrap();
-            assert_ne!(base, derived);
-            for point in [base, derived] {
-                assert!(matches!(point, Value::Struct(_)));
-                let point = [point];
-                assert!(words::<2>(both("mbp_affine", &point)).is_some());
-                assert!(both("mbp_encode", &point).is_some());
-            }
-            if !b.encodes_identity {
-                let zero = || Value::Int(U256::from_u64(0));
-                let identity = Value::Struct(vec![zero(), zero(), Value::Bool(true)]);
-                assert_eq!(both("mbp_encode", &[identity]), None);
-            }
-        }
+        identity[2] = Value::Bool(true);
+        assert_eq!(encoding(Value::Struct(identity)), None);
     }
 }

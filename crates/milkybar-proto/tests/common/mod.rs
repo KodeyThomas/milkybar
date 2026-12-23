@@ -54,21 +54,6 @@ pub fn file(path: &str) -> Option<String> {
         .or_else(|| std::fs::read_to_string(root().join(path)).ok())
 }
 
-pub fn bundle(files: &[String]) -> (milkybar_lang::ir::Program, String) {
-    let last = files.last().unwrap();
-    let loaded = milkybar_lang::compile_root(last, |p| match p.starts_with("std/") {
-        true => milkybar_lang::module::std_file(p),
-        false => std::fs::read_to_string(root().join(p)).ok(),
-    });
-    let mut text = String::new();
-    for _ in loaded.sources.paths() {
-        let (_, _, t) = loaded.sources.file(text.len());
-        text += t;
-        text.push('\n');
-    }
-    (loaded.program.expect("compiles"), text)
-}
-
 pub fn programs() -> Vec<String> {
     let mut out = Vec::new();
     for dir in ["lib/lang", "examples/lang"] {
