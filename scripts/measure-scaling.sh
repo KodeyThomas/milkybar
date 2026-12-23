@@ -140,26 +140,18 @@ GATED = {
 }
 
 
-def protocol(n, header, value, footer):
-    lines = ["protocol Scaling {", *header, "    role A {}", "    role B {}", ""]
+def protocol_steps(n):
+    lines = ["protocol Scaling {", "    hash H = sha256;", "", "    role A {}", "    role B {}", ""]
     for i in range(n):
         lines += [
             f"    step s{i} {{",
-            f"        A {{ let x{i} = {value}; }}",
+            f'        A {{ let x{i} = b"a"; }}',
             f"        A -> B: x{i};",
             "    }",
             "",
         ]
-    return "\n".join([*lines, *footer, "}"]) + "\n"
-
-
-def legacy_steps(n):
-    threat = "    threat { sessions A = 1, B = 1; network active; }"
-    return protocol(n, ["    hash H = sha256;", ""], 'b"a"', [threat])
-
-
-def unified_steps(n):
-    return protocol(n, [], "97u8", [])
+    lines += ["    threat { sessions A = 1, B = 1; network active; }", "}"]
+    return "\n".join(lines) + "\n"
 
 
 def constant_assertions(n):
@@ -175,8 +167,8 @@ def tested_functions(n):
 
 
 CASES = {
-    ("steps", "legacy"): (legacy_steps, ["compile"], ["--profile", "default", "--out", "out"]),
-    ("steps", "unified"): (unified_steps, ["build"], ["--unified", "--out", "out"]),
+    ("steps", "legacy"): (protocol_steps, ["compile"], ["--profile", "default", "--out", "out"]),
+    ("steps", "unified"): (protocol_steps, ["build"], ["--unified", "--out", "out"]),
     ("assertions", "legacy"): (constant_assertions, ["lang", "test"], []),
     ("assertions", "unified"): (constant_assertions, ["test"], ["--unified"]),
     ("functions", "unified"): (tested_functions, ["check"], ["--unified", "--all"]),

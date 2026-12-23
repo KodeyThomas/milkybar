@@ -6,7 +6,7 @@
 
 ## Reproduce before optimising
 
-Generate a protocol with `hash H = sha256;`, two empty roles A and B, and N steps. Step i binds a fresh `x_i` to the one-byte literal `b"a"` in A and sends it to B. Use 5, 10, 20 and 40 steps. Measure release binaries with the default profile and record compiler revision, platform, startup, phase timings, peak memory and output sizes. Run once to warm up and report the median of at least five completed measurements for routine comparisons.
+Generate a protocol with `hash H = sha256;`, two empty roles A and B, and N steps. Step i binds a fresh `x_i` to the one-byte literal `b"a"` in A and sends it to B. The threat block has one session of each role and an active network. Use 5, 10, 20 and 40 steps. Measure release binaries with the default profile and record compiler revision, platform, startup, phase timings, peak memory and output sizes. Run once to warm up and report the median of at least five completed measurements for routine comparisons.
 
 | Steps | Earlier local compile | Generated source | Entry sidecars |
 |---:|---:|---:|---:|
@@ -29,8 +29,7 @@ profile:
 | One constant assertion per test | 100, 400 and 1,600 tests | `lang test` | `test --unified` |
 | Exported functions with a test each | 100, 400 and 1,600 functions | — | `check --unified --all` |
 
-The unified protocol sends the literal `97u8`, the same byte, and leaves out the `hash` and `threat`
-lines. Unified files accept none of the three legacy forms yet. The report gives the median of five
+Both frontends read the same text of a fixture. The report gives the median of five
 runs after one warm-up run, peak memory, output sizes, and the phase times and work counts that
 `MILKYBAR_TIMING=1` prints. The counts are line tables, reachability traversals, scans of a program
 for primitives, and passes over a whole artifact to check it. Use `--steps`, `--assertions`,
@@ -55,6 +54,25 @@ a failure of any kind but the last. Wall time and memory are for investigation a
 
 The legacy rows are the pre-switch figures for the [default switch](10-release.md#default-switch).
 When the legacy commands go, move their last rows into that review.
+
+### For the default switch review
+
+Both frontends now read the same protocol, so their rows compare directly. In these figures the
+unified frontend is above the legacy one, and the release maintainer has to accept or reject each:
+
+| Figure | Legacy | Unified |
+|---|---:|---:|
+| Artifact bytes, 5 steps | 7,037 | 7,227 |
+| Artifact bytes, 20 steps | 38,464 | 45,164 |
+| Artifact bytes, 80 steps | 302,308 | 425,048 |
+| Entry sidecar bytes, 80 steps | 63,549 | 64,499 |
+| Files, any number of steps N | 2N + 6 | 2N + 7 |
+| Artifact passes, any number of steps | 4 | 8 |
+| Artifact passes, N constant assertions | 2N | 3N |
+
+The gap in artifact bytes grows with the number of steps. It comes from the `Bytes<1>` messages: the
+same protocol with `u8` messages gives 123,472 bytes for 80 steps. The `hash` and `threat` lines do
+not change the artifacts. Source maps and total output are smaller than the legacy ones at every size.
 
 ## Separate pull requests
 
