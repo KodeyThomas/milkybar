@@ -5,10 +5,10 @@ use milkybar_host::{Draws, HonestNetwork, Host, RngDraws, SplitMix64, Unknown};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Span, U256};
 use milkybar_vm::{Outcome, Profile};
-use replay::Frontend;
+use replay::Root;
 
 fn unknown(src: &str, profile: Profile) -> Unknown {
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let (g, artifacts) = root.lower(&profile).unwrap();
     Host::new(&g, &artifacts, profile)
         .run(&mut RngDraws(&mut SplitMix64(1)), &mut HonestNetwork)
@@ -45,7 +45,7 @@ fn trapped_expression(src: &str) -> Span {
     let profile = Profile::researcher(1 << 40);
     let u = unknown(src, profile.clone());
     stops_in_the_setup(&u);
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let (g, artifacts) = root.lower(&profile).unwrap();
     let mut rng = SplitMix64(1);
     let draw = RngDraws(&mut rng).draw(None, 0, &g.draws[0]).unwrap();

@@ -1,6 +1,6 @@
 mod common;
 
-use common::replay::{Frontend, Root};
+use common::replay::Root;
 use milkybar_core::attack::Schemes;
 use milkybar_lang::InterpOptions;
 use milkybar_proto::drive::{self, Abort, Network, Session};
@@ -16,7 +16,7 @@ fn isa_2() -> Profile {
 }
 
 fn read(source: &str) -> Root {
-    Frontend::Unified.read(source).unwrap()
+    Root::read(source).unwrap()
 }
 
 fn example(name: &str) -> Root {

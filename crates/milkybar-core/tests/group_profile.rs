@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use inputs::saved_tree;
-use milkybar_core::analyzer::{alias_notes, analyze};
+use milkybar_core::analyzer::analyze;
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::group::Profile;
@@ -48,8 +48,6 @@ fn legacy_form_is_an_exact_alias() {
         render(&full),
         "analyze output is unchanged"
     );
-    assert_eq!(alias_notes(&legacy).len(), 1);
-    assert!(alias_notes(&full).is_empty());
     let none = saved_tree("protocol P { role A { secret x = random(Scalar); } }").unwrap();
     assert_eq!(none.group_profile(), Ok(Profile::LEGACY));
 }

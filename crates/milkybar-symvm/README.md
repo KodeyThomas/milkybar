@@ -16,7 +16,8 @@ M8a; see there.
 
 The design and the measurements below name a generator that wrote implementation text for each
 protocol. It is deleted. [Direct lowering](../milkybar-proto/README.md#direct-lowering-unified-language-p8)
-does its work.
+does its work. The commands `milkybar compile` and `vm-run` and the flag `run --engine` there are
+[retired](../../docs/single-language/10-release.md#retired-commands), and `milkybar attack` is `scan` now.
 
 Owner direction (2026-12-19): "I'd like the VM to do attacks as well. It should
 be a general purpose compiled language for security protocols. Everything
@@ -564,7 +565,7 @@ So the two views cannot drift, and a test asserts that they agree. For a hand-wr
 ## 7. Migration and gate
 
 - **Both engines side by side.** `milkybar attack --engine ast|vm|both`, with `ast` as the default until the gate passes. Under `both`, any disagreement is printed and the more conservative verdict is reported.
-- **Differential harness.** `scripts/check-engines.sh` runs both engines on every protocol under `examples/` except `lang` and `unified`, through the legacy and the unified frontend, and classifies each goal as one of:
+- **Differential harness.** `scripts/check-engines.sh` runs both engines on every protocol under `examples/` except `lang` and `unified`, and classifies each goal as one of:
   - same;
   - VM stronger (AST `UNKNOWN`, VM decided and matching the ground truth);
   - VM weaker;

@@ -16,21 +16,14 @@ use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_proto::plan::Program;
 use milkybar_vm::Profile;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Frontend {
-    Unified,
-}
-
-impl Frontend {
-    /// The protocol of `source`, also if it leaks a secret.
-    pub fn read(self, source: &str) -> Result<Root, String> {
-        Root::unified(load(source, module::std_file)?)
-    }
-}
-
 pub struct Root(pub Program);
 
 impl Root {
+    /// The protocol of `source`, also if it leaks a secret.
+    pub fn read(source: &str) -> Result<Self, String> {
+        Self::unified(load(source, module::std_file)?)
+    }
+
     /// The protocol of `program`, if the engine input holds it exactly.
     pub fn unified(program: Program) -> Result<Self, String> {
         let plan = program.plan().ok_or("no protocol plan")?;

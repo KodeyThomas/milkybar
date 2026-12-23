@@ -110,7 +110,7 @@ The legacy results of `scan`, `run`, `fuzz` and `compile` are kept in [tests/fro
 
 ## What can be deleted
 
-The commands `compile`, `vm-run`, `lex`, `parse`, `lang`, `lower compile`, `lower run` and `lower run-tests`, the option `--unified` and check JSON v1 are gone since the [default switch](10-release.md#retired-commands). The generator of `milkybar-proto`, the paths that compiled its text and the translation of a legacy protocol to a plan are gone too, and so are the lexer, the parser and the helper expansion of `milkybar-core`. The lexer, the parser and the loader of the implementation language in `milkybar-lang` went last. Nothing is left to delete.
+The commands `compile`, `vm-run`, `lex`, `parse`, `lang`, `lower compile`, `lower run` and `lower run-tests`, the option `--unified` and check JSON v1 are gone since the [default switch](10-release.md#retired-commands). The generator of `milkybar-proto`, the paths that compiled its text and the translation of a legacy protocol to a plan are gone too, and so are the lexer, the parser and the helper expansion of `milkybar-core`. The lexer, the parser and the loader of the implementation language in `milkybar-lang` followed. After them went the two notes that only the old `check` printed (M0200, M0701) and a measurement script that needed `lower run`.
 
 These comparisons with that loader passed in [CI run 51430501851](https://github.com/KodeyThomas/milkybar/actions/runs/51430501851) on `8e60fc98c`, a commit on `main` that still has it. Their inputs change with the library and the compiler, so their results are not kept:
 

@@ -261,36 +261,6 @@ struct Ctx<'a> {
     wire: Vec<Option<Ty>>,
 }
 
-pub fn alias_notes(proto: &Protocol) -> Vec<Diagnostic> {
-    proto
-        .groups
-        .iter()
-        .filter(|g| g.clauses.is_none() && g.curve.name == "Ristretto255")
-        .map(|g| {
-            Diagnostic::warning(codes::GROUP_ALIAS,
-                format!(
-                    "`group {} = Ristretto255;` means `group {0} = Ristretto255 encoding ristretto255 hash sha256;`",
-                    g.generator.name
-                ),
-                g.span,
-            )
-            .with_help("an exact alias, kept permanently; only other groups need the full declaration")
-        })
-        .collect()
-}
-
-pub fn default_group_warning(proto: &Protocol) -> Option<Diagnostic> {
-    let silent = proto.groups.is_empty() && proto.group_spec.is_none() && !proto.has_ws20_decls();
-    silent.then(|| {
-        Diagnostic::warning(
-            crate::codes::DEFAULT_GROUP,
-            "no `group` line: this protocol uses Ristretto255 + SHA-256 by default",
-            proto.name.span,
-        )
-        .with_help("write `group G = Ristretto255;`, an exact alias of the default, before it goes")
-    })
-}
-
 pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     Ctx::analyzed(proto).finish()
 }

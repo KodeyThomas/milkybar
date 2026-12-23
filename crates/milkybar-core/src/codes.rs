@@ -12,7 +12,7 @@ pub const PREFIXES: &[(char, &str)] = &[
 ];
 
 pub const RESERVED: &[(&str, &str, &str)] = &[
-    ("M0200", "M0219", "WS20"),
+    ("M0201", "M0219", "WS20"),
     ("M0221", "M0299", "WS20"),
     ("L0400", "L0443", "WS14, WS16 and WS17"),
     ("L0445", "L0447", "WS14, WS16 and WS17"),
@@ -88,11 +88,23 @@ pub const RETIRED: &[Retired] = &[
         ),
     },
     Retired {
+        code: DEFAULT_GROUP,
+        replacement: None,
+        note: Some(
+            "No code replaces it, because there is no default group any more. A protocol that uses `Scalar`, `Point` or a generator needs a `group` line or an imported group.",
+        ),
+    },
+    Retired {
         code: BAD_BYTE_LITERAL,
         replacement: None,
         note: Some(
             "No single code replaces it: a bad escape and a bad hex literal are different mistakes now.",
         ),
+    },
+    Retired {
+        code: GROUP_ALIAS,
+        replacement: None,
+        note: Some("No code replaces it: both forms are accepted and mean the same."),
     },
 ];
 
@@ -648,10 +660,8 @@ language, such as `@`, `$` or a lone `!`. Remove it; a lone `!` is often a misty
     Code {
         code: DEFAULT_GROUP,
         title: "no `group` line: Ristretto255 + SHA-256 by default",
-        explanation: "A protocol with no `group` line and no WS20 declaration (`hash`, `mac`, \
-`kdf`, `aead`, `sig`, `kem`, `psk`) still means Ristretto255 with SHA-256, as it always has. \
-The default is going away: write `group G = Ristretto255;`, an exact \
-alias of it. Only `milkybar check` reports this warning; no verdict depends on it.",
+        explanation: "A protocol with no `group` line and no declaration of a hash, a primitive \
+or a `psk` used Ristretto255 with SHA-256. `group G = Ristretto255;` means the same.",
     },
     Code {
         code: NO_GROUP_VALUE,

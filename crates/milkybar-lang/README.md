@@ -501,6 +501,9 @@ clause as well, so the binding still hides the parameter in its arm.
 
 ## Secrets (WS14 design)
 
+The commands `milkybar lang`, `milkybar compile` and `vm-run` in this design are
+[retired](../../docs/single-language/10-release.md#retired-commands).
+
 Status: M1 (syntax), M2 (the checker, in `secrecy.rs`) and M3 (`milkybar
 audit`, in `audit.rs`) are implemented, and M4 (the `lib/lang` cleanup)
 is done: no secret reaches a sink in any bundle (`lib/lang/README.md`,
@@ -1111,6 +1114,9 @@ test.
 
 ## Arithmetic (WS16 design)
 
+The commands `milkybar lang`, `lower run` and `lower run-tests` in this design are
+[retired](../../docs/single-language/10-release.md#retired-commands).
+
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
 `+ - *` and the same bytecode), M2 (§2.3's bounds, `src/bounds.rs`, as an
 `ir::Bound` on every `Binary` and `Cast`), M3 (the `lib/lang` migration,
@@ -1172,9 +1178,9 @@ This section fits three other designs:
   arithmetic onto the `F_*` precompiles at isa 2 (symvm M6).
 
 Like the Secrets section, this section lives in this crate because the rules
-belong to the type checker. `scripts/measure-checked-arith.sh` reproduces every measurement in §1 and §5.
-It applies a throwaway patch to a detached worktree, builds it, and runs every
-test block of `scripts/check-lower-libs.sh` at both ISAs.
+belong to the type checker. A script made every measurement in §1 and §5. It applied a throwaway
+patch to a detached worktree, built it, and ran every test block of
+`scripts/check-lower-libs.sh` at both ISAs. It is deleted, because it needs `lower run` and vm-isa-1.
 
 ### 1. The problem, measured
 
@@ -1833,7 +1839,7 @@ operator's span, as for #174's reason 5.
 Each milestone is one small PR with its own tests. M1–M5 (integers) and
 M6–M10 (fields) are independent tracks.
 
-- **M0** (this PR): the design and `scripts/measure-checked-arith.sh`.
+- **M0** (this PR): the design and the measurement script, which is deleted now.
 - **M1, wrapping operators:** the `+% -% *%` tokens, AST, IR, pretty-printer,
   interpreter and lowering. They have today's semantics, and there is no other
   change.
@@ -1924,6 +1930,9 @@ Each decision has a recommendation.
     noise and an NTT precompile stay in WS20, with vm-isa-3.
 
 ## Modules (WS17 design)
+
+The commands `milkybar lang`, `milkybar compile`, `vm-run`, `lower compile` and `lower run-tests` in this
+design are [retired](../../docs/single-language/10-release.md#retired-commands).
 
 Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
 (transitional bundles), M6 (dead-code guarantees), M7(a) (`pub` in `lib/lang`), M7(b) (the Curve25519 family imports), M7(c) (the secp256k1 family imports) and M7(d) (the protocol adapters and the generator) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,

@@ -1,6 +1,6 @@
 mod common;
 
-use common::replay::{self, Frontend, Root};
+use common::replay::{self, Root};
 use milkybar_proto::{AssertKind, Channel, Origin};
 use milkybar_vm::Profile;
 
@@ -13,7 +13,7 @@ fn hex(bytes: &[u8]) -> String {
 fn unified_labels_agree_with_the_analyzer() {
     let examples = [replay::examples(), replay::twins()].concat();
     let counted = replay::in_parallel(&examples, |(name, source)| {
-        let root = Frontend::Unified.read(source).ok()?;
+        let root = Root::read(source).ok()?;
         let (g, _) = root.lowered(&Profile::default_profile())?;
         let mut secret = 0;
         for r in &g.roles {
@@ -53,7 +53,7 @@ fn unified_labels_agree_with_the_analyzer() {
 fn a_unified_group_matches_the_reference_meanings() {
     let examples = [replay::examples(), replay::twins()].concat();
     let checked = replay::in_parallel(&examples, |(name, source)| {
-        let root = Frontend::Unified.read(source).ok()?;
+        let root = Root::read(source).ok()?;
         let is_grouped = !root.protocol().groups.is_empty();
         is_grouped.then(|| group_has_the_reference_meanings(name, &root))?
     });

@@ -3,7 +3,7 @@ mod common;
 mod legacy_trees;
 
 use common::expected::Expected;
-use common::replay::Frontend;
+use common::replay::Root;
 use legacy_trees::legacy_tree;
 use milkybar_core::codes::{
     GENERATED_NAME_CLASH, GROUP_DECL, HASH_ARGS, NOT_ALLOWED_HERE, NOT_COMPILABLE,
@@ -324,7 +324,7 @@ fn each_refusal_of_the_generator_has_its_counterpart() {
 }
 
 fn lowered(src: &str) -> Result<Generated, String> {
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let (g, _) = root.lower(&milkybar_vm::Profile::default_profile())?;
     Ok(g)
 }

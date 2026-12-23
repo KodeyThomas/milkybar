@@ -375,7 +375,6 @@ pub struct Import {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub fields: Vec<FieldDecl>,
-    pub imports: Vec<Import>,
     pub aliases: Vec<AliasDef>,
     pub structs: Vec<StructDef>,
     pub consts: Vec<ConstDef>,

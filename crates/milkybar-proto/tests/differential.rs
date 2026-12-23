@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use common::passing::passing;
-use common::replay::{self, Frontend, Root, in_parallel};
+use common::replay::{self, Root, in_parallel};
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{self, Elem, Fq, GroupId};
 use milkybar_core::runtime::{self, Fault, Replay};
@@ -473,7 +473,7 @@ fn sweep_unified(examples: &[(String, String)], group: group::Profile) -> usize 
     let engines = [None, Some(Profile::default_profile()), Some(isa_2())];
     sweep_over(examples, |(name, source), flips| {
         let start = Instant::now();
-        let root = passing(Frontend::Unified, source, group)?;
+        let root = passing(source, group)?;
         let failure = engines.iter().find_map(|vm| {
             let error = check(name, &root, vm.as_ref(), flips).err()?;
             let isa = vm.as_ref().map(|profile| profile.gas_schedule_id);
@@ -501,7 +501,7 @@ const GROUPLESS: &[&str] = &["examples/primitives/hash_commit.mb"];
 fn unified_groupless_roles_match_the_runtime() {
     let examples = replay::examples();
     let runs = in_parallel(&examples, |(name, source)| {
-        let root = passing(Frontend::Unified, source, group::Profile::NONE);
+        let root = passing(source, group::Profile::NONE);
         root.map(|_| name.clone())
     });
     let mut runs: Vec<_> = runs.into_iter().flatten().collect();
@@ -554,7 +554,7 @@ fn every_unified_secp256k1_example_is_in_one_part() {
     shared_out.sort_unstable();
     assert_eq!(shared_out, examples);
     let runs = in_parallel(&examples, |(_, source)| {
-        passing(Frontend::Unified, source, group::Profile::SECP256K1).is_some()
+        passing(source, group::Profile::SECP256K1).is_some()
     });
     assert_most_run(runs.into_iter().filter(|runs| *runs).count());
 }
@@ -563,7 +563,7 @@ fn every_unified_secp256k1_example_is_in_one_part() {
 fn inverse_of_zero_traps() {
     let src = "protocol T { group G = Ristretto255;
         role A { public x = random(Scalar); let y = inv(x - x); } }";
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let options = RunOptions::default();
     let run = milkybar_host::oracle::run(root.protocol(), &options, &mut Recorder::new(1));
     assert!(run.is_err());
@@ -593,7 +593,7 @@ fn secp256k1_identity_is_the_senders_revert() {
              role A {{ secret x = random(Scalar); let X = x * G; }} role B {{ }} \
              step s {{ {step} }} verify A {{ assert X == X; }} verify B {{ assert true; }} }}"
         );
-        let root = Frontend::Unified.read(&src).unwrap();
+        let root = Root::read(&src).unwrap();
         let proto = root.protocol();
         assert!(
             milkybar_host::oracle::run(proto, &RunOptions::default(), &mut Recorder::new(1))
@@ -639,7 +639,7 @@ fn secp256k1_knows_of_the_identity_aborts_the_owner() {
                role C { let c = random(Scalar); } \
                step s { C { let d = c; } C -> B: d; } \
                verify B { assert true; } verify C { assert true; } }";
-    let root = Frontend::Unified.read(src).unwrap();
+    let root = Root::read(src).unwrap();
     let proto = root.protocol();
     let err = milkybar_host::oracle::run(proto, &RunOptions::default(), &mut Recorder::new(1))
         .unwrap_err();
