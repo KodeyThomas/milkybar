@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the Milkybar signature libraries against pinned conformance vectors.
 
-The default run is bounded (self-tests, RFC 8032, BIP-340, Wycheproof and generated subsets);
---tier-b runs the full public signature suites and --negative a tamper control.
+Every program runs through `milkybar test --unified --interpreter` and the legacy command, which must
+agree on each test. The default run is bounded (self-tests, RFC 8032, BIP-340, Wycheproof and
+generated subsets); --tier-b runs the full public signature suites and --negative a tamper control.
 
 Usage:
     scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...] [--tier-b] [--negative] [--vm]
@@ -14,9 +15,11 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+
+sys.dont_write_bytecode = True
+import lang_tests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib", "lang")
@@ -226,10 +229,10 @@ def suite_ed25519_rfc8032(pins, tamper_index=None):
         if tamper_index == idx:
             verify_assert = "assert(edsig::ed25519_verify(pk, msg, sig) == false);"
         body = [
-            "let seed = %s;" % bytes_lit(seed),
-            "let pk = %s;" % bytes_lit(pk),
-            "let msg = %s;" % bytes_lit(msg),
-            "let sig = %s;" % bytes_lit(sig),
+            "let seed: bytes = %s;" % bytes_lit(seed),
+            "let pk: bytes = %s;" % bytes_lit(pk),
+            "let msg: bytes = %s;" % bytes_lit(msg),
+            "let sig: bytes = %s;" % bytes_lit(sig),
             "assert(edsig::ed25519_key_eq(edsig::ed25519_public_key(seed), pk));",
             "assert(edsig::ed25519_sig_eq(edsig::ed25519_sign(seed, msg), sig));",
             verify_assert,
@@ -286,9 +289,9 @@ def suite_ed25519_wycheproof(pins, full=False):
         else:
             raise RunnerError("unknown Wycheproof result %r" % result)
         body = [
-            "let pk = %s;" % bytes_lit(row["pk"]),
-            "let msg = %s;" % bytes_lit(row["msg"]),
-            "let sig = %s;" % bytes_lit(row["sig"]),
+            "let pk: bytes = %s;" % bytes_lit(row["pk"]),
+            "let msg: bytes = %s;" % bytes_lit(row["msg"]),
+            "let sig: bytes = %s;" % bytes_lit(row["sig"]),
             "assert(edsig::ed25519_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
         ]
         blocks.append(make_block("wycheproof_ed25519_%d" % row["tcId"], body))
@@ -347,9 +350,9 @@ def suite_ecdsa_wycheproof(pins, full=False):
         else:
             raise RunnerError("unknown Wycheproof result %r" % result)
         body = [
-            "let pk = %s;" % bytes_lit(row["pk"]),
-            "let msg = %s;" % bytes_lit(row["msg"]),
-            "let sig = %s;" % bytes_lit(row["sig"]),
+            "let pk: bytes = %s;" % bytes_lit(row["pk"]),
+            "let msg: bytes = %s;" % bytes_lit(row["msg"]),
+            "let sig: bytes = %s;" % bytes_lit(row["sig"]),
             "assert(ecdsa::ecdsa_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
         ]
         blocks.append(make_block("wycheproof_ecdsa_%d" % row["tcId"], body))
@@ -432,19 +435,19 @@ def suite_ecdh_secp256k1(pins):
         if expected_accept:
             accepted += 1
             body = [
-                "let pub = %s;" % pub,
-                "let sk = %s;" % sk,
-                "let want = %s;" % bytes_lit(row["shared"]),
-                "let r = ecdh::ecdh_shared(pub, sk);",
+                "let peer: bytes = %s;" % pub,
+                "let sk: bytes = %s;" % sk,
+                "let want: bytes = %s;" % bytes_lit(row["shared"]),
+                "let r = ecdh::ecdh_shared(peer, sk);",
                 "assert(r.ok);",
                 "assert(ecdh::ecdh_eq(r, want));",
             ]
         else:
             rejected += 1
             body = [
-                "let pub = %s;" % pub,
-                "let sk = %s;" % sk,
-                "assert(ecdh::ecdh_shared(pub, sk).ok == false);",
+                "let peer: bytes = %s;" % pub,
+                "let sk: bytes = %s;" % sk,
+                "assert(ecdh::ecdh_shared(peer, sk).ok == false);",
             ]
         blocks.append(make_block("wycheproof_ecdh_%d" % row["tcId"], body))
     if len(blocks) != ECDH_WYCHEPROOF_TOTAL:
@@ -478,17 +481,17 @@ def suite_bip340(pins):
         sig = bytes.fromhex(row["signature"])
         expected = row["verification result"] == "TRUE"
         body = [
-            "let pk = %s;" % bytes_lit(pk),
-            "let msg = %s;" % bytes_lit(msg),
-            "let sig = %s;" % bytes_lit(sig),
+            "let pk: bytes = %s;" % bytes_lit(pk),
+            "let msg: bytes = %s;" % bytes_lit(msg),
+            "let sig: bytes = %s;" % bytes_lit(sig),
             "assert(bip340::bip340_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
         ]
         if sk_hex:
             sign_indices.append(index)
             sk = bytes.fromhex(sk_hex)
             body += [
-                "let sk = %s;" % bytes_lit(sk),
-                "let aux = %s;" % bytes_lit(aux),
+                "let sk: bytes = %s;" % bytes_lit(sk),
+                "let aux: bytes = %s;" % bytes_lit(aux),
                 "assert(bip340::bip340_key_eq(bip340::bip340_key(sk), pk));",
                 "assert(bip340::bip340_sig_eq(bip340::bip340_sign(sk, msg, aux), sig));",
             ]
@@ -617,44 +620,26 @@ def suite_generated(pins):
     ]
 
 
-# With --vm every program is lowered for vm-isa-2 and run on the VM against the interpreter
-# (`milkybar lower run-tests`); without it, the interpreter alone runs it (`milkybar lang run`).
+# With --vm the VM runs every program too, and must agree with the interpreter on each test.
 VM = False
+VM_GAS = 1000000000000
 
 
 def execute_program(binary, path, fuel, mem):
-    if not VM:
-        command = [binary, "lang", "run", path, "--fuel", str(fuel), "--mem", str(mem)]
-    else:
-        command = [binary, "lower", "run-tests", path, "--profile", "researcher",
-                   "--gas", "1000000000000", "--fuel", str(fuel), "--interp-mem", str(mem)]
-    proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    lines = [l for l in proc.stdout.splitlines()
-             if not VM or not l.startswith(("profile: ", "interpreter profile: ", "differential: "))]
-    ok_lines = [l for l in lines if l.startswith("ok: ")]
-    fail_lines = [l for l in lines if l.startswith("FAIL ")]
-    mismatch_lines = [l for l in fail_lines if "assert failed" in l]
-    abort_lines = [l for l in fail_lines if "assert failed" not in l]
-    other = [
-        l for l in lines
-        if l.strip()
-        and not l.startswith("ok: ")
-        and not l.startswith("FAIL ")
-        and not re.match(r"^\d+ test\(s\)", l)
-    ]
+    run = lang_tests.run_tests(binary, path, fuel, mem, VM_GAS if VM else None, legacy=True)
+
+    def lines(outcomes):
+        return [test.line() for test in run.tests if test.outcome in outcomes]
+
     return {
-        "exit": proc.returncode,
-        "output": proc.stdout,
-        "ok_lines": ok_lines,
-        "fail_lines": fail_lines,
-        "mismatch_lines": mismatch_lines,
-        "abort_lines": abort_lines,
-        "other": other,
+        "exit": run.exit,
+        "ok_lines": lines(["ok"]),
+        "fail_lines": lines(["mismatch", "abort"]),
+        "mismatch_lines": lines(["mismatch"]),
+        "abort_lines": lines(["abort"]),
+        "mismatched_names": [test.name for test in run.tests if test.outcome == "mismatch"],
+        "other": run.errors,
     }
-
-
-def test_name(line):
-    return line.split(" (", 1)[0][5:] if line.startswith("FAIL ") else line.split(" (", 1)[0][4:]
 
 
 def report_program(result, name, expected_count, policy, source="library-self-tests", notes=""):
@@ -733,7 +718,7 @@ def report_negative_control(result, expected_ok):
     passed = len(result["ok_lines"])
     mismatched = len(result["mismatch_lines"])
     aborted = len(result["abort_lines"])
-    named = [l for l in result["mismatch_lines"] if test_name(l) == target_name]
+    named = [name for name in result["mismatched_names"] if name == target_name]
     ok_ok = result["exit"] != 0 and mismatched == 1 and len(named) == 1 and aborted == 0 \
         and passed == expected_ok and not result["other"]
     status = "detected" if ok_ok else "failed"
@@ -753,7 +738,7 @@ def main():
     parser.add_argument("--suite", action="append", default=None, help="run only named suite (repeatable)")
     parser.add_argument("--tier-b", action="store_true", help="run the full pinned public tier B signature suites")
     parser.add_argument("--negative", action="store_true", help="run the negative control (tampered rfc8032_2 must fail an assertion)")
-    parser.add_argument("--vm", action="store_true", help="lower for vm-isa-2 and run on the VM against the interpreter")
+    parser.add_argument("--vm", action="store_true", help="also run on the VM, against the interpreter")
     args = parser.parse_args()
     global VM
     VM = args.vm
