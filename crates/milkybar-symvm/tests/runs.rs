@@ -1,10 +1,10 @@
-#[path = "../../milkybar-cli/tests/common/old_text.rs"]
-mod old_text;
+#[path = "common/kept.rs"]
+mod kept;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -21,27 +21,12 @@ use milkybar_proto::artifact::Artifacts;
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 use rand_core::OsRng;
-use replay::{Frontend, on_both};
-
-fn root() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-}
+use replay::Frontend;
 
 fn profile() -> Profile {
     Profile {
         gas_schedule_id: 2,
         ..Profile::researcher(1_000_000_000_000)
-    }
-}
-
-fn mb_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() && !path.ends_with("lang") {
-            mb_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "mb") {
-            out.push(path);
-        }
     }
 }
 
@@ -58,10 +43,9 @@ struct Subject {
     summary: Summary,
 }
 
-fn subject(frontend: Frontend, source: &str) -> Result<Subject, String> {
-    let root = frontend.read(source)?;
-    let refused = "generation is refused";
-    let (generated, artifacts) = root.lowered(&profile()).ok_or(refused)?;
+fn subject(source: &str) -> Result<Subject, String> {
+    let root = Frontend::Unified.read(source)?;
+    let (generated, artifacts) = (root.lowered(&profile())).ok_or("no VM runs the protocol")?;
     let summary = summarize(&generated, &artifacts, &profile(), 16);
     Ok(Subject {
         proto: root.protocol().clone(),
@@ -71,18 +55,14 @@ fn subject(frontend: Frontend, source: &str) -> Result<Subject, String> {
     })
 }
 
-fn text(frontend: Frontend, path: &Path) -> String {
-    let path = match frontend {
-        Frontend::Legacy => old_text::legacy_form(path),
-        Frontend::Unified => path.to_path_buf(),
-    };
-    std::fs::read_to_string(path).unwrap()
+fn text(example: &str) -> String {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    std::fs::read_to_string(examples.join(example)).unwrap()
 }
 
 /// The summary of an example, which has no gap.
-fn summarized(frontend: Frontend, example: &str) -> Subject {
-    let path = root().join("examples").join(example);
-    summarized_src(frontend, &text(frontend, &path))
+fn summarized(example: &str) -> Subject {
+    summarized_src(&text(example))
 }
 
 fn vm_attack(subject: &Subject, options: &AttackOptions) -> Result<AttackReport, Diagnostic> {
@@ -96,22 +76,19 @@ fn vm_attack(subject: &Subject, options: &AttackOptions) -> Result<AttackReport,
     attack_with_summary(proto, summary, Some(&replay), options, &mut OsRng)
 }
 
-fn corpus<T: Send>(frontend: Frontend, f: impl Fn(String, Subject) -> T + Sync) -> Vec<T> {
-    let mut files = Vec::new();
-    mb_files(&root().join("examples"), &mut files);
-    files.sort();
+fn corpus<T: Send>(f: impl Fn(String, Subject) -> T + Sync) -> Vec<T> {
+    let examples = replay::examples();
     let workers = thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some(path) = files.get(i) else {
+            let Some((name, source)) = examples.get(i) else {
                 return done;
             };
-            if let Ok(subject) = subject(frontend, &text(frontend, path)) {
-                let name = path.strip_prefix(root()).unwrap().display().to_string();
-                done.push((i, f(name, subject)));
+            if let Ok(subject) = subject(source) {
+                done.push((i, f(name.clone(), subject)));
             }
         }
     };
@@ -160,23 +137,14 @@ struct Checked {
 
 #[test]
 fn the_vm_source_agrees_with_the_ast_on_every_example() {
-    the_vm_source_agrees_with_the_ast(Frontend::Legacy);
-}
-
-#[test]
-fn the_vm_source_agrees_with_the_ast_on_every_unified_example() {
-    the_vm_source_agrees_with_the_ast(Frontend::Unified);
-}
-
-fn the_vm_source_agrees_with_the_ast(frontend: Frontend) {
-    let results = corpus(frontend, |name, s| Checked {
+    let results = corpus(|name, s| Checked {
         gap: s.summary.gap.is_some(),
         runs: compare(&s.proto, &s.summary),
         closed: fails_closed(&name, &s),
         rules: compare_rules(&s.proto, &s.summary),
         name,
     });
-    assert!(results.len() >= 130, "only {} protocols", results.len());
+    kept::expect_examples(&results.iter().map(|r| r.name.as_str()).collect());
     ast_and_vm_runs_agree_where_both_build(&results);
     the_vm_source_fails_closed(&results);
     rebased_rules_conclude_only_where_the_ast_does(&results);
@@ -202,7 +170,7 @@ fn ast_and_vm_runs_agree_where_both_build(results: &[Checked]) {
     }
     let gap: usize = gaps.values().sum();
     eprintln!(
-        "{} protocols generate; built by both and agree: {} ({runs} runs); gap: {gap}; differ: {}",
+        "{} protocols lower; built by both and agree: {} ({runs} runs); gap: {gap}; differ: {}",
         results.len(),
         agree.len(),
         differ.len()
@@ -276,11 +244,7 @@ fn the_vm_source_fails_closed(results: &[Checked]) {
 
 #[test]
 fn a_summary_off_its_path_holds_nothing() {
-    on_both(nothing_holds_off_the_path);
-}
-
-fn nothing_holds_off_the_path(frontend: Frontend) {
-    let mut subject = summarized(frontend, "corpus/schnorr_fiat_shamir.mb");
+    let mut subject = summarized("corpus/schnorr_fiat_shamir.mb");
     let options = AttackOptions::default();
     let honest = vm_attack(&subject, &options).unwrap();
     assert!(
@@ -306,11 +270,7 @@ fn nothing_holds_off_the_path(frontend: Frontend) {
 
 #[test]
 fn a_branching_summary_fails_closed() {
-    on_both(a_branch_fails_closed);
-}
-
-fn a_branch_fails_closed(frontend: Frontend) {
-    let mut subject = summarized(frontend, "corpus/schnorr_fiat_shamir.mb");
+    let mut subject = summarized("corpus/schnorr_fiat_shamir.mb");
     let entry = (subject.summary)
         .entries
         .iter_mut()
@@ -412,8 +372,8 @@ const MAC: &str = r#"protocol T { group G = Ristretto255;
   threat { sessions A = 1, B = 1; network active; }
   goal agreement B accepts with A on { m, t }; }"#;
 
-fn summarized_src(frontend: Frontend, src: &str) -> Subject {
-    let subject = subject(frontend, src).unwrap_or_else(|e| panic!("{src}: {e}"));
+fn summarized_src(src: &str) -> Subject {
+    let subject = subject(src).unwrap_or_else(|e| panic!("{src}: {e}"));
     let gap = &subject.summary.gap;
     assert!(gap.is_none(), "{gap:?}");
     subject
@@ -435,11 +395,7 @@ fn agreement(subject: &Subject) -> Verdict {
 
 #[test]
 fn summary_tags_that_do_not_bind_are_not_holds() {
-    on_both(tags_that_do_not_bind_are_not_holds);
-}
-
-fn tags_that_do_not_bind_are_not_holds(frontend: Frontend) {
-    let subject = summarized_src(frontend, MAC);
+    let subject = summarized_src(MAC);
     let r = tag_rule(&subject);
     assert!(r.vm.is_some() && r.vm == r.ast, "{r:?}");
     assert!(matches!(agreement(&subject), Verdict::Holds(_)));
@@ -451,7 +407,7 @@ fn tags_that_do_not_bind_are_not_holds(frontend: Frontend) {
     ] {
         let src = MAC.replace(from, to);
         assert_ne!(src, MAC);
-        let subject = summarized_src(frontend, &src);
+        let subject = summarized_src(&src);
         let r = tag_rule(&subject);
         assert_eq!(r.vm.is_some(), applies, "{to}: {r:?}");
         let v = agreement(&subject);
@@ -461,21 +417,16 @@ fn tags_that_do_not_bind_are_not_holds(frontend: Frontend) {
 
 #[test]
 fn summary_overwritable_imports_are_not_pinned() {
-    on_both(overwritable_imports_are_not_pinned);
-}
-
-fn overwritable_imports_are_not_pinned(frontend: Frontend) {
-    let path = root().join("examples/corpus/commit_reveal_trusted_ok.mb");
-    let src = text(frontend, &path);
-    assert!(tag_rule(&summarized_src(frontend, &src)).vm.is_some());
+    let src = text("corpus/commit_reveal_trusted_ok.mb");
+    let mut subject = summarized_src(&src);
+    let r = tag_rule(&subject);
+    assert!(r.vm.is_some() && r.vm == r.ast, "{r:?}");
     let overwritten = src.replace("Bob: blind;", "Bob: blind; Alice -> Bob: commitment;");
     assert_ne!(overwritten, src);
-    if frontend == Frontend::Unified {
-        let why = subject(frontend, &overwritten).err();
-        assert!(why.is_some_and(|why| rebinds(&why)));
-        return;
-    }
-    let r = tag_rule(&summarized_src(frontend, &overwritten));
+    let why = self::subject(&overwritten).err();
+    assert!(why.is_some_and(|why| rebinds(&why)));
+    send_import(&mut subject, ["Alice", "Bob", "commitment"], false);
+    let r = tag_rule(&subject);
     assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
 }
 
@@ -522,18 +473,8 @@ fn send_import(subject: &mut Subject, [from, to, var]: [&str; 3], is_decoded: bo
 }
 
 #[test]
-fn an_import_that_is_also_sent_is_not_pinned() {
-    let mut subject = summarized(Frontend::Unified, "corpus/commit_reveal_trusted_ok.mb");
-    let r = tag_rule(&subject);
-    assert!(r.vm.is_some() && r.vm == r.ast, "{r:?}");
-    send_import(&mut subject, ["Alice", "Bob", "commitment"], false);
-    let r = tag_rule(&subject);
-    assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
-}
-
-#[test]
 fn a_statement_that_is_also_sent_has_no_special_soundness() {
-    let mut subject = summarized_src(Frontend::Unified, INTERACTIVE);
+    let mut subject = summarized_src(INTERACTIVE);
     send_import(&mut subject, ["P", "V", "X"], true);
     let rules = compare_rules(&subject.proto, &subject.summary);
     let rule = rules.iter().find(|r| r.rule == "special_soundness");
@@ -558,7 +499,7 @@ fn mutate(base: &str, edits: &[(&str, &str)]) -> String {
     })
 }
 
-fn special_mutants_are_not_holds(frontend: Frontend, base: &str, mutants: &[&[(&str, &str)]]) {
+fn special_mutants_are_not_holds(base: &str, mutants: &[&[(&str, &str)]]) {
     let soundness = |s: &Subject| {
         let r = vm_attack(s, &AttackOptions::default()).unwrap();
         let rule = compare_rules(&s.proto, &s.summary)
@@ -573,15 +514,14 @@ fn special_mutants_are_not_holds(frontend: Frontend, base: &str, mutants: &[&[(&
             goal.expect("a soundness goal").verdict,
         )
     };
-    let (rule, verdict) = soundness(&summarized_src(frontend, base));
+    let (rule, verdict) = soundness(&summarized_src(base));
     assert!(rule.vm.is_some() && rule.vm == rule.ast, "{rule:?}");
     assert!(matches!(verdict, Verdict::Holds(_)), "{verdict:?}");
     for edits in mutants {
-        let mutant = match subject(frontend, &mutate(base, edits)) {
+        let mutant = match subject(&mutate(base, edits)) {
             Ok(mutant) => mutant,
             Err(why) => {
-                let expected = frontend == Frontend::Legacy || rebinds(&why);
-                assert!(expected, "{edits:?}: {why}");
+                assert!(rebinds(&why), "{edits:?}: {why}");
                 continue;
             }
         };
@@ -608,13 +548,8 @@ const CHALLENGE: &str = "step challenge { V { let c = random(Scalar); } V -> P: 
 
 #[test]
 fn summary_special_soundness_interactive_mutants() {
-    on_both(special_soundness_of_interactive_mutants);
-}
-
-fn special_soundness_of_interactive_mutants(frontend: Frontend) {
     let early = format!("{CHALLENGE} step commit");
     special_mutants_are_not_holds(
-        frontend,
         INTERACTIVE,
         &[
             &[(CHALLENGE, ""), ("step commit", &early)],
@@ -644,10 +579,6 @@ fn special_soundness_of_interactive_mutants(frontend: Frontend) {
 
 #[test]
 fn summary_special_soundness_okamoto_mutants() {
-    on_both(special_soundness_of_okamoto_mutants);
-}
-
-fn special_soundness_of_okamoto_mutants(frontend: Frontend) {
     let base = mutate(
         INTERACTIVE,
         &[
@@ -664,7 +595,6 @@ fn special_soundness_of_okamoto_mutants(frontend: Frontend) {
         ],
     );
     special_mutants_are_not_holds(
-        frontend,
         &base,
         &[
             &[("t * H", "t * G")],
@@ -689,12 +619,7 @@ const FIAT_SHAMIR: &str = r#"protocol T { group G = Ristretto255;
 
 #[test]
 fn summary_special_soundness_fiat_shamir_mutants() {
-    on_both(special_soundness_of_fiat_shamir_mutants);
-}
-
-fn special_soundness_of_fiat_shamir_mutants(frontend: Frontend) {
     special_mutants_are_not_holds(
-        frontend,
         FIAT_SHAMIR,
         &[
             &[(r#""t", X, R)"#, r#""t", X)"#)],
@@ -742,17 +667,13 @@ fn special_soundness_of_fiat_shamir_mutants(frontend: Frontend) {
             ("hash_scalar(\"t\", X, R) * X", "e * X"),
         ],
     );
-    let own = summarized_src(frontend, &own);
+    let own = summarized_src(&own);
     let rule = compare_rules(&own.proto, &own.summary).remove(0);
     assert!(rule.vm.is_some() && rule.vm == rule.ast, "{rule:?}");
 }
 
 #[test]
 fn summary_soundness_gate_classifies_challenges() {
-    on_both(soundness_gate_classifies_challenges);
-}
-
-fn soundness_gate_classifies_challenges(frontend: Frontend) {
     let unbound = mutate(FIAT_SHAMIR, &[(r#""t", X, R)"#, r#""t", X)"#)]);
     let untrusted = mutate(
         FIAT_SHAMIR,
@@ -773,7 +694,7 @@ fn soundness_gate_classifies_challenges(frontend: Frontend) {
             "the Fiat-Shamir challenge does not bind the statement",
         ),
     ] {
-        let subject = summarized_src(frontend, src);
+        let subject = summarized_src(src);
         let rules = compare_rules(&subject.proto, &subject.summary);
         let shape = rules.iter().find(|r| r.rule == "soundness_shape").unwrap();
         let vm = shape.vm.as_deref().unwrap();
@@ -791,8 +712,8 @@ fn soundness_gate_classifies_challenges(frontend: Frontend) {
     }
 }
 
-fn rule_on(frontend: Frontend, src: &str, rule: &str) -> Option<String> {
-    let Subject { proto, summary, .. } = subject(frontend, src).unwrap();
+fn rule_on(src: &str, rule: &str) -> Option<String> {
+    let Subject { proto, summary, .. } = subject(src).unwrap();
     let r = (compare_rules(&proto, &summary).into_iter())
         .find(|r| r.rule == rule)
         .unwrap();
@@ -802,10 +723,6 @@ fn rule_on(frontend: Frontend, src: &str, rule: &str) -> Option<String> {
 
 #[test]
 fn summary_fragment_and_coverage_gaps() {
-    on_both(fragment_and_coverage_gaps);
-}
-
-fn fragment_and_coverage_gaps(frontend: Frontend) {
     let secret = MAC.replace("goal agreement", "goal secrecy B.b; goal agreement");
     for (src, rule, settles) in [
         (MAC.to_string(), "fragment", true),
@@ -841,19 +758,15 @@ fn fragment_and_coverage_gaps(frontend: Frontend) {
             false,
         ),
     ] {
-        let settled = rule_on(frontend, &src, rule).is_some();
+        let settled = rule_on(&src, rule).is_some();
         assert_eq!(settled, settles, "{rule}: {src}");
     }
 }
 
 #[test]
 fn summary_oracle_forges_recomputed_tags() {
-    on_both(the_oracle_forges_recomputed_tags);
-}
-
-fn the_oracle_forges_recomputed_tags(frontend: Frontend) {
     for example in ["r07_two_step_relay", "r08_dh_mac_bound_tag"] {
-        let subject = summarized(frontend, &format!("heldout/{example}.mb"));
+        let subject = summarized(&format!("heldout/{example}.mb"));
         let slots = (compare_rules(&subject.proto, &subject.summary).into_iter())
             .find(|r| r.rule == "oracle_slots")
             .unwrap();
@@ -873,11 +786,7 @@ fn verdict_of<'r>(r: &'r AttackReport, goal: &str) -> &'r Verdict {
 
 #[test]
 fn summary_declared_counts() {
-    on_both(declared_counts);
-}
-
-fn declared_counts(frontend: Frontend) {
-    let subject = summarized(frontend, "heldout/q11_no_nonce_auth.mb");
+    let subject = summarized("heldout/q11_no_nonce_auth.mb");
     let options = AttackOptions::default();
     let replayed = vm_attack(&subject, &options).unwrap();
     let v = verdict_of(&replayed, "agreement");
@@ -892,7 +801,7 @@ fn declared_counts(frontend: Frontend) {
       step s1 { A { let m = K; } A -> B: m; } verify B { assert m == K; }
       threat { sessions A = 1, B = 2; network active; }
       goal agreement B accepts with A on { m }; }";
-    let det = summarized_src(frontend, det);
+    let det = summarized_src(det);
     let v = verdict_of(&vm_attack(&det, &options).unwrap(), "agreement").clone();
     assert!(!matches!(v, Verdict::Holds(_)), "{v:?}");
 
@@ -906,7 +815,7 @@ fn declared_counts(frontend: Frontend) {
         (reuse.to_string(), false),
         (reuse.replace("A = 1", "A = 2"), true),
     ] {
-        let r = vm_attack(&summarized_src(frontend, &src), &options).unwrap();
+        let r = vm_attack(&summarized_src(&src), &options).unwrap();
         let v = verdict_of(&r, "secrecy");
         assert_eq!(matches!(v, Verdict::Violated { .. }), attack, "{v:?}");
         if let Verdict::Unknown(why) = v {
@@ -941,10 +850,6 @@ const CONSTANT_CHALLENGE: &str = r#"protocol T { group G = Ristretto255;
 
 #[test]
 fn summary_scalar_constants() {
-    on_both(scalar_constants);
-}
-
-fn scalar_constants(frontend: Frontend) {
     let cases = [
         (FIXED_NONCE.to_string(), vec!["VIOLATED"]),
         (OFFSET_RESPONSE.to_string(), vec!["VIOLATED"]),
@@ -955,7 +860,7 @@ fn scalar_constants(frontend: Frontend) {
         (CONSTANT_CHALLENGE.to_string(), vec!["HOLDS", "VIOLATED"]),
     ];
     for (src, want) in cases {
-        let subject = summarized_src(frontend, &src);
+        let subject = summarized_src(&src);
         let options = AttackOptions::default();
         let ast = attack(&subject.proto, &options, &mut OsRng).unwrap();
         let vm = vm_attack(&subject, &options).unwrap();
@@ -964,7 +869,7 @@ fn scalar_constants(frontend: Frontend) {
         assert_eq!(kinds(&vm), kinds(&ast), "{src}");
     }
 
-    let summary = summarized_src(frontend, CONSTANT_CHALLENGE).summary;
+    let summary = summarized_src(CONSTANT_CHALLENGE).summary;
     let prove = (summary.entries.iter())
         .find(|e| e.symbol == "P_step_prove_0")
         .expect("the prove entry");
@@ -983,7 +888,7 @@ fn scalar_constants(frontend: Frontend) {
         "group G = Ristretto255;",
         "group G = Secp256k1 encoding sec1_compressed hash sha256;",
     );
-    let summary = summarized_src(frontend, &secp).summary;
+    let summary = summarized_src(&secp).summary;
     let respond = (summary.entries.iter())
         .find(|e| e.symbol == "P_step_respond_0")
         .expect("the respond entry");
@@ -1000,17 +905,13 @@ fn scalar_constants(frontend: Frontend) {
 
 #[test]
 fn summary_groupless_hash() {
-    on_both(a_groupless_hash_is_summarized);
-}
-
-fn a_groupless_hash_is_summarized(frontend: Frontend) {
     let src = r#"protocol T { hash H = sha256;
       role A { secret m = random(Bytes<32>); nonce r = random(Bytes<32>); } role B {}
       step commit { A { let c = H.hash("commit", m, r); } A -> B: c; }
       step open { reveal A -> B: r; }
       threat { sessions A = 1, B = 1; network active; }
       goal secrecy A.m; goal secrecy A.r; }"#;
-    let subject = summarized_src(frontend, src);
+    let subject = summarized_src(src);
     let commit = (subject.summary.entries.iter())
         .find(|e| e.symbol == "A_step_commit_0")
         .expect("the commit entry");

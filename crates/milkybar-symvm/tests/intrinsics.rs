@@ -13,7 +13,7 @@ use milkybar_proto::{Generated, artifact::Artifacts};
 use milkybar_symvm::pin::{self, PINS};
 use milkybar_symvm::{Codec, Group, Input, Intrinsic, Lift, Node, Reason, Unknown, lift};
 use milkybar_vm::{Outcome, Profile, TrapKind, U256};
-use replay::{Frontend, on_both};
+use replay::Frontend;
 
 fn profile() -> Profile {
     Profile {
@@ -66,10 +66,11 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
         .collect()
 }
 
-fn example(frontend: Frontend, name: &str) -> (Generated, Artifacts) {
+fn example(name: &str) -> (Generated, Artifacts) {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let source = std::fs::read_to_string(examples.join(name)).unwrap();
-    (frontend.read(&source).unwrap()).lower(&profile()).unwrap()
+    let root = Frontend::Unified.read(&source).unwrap();
+    root.lower(&profile()).unwrap()
 }
 
 fn reference_group(g: &Generated) -> Group {
@@ -79,10 +80,9 @@ fn reference_group(g: &Generated) -> Group {
 }
 
 fn lifts(
-    frontend: Frontend,
     bind: impl Fn(&LoweredSet, &Group) -> Vec<Intrinsic>,
 ) -> Vec<(String, Result<Lift, Unknown>)> {
-    let (g, artifacts) = example(frontend, "corpus/schnorr_fiat_shamir.mb");
+    let (g, artifacts) = example("corpus/schnorr_fiat_shamir.mb");
     let group = reference_group(&g);
     let entries: HashMap<_, _> = artifacts
         .all()
@@ -126,11 +126,7 @@ fn lifted<'a>(lifts: &'a [(String, Result<Lift, Unknown>)], symbol: &str) -> &'a
 
 #[test]
 fn every_entry_lifts_whole_through_the_pinned_meanings() {
-    on_both(every_entry_lifts_whole);
-}
-
-fn every_entry_lifts_whole(frontend: Frontend) {
-    let lifts = lifts(frontend, intrinsics);
+    let lifts = lifts(intrinsics);
     assert_eq!(lifts.len(), 5);
     for (symbol, l) in &lifts {
         assert!(l.is_ok(), "{symbol}: {l:?}");
@@ -201,13 +197,10 @@ fn unbound(lifts: &[(String, Result<Lift, Unknown>)]) {
 #[test]
 fn the_adapter_functions_that_no_role_calls_lift_whole() {
     for of in adapter::GROUPS {
-        let (g, _) = example(
-            Frontend::Unified,
-            match of {
-                pin::Group::Ristretto255 => "schnorr.mb",
-                pin::Group::Secp256k1 => "groups/schnorr_secp256k1.mb",
-            },
-        );
+        let (g, _) = example(match of {
+            pin::Group::Ristretto255 => "schnorr.mb",
+            pin::Group::Secp256k1 => "groups/schnorr_secp256k1.mb",
+        });
         let group = reference_group(&g);
         assert_eq!(group.pin_group(), of);
         let set = adapter::lowered(of, &profile());
@@ -252,7 +245,7 @@ fn a_body_that_is_not_the_pinned_one_is_unknown() {
         }
         bound
     };
-    on_both(|frontend| unbound(&lifts(frontend, other_bodies)));
+    unbound(&lifts(other_bodies));
 }
 
 #[test]
@@ -265,13 +258,11 @@ fn a_row_named_with_another_meaning_is_unknown() {
         }
         bound
     };
-    on_both(|frontend| unbound(&lifts(frontend, other_meanings)));
+    unbound(&lifts(other_meanings));
 }
 
 #[test]
 fn without_the_binding_the_codec_bodies_stop_the_lift() {
-    on_both(|frontend| {
-        let lifts = lifts(frontend, |_, _| Vec::new());
-        assert!(lifts.iter().any(|(_, l)| l.is_err()));
-    });
+    let lifts = lifts(|_, _| Vec::new());
+    assert!(lifts.iter().any(|(_, l)| l.is_err()));
 }

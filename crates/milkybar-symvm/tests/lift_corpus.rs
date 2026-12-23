@@ -1,10 +1,9 @@
-#[path = "../../milkybar-cli/tests/common/old_text.rs"]
-mod old_text;
+#[path = "common/kept.rs"]
+mod kept;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,25 +15,10 @@ use milkybar_symvm::{Group, Input, Intrinsic, Reason, lift};
 use milkybar_vm::{Outcome, Profile, U256};
 use replay::Frontend;
 
-fn root() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-}
-
 fn profile() -> Profile {
     Profile {
         gas_schedule_id: 2,
         ..Profile::researcher(1_000_000_000_000)
-    }
-}
-
-fn mb_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() && !path.ends_with("lang") {
-            mb_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "mb") {
-            out.push(path);
-        }
     }
 }
 
@@ -145,12 +129,8 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
         .collect()
 }
 
-fn session(frontend: Frontend, name: &Path) -> Option<Tally> {
-    let path = match frontend {
-        Frontend::Legacy => old_text::legacy_form(name),
-        Frontend::Unified => name.to_path_buf(),
-    };
-    let root = (frontend.read(&std::fs::read_to_string(path).unwrap())).ok()?;
+fn session(name: &str, source: &str) -> Option<Tally> {
+    let root = Frontend::Unified.read(source).ok()?;
     let (g, artifacts) = root.lowered(&profile())?;
     let c = &g.curve;
     let generators: Vec<[U256; 2]> = c.generators.iter().map(|g| g.affine.map(word)).collect();
@@ -167,11 +147,7 @@ fn session(frontend: Frontend, name: &Path) -> Option<Tally> {
         group,
         tally: Tally::default(),
     };
-    assert!(
-        exec.group.is_some(),
-        "{}: no reference group",
-        name.display()
-    );
+    assert!(exec.group.is_some(), "{name}: no reference group");
     let draws: Vec<[u8; 64]> = (0..g.draws.len())
         .map(|i| std::array::from_fn(|j| (i * 64 + j) as u8 ^ 0x5a))
         .collect();
@@ -181,25 +157,15 @@ fn session(frontend: Frontend, name: &Path) -> Option<Tally> {
 
 #[test]
 fn corpus_entries_lift_or_fail_closed() {
-    entries_lift_or_fail_closed(Frontend::Legacy);
-}
-
-#[test]
-fn unified_corpus_entries_lift_or_fail_closed() {
-    entries_lift_or_fail_closed(Frontend::Unified);
-}
-
-fn entries_lift_or_fail_closed(frontend: Frontend) {
-    let mut files = Vec::new();
-    mb_files(&root().join("examples"), &mut files);
-    files.sort();
+    let examples = replay::examples();
     let wall = Instant::now();
     let workers = thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let chunk = files.len().div_ceil(workers);
-    let tallies: Vec<Tally> = thread::scope(|s| {
-        let handles: Vec<_> = (files.chunks(chunk))
+    let chunk = examples.len().div_ceil(workers);
+    let tallies: Vec<(&str, Tally)> = thread::scope(|s| {
+        let handles: Vec<_> = (examples.chunks(chunk))
             .map(|c| {
-                let sessions = c.iter().filter_map(move |f| session(frontend, f));
+                let sessions = (c.iter())
+                    .filter_map(|(name, source)| Some((name.as_str(), session(name, source)?)));
                 s.spawn(move || sessions.collect::<Vec<_>>())
             })
             .collect();
@@ -208,8 +174,9 @@ fn entries_lift_or_fail_closed(frontend: Frontend) {
             .flat_map(|h| h.join().unwrap())
             .collect()
     });
+    kept::expect_examples(&tallies.iter().map(|(name, _)| *name).collect());
     let mut all = Tally::default();
-    for t in &tallies {
+    for (_, t) in &tallies {
         all.calls += t.calls;
         all.lifted += t.lifted;
         all.lift += t.lift;
@@ -235,7 +202,6 @@ fn entries_lift_or_fail_closed(frontend: Frontend) {
         wall.elapsed().as_secs_f64(),
     );
     assert!(all.calls > 0);
-    assert!(tallies.len() >= 130, "only {} protocols", tallies.len());
     assert!(
         100 * all.lifted >= 85 * all.calls,
         "only {} of {} entry calls lift whole",

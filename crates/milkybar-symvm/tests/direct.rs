@@ -1,7 +1,5 @@
 #[path = "common/kept.rs"]
 mod kept;
-#[path = "../../milkybar-cli/tests/common/old_text.rs"]
-mod old_text;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -17,18 +15,31 @@ use milkybar_core::attack::{
 };
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{self, twin};
-use milkybar_core::parser::parse_str;
 use milkybar_host::replay::StateReplay;
 use milkybar_lang::module::std_file;
 use milkybar_lang::preview;
 use milkybar_proto::Generated;
-use milkybar_proto::artifact::{self, Artifacts};
+use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::plan::Program;
 use milkybar_proto::schemes::LangSchemes;
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 
-const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang", "unified"];
+/// Directories that hold no old protocol, so that the generator gave nothing for them.
+const NOT_KEPT: [&str; 2] = ["lang", "unified"];
+/// The examples with an error that leaves no protocol, whose twins have none either, and a twin that
+/// declares its group twice.
+const WITHOUT_A_PLAN: [&str; 9] = [
+    "bad_fn_arity.mb",
+    "bad_fn_capture.mb",
+    "bad_fn_hash_scalar.mb",
+    "bad_fn_inv_zero_param.mb",
+    "bad_fn_random.mb",
+    "bad_fn_recursion.mb",
+    "bad_fn_type_mismatch.mb",
+    "bad_unknown_var.mb",
+    "groups/commit_reveal_secp256k1.mb@secp256k1",
+];
 const WEAKER_ON_THE_VM: &str = "concurrent/response_sum.mb";
 
 const SECP256K1: &str = r#"protocol Secp {
@@ -44,22 +55,11 @@ const SECP256K1: &str = r#"protocol Secp {
   goal soundness V accepts => knows P.x;
 }"#;
 
-const HELPERS: [(&str, &str, &str); 3] = [
-    ("fn pubkey(k: Scalar) -> Point", "", "k * G"),
-    (
-        "fn transcript(X: Point, R: Point) -> Bytes",
-        "",
-        r#"hash("helped", X, R)"#,
-    ),
-    (
-        "fn response(k: Scalar, c: Scalar, x: Scalar) -> Scalar",
-        "let cx = c * x;",
-        "k + cx",
-    ),
-];
-
-const HELPED: &str = "protocol Helped {
-  group G = Secp256k1 encoding sec1_compressed hash sha256; {FNS}
+const HELPED: &str = r#"fn pubkey(k: Scalar) -> Point { return k * G; }
+fn transcript(X: Point, R: Point) -> Bytes<32> { return hash("helped", X, R); }
+fn response(k: Scalar, c: Scalar, x: Scalar) -> Scalar { let cx = c * x; return k + cx; }
+protocol Helped {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
   role P { secret x = random(Scalar); public X = pubkey(x); }
   role V { knows P.X; }
   step commit {
@@ -78,7 +78,7 @@ const HELPED: &str = "protocol Helped {
   threat { sessions P = 1, V = 1; network active; }
   goal secrecy P.x;
   goal soundness V accepts => knows P.x;
-}";
+}"#;
 
 /// A block and a draw in an argument, which only a unified program can have.
 const NESTED: &str = "fn pubkey(k: Scalar) -> Point { return k * G; }
@@ -115,18 +115,11 @@ fn compile(text: &str) -> Option<Program> {
     program.plan().is_some().then_some(program)
 }
 
-struct Source {
-    name: String,
-    unified: String,
-    legacy: String,
-    is_twin: bool,
-}
-
 fn roots(directory: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            if !NEVER_LEGACY_PROTOCOLS.iter().any(|d| path.ends_with(d)) {
+            if !NOT_KEPT.iter().any(|d| path.ends_with(d)) {
                 roots(&path, found);
             }
         } else if path.extension().is_some_and(|e| e == "mb") {
@@ -135,57 +128,24 @@ fn roots(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-fn helped() -> Source {
-    let functions = |result: fn(&str) -> String| {
-        let functions = HELPERS.map(|(head, lets, value)| {
-            let result = result(value);
-            format!("{head} {{ {lets} {result} }}\n")
-        });
-        functions.concat()
-    };
-    let unified = functions(|value| format!("return {value};")).replace("Bytes", "Bytes<32>");
-    Source {
-        name: "helped".to_string(),
-        unified: unified + &HELPED.replace("{FNS}", ""),
-        legacy: HELPED.replace("{FNS}", &functions(str::to_string)),
-        is_twin: false,
-    }
-}
-
-fn sources() -> Vec<Source> {
+/// The name and the text of each protocol.
+fn sources() -> Vec<(String, String)> {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut paths = Vec::new();
     roots(&examples, &mut paths);
-    let secp256k1 = Source {
-        name: "secp256k1".to_string(),
-        unified: SECP256K1.to_string(),
-        legacy: SECP256K1.to_string(),
-        is_twin: false,
-    };
-    let mut sources = vec![secp256k1, helped()];
-    let on_secp256k1 = |text: &str| twin(text, group::Profile::SECP256K1);
+    let mut sources = vec![
+        ("secp256k1".to_string(), SECP256K1.to_string()),
+        ("helped".to_string(), HELPED.to_string()),
+    ];
     for path in paths {
         let name = path.strip_prefix(&examples).unwrap().display().to_string();
-        let unified = std::fs::read_to_string(&path).unwrap();
-        let legacy = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
-        if let (Some(twin), Some(legacy)) = (on_secp256k1(&unified), on_secp256k1(&legacy))
-            && twin != unified
-        {
-            sources.push(Source {
-                name: format!("{name}@secp256k1"),
-                unified: twin,
-                legacy,
-                is_twin: true,
-            });
+        let text = std::fs::read_to_string(&path).unwrap();
+        if let Some(twin) = twin(&text, group::Profile::SECP256K1).filter(|twin| *twin != text) {
+            sources.push((format!("{name}@secp256k1"), twin));
         }
-        sources.push(Source {
-            name,
-            unified,
-            legacy,
-            is_twin: false,
-        });
+        sources.push((name, text));
     }
-    sources.sort_by(|a, b| a.name.cmp(&b.name));
+    sources.sort();
     sources
 }
 
@@ -214,12 +174,6 @@ fn random() -> Sha256CtrDrbg {
 }
 
 type Compiled = Result<(Generated, Artifacts), String>;
-
-fn generated(protocol: &Protocol) -> Compiled {
-    let record = milkybar_proto::generate(protocol).map_err(|error| error.message)?;
-    let artifacts = artifact::lower(&record, &profile())?;
-    Ok((record, artifacts))
-}
 
 fn lifted(
     proto: &Protocol,
@@ -255,56 +209,41 @@ struct Subject {
     name: String,
     syntax: Vec<(String, &'static str)>,
     direct: Lifted,
-    generated: Lifted,
+    kept: &'static Kept,
 }
 
-/// Requires the kept result of `name` to be what the generator still gives.
-fn expect_kept(name: &str, is_refused: bool, generated: &Lifted) -> Result<(), String> {
-    let kept: &Kept = GENERATED.get(name).ok_or("no kept result")?;
-    let found = (
-        is_refused,
-        generated.gap.is_none(),
-        generated.run_gap.is_none(),
-    );
-    if found != (kept.is_refused, kept.has_summary, kept.has_runs)
-        || generated.verdicts != kept.verdicts
-    {
-        return Err("the kept result is not that of the generator".to_string());
-    }
-    Ok(())
+fn has_a_plan(name: &str) -> bool {
+    let example = name.strip_suffix("@secp256k1").unwrap_or(name);
+    ![name, example].iter().any(|n| WITHOUT_A_PLAN.contains(n))
 }
 
-fn subject(source: &Source, options: &AttackOptions) -> Result<Option<Subject>, String> {
-    let parsed = parse_str(&source.legacy);
-    let Some(program) = compile(&source.unified) else {
-        let has_goals = parsed.is_ok_and(|protocol| !protocol.goals.is_empty());
-        return if has_goals && !source.is_twin {
-            Err("a root with goals has no unified plan".to_string())
-        } else {
-            Ok(None)
-        };
+fn subject(name: &str, text: &str, options: &AttackOptions) -> Result<Option<Subject>, String> {
+    let program = match (compile(text), has_a_plan(name)) {
+        (Some(program), true) => program,
+        (None, false) => return Ok(None),
+        (Some(_), false) => return Err("has a plan".to_string()),
+        (None, true) => return Err("has no plan".to_string()),
     };
-    let parsed = parsed.map_err(|errors| format!("no legacy protocol: {errors:?}"))?;
+    let kept = GENERATED.get(name).ok_or("no kept result")?;
     let plan = program.plan().ok_or("no plan")?;
     if let Some(missing) = plan.unrepresented.first() {
         return Err(format!("the engine cannot read {}", missing.construct));
     }
     let input = &plan.engine_input;
-    let from_plan = program.for_replay(&profile());
-    let from_text = generated(&parsed);
-    let refused = [from_plan.as_ref().err(), from_text.as_ref().err()];
-    let without_an_implementation = refused.iter().all(Option::is_some) && !parsed.prims.is_empty();
-    if refused.iter().any(Option::is_some) && !without_an_implementation {
-        return Err(format!("no direct or no generated record: {refused:?}"));
+    let compiled = program.for_replay(&profile());
+    let refused = compiled.as_ref().err();
+    if refused.is_some() != kept.is_refused || refused.is_some() && input.prims.is_empty() {
+        return Err(format!(
+            "refused: {refused:?}, the generator: {}",
+            kept.is_refused
+        ));
     }
     let report = attack(input, options, &mut random()).map_err(|error| error.message)?;
-    let generated = lifted(&parsed, &from_text, options)?;
-    expect_kept(&source.name, from_text.is_err(), &generated)?;
     Ok(Some(Subject {
-        name: source.name.clone(),
+        name: name.to_string(),
         syntax: verdicts(&report),
-        direct: lifted(input, &from_plan, options)?,
-        generated,
+        direct: lifted(input, &compiled, options)?,
+        kept,
     }))
 }
 
@@ -317,10 +256,10 @@ fn subjects() -> (Vec<Subject>, Vec<String>) {
     let next = AtomicUsize::new(0);
     let work = || {
         let (mut done, mut failures) = (Vec::new(), Vec::new());
-        while let Some(source) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
-            match subject(source, &options) {
+        while let Some((name, text)) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+            match subject(name, text, &options) {
                 Ok(subject) => done.extend(subject),
-                Err(why) => failures.push(format!("{}: {why}", source.name)),
+                Err(why) => failures.push(format!("{name}: {why}")),
             }
         }
         (done, failures)
@@ -341,7 +280,7 @@ fn subjects() -> (Vec<Subject>, Vec<String>) {
 }
 
 #[test]
-fn a_unified_program_decides_what_its_generated_text_decides() {
+fn a_unified_program_decides_what_its_generated_text_decided() {
     let (subjects, mut failures) = subjects();
     let judged: BTreeSet<&str> = subjects.iter().map(|s| s.name.as_str()).collect();
     let unread = GENERATED.keys().filter(|name| !judged.contains(*name));
@@ -350,16 +289,16 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
         name,
         syntax,
         direct,
-        generated,
+        kept,
     } in &subjects
     {
-        if direct.gap.is_some() != generated.gap.is_some() {
+        if direct.gap.is_none() != kept.has_summary {
             failures.push(format!(
-                "{name}: direct gap {:?}, generated gap {:?}",
-                direct.gap, generated.gap
+                "{name}: gap {:?}, the generator had a summary: {}",
+                direct.gap, kept.has_summary
             ));
         }
-        if direct.run_gap.is_some() && generated.run_gap.is_none() {
+        if direct.run_gap.is_some() && kept.has_runs {
             failures.push(format!("{name}: {:?}", direct.run_gap));
         }
         if let Some(differ) = direct.differ.first() {
@@ -367,7 +306,7 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
         }
         let may_be_weaker = direct.run_gap.is_some() || name.starts_with(WEAKER_ON_THE_VM);
         let expected = if may_be_weaker {
-            &generated.verdicts
+            &kept.verdicts
         } else {
             syntax
         };

@@ -1,16 +1,15 @@
 #[path = "common/adapter.rs"]
 mod adapter;
-#[path = "../../milkybar-cli/tests/common/old_text.rs"]
-mod old_text;
+#[path = "common/kept.rs"]
+mod kept;
 #[path = "../../milkybar-proto/tests/common/replay.rs"]
 mod replay;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 
-use milkybar_core::group::{self, twin};
 use milkybar_lang::value::Value;
 use milkybar_lang::{U256, ir, module, preview};
 use milkybar_lower::{LoweredSet, Manifest};
@@ -18,7 +17,7 @@ use milkybar_proto::drive::{self, Executor, Rejection, Stop};
 use milkybar_vm::{
     Event, HostError, Observer, Outcome, Profile, TrapKind, U256 as Word, VerifiedArtifact,
 };
-use replay::{Frontend, on_both};
+use replay::Frontend;
 
 const OOG_GAS: u64 = 1_000_000;
 
@@ -116,59 +115,17 @@ fn compare_limits(
     1 + tight.len()
 }
 
-fn bundle(files: &[String]) -> String {
-    use milkybar_lang::stdlib;
-    let names: Vec<&str> = files
-        .iter()
-        .filter_map(|f| f.strip_prefix("lib/lang/"))
-        .collect();
-    let files: Vec<String> = match names.len() == files.len() {
-        true => stdlib::import_closure(&names)
-            .iter()
-            .map(|f| format!("lib/lang/{f}"))
-            .collect(),
-        false => files.to_vec(),
-    };
-    let last = files.len() - 1;
-    let text = |f: &String| stdlib::unimported(&std::fs::read_to_string(root().join(f)).unwrap());
-    files
-        .iter()
-        .enumerate()
-        .map(|(i, f)| match i < last {
-            true => stdlib::strip_tests(&text(f)),
-            false => text(f).lines().map(|l| format!("{l}\n")).collect(),
-        })
-        .collect()
-}
-
-fn mb_files(dir: &Path, recurse: bool, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() && recurse && !path.ends_with("lang") {
-            mb_files(&path, recurse, out);
-        } else if path.extension().is_some_and(|e| e == "mb") {
-            out.push(path);
+fn programs() -> Vec<String> {
+    let mut names = Vec::new();
+    for dir in ["lib/lang", "examples/lang"] {
+        for entry in std::fs::read_dir(root().join(dir)).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".mb") {
+                names.push(format!("{dir}/{name}"));
+            }
         }
     }
-}
-
-fn relative(paths: Vec<PathBuf>) -> Vec<String> {
-    let mut names: Vec<String> = paths
-        .iter()
-        .map(|p| p.strip_prefix(root()).unwrap().display().to_string())
-        .collect();
-    names.sort();
     names
-}
-
-fn programs() -> Vec<(String, Vec<String>)> {
-    let mut out = Vec::new();
-    for dir in ["lib/lang", "examples/lang"] {
-        let mut files = Vec::new();
-        mb_files(&root().join(dir), false, &mut files);
-        out.extend(relative(files).into_iter().map(|f| (f.clone(), vec![f])));
-    }
-    out
 }
 
 /// The module `file` of the library or the examples with its tests, as the unified frontend reads it.
@@ -184,37 +141,14 @@ fn unified_program(file: &str) -> ir::Program {
         .program
 }
 
-fn test_blocks(frontend: Frontend, label: &str, files: &[String]) -> usize {
-    let program = match frontend {
-        Frontend::Legacy => milkybar_lang::compile(&bundle(files)).expect("compiles"),
-        Frontend::Unified => unified_program(label),
-    };
-    let drivers = milkybar_lower::lower_test_drivers(&program, &profile());
+fn test_blocks(file: &str) -> usize {
+    let drivers = milkybar_lower::lower_test_drivers(&unified_program(file), &profile());
     let calls = drivers.iter().map(|test| {
         let l = test.driver.as_ref().expect("lowers");
-        let label = format!("{label} {:?}", test.name);
+        let label = format!("{file} {:?}", test.name);
         compare_limits(&label, &l.artifact, l.entry, &[], &profile())
     });
     calls.sum()
-}
-
-fn protocols() -> Vec<(String, String)> {
-    let mut files = Vec::new();
-    mb_files(&root().join("examples"), true, &mut files);
-    relative(files)
-        .into_iter()
-        .flat_map(|name| {
-            let source =
-                std::fs::read_to_string(old_text::legacy_form(&root().join(&name))).unwrap();
-            let legacy = milkybar_core::parser::parse_str(&source)
-                .is_ok_and(|p| p.group_profile().ok() == Some(group::Profile::LEGACY));
-            let twin = (legacy
-                .then(|| twin(&source, group::Profile::SECP256K1))
-                .flatten())
-            .map(|t| (format!("{name}@secp256k1"), t));
-            [(name, source)].into_iter().chain(twin)
-        })
-        .collect()
 }
 
 struct Both<'a> {
@@ -247,8 +181,8 @@ impl Executor for Both<'_> {
     }
 }
 
-fn sessions(frontend: Frontend, name: &str, source: &str) -> usize {
-    let Ok(root) = frontend.read(source) else {
+fn sessions(name: &str, source: &str) -> usize {
+    let Ok(root) = Frontend::Unified.read(source) else {
         return 0;
     };
     let Some((g, artifacts)) = root.lowered(&profile()) else {
@@ -289,42 +223,36 @@ fn sessions(frontend: Frontend, name: &str, source: &str) -> usize {
 
 #[test]
 fn every_artifact_runs_identically_on_both_loops() {
-    every_artifact_runs_identically(Frontend::Legacy, &protocols());
-}
-
-#[test]
-fn every_unified_artifact_runs_identically_on_both_loops() {
     let protocols = [replay::examples(), replay::twins()].concat();
-    every_artifact_runs_identically(Frontend::Unified, &protocols);
-}
-
-fn every_artifact_runs_identically(frontend: Frontend, protocols: &[(String, String)]) {
     let programs = programs();
     let (tests, runs): (Vec<usize>, Vec<usize>) = thread::scope(|s| {
         let tests: Vec<_> = (programs.iter())
-            .map(|(l, f)| s.spawn(move || test_blocks(frontend, l, f)))
+            .map(|file| s.spawn(move || test_blocks(file)))
             .collect();
         let runs: Vec<_> = (protocols.iter())
-            .map(|(n, src)| s.spawn(move || sessions(frontend, n, src)))
+            .map(|(n, src)| s.spawn(move || sessions(n, src)))
             .collect();
         let join = |h: Vec<thread::ScopedJoinHandle<usize>>| {
             h.into_iter().map(|h| h.join().unwrap()).collect()
         };
         (join(tests), join(runs))
     });
-    let generated = runs.iter().filter(|&&n| n > 0).count();
+    let ran: BTreeSet<&str> = (protocols.iter().zip(&runs))
+        .filter(|(_, runs)| **runs > 0)
+        .map(|((name, _), _)| name.as_str())
+        .collect();
     eprintln!(
-        "compared {} test-block calls of {} programs and {} entry calls of {generated} protocol \
-         artifacts",
+        "compared {} test-block calls of {} programs and {} entry calls of {} protocol artifacts",
         tests.iter().sum::<usize>(),
         programs.len(),
         runs.iter().sum::<usize>(),
+        ran.len(),
     );
     assert!(
         tests.iter().all(|&n| n > 0),
         "a program without test blocks"
     );
-    assert!(generated >= 200, "only {generated} protocols run");
+    kept::expect_examples_and_twins(&ran);
 }
 
 #[test]
@@ -350,18 +278,9 @@ fn the_adapter_functions_that_no_role_calls_run_identically_on_both_loops() {
 
 #[test]
 fn host_errors_match() {
-    on_both(host_errors_match_for);
-}
-
-fn host_errors_match_for(frontend: Frontend) {
     let source = "fn f(x: u256) -> u256 { return x; }";
-    let program = match frontend {
-        Frontend::Legacy => milkybar_lang::compile(source).expect("compiles"),
-        Frontend::Unified => {
-            let loaded = preview::check("main.mb", |_| Some(source.to_string()));
-            loaded.checked.expect("compiles").program
-        }
-    };
+    let loaded = preview::check("main.mb", |_| Some(source.to_string()));
+    let program = loaded.checked.expect("compiles").program;
     let l = milkybar_lower::lower_program(&program, "f", &profile()).expect("lowers");
     let args = vec![Word::ONE; l.artifact.funcs()[l.entry].nargs.into()];
     let extra = vec![Word::ONE; args.len() + 1];
