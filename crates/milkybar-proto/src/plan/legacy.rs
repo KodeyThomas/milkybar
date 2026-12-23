@@ -18,14 +18,12 @@ pub struct Legacy<'p> {
 }
 
 pub fn translate(proto: &Protocol) -> Res<Legacy<'_>> {
-    if let Some(psk) = proto.psks.first() {
-        return reject("a `psk` has no protocol plan yet", psk.span);
-    }
     let roles = proto.roles.iter().map(|r| r.name.name.clone()).collect();
     let mut translator = Translator {
         proto,
         builder: Builder::new(roles),
     };
+    translator.psks()?;
     translator.setup()?;
     translator.steps()?;
     let global = translator.verify()?;
@@ -77,6 +75,16 @@ impl<'p> Translator<'p> {
 
     fn generator(&self, name: &str) -> bool {
         self.proto.groups.iter().any(|g| g.generator.name == name)
+    }
+
+    fn psks(&mut self) -> Res<()> {
+        for psk in &self.proto.psks {
+            let holders = (psk.roles.iter())
+                .map(|role| Ok((self.role(role)?, at(role.span))))
+                .collect::<Res<Vec<_>>>()?;
+            (self.builder).share(&psk.name.name, at(psk.name.span), holders.into_iter());
+        }
+        Ok(())
     }
 
     fn ready(&self, role: usize, item: &RoleItem) -> Res<bool> {

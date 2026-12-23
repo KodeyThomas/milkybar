@@ -23,6 +23,7 @@ std/keccak.mb                     keccak.mb
 std/linear.mb                     unified/linear.mb
 std/mb_ristretto255.mb            mb_ristretto255.mb
 std/mb_secp256k1.mb               mb_secp256k1.mb
+std/mb_sealed.mb                  mb_sealed.mb
 std/mb_wire.mb                    mb_wire.mb
 std/mbs_bip340.mb                 mbs_bip340.mb
 std/mbs_ed25519.mb                mbs_ed25519.mb

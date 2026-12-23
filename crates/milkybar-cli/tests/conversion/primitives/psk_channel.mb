@@ -1,0 +1,39 @@
+// Ground truth (derived by hand):
+//   Client and Server share the pre-shared key k (an `E.Key` the host draws
+//   once). In each session Client draws a secret m and a fresh nonce n, and
+//   sends n and c = enc(k, n, "hello", m); Server decrypts c.
+//   The attacker sees n and c of every session and controls delivery, but
+//   never holds k: no role sends it, and no role is corrupt.
+//   secrecy Client.m: HOLDS, decrypting c needs k.
+//   secrecy Client.k: HOLDS, k is on no wire and in no corrupt role.
+//   secrecy Server.m: HOLDS, Server decrypts either an honest c (whose m is
+//     secret) or aborts: forging a ciphertext under k needs k.
+// Expected milkybar: HOLDS, HOLDS, HOLDS.
+protocol PskChannel {
+    group G = Ristretto255;
+    aead E = chacha20_poly1305;
+    psk k: E.Key shared Client, Server;
+
+    role Client {}
+    role Server {}
+
+    step send {
+        Client {
+            secret m = random(Bytes);
+            nonce n = random(E.Nonce);
+            let c = E.enc(k, n, "hello", m);
+        }
+        Client -> Server: n;
+        Client -> Server: c;
+    }
+
+    step open {
+        Server { let m: Bytes = E.dec(k, n, "hello", c); }
+    }
+
+    threat { sessions Client = 2, Server = 2; network active; }
+
+    goal secrecy Client.m;
+    goal secrecy Client.k;
+    goal secrecy Server.m;
+}

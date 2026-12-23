@@ -71,7 +71,7 @@ impl Direct<'_> {
                     })
                 })
                 .collect(),
-            psks: Vec::new(),
+            psks: self.psks.clone(),
         })
     }
 }

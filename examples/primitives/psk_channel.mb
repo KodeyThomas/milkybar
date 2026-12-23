@@ -19,7 +19,7 @@ protocol PskChannel {
 
     step send {
         Client {
-            secret m = random(Bytes);
+            secret m = random(Bytes<32>);
             nonce n = random(E.Nonce);
             let c = E.enc(k, n, "hello", m);
         }
@@ -28,7 +28,7 @@ protocol PskChannel {
     }
 
     step open {
-        Server { let m: Bytes = E.dec(k, n, "hello", c); }
+        Server { let m: Bytes<32> = E.dec(k, n, "hello", c); }
     }
 
     threat { sessions Client = 2, Server = 2; network active; }

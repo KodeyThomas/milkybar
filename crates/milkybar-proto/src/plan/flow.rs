@@ -233,7 +233,7 @@ pub(super) fn track(
         origins,
         secret: (origins.iter().zip(&sequence.bindings))
             .map(|(origin, binding)| {
-                let secret = matches!(origin, Origin::Secret | Origin::Nonce);
+                let secret = matches!(origin, Origin::Secret | Origin::Nonce | Origin::Psk);
                 let root = secret.then(|| Root::Binding {
                     name: binding.name.clone(),
                     nonce: *origin == Origin::Nonce,
@@ -664,7 +664,8 @@ impl Tracker<'_> {
 
     fn send(&self, id: usize) -> Result<(), Diagnostic> {
         let message = &self.sequence.messages[id];
-        if message.step.is_none() && self.origins[message.source] != Origin::Public {
+        let origin = self.origins[message.source];
+        if message.step.is_none() && !matches!(origin, Origin::Public | Origin::Psk) {
             let name = &self.sequence.bindings[message.source].name;
             return invalid(
                 format!("`{name}` is imported but not `public`"),

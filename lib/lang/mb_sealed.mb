@@ -1,0 +1,40 @@
+// The plaintext format of a declared `aead` (Y8 of docs/single-language/SPEC.md): one sort byte,
+// then the wire form of the value. The sort byte is the type tag of a payload item of `mb_wire.mb`.
+
+import "chacha20_poly1305.mb" as aead;
+import "mb_wire.mb" as wire;
+
+// The ciphertext and its tag for the value that `item` frames.
+pub fn seal(key: [u8; 32], nonce: [u8; 12], ad: bytes, item: bytes) -> bytes {
+    return aead::enc(key, nonce, ad, item[0u64..1u64] + item[5u64..len(item)]);
+}
+
+// The sort byte and the wire form, or the empty string if `c` is not authentic or holds another
+// sort. Only that result is declassified.
+pub fn open(key: [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes, sort: u8) -> bytes {
+    let plain = aead::dec(key, nonce, ad, c);
+    if len(plain) == 0u64 {
+        return plain;
+    }
+    if declassify(plain[0] != sort, "the receiver's abort is observable") {
+        return b"";
+    }
+    return plain;
+}
+
+// ---- self-tests: the ciphertext of the specification ----
+
+test "a sealed value opens under its own key, nonce, data and sort" {
+    let key: [u8; 32] = [0x11u8, 0x68u8, 0xa5u8, 0x7fu8, 0x49u8, 0xe0u8, 0x4bu8, 0xa7u8, 0xd9u8, 0xffu8, 0x6eu8, 0xffu8, 0x37u8, 0x9au8, 0x47u8, 0x0au8, 0x49u8, 0x3du8, 0x77u8, 0x27u8, 0x3eu8, 0x54u8, 0xb4u8, 0x8cu8, 0x00u8, 0xecu8, 0x7bu8, 0x84u8, 0x02u8, 0x2bu8, 0x71u8, 0x39u8];
+    let nonce: [u8; 12] = [0x91u8, 0xd9u8, 0x18u8, 0x4eu8, 0x67u8, 0xb6u8, 0xfbu8, 0xb0u8, 0xd6u8, 0x7fu8, 0xffu8, 0x04u8];
+    let ad = wire::mb_item(5u8, b"data");
+    let m: bytes = b"0123456789abcdef0123456789abcdef";
+    let c = seal(key, nonce, ad, wire::mb_item_bytes(m));
+    assert(c == b"\x69\x82\xff\x60\xa5\xfe\x66\x7e\x36\xdf\xbd\x06\xc5\x7c\xa7\x2b\x08\x77\xdc\xa1\x51\x93\xf6\x38\x49\xcd\xcb\x37\xa6\x35\x2c\x70\xf8\xd5\xfc\xc3\x68\xbb\x49\x5e\x74\x3a\x46\xdb\xb4\x15\xb2\x64\xca");
+    assert(open(key, nonce, ad, c, 3u8) == b"\x03" + m);
+    assert(open(key, nonce, ad, c, 1u8) == b"");
+    assert(open(key, nonce, wire::mb_item_bytes(b"data"), c, 3u8) == b"");
+    let mut changed = c;
+    changed[0] = changed[0] ^ 1u8;
+    assert(open(key, nonce, ad, changed, 3u8) == b"");
+}

@@ -10,6 +10,9 @@ use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, StructDef};
 use crate::{CONTENT, TEXT, codes};
 
+/// What an `aead` adds to the bytes of a value: the sort byte and the tag.
+pub const SEALED_WITH: u64 = 17;
+
 const WIRE: &str = "std/mb_wire.mb";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,10 +56,6 @@ impl PrimitiveKind {
         }
     }
 
-    fn is_supported(self) -> bool {
-        matches!(self, Self::Sig | Self::Kem)
-    }
-
     fn schemes(self) -> &'static [&'static str] {
         match self {
             Self::Mac => &["hmac_sha256"],
@@ -87,6 +86,11 @@ impl PrimitiveKind {
                 ("Key", 32),
             ],
         }
+    }
+
+    /// The width of an `E.Ct` is that of its plaintext, so `types` does not list it.
+    fn has_type(self, name: &str) -> bool {
+        self.types().iter().any(|(known, _)| *known == name) || (self == Self::Aead && name == "Ct")
     }
 
     fn operations(self) -> &'static [Operation] {
@@ -245,14 +249,13 @@ pub fn text_operand(value: Vec<u8>, span: Span) -> ast::Expr {
 fn check(lines: &[PrimitiveLine]) -> Vec<Diagnostic> {
     let refused = lines.iter().filter_map(|line| {
         let (kind, (scheme, at)) = (line.kind, &line.scheme);
-        if !kind.schemes().contains(&scheme.as_str()) {
-            let message = format!("`{scheme}` is not a scheme for `{}`", kind.keyword());
-            let known = kind.schemes().join("`, `");
-            let error = Diagnostic::error(codes::UNKNOWN_SCHEME, message, *at);
-            return Some(error.with_help(format!("a scheme for it is `{known}`")));
+        if kind.schemes().contains(&scheme.as_str()) {
+            return None;
         }
-        (!kind.is_supported())
-            .then(|| unsupported(&format!("a `{}` declaration", kind.keyword()), line.span))
+        let message = format!("`{scheme}` is not a scheme for `{}`", kind.keyword());
+        let known = kind.schemes().join("`, `");
+        let error = Diagnostic::error(codes::UNKNOWN_SCHEME, message, *at);
+        Some(error.with_help(format!("a scheme for it is `{known}`")))
     });
     refused.collect()
 }
@@ -268,8 +271,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 continue;
             };
             self.load(module, line.span);
-            if line.kind != PrimitiveKind::Kem {
-                self.load(WIRE.to_string(), line.span);
+            match line.kind {
+                PrimitiveKind::Kem => {}
+                PrimitiveKind::Aead => {
+                    self.load(expand::SEALED.to_string(), line.span);
+                }
+                _ => {
+                    self.load(WIRE.to_string(), line.span);
+                }
             }
         }
     }
@@ -325,7 +334,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let refused = match scope.primitive(declared) {
             None if scope.names.types.contains_key(name) => return false,
             None => format!("unknown type `{name}`"),
-            Some(kind) if kind.types().iter().any(|(known, _)| *known == ty) => {
+            Some(kind) if kind.has_type(ty) => {
                 *name = self.ir_name(scope.path, name);
                 return true;
             }

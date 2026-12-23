@@ -1,5 +1,5 @@
 use milkybar_lang::ir::{self, Builtin, Expr, FieldFn, expr_type};
-use milkybar_lang::preview::{Operation, Primitive, counter, group};
+use milkybar_lang::preview::{Operation, Primitive, SEALED_WITH, counter, group};
 use milkybar_lang::{Bits, TARGET_ISA, Type};
 
 fn returns(program: &ir::Program, ty: &Type, output: &Type, fallible: bool) -> bool {
@@ -70,6 +70,23 @@ fn is_operation(program: &ir::Program, primitive: Primitive, args: &[Expr], ty: 
             |e: &Expr| matches!(e, Expr::Bytes { .. }) || is_encoded(program, &expr_type(e));
         !items.is_empty() && items.iter().all(is_item)
     };
+    let width = |ty: &Type| ty.fixed_bytes(&program.structs).copied();
+    let sealed = |ty: &Type| {
+        let point_len = || match ty {
+            Type::Struct(id) => group::split_item(&program.structs[*id].name),
+            _ => None,
+        };
+        let len = match (width(ty), point_len()) {
+            (Some(len), _) => len,
+            (None, Some((curve, _))) => curve.point_len(),
+            (None, None) => 32,
+        };
+        is_encoded(program, ty).then_some(len + SEALED_WITH)
+    };
+    let ciphertext = |ty: &Type| {
+        let (by, item) = declared(ty)?;
+        width(ty).filter(|_| by == name && item.starts_with("Ct<"))
+    };
     match (primitive.operation, args) {
         (Operation::Pk, [sk]) => operand(sk, "Sk") && is(ty, "Pk"),
         (Operation::Sign, [sk, items @ ..]) => {
@@ -85,6 +102,27 @@ fn is_operation(program: &ir::Program, primitive: Primitive, args: &[Expr], ty: 
             operand(pk, "Pk") && operand(coins, "Coins") && is(ty, "Key")
         }
         (Operation::Decaps, [sk, ct]) => operand(sk, "Sk") && operand(ct, "Ct") && is(ty, "Key"),
+        (Operation::Mac, [key, items @ ..]) => {
+            operand(key, "Key") && are_items(items) && is(ty, "Tag")
+        }
+        (Operation::Extract, [salt, items @ ..]) => {
+            are_items(std::slice::from_ref(salt)) && are_items(items) && is(ty, "Prk")
+        }
+        (Operation::Expand, [prk, info]) => {
+            operand(prk, "Prk") && are_items(std::slice::from_ref(info)) && width(ty).is_some()
+        }
+        (Operation::Enc, [key, nonce, data, value]) => {
+            operand(key, "Key")
+                && operand(nonce, "Nonce")
+                && are_items(std::slice::from_ref(data))
+                && ciphertext(ty).is_some_and(|len| sealed(&expr_type(value)) == Some(len))
+        }
+        (Operation::Dec, [key, nonce, data, value]) => {
+            operand(key, "Key")
+                && operand(nonce, "Nonce")
+                && are_items(std::slice::from_ref(data))
+                && ciphertext(&expr_type(value)).is_some_and(|len| sealed(ty) == Some(len))
+        }
         _ => false,
     }
 }

@@ -589,13 +589,13 @@ impl Repr {
             Self::Int(bits) => ast::Type::I(*bits),
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
-            Self::Field { name, .. }
-            | Self::Element { name, .. }
-            | Self::Declared { name, .. }
-            | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
+            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
+                ast::Type::Named(name.clone())
+            }
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
             Self::Counter => ast::Type::Named(counter::TYPE.into()),
             Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
+            Self::Declared { name, .. } => ast::Type::Named(name.clone()),
         }
     }
 

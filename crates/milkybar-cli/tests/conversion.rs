@@ -162,11 +162,16 @@ fn decided(report: &Report) -> Result<Decided, String> {
 }
 
 #[test]
-fn signatures_and_encapsulation_keep_their_verdicts_on_every_engine() {
+fn declared_primitives_keep_their_verdicts_on_every_engine() {
     for name in [
+        "kdf_confusion",
+        "kdf_labels",
         "kem_static",
         "kem_static_mlkem",
         "kem_unsigned",
+        "nonce_reuse",
+        "psk_channel",
+        "psk_corrupt",
         "signed_dh",
         "signed_dh_bip340",
         "signed_kem",
@@ -377,6 +382,25 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
             "scan",
             "goal secrecy Client.k;",
             "goal secrecy Client.r;",
+        ),
+        (
+            "primitives/psk_corrupt.mb",
+            "check",
+            "Client -> Server: c;",
+            "Client -> Server: c; Client -> Server: k;",
+        ),
+        (
+            "primitives/psk_corrupt.mb",
+            "secrecy",
+            "Client -> Server: c;",
+            "reveal Client -> Server: c;",
+        ),
+        ("primitives/psk_corrupt.mb", "scan", " corrupt Server;", ""),
+        (
+            "primitives/kdf_labels.mb",
+            "run",
+            "E.enc(ek, n, \"data\", m)",
+            "E.enc(ek, n, \"date\", m)",
         ),
         (
             "corpus/okamoto.mb",

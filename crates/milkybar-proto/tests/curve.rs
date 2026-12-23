@@ -90,8 +90,8 @@ fn every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm() {
         ("std/algebra.mb", 4),
         ("std/binary.mb", 2),
         ("std/curve.mb", 4),
-        ("std/groups/ristretto255.mb", 9),
-        ("std/groups/secp256k1.mb", 11),
+        ("std/groups/ristretto255.mb", 11),
+        ("std/groups/secp256k1.mb", 13),
         ("std/residue.mb", 2),
     ] {
         let checked = preview::check(module, std_file).checked.expect(module);

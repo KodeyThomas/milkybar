@@ -824,6 +824,54 @@ fn c143_a_scheme_without_an_implementation_passes_only_check() {
     }
 }
 
+const SHARED_KEYS: &str = r#"protocol Keys {
+  mac M = hmac_sha256;
+  aead E = chacha20_poly1305;
+  psk k: E.Key shared A, B;
+  psk j: M.Key shared A, B;
+  role A { secret m = random(Bytes<32>); nonce n = random(E.Nonce); }
+  role B {}
+  step s { A { let c = E.enc(k, n, "ad", m); } A -> B: n; A -> B: c; }
+  step t { B { let got: Bytes<32> = E.dec(k, n, "ad", c); let t = M.mac(j, got); } B -> A: t; }
+  verify A { assert t == M.mac(j, m); }
+}
+"#;
+
+#[test]
+fn c136_c140_a_shared_key_seals_a_message_and_a_failed_decryption_ends_the_run() {
+    let ws = Workspace::new("shared-keys");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("keys.mb", SHARED_KEYS);
+    let checked = ws.passes("check keys.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    ws.passes("build keys.mb --unified --out o");
+    let honest = ws.passes(&format!("run keys.mb --unified {seed}"));
+    assert!(honest.ends_with("  verify A: PASS\n"));
+    assert!(!honest.contains(" k:") && !honest.contains(" j:"));
+    assert_eq!(ws.passes(&format!("run o/Keys --unified {seed}")), honest);
+
+    for root in ["keys.mb", "o/Keys"] {
+        let out = ws.run(&format!("run {root} --unified --tamper c {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let rejected = "`B_step_t_0` rejected: `dec` failed";
+        assert!(text(&out).contains(rejected), "{root}: {}", text(&out));
+    }
+
+    let other = SHARED_KEYS.replace("E.dec(k, n, \"ad\", c)", "E.dec(k, n, \"da\", c)");
+    ws.write("keys.mb", &other);
+    ws.passes("build keys.mb --unified --out p");
+    for root in ["keys.mb", "p/Keys"] {
+        let out = ws.run(&format!("run {root} --unified {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let unsent = "send t: NOT SENT\n  verify A: NOT RUN\n";
+        assert!(text(&out).contains(unsent), "{root}: {}", text(&out));
+        let errors = String::from_utf8(out.stderr).unwrap();
+        for text in ["`B_step_t_0` rejected: `dec` failed", "--> keys.mb:9:37\n"] {
+            assert!(errors.contains(text), "{root}: {text}: {errors}");
+        }
+    }
+}
+
 #[test]
 fn a_sampled_input_of_fixed_width_is_shown_as_a_literal() {
     let ws = Workspace::new("sampled-bytes");

@@ -303,6 +303,26 @@ impl<'a, C> Builder<'a, C> {
         true
     }
 
+    /// Draws a value for its first holder and gives it to the others, each in a new entry.
+    pub(super) fn share(
+        &mut self,
+        name: &str,
+        span: Span,
+        mut holders: impl Iterator<Item = (usize, Span)>,
+    ) -> bool {
+        self.begin(Phase::Setup);
+        let Some((first, _)) = holders.next() else {
+            return false;
+        };
+        let entry = self.entry(first, span);
+        let source = self.bind(entry, name, Lifetime::Setup, span);
+        self.draw(entry, source);
+        for (holder, at) in holders {
+            self.import(source, holder, at);
+        }
+        true
+    }
+
     fn deliver(&mut self, message: Message, sender: usize, receiver: usize) {
         let id = self.sequence.messages.len();
         self.sequence.messages.push(message);

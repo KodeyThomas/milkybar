@@ -136,7 +136,10 @@ impl<N: Size> Checker<'_, N> {
                 annotation,
                 stmt,
             } => {
-                let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges)?;
+                self.annotation = *annotation;
+                let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges);
+                self.annotation = None;
+                let stmt = stmt?;
                 Some(Declaration::Value {
                     kind: *kind,
                     persistent: *persistent,

@@ -123,10 +123,10 @@ impl<N: Size> Checker<'_, N> {
     /// The `Bytes<N>` that the typed program calls `name`, which no source can write.
     pub(super) fn named_bytes(&mut self, name: &str, span: Span) -> Option<usize> {
         let (item, width) = name.strip_suffix('>')?.split_once('<')?;
-        if ![crate::BYTES, crate::STD_BYTES].contains(&item) {
-            return None;
-        }
         let width = width.parse::<u64>().ok()?;
+        if ![crate::BYTES, crate::STD_BYTES].contains(&item) {
+            return self.named_ciphertext(item, width);
+        }
         self.fixed_bytes(width.into(), span)
     }
 

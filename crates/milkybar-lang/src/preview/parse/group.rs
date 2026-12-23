@@ -1,6 +1,7 @@
 use milkybar_source::scan::TokenKind;
 
 use super::Parser;
+use super::psk::PskLine;
 use crate::codes;
 use crate::preview::primitive::PrimitiveKind;
 use crate::preview::{GroupLine, HashLine, PrimitiveLine};
@@ -11,6 +12,7 @@ pub(super) struct Algorithms {
     pub groups: Vec<GroupLine>,
     pub hashes: Vec<HashLine>,
     pub primitives: Vec<PrimitiveLine>,
+    pub psks: Vec<PskLine>,
 }
 
 impl Parser<'_> {
@@ -21,6 +23,8 @@ impl Parser<'_> {
                 declared.groups.push(self.group_line()?);
             } else if self.word("hash") {
                 declared.hashes.push(self.hash_line()?);
+            } else if self.word("psk") {
+                declared.psks.push(self.psk_line()?);
             } else if let TokenKind::Ident(word) = self.kind()
                 && let Some(kind) = PrimitiveKind::from_keyword(word)
             {

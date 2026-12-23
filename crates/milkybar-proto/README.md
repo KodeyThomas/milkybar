@@ -387,8 +387,7 @@ root's directory, so two checkouts give the same text.
 without the generator, so that `tests/plan.rs` can compare the two over
 `examples/`: entries, schedule, messages, draws and state fields. Its
 computations are source spans, not typed statements, and it keeps the goals and
-the threat block by reference. A protocol that declares a `psk`
-is refused as not compilable. No command routes a legacy file through it.
+the threat block by reference. No command routes a legacy file through it.
 
 `Plan::global` corresponds to `Legacy::global`, which holds the spans of the assertions.
 
@@ -588,8 +587,12 @@ results of `pk`, `encaps` and `verify` public, and that of `sign` unless it sign
 drops the operands of such a call and records its span in `released`, where the entry declassifies
 the result. A signature check is variable-time, so the entry declassifies its secret operands
 instead (`Flow::verified`). A failed `key` or `decaps` is a site of kind `AssertKind::Decrypt`. A scheme
-without a library module is `M1001`, before anything is generated. `primitives` in the manifest is
-that of a generated one.
+without a library module is `M1001`, before anything is generated. `primitives` and `psks` in the
+manifest are those of a generated one.
+
+A `psk` is a draw of its first holder and an import by each other one, in new entries before those of
+the role bodies, one pass per `psk`. Its origin is `Origin::Psk`, a secret that such an import may
+carry. Setup releases it to the host for that delivery only.
 
 A `Vec<T, N>` has the same two forms: a four-byte big-endian count and N elements, with zeros from
 the count on, or on the wire only as many elements as the count says. The host rejects a count
