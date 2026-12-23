@@ -8,12 +8,14 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
 }
 
+#[cfg(test)]
 pub(crate) struct TypePrefix {
     pub ty: Type,
     pub len: usize,
     pub splits: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn parse_type_prefix(tokens: &[Token]) -> Result<TypePrefix, Vec<Diagnostic>> {
     let mut parser = Parser::new(tokens);
     match parser.parse_type() {
