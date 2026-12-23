@@ -1,0 +1,19 @@
+name: GUI trace check
+on:
+  push:
+    branches: [scratch/gui-trace-check]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --locked -p milkybar-cli --bin milkybar -- debug examples/goals/schnorr.mb --out trace.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-trace
+          path: trace.json
+          retention-days: 1
+          if-no-files-found: error
