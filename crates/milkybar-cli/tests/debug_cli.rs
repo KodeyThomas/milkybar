@@ -504,6 +504,49 @@ fn schnorr_is_recorded_with_every_mix_and_its_attack() {
     );
 }
 
+/// The trace with one number for every count of instructions and gas, which a change of the compiler
+/// or the library moves. A missing one stays missing.
+fn without_counts(trace: &str) -> Json {
+    fn clear(value: &mut Json) {
+        match value {
+            Json::Obj(fields) => {
+                for (key, field) in fields {
+                    match field {
+                        Json::Num(count) if key == "instructions" || key == "gas" => *count = 0,
+                        _ => clear(field),
+                    }
+                }
+            }
+            Json::Arr(items) => items.iter_mut().for_each(clear),
+            _ => {}
+        }
+    }
+    let mut trace = Json::parse_any(trace).unwrap();
+    clear(&mut trace);
+    trace
+}
+
+#[test]
+fn a_literal_secret_does_not_show_its_length() {
+    let export = |pin: &str| {
+        let source = format!(
+            "protocol Pin {{ role A {{ secret pin: u64 = {pin}; public n: u64 = 7; }}
+                role B {{ knows A.n; }}
+                step s {{ A {{ let k = pin ^ {pin}; let on = true; }} A -> B: on;
+                    B {{ assert on; let m = n; }} }}
+                verify A {{ assert pin == {pin}; }} verify B {{ assert on; assert m == 7; }}
+                threat {{ network active; }} goal secrecy A.pin; }}"
+        );
+        let dir = Directory::new("literal");
+        dir.write("p.mb", &source);
+        let long = exported(&dir, "p.mb", "full.json", &["--seed", SEED, ALLOW]).0;
+        (exported(&dir, "p.mb", "t.json", &["--seed", SEED]).0, long)
+    };
+    let ((short, _), (long, full)) = (export("5"), export("8123499127734401"));
+    assert_eq!(short, long, "two exports differ only by the secret");
+    assert!(full.contains("8123499127734401"));
+}
+
 #[test]
 fn the_fixtures_of_the_page_are_what_debug_writes() {
     let bless = std::env::var_os("MILKYBAR_BLESS").is_some();
@@ -520,8 +563,9 @@ fn the_fixtures_of_the_page_are_what_debug_writes() {
         if bless {
             fs::write(&fixture, &trace).unwrap();
         }
+        let fixed = fs::read_to_string(&fixture).unwrap();
         assert!(
-            fs::read_to_string(&fixture).unwrap() == trace,
+            without_counts(&fixed) == without_counts(&trace),
             "{} is not what `debug` writes; if that is intended, rerun with MILKYBAR_BLESS=1",
             fixture.display()
         );
@@ -577,7 +621,7 @@ fn a_trap_stops_the_other_roles_and_a_trapped_run_is_recorded() {
             B -> A: on; } verify A { assert on; } }";
     let dir = Directory::new("trap");
     dir.write("p.mb", source);
-    let (_, trace) = exported(&dir, "p.mb", "t.json", &[]);
+    let (_, trace) = exported(&dir, "p.mb", "t.json", &[ALLOW]);
     let honest = case(&trace, &[]);
     assert_eq!(outcomes(honest), ["stopped", "trapped"]);
     let end = &list(&list(honest, "sessions")[0], "outcomes")[1];
@@ -640,7 +684,8 @@ fn paths_do_not_tell_where_the_root_is() {
             B { let ok = rules::small(n); } } verify B { assert ok; } }",
     );
     let root = dir.0.join("app/root.mb");
-    let (export, trace) = exported(&dir, root.to_str().unwrap(), "t.json", &[]);
+    let (export, _) = exported(&dir, root.to_str().unwrap(), "u.json", &[]);
+    let (_, trace) = exported(&dir, root.to_str().unwrap(), "t.json", &[ALLOW]);
     let files: Vec<_> = list(&trace, "files")
         .iter()
         .map(|file| string(file, "path"))

@@ -1116,7 +1116,8 @@ and `debug` fails if either cannot be set. It stays in the temporary directory u
 The seed is never printed or written.
 
 `--out` writes the trace as JSON to a file that does not exist yet, and opens no browser. The file
-holds names, types, outcomes, verdicts and places in the source. Of the values it holds only those
+holds names, types, outcomes, verdicts and lines of the source. It has no offsets, since the
+distance between two gives the length of a literal secret. Of the values it holds only those
 that the unchanged run sent. All others are marked as left out, without a length or a hash, and so
 are the source, the text of `scan`, gas and instruction counts. What other runs sent is left out
 since all runs draw the same values: two answers of a Schnorr prover to different challenges give
