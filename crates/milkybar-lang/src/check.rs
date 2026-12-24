@@ -66,17 +66,19 @@ pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
 const SHIFT_AMOUNT: &str = "shift amount must be an unsigned integer";
 
+/// `known` is the program that the first check gave, and `known_instances` are its instances.
 pub(crate) fn check_again(
     ast: &ast::Program,
+    known: &ir::Program,
     known_instances: &[NamedInstance],
     operations: Operations,
-    proven_fields: &[ir::FieldDef],
     max_integer_bits: u64,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
     let mut checker = Checker::<u64>::new(ast, max_integer_bits);
+    checker.known_structs = &known.structs;
     checker.known_instances = known_instances;
     checker.operations = operations;
-    checker.proven_fields = proven_fields;
+    checker.proven_fields = &known.fields;
     checker.trusted = true;
     checker.run(&[]).map(|checked| checked.program)
 }
@@ -199,7 +201,7 @@ type TypedItem<N> = SetupItem<ir::Stmt<N>, Type<N>>;
 pub(crate) struct Mixed<N = u64> {
     pub program: ir::Program<N>,
     pub protocols: Vec<Typed<N>>,
-    pub instances: Vec<NamedInstance>,
+    pub instances: Vec<NamedInstance<N>>,
     /// The function that each call through a type or a trait reaches, by the name of its
     /// declaration.
     pub members: Vec<(Span, String)>,
@@ -378,6 +380,7 @@ struct Checker<'a, N> {
     instances: Vec<Instance<'a, N>>,
     instance: Option<usize>,
     nesting: usize,
+    known_structs: &'a [ir::StructDef],
     known_instances: &'a [NamedInstance],
     proven_fields: &'a [ir::FieldDef],
     templates: &'a [Template],
@@ -394,13 +397,13 @@ struct Checker<'a, N> {
     settled: HashSet<Item>,
     unsettled: bool,
 
-    fn_sigs: HashMap<String, Signature<N>>,
+    fn_sigs: HashMap<Arc<str>, Signature<N>>,
     fn_labels: HashMap<String, ir::Labels>,
-    fn_spans: HashMap<String, Span>,
+    fn_spans: HashMap<Arc<str>, Span>,
 
     top_names: HashSet<String>,
 
-    call_edges: HashMap<String, Vec<Arc<str>>>,
+    call_edges: HashMap<Arc<str>, Vec<Arc<str>>>,
 
     const_budget_words: u64,
     max_integer_bits: u64,
@@ -451,6 +454,7 @@ impl<'a, N: Size> Checker<'a, N> {
             instance: None,
             nesting: 0,
             known_instances: &[],
+            known_structs: &[],
             proven_fields: &[],
             templates: &[],
             parties: Rc::default(),
@@ -531,7 +535,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 program,
                 protocols,
                 instances,
-                members: self.traits.reached,
+                members: self.traits.members(),
                 operations: self.operations,
             })
         } else {
@@ -624,7 +628,8 @@ impl<'a, N: Size> Checker<'a, N> {
             if !self.claim_top(&f.name, f.span) || self.parameter_length(f) {
                 continue;
             }
-            self.fn_spans.insert(f.name.clone(), f.span);
+            let name: Arc<str> = f.name.as_str().into();
+            self.fn_spans.insert(name.clone(), f.span);
             if !f.generics.is_empty() {
                 self.generic_fns.insert(&f.name, f);
                 if !N::SYMBOLIC {
@@ -634,7 +639,7 @@ impl<'a, N: Size> Checker<'a, N> {
             self.define(&f.generics, f.owner, f.span, |this| {
                 let (signature, labels) = this.resolve_signature(f);
                 this.fn_labels.insert(f.name.clone(), labels);
-                this.fn_sigs.insert(f.name.clone(), signature);
+                this.fn_sigs.insert(name, signature);
             });
         }
     }
@@ -2259,7 +2264,7 @@ impl<'a, N: Size> Checker<'a, N> {
     fn check_functions(&mut self) -> Vec<ir::FuncDef<N>> {
         let mut out = Vec::new();
         for f in &self.ast.funcs {
-            if let Some(signature) = self.fn_sigs.get(&f.name).cloned() {
+            if let Some(signature) = self.fn_sigs.get(f.name.as_str()).cloned() {
                 self.enter(&f.generics, f.owner, f.span);
                 out.push(self.check_function(f, f.name.clone(), signature));
             }
@@ -2310,7 +2315,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 f.span,
             ));
         }
-        self.call_edges.insert(name.clone(), edges);
+        self.call_edges.insert(name.as_str().into(), edges);
         let params: Vec<_> = f
             .params
             .iter()
@@ -3862,7 +3867,7 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn recursive_function(&self) -> Option<&str> {
         let callees = |name: &str| self.call_edges.get(name).into_iter().flatten();
-        let mut names: Vec<&str> = self.call_edges.keys().map(String::as_str).collect();
+        let mut names: Vec<&str> = self.call_edges.keys().map(|name| &**name).collect();
         names.sort_unstable();
         let mut is_open = HashMap::new();
         for name in names {

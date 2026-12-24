@@ -21,16 +21,11 @@ pub(super) const MAX_NESTING: usize = 64;
 const MAX_TYPE_LEN: usize = 1 << 14;
 
 #[derive(Debug, Clone)]
-pub(crate) struct NamedInstance {
-    name: String,
-    item: String,
-    args: Vec<NamedArgument>,
-}
-
-#[derive(Debug, Clone)]
-enum NamedArgument {
-    Type(ast::Type),
-    Const(Integer),
+pub(crate) struct NamedInstance<N = u64> {
+    pub(super) name: Arc<str>,
+    pub(super) item: String,
+    /// The types are those of the program that this is an instance in.
+    pub(super) args: Vec<Argument<N>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -755,7 +750,7 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<(Arc<str>, Signature<N>)> {
         let key = (f.name.as_str(), arguments(&bound));
         if let Some(name) = self.function_ids.get(&key) {
-            return Some((name.clone(), self.fn_sigs[&**name].clone()));
+            return Some((name.clone(), self.fn_sigs[name].clone()));
         }
         let name = self.instance_name(&f.name, &bound);
         if !N::SYMBOLIC {
@@ -770,8 +765,8 @@ impl<'a, N: Size> Checker<'a, N> {
             return Some((f.name.as_str().into(), signature));
         }
         self.fn_labels.insert(name.clone(), labels);
-        self.fn_sigs.insert(name.clone(), signature.clone());
         let shared: Arc<str> = name.as_str().into();
+        self.fn_sigs.insert(shared.clone(), signature.clone());
         self.function_ids.insert(key, shared.clone());
         self.instances.push(Instance {
             def: f,
@@ -888,8 +883,8 @@ impl<'a, N: Size> Checker<'a, N> {
             self.bound = bound;
             self.enter_owner(def.owner);
             let errors = self.errors.len();
-            let signature = self.fn_sigs[&name].clone();
-            self.fn_spans.insert(name.clone(), def.span);
+            let signature = self.fn_sigs[name.as_str()].clone();
+            self.fn_spans.insert(name.as_str().into(), def.span);
             out.push(self.check_function(def, name, signature));
             if self.errors.len() > errors {
                 let first = self.errors.swap_remove(errors);
@@ -1152,75 +1147,72 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn known_instance(&mut self, name: &str) -> Option<(&'a str, Arguments<N>)> {
-        let known = self.known_instances.iter().find(|i| i.name == name)?;
+        let known = self.known_instances.iter().find(|i| *i.name == *name)?;
         let at = Span::new(0, 0);
         let mut args = Vec::with_capacity(known.args.len());
         for arg in &known.args {
             args.push(match arg {
-                NamedArgument::Type(ty) => (Argument::Type(self.resolve_type(ty, at)?), at),
-                NamedArgument::Const(n) => (Argument::Const(n.clone().into()), at),
+                Argument::Type(ty) => (Argument::Type(self.resolve_known(ty, at)?), at),
+                Argument::Const(form) => (Argument::Const(form.clone()), at),
             });
         }
         Some((&known.item, args))
     }
 
-    fn named_type(&self, ty: &Type<N>) -> Option<ast::Type> {
+    /// The type that `ty`, one of the known program, is here.
+    fn resolve_known(&mut self, ty: &Type, at: Span) -> Option<Type<N>> {
+        let mut lens = Vec::new();
+        let mut elem = ty;
+        while let Type::Array(inner, len) = elem {
+            lens.push(*len);
+            elem = inner;
+        }
+        let named = self.named_type(elem)?;
+        let elem = self.resolve_type(&named, at)?;
+        let around = lens.into_iter().rev();
+        Some(around.fold(elem, |elem, len| Type::array(elem, len.into())))
+    }
+
+    /// How a source writes `ty`, a type of the known program that is no array.
+    fn named_type(&self, ty: &Type) -> Option<ast::Type> {
         Some(match ty {
             Type::U(bits) => ast::Type::U(*bits),
             Type::I(bits) => ast::Type::I(*bits),
             Type::Wide(int) => ast::Type::Sized {
                 signed: int.signed,
-                bits: int.bits.known()?.into(),
+                bits: int.bits.into(),
             },
             Type::Bool => ast::Type::Bool,
             Type::Bytes => ast::Type::Bytes,
             Type::Unit => ast::Type::Unit,
-            Type::Array(elem, n) => {
-                ast::Type::Array(Box::new(self.named_type(elem)?), n.known()?.into())
+            Type::Struct(id) => {
+                let def = &self.known_structs[*id];
+                if def.is_checked() {
+                    let (_, inner) = &def.fields[def.field("v")?];
+                    ast::Type::Checked(Box::new(self.named_type(inner)?))
+                } else {
+                    ast::Type::Named(def.name.clone())
+                }
             }
-            Type::Struct(id) => match self.checked.iter().find(|(_, checked)| checked == id) {
-                Some((inner, _)) => ast::Type::Checked(Box::new(self.named_type(inner)?)),
-                None => ast::Type::Named(self.structs[*id].name.clone()),
-            },
-            Type::Field(id) => ast::Type::Named(self.fields[*id].name.clone()),
-            Type::Param(_) => return None,
+            Type::Field(id) => ast::Type::Named(self.proven_fields[*id].name.clone()),
+            Type::Array(..) | Type::Param(_) => return None,
         })
     }
 
-    pub(super) fn named_instances(&self) -> Vec<NamedInstance> {
-        let named = |args: &mut dyn Iterator<Item = &Argument<N>>| {
-            args.filter_map(|arg| match arg {
-                Argument::Type(ty) => self.named_type(ty).map(NamedArgument::Type),
-                Argument::Const(form) => form.number().map(NamedArgument::Const),
-            })
-            .collect()
-        };
+    pub(super) fn named_instances(&self) -> Vec<NamedInstance<N>> {
         let structs = (self.instance_ids.iter()).map(|((decl, args, _), &id)| NamedInstance {
-            name: self.structs[id].name.clone(),
+            name: self.structs[id].name.as_str().into(),
             item: self.ast.structs[*decl].name.clone(),
-            args: named(&mut args.iter()),
+            args: args.clone(),
         });
         let functions = self.instances.iter().map(|i| NamedInstance {
-            name: i.name.clone(),
+            name: i.name.as_str().into(),
             item: i.def.name.clone(),
-            args: named(&mut i.bound.iter().map(|b| &b.value)),
+            args: arguments(&i.bound),
         });
         (structs.chain(functions))
             .chain(self.named_supplies())
             .collect()
-    }
-
-    pub(super) fn named_supply(
-        &self,
-        ty: &Type<N>,
-        item: &str,
-        name: String,
-    ) -> Option<NamedInstance> {
-        Some(NamedInstance {
-            name,
-            item: item.to_string(),
-            args: vec![NamedArgument::Type(self.named_type(ty)?)],
-        })
     }
 
     pub(super) fn define_struct(&mut self, decl: usize) {

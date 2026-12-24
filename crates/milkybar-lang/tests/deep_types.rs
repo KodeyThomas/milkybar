@@ -211,8 +211,35 @@ impl algebra::Equal for O { fn equal(a: Self, b: Self) -> bool { return a.v == b
 ";
 
 #[test]
+fn a_deep_type_is_encoded_and_decoded() {
+    let source = |levels: usize| {
+        let bytes = levels + 1;
+        String::from("import \"std/algebra.mb\" as algebra;\n")
+            + &structures(levels, "x: u8", ", y: u8")
+            + &format!(
+                "fn write(a: S{levels}) -> [u8; {bytes}] {{
+  return match algebra::Codec::encode(a) {{ Option::Some(w) => w, Option::None => [0u8; {bytes}] }};
+}}
+fn again(w: [u8; {bytes}]) -> bool {{
+  let read: Option<S{levels}> = algebra::Codec::decode(w);
+  return match read {{ Option::Some(a) => write(a) == w, Option::None => false }};
+}}"
+            )
+    };
+    // Each level copies all of its bytes, which the interpreter counts against its 64 MiB.
+    let program = compile(&source(30)).unwrap();
+    let bytes = (1..=31).map(|byte| Value::Int(U256::from_u64(byte)));
+    let input = vec![Value::Array(bytes.collect())];
+    let result = call_function(&program, "again", input, &InterpOptions::default());
+    assert!(result.unwrap() == Value::Bool(true));
+
+    let program = compile(&source(200)).unwrap();
+    assert!(secrecy::check(&program).is_empty());
+}
+
+#[test]
 fn a_deep_type_with_opaque_parts_is_compared() {
-    let levels = 1_000;
+    let levels = 4_000;
     let source = |levels: usize| {
         String::from(OPAQUE)
             + &structures(levels, "x: O", ", y: O")

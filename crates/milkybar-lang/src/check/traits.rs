@@ -90,8 +90,40 @@ pub(super) struct Traits<'a, N> {
     open: Vec<Goal<N>>,
     /// By type, trait and the definition whose bounds the answer depends on.
     chosen: BTreeMap<(Type<N>, usize, usize), Evidence<'a, N>>,
-    /// The functions that the calls through a type or a trait reach.
-    pub reached: Vec<(Span, String)>,
+    /// What the calls through a type or a trait reach.
+    pub reached: Vec<(Span, Callee)>,
+    /// What each supplied function that reaches anything calls.
+    pub supplied: Vec<Vec<Callee>>,
+}
+
+pub(super) enum Callee {
+    /// A function by the name of its declaration.
+    Declared(String),
+    /// A supplied function by its place in `Traits::supplied`.
+    Supplied(usize),
+}
+
+impl<N> Traits<'_, N> {
+    /// The declared functions that each call reaches, in the order of the calls to them.
+    pub fn members(&self) -> Vec<(Span, String)> {
+        let mut members = Vec::new();
+        for (span, callee) in &self.reached {
+            let (mut names, mut supplied) = (HashSet::new(), HashSet::new());
+            let mut open = vec![callee];
+            while let Some(callee) = open.pop() {
+                match callee {
+                    Callee::Declared(name) if names.insert(name) => {
+                        members.push((*span, name.clone()));
+                    }
+                    Callee::Supplied(id) if supplied.insert(*id) => {
+                        open.extend(self.supplied[*id].iter().rev());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        members
+    }
 }
 
 impl<N> Default for Traits<'_, N> {
@@ -103,6 +135,7 @@ impl<N> Default for Traits<'_, N> {
             open: Vec::new(),
             chosen: BTreeMap::new(),
             reached: Vec::new(),
+            supplied: Vec::new(),
         }
     }
 }
@@ -1341,11 +1374,12 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             Target::Function(f, found) => {
                 if !N::SYMBOLIC {
-                    self.traits.reached.push((span, f.name.clone()));
+                    let callee = Callee::Declared(f.name.clone());
+                    self.traits.reached.push((span, callee));
                 }
                 if f.generics.is_empty() {
                     self.refuse_arguments(name, type_args, span)?;
-                    let signature = self.fn_sigs.get(&f.name)?.clone();
+                    let signature = self.fn_sigs.get(f.name.as_str())?.clone();
                     (Arc::from(f.name.as_str()), signature)
                 } else {
                     self.check_arity(name, f.params.len(), args.len(), span)?;
@@ -1377,10 +1411,11 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             Target::Function(f, found) => {
                 if !N::SYMBOLIC {
-                    self.traits.reached.push((span, f.name.clone()));
+                    let callee = Callee::Declared(f.name.clone());
+                    self.traits.reached.push((span, callee));
                 }
                 if f.generics.is_empty() {
-                    let signature = self.fn_sigs.get(&f.name)?.clone();
+                    let signature = self.fn_sigs.get(f.name.as_str())?.clone();
                     (Arc::from(f.name.as_str()), signature)
                 } else {
                     let bound = bindings(&f.generics, found.into_iter().flatten());
@@ -1423,7 +1458,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 (self.abstract_signature(of, at, ty)).map(|(signature, _)| signature.ret)
             }
             Target::Function(f, _) if f.generics.is_empty() => {
-                Some(self.fn_sigs.get(&f.name)?.ret.clone())
+                Some(self.fn_sigs.get(f.name.as_str())?.ret.clone())
             }
             Target::Function(f, found) => {
                 let bound = self.call_arguments(f, found, (type_args, args), None, scope, span)?;
