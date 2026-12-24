@@ -94,6 +94,8 @@ pub(super) struct Traits<'a, N> {
     pub reached: Vec<(Span, Callee)>,
     /// What each supplied function that reaches anything calls.
     pub supplied: Vec<Vec<Callee>>,
+    /// The old way: every name, copied into each function. None once there are too many.
+    pub full: Option<Vec<(Span, String)>>,
 }
 
 pub(super) enum Callee {
@@ -106,6 +108,42 @@ pub(super) enum Callee {
 impl<N> Traits<'_, N> {
     /// The declared functions that each call reaches, in the order of the calls to them.
     pub fn members(&self) -> Vec<(Span, String)> {
+        let members = self.new_members();
+        if let Some(full) = &self.full {
+            let once = |all: &[(Span, String)]| {
+                let mut seen = HashSet::new();
+                let mut sites: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
+                for (span, name) in all {
+                    let at = (span.start, span.end);
+                    if seen.insert((at, name.clone())) {
+                        sites.entry(at).or_default().push(name.clone());
+                    }
+                }
+                sites
+            };
+            let (new, old) = (once(&members), once(full));
+            assert_eq!(new, old, "the names that calls reach");
+            crate::secrecy::log("members", new.len(), full.len() - members.len());
+        } else {
+            crate::secrecy::log("members too many", 0, 0);
+        }
+        members
+    }
+
+    pub fn push_full(&mut self, span: Span, name: String) {
+        if let Some(full) = &mut self.full {
+            full.push((span, name));
+            if full.len() > 200_000 {
+                self.full = None;
+            }
+        }
+    }
+
+    pub fn full_len(&self) -> usize {
+        self.full.as_ref().map_or(0, Vec::len)
+    }
+
+    fn new_members(&self) -> Vec<(Span, String)> {
         let mut members = Vec::new();
         for (span, callee) in &self.reached {
             let (mut names, mut supplied) = (HashSet::new(), HashSet::new());
@@ -136,6 +174,7 @@ impl<N> Default for Traits<'_, N> {
             chosen: BTreeMap::new(),
             reached: Vec::new(),
             supplied: Vec::new(),
+            full: Some(Vec::new()),
         }
     }
 }
@@ -1376,6 +1415,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if !N::SYMBOLIC {
                     let callee = Callee::Declared(f.name.clone());
                     self.traits.reached.push((span, callee));
+                    self.traits.push_full(span, f.name.clone());
                 }
                 if f.generics.is_empty() {
                     self.refuse_arguments(name, type_args, span)?;
@@ -1413,6 +1453,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if !N::SYMBOLIC {
                     let callee = Callee::Declared(f.name.clone());
                     self.traits.reached.push((span, callee));
+                    self.traits.push_full(span, f.name.clone());
                 }
                 if f.generics.is_empty() {
                     let signature = self.fn_sigs.get(f.name.as_str())?.clone();

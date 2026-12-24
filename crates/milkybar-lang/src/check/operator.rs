@@ -59,6 +59,7 @@ pub(super) struct Supplied {
     name: Arc<str>,
     /// Its place in `Traits::supplied`, if it reaches any declared function.
     reached: Option<usize>,
+    full: Vec<String>,
 }
 
 impl Purpose {
@@ -476,6 +477,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let bound = bindings(&f.generics, std::iter::once(Argument::Type(ty)));
         let (callee, signature) = self.function_instance(f, bound, span)?;
         if !N::SYMBOLIC {
+            self.traits.push_full(span, name.clone());
             self.traits.reached.push((span, Callee::Declared(name)));
         }
         edges.push(callee.clone());
@@ -564,6 +566,7 @@ impl<'a, N: Size> Checker<'a, N> {
             // Types can nest more levels than the stack holds calls. A function whose parts need
             // another one is given up, and made again after that one.
             let first = self.traits.reached.len();
+            let first_full = self.traits.full_len();
             while let Some((ty, purpose)) = self.supplying.last().cloned() {
                 let waiting = self.supplying.len();
                 if self.supply(&ty, purpose, span).is_some() {
@@ -572,12 +575,19 @@ impl<'a, N: Size> Checker<'a, N> {
                     self.supplying.clear();
                 }
                 self.traits.reached.truncate(first);
+                if let Some(full) = &mut self.traits.full {
+                    full.truncate(first_full);
+                }
             }
         }
         let known = self.supplied.get(&key)?;
         let callee = known.reached.map(|id| (span, Callee::Supplied(id)));
         self.traits.reached.extend(callee);
-        Some(known.name.clone())
+        let (name, full) = (known.name.clone(), known.full.clone());
+        for reached in full {
+            self.traits.push_full(span, reached);
+        }
+        Some(name)
     }
 
     fn supply(&mut self, ty: &Type<N>, purpose: Purpose, span: Span) -> Option<()> {
@@ -590,6 +600,7 @@ impl<'a, N: Size> Checker<'a, N> {
         )
         .into();
         let first = self.traits.reached.len();
+        let first_full = self.traits.full_len();
         let mut edges = Vec::new();
         let (params, ret, body) = match purpose {
             Purpose::Equal => {
@@ -603,6 +614,12 @@ impl<'a, N: Size> Checker<'a, N> {
             Purpose::Encode => self.encoded_parts(ty, of, span, &mut edges)?,
             Purpose::Decode => self.decoded_parts(ty, of, span, &mut edges)?,
         };
+        let full: Vec<String> = self.traits.full.as_ref().map_or(Vec::new(), |full| {
+            full[first_full..]
+                .iter()
+                .map(|(_, name)| name.clone())
+                .collect()
+        });
         let callees = self.traits.reached.drain(first..);
         let callees: Vec<_> = callees.map(|(_, callee)| callee).collect();
         let reached = (!callees.is_empty()).then(|| {
@@ -626,8 +643,14 @@ impl<'a, N: Size> Checker<'a, N> {
             body: block(body),
             span: NOWHERE,
         });
-        self.supplied
-            .insert((ty.clone(), purpose), Supplied { name, reached });
+        self.supplied.insert(
+            (ty.clone(), purpose),
+            Supplied {
+                name,
+                reached,
+                full,
+            },
+        );
         Some(())
     }
 

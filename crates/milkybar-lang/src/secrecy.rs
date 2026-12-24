@@ -1442,7 +1442,7 @@ fn is_small<N>(prog: &Program<N>) -> bool {
             .all(|f| f.params.iter().all(|(_, ty)| is_flat(ty)) && is_flat(&f.ret))
 }
 
-fn log(what: &str, found: usize, more: usize) {
+pub(crate) fn log(what: &str, found: usize, more: usize) {
     use std::io::Write;
     if let Ok(path) = std::env::var("SECRECY_LOG") {
         let file = std::fs::OpenOptions::new()
