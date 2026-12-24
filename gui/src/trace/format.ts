@@ -116,8 +116,11 @@ const session = record({
   verify: nullable(record({ result: one('passed', 'rejected', 'trapped', 'exhausted', 'not_run'), span: nullable(span) })),
 });
 
-/** Runs with the same `draws` drew the same random values, so their values can be compared. */
-const run = record({ draws: count, sessions: list(session, 1_024) });
+/**
+ * Runs with the same `draws` drew the same random values, so their values can be compared. `setup`
+ * runs once, before all sessions.
+ */
+const run = record({ draws: count, setup: list(entry, MANY), sessions: list(session, 1_024) });
 
 /**
  * `moves` has the messages that change, by name as `--tamper` and `--drop` take them, or is null for
@@ -194,7 +197,7 @@ function references(t: Trace) {
     check(s.checks.length === t.checks.length, `${at}.checks`, 'must have every check');
     place(s.verify?.span ?? null, `${at}.verify`);
     for (const o of s.outcomes) { within(o.message, t.messages, `${at}.outcomes`); place(o.span, `${at}.outcomes`); }
-    for (const e of s.entries) {
+    for (const e of [...r.setup, ...s.entries]) {
       within(e.role, t.roles, `${at}.entries`); within(e.phase, t.phases, `${at}.entries`);
       for (const m of [...e.receives, ...e.sends]) within(m, t.messages, `${at}.entries`);
       for (const b of e.binds) within(b.binding, t.bindings, `${at}.entries`);
