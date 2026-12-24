@@ -164,7 +164,10 @@ fn wide_samples_are_written_in_decimal() {
     }
     let (code, out) = ct_text("wide-digit", text, &["--arg", "p=-"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("argument `p`: `-` is not a valid"), "{out}");
+    assert!(
+        out.contains("argument `p`: an integer needs a digit"),
+        "{out}"
+    );
 
     let leak =
         "fn f(s: UInt<512>) -> bool {\n    if s == 0 { return true; }\n    return false;\n}\n";

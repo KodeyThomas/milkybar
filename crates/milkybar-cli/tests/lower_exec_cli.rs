@@ -185,8 +185,8 @@ fn a_signed_argument_and_result_are_written_with_their_sign() {
     for (x, message) in [
         ("-129", "argument `x`: value does not fit `i8`"),
         ("128", "argument `x`: value does not fit `i8`"),
-        ("--5", "argument `x`: `--5` is not a valid integer"),
-        ("-", "argument `x`: `-` is not a valid integer"),
+        ("--5", "argument `x`: character 2 is not a decimal digit"),
+        ("-", "argument `x`: an integer needs a digit"),
     ] {
         let out = exec(x);
         assert!(!out.status.success(), "{x}");
@@ -250,10 +250,10 @@ pub fn half(x: UInt<512>) -> UInt<512> { return x / 2; }
             "`x`: value does not fit `UInt<512>`",
         ),
         (&half, &["-1"], "`x`: value does not fit `UInt<512>`"),
-        (&half, &[""], "`x`: `` is not a valid integer"),
-        (&half, &["-"], "`x`: `-` is not a valid integer"),
-        (&half, &["0x"], "`x`: `0x` is not a valid integer"),
-        (&half, &["ff"], "`x`: `ff` is not a valid integer"),
+        (&half, &[""], "`x`: an integer needs a digit"),
+        (&half, &["-"], "`x`: an integer needs a digit"),
+        (&half, &["0x"], "`x`: an integer needs a digit"),
+        (&half, &["ff"], "`x`: character 1 is not a decimal digit"),
         (
             &scale,
             &["1"],
@@ -278,4 +278,85 @@ pub fn step(x: u8) -> RoleOut { return RoleOut { state: [x, 1u8], outbox: [2u8, 
     let sidecar = std::fs::read_to_string(format!("{artifact}.manifest.json")).expect("sidecar");
     assert!(sidecar.contains(r#""ret":"[u8; 5]""#), "{sidecar}");
     assert_result(&artifact, &["0x09"], "0x0901020309");
+}
+
+#[test]
+fn a_malformed_argument_is_never_printed() {
+    let ws = Workspace::new(
+        "pub fn f(k: secret [u8; 4], n: u64, i: i8, b: bool, w: UInt<512>) -> u64 { return n; }\n",
+    );
+    let artifact = ws.build("f");
+    let good = ["01020304", "5", "-5", "true", "7"];
+    assert_result(&artifact, &good, "5");
+    let huge = format!("7{}", "5310".repeat(2000));
+    for (at, bad, message) in [
+        (
+            0,
+            "0x5310zz53",
+            "argument `k`: character 7 is not a hex digit",
+        ),
+        (
+            0,
+            "53105",
+            "argument `k`: hex value has an odd number of digits",
+        ),
+        (
+            0,
+            "531053",
+            "argument `k`: expected exactly 4 byte(s), got 3",
+        ),
+        (1, "0x5310g", "argument `n`: character 7 is not a hex digit"),
+        (
+            1,
+            "5310_5310",
+            "argument `n`: character 5 is not a decimal digit",
+        ),
+        (
+            1,
+            "-5310",
+            "argument `n`: character 1 is not a decimal digit",
+        ),
+        (1, &huge, "argument `n`: value does not fit `u64`"),
+        (
+            2,
+            "-5310x",
+            "argument `i`: character 6 is not a decimal digit",
+        ),
+        (2, "-5310", "argument `i`: value does not fit `i8`"),
+        (3, "5310", "argument `b`: expected `true` or `false`"),
+        (
+            4,
+            "5310 ",
+            "argument `w`: character 5 is not a decimal digit",
+        ),
+        (4, &huge, "argument `w`: value does not fit `UInt<512>`"),
+    ] {
+        let mut args = good;
+        args[at] = bad;
+        let out = exec_with(&artifact, &args);
+        assert_eq!(out.status.code(), Some(1), "{bad}");
+        assert_eq!(text(&out), format!("error: {message}\n"));
+    }
+    for (options, message) in [
+        (
+            &["5310"][..],
+            "unexpected argument 4 after `lower exec` (a value needs --arg)",
+        ),
+        (&["-5310"], "unknown flag at argument 4 after `lower exec`"),
+        (
+            &["--arg=5310"],
+            "unknown flag at argument 4 after `lower exec`",
+        ),
+    ] {
+        let shown = text(&exec(&artifact, options));
+        assert!(shown.starts_with(&format!("error: {message}\n")), "{shown}");
+        assert!(!shown.contains("5310"), "{shown}");
+    }
+    for flag in ["--isa", "--samples"] {
+        let shown = text(&exec(&artifact, &[flag]));
+        assert!(
+            shown.starts_with("error: ") && shown.contains(flag),
+            "{shown}"
+        );
+    }
 }

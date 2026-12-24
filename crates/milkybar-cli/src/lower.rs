@@ -175,16 +175,25 @@ fn named_profile(parsed: &Parsed) -> Profile {
     }
 }
 
+/// Refuses `raw` if a character of `digits`, its end, is not a digit. An argument can be secret, so
+/// no message repeats one.
+fn check_digits(raw: &str, digits: &str, radix: u32, what: &str) -> Result<(), String> {
+    let Some(at) = digits.chars().position(|c| !c.is_digit(radix)) else {
+        return Ok(());
+    };
+    let before = raw.chars().count() - digits.chars().count();
+    let kind = if radix == 16 { "hex" } else { "decimal" };
+    let at = before + at + 1;
+    Err(format!("{what}: character {at} is not a {kind} digit"))
+}
+
+fn without_prefix(raw: &str) -> Option<&str> {
+    raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X"))
+}
+
 pub(crate) fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> {
-    let digits = raw
-        .strip_prefix("0x")
-        .or_else(|| raw.strip_prefix("0X"))
-        .unwrap_or(raw);
-    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(format!(
-            "{what}: `{raw}` is not a hex value (expected 0x-prefixed or bare hex digits)"
-        ));
-    }
+    let digits = without_prefix(raw).unwrap_or(raw);
+    check_digits(raw, digits, 16, what)?;
     if !digits.len().is_multiple_of(2) {
         return Err(format!("{what}: hex value has an odd number of digits"));
     }
@@ -197,31 +206,24 @@ pub(crate) fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> 
     Ok(out)
 }
 
-fn parse_integer(raw: &str, what: &str) -> Result<Integer, String> {
-    let negated = raw.strip_prefix('-');
-    let magnitude = parse_magnitude(negated.unwrap_or(raw)).ok_or_else(|| {
-        format!("{what}: `{raw}` is not a valid integer (decimal or 0x hex after an optional `-`)")
-    })?;
-    Ok(if negated.is_some() {
-        -magnitude
-    } else {
-        magnitude
-    })
+/// The integer in `raw`, or none if it is too large for every type.
+fn parse_integer(raw: &str, what: &str) -> Result<Option<Integer>, String> {
+    let Some(magnitude) = raw.strip_prefix('-') else {
+        return parse_magnitude(raw, raw, what);
+    };
+    Ok(parse_magnitude(raw, magnitude, what)?.map(|value| -value))
 }
 
-fn parse_magnitude(raw: &str) -> Option<Integer> {
-    match raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-        Some(hex) => Integer::parse(hex, 16),
-        None => Integer::parse(raw, 10),
+fn parse_magnitude(raw: &str, magnitude: &str, what: &str) -> Result<Option<Integer>, String> {
+    let (digits, radix) = match without_prefix(magnitude) {
+        Some(digits) => (digits, 16),
+        None => (magnitude, 10),
+    };
+    check_digits(raw, digits, radix, what)?;
+    if digits.is_empty() {
+        return Err(format!("{what}: an integer needs a digit"));
     }
-}
-
-fn parse_int(raw: &str, what: &str) -> Result<U256, String> {
-    (parse_magnitude(raw).and_then(|value| value.to_u256())).ok_or_else(|| {
-        format!(
-            "{what}: `{raw}` is not a valid unsigned integer (decimal or 0x hex, at most 256 bits)"
-        )
-    })
+    Ok(Integer::parse(digits, radix))
 }
 
 pub(crate) fn hex_of(bytes: &[u8]) -> String {
@@ -237,25 +239,23 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
             Type::Bool => match raw {
                 "true" => Ok(Value::Bool(true)),
                 "false" => Ok(Value::Bool(false)),
-                other => Err(format!("{what}: expected `true` or `false`, got `{other}`")),
+                _ => Err(format!("{what}: expected `true` or `false`")),
             },
-            Type::I(bits) => (IntType::signed(*bits).word(&parse_integer(raw, &what)?))
+            Type::I(bits) => parse_integer(raw, &what)?
+                .and_then(|value| IntType::signed(*bits).word(&value))
                 .map(Value::Int)
                 .ok_or_else(|| does_not_fit(ty)),
-            Type::U(bits) => {
-                let value = parse_int(raw, &what)?;
-                if !bits.contains(value) {
-                    return Err(does_not_fit(ty));
-                }
-                Ok(Value::Int(value))
-            }
+            Type::U(bits) => parse_magnitude(raw, raw, &what)?
+                .and_then(|value| value.to_u256())
+                .filter(|value| bits.contains(*value))
+                .map(Value::Int)
+                .ok_or_else(|| does_not_fit(ty)),
             other => Err(format!("{what}: unsupported scalar type `{other}`")),
         },
         ArgLayout::Wide { int } => {
-            let value = parse_integer(raw, &what)?;
-            if !int.contains(&value) {
-                return Err(does_not_fit(&spec.ty));
-            }
+            let value = parse_integer(raw, &what)?
+                .filter(|value| int.contains(value))
+                .ok_or_else(|| does_not_fit(&spec.ty))?;
             let words = int.words();
             Ok(Value::Wide(Wide { value, words }))
         }

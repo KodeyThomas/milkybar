@@ -777,6 +777,11 @@ fn take_leading_color(args: &[String], idx: &mut usize) -> Result<Option<Color>,
     Ok(color)
 }
 
+fn is_flag_name(arg: &str) -> bool {
+    let name = arg.strip_prefix("--");
+    name.is_some_and(|name| name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))
+}
+
 fn unknown_flag_message(cmd: &Command, flag: &str) -> String {
     if cmd.path.len() == 2 {
         let owners: Vec<String> = group_commands(cmd.path[0])
@@ -805,6 +810,8 @@ fn parse_for_command(
     let mut saw_help = false;
     let mut first_error: Option<String> = None;
     let mut idx = 0;
+    // What stands in the wrong place there may be a secret argument of the entry.
+    let is_quiet = cmd.path == ["lower", "exec"];
 
     while idx < tail.len() {
         if let Some(c) = take_color_at(tail, &mut idx).map_err(|message| CliError {
@@ -834,7 +841,11 @@ fn parse_for_command(
                 flags.push((flag.name, None));
             }
         } else if first_error.is_none() {
-            first_error = Some(unknown_flag_message(cmd, arg));
+            first_error = Some(if is_quiet && !is_flag_name(arg) {
+                format!("unknown flag at argument {idx} after `{}`", cmd.full_name())
+            } else {
+                unknown_flag_message(cmd, arg)
+            });
         }
     }
 
@@ -865,8 +876,15 @@ fn parse_for_command(
     }
     if count > max {
         let extra = &operands[user_operands + max];
+        let at = tail.iter().rposition(|arg| arg == extra);
         return Err(CliError {
-            message: format!("unexpected argument '{extra}'"),
+            message: match at.filter(|_| is_quiet) {
+                Some(at) => {
+                    let (at, cmd) = (at + 1, cmd.full_name());
+                    format!("unexpected argument {at} after `{cmd}` (a value needs --arg)")
+                }
+                None => format!("unexpected argument '{extra}'"),
+            },
             synopsis: Some(cmd.synopsis()),
         });
     }

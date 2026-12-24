@@ -184,8 +184,8 @@ pub fn sha256_block(m: [u8; 32]) -> [u8; 32] {
         "result: 0x66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
     );
     for (argument, message) in [
-        ("\u{1f600}", "is not a hex value"),
-        ("a\u{1f600}b", "is not a hex value"),
+        ("\u{1f600}", "character 1 is not a hex digit"),
+        ("a\u{1f600}b", "character 2 is not a hex digit"),
         ("0x0", "hex value has an odd number of digits"),
         ("0x00", "expected exactly 32 byte(s), got 1"),
     ] {
