@@ -1,4 +1,9 @@
-//! Types and their values can nest more levels than the stack holds calls.
+//! Types and their values can nest more levels than the stack holds calls, and hold one part in more
+//! places than can be visited.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 /// What `fold` finds in a place: a result, or parts whose results make one.
 pub enum Nested<S, K, T> {
@@ -43,6 +48,35 @@ pub fn fold<S, K, T>(
     }
 }
 
+/// As `fold`, but takes the parts to which `id` gives the same name apart once. Their results are in
+/// `known`.
+pub fn fold_once<S, I: Hash + Eq, K, T: Clone>(
+    seed: S,
+    known: &RefCell<HashMap<I, T>>,
+    id: impl Fn(&S) -> Option<I>,
+    mut open: impl FnMut(S) -> Nested<S, K, T>,
+    mut close: impl FnMut(K, Vec<T>) -> T,
+) -> T {
+    let open = |seed| {
+        let id = id(&seed);
+        let found = id.as_ref().and_then(|id| known.borrow().get(id).cloned());
+        if let Some(result) = found {
+            return Nested::Leaf(result);
+        }
+        match open(seed) {
+            Nested::Leaf(result) => Nested::Leaf(result),
+            Nested::Node(node, parts) => Nested::Node((id, node), parts),
+        }
+    };
+    fold(seed, open, |(id, node), parts| {
+        let result = close(node, parts);
+        if let Some(id) = id {
+            known.borrow_mut().insert(id, result.clone());
+        }
+        result
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +98,25 @@ mod tests {
         );
         assert_eq!(text, "3(0 1(0) 2())");
         assert_eq!(opened, [3, 0, 1, 0, 2]);
+    }
+
+    #[test]
+    fn a_part_in_many_places_is_opened_once() {
+        let mut opened = 0;
+        let paths = fold_once(
+            60u64,
+            &RefCell::default(),
+            |level| Some(*level),
+            |level| {
+                opened += 1;
+                match level {
+                    0 => Nested::Leaf(1u64),
+                    _ => Nested::Node((), vec![level - 1; 2]),
+                }
+            },
+            |(), parts| parts.iter().sum(),
+        );
+        assert_eq!(paths, 1 << 60);
+        assert_eq!(opened, 62);
     }
 }
