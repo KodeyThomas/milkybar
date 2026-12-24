@@ -246,6 +246,9 @@ impl<'a> Fuzzer<'a> {
 
     pub fn trials(&self, cases: &[Case]) -> Vec<Trial> {
         let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        if threads == 1 {
+            return cases.iter().map(|case| self.trial(case)).collect();
+        }
         let mut out: Vec<(usize, Trial)> = std::thread::scope(|s| {
             let workers: Vec<_> = (0..threads)
                 .map(|t| {
