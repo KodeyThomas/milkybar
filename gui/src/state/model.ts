@@ -244,8 +244,13 @@ export function sessionsOf(t: Trace) {
   return counts.size === 1 ? String([...counts][0]) : t.threat.sessions.map(s => `${t.roles[s.role]} ${s.count}`).join(', ') || '1';
 }
 
+/** The file, as a shell takes it. */
+export function pathOf(t: Trace): string {
+  const file = t.files[0]!.path;
+  return /^[\w./-]+$/.test(file) ? file : `'${file.replaceAll("'", `'\\''`)}'`;
+}
 export function commandOf(t: Trace, n: number): string {
-  const { moves } = t.cases[n]!, file = t.files[0]!.path, path = /^[\w./-]+$/.test(file) ? file : `'${file.replaceAll("'", `'\\''`)}'`;
+  const { moves } = t.cases[n]!, path = pathOf(t);
   if (moves === null) return `milkybar scan ${path}`;
   return `milkybar run ${path}${moves.map(m => ` --${m.move === 'alter' ? 'tamper' : 'drop'} ${m.name}`).join('')}`;
 }

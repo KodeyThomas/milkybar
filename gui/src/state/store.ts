@@ -1,5 +1,5 @@
 import type { Trace } from '../trace/format.ts';
-import { changed, listed, playOf, sentName, wires, type Play } from './model.ts';
+import { changed, commandOf, listed, pathOf, playOf, sentName, wires, type Play } from './model.ts';
 import { hasCode, placeAt, ranOf, speaks, stepFrom, stopBefore, type Place, type Unit } from './place.ts';
 
 export type Move = 'deliver' | 'alter' | 'drop';
@@ -176,6 +176,12 @@ export function reduce(t: Trace, state: State, act: Act): State {
       return reduce(t, s, { do: 'open', case: all[now < 0 ? 0 : (now + act.by + all.length) % all.length]! });
     }
   }
+}
+
+/** The command that the page shows and that `y` copies. */
+export function commandNow(t: Trace, s: State): { text: string; note: string } {
+  if (!s.missing) return { text: commandOf(t, s.case), note: 'The command draws its own values, so they will differ from these.' };
+  return { text: `milkybar debug ${pathOf(t)}${Object.entries(s.missing).map(([name, move]) => ` --${move === 'alter' ? 'tamper' : 'drop'} ${name}`).join('')}`, note: 'It opens a new page.' };
 }
 
 export interface Store { get(): State; send(act: Act): void; watch(tell: () => void): () => void }

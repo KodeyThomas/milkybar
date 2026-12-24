@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../trace/format.ts';
-import { capital, commandOf, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
-import type { Act, Store, View } from '../state/store.ts';
+import { capital, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
+import { commandNow, type Act, type Store, type View } from '../state/store.ts';
 import { Explain } from '../explain/Explain.tsx';
 import { CodeView, Instruction } from '../code/Code.tsx';
 import { Compare } from '../compare/Compare.tsx';
@@ -58,7 +58,7 @@ function Window() {
       if (target.matches('button:focus-visible') && (ev.key === 'Enter' || ev.key === ' ')) return;
       if (target.matches('input')) return;
       if (ev.key === 'g' && now.view === 'code') { ev.preventDefault(); document.getElementById('find')?.focus(); return; }
-      if (ev.key === 'y') { ev.preventDefault(); void copy(commandOf(trace, now.case), 'Command copied', tell); hit('y'); return; }
+      if (ev.key === 'y') { ev.preventDefault(); void copy(commandNow(trace, now).text, 'Command copied', tell); hit('y'); return; }
       const acts: { [key: string]: Act } = { 1: { do: 'view', view: 'messages' }, 2: { do: 'view', view: 'code' }, 3: { do: 'view', view: 'compare' }, ArrowDown: { do: 'resize', by: 1 }, ArrowUp: { do: 'resize', by: -1 }, ArrowRight: { do: 'step', by: 1 }, ArrowLeft: { do: 'step', by: -1 }, ' ': { do: now.playing ? 'pause' : 'play' }, f: { do: 'last' }, End: { do: 'last' }, Home: { do: 'first' }, j: { do: 'neighbour', by: 1 }, k: { do: 'neighbour', by: -1 }, i: { do: 'explain' }, b: { do: 'side', narrow: narrow() }, t: { do: 'theme' }, '?': { do: 'over', what: 'help' }, '/': { do: 'over', what: 'palette' } };
       const name = named.get(ev.key), act = name === undefined ? Object.hasOwn(acts, ev.key) ? acts[ev.key] : undefined : { do: 'cycle' as const, name };
       if (!act) return;
