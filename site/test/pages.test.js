@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, posix, relative } from 'node:path';
+import { after, before, test } from 'node:test';
+import { build } from '../build.js';
+import { PROGRAMS } from '../pages/playground.js';
+import { RECORDED } from '../pages/record.js';
+
+const recorded = JSON.parse(readFileSync(RECORDED, 'utf8'));
+const ADDRESS = 'https://site.test/below/';
+let plain;
+let addressed;
+
+const htmlFiles = (folder, below = folder) =>
+  readdirSync(below).flatMap((name) => {
+    const path = join(below, name);
+    if (statSync(path).isDirectory()) return htmlFiles(folder, path);
+    return name.endsWith('.html') ? [relative(folder, path).split('\\').join('/')] : [];
+  });
+
+const unescaped = (html) =>
+  html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+
+const attributes = (html, name) => [...html.matchAll(new RegExp(`\\s${name}="([^"]*)"`, 'g'))].map(([, value]) => unescaped(value));
+const page = (folder, path) => readFileSync(join(folder, path), 'utf8');
+
+before(async () => {
+  plain = mkdtempSync(join(tmpdir(), 'milkybar-site-test-'));
+  addressed = mkdtempSync(join(tmpdir(), 'milkybar-site-test-'));
+  await build({ out: plain, engine: 'keep' });
+  await build({ out: addressed, engine: 'keep', url: ADDRESS.slice(0, -1) });
+});
+
+after(() => {
+  for (const folder of [plain, addressed]) rmSync(folder, { recursive: true, force: true });
+});
+
+test('every link and anchor inside the site leads somewhere', () => {
+  const ids = new Map();
+  const idsOf = (path) => {
+    if (!ids.has(path)) ids.set(path, new Set([...attributes(page(plain, path), 'id'), ...attributes(page(plain, path), 'name')]));
+    return ids.get(path);
+  };
+  const broken = [];
+  for (const from of htmlFiles(plain)) {
+    const html = page(plain, from);
+    for (const link of [...attributes(html, 'href'), ...attributes(html, 'src')]) {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(link)) continue;
+      const [target, anchor] = link.split('#');
+      const to = target ? posix.normalize(posix.join(posix.dirname(from), target)) : from;
+      if (to.startsWith('engine/')) continue;
+      if (to.startsWith('..') || !existsSync(join(plain, to))) broken.push(`${from}: ${link}`);
+      else if (anchor && to.endsWith('.html') && !idsOf(to).has(decodeURIComponent(anchor))) broken.push(`${from}: ${link}`);
+    }
+  }
+  assert.deepEqual(broken, []);
+});
+
+test('no page loads anything from another host', () => {
+  const loaded = [];
+  for (const from of htmlFiles(plain)) {
+    const html = page(plain, from);
+    const sources = [...attributes(html, 'src'), ...[...html.matchAll(/<link\s[^>]*href="([^"]*)"/g)].map(([, href]) => href)];
+    for (const source of sources) if (/^([a-z][a-z0-9+.-]*:)?\/\//i.test(source)) loaded.push(`${from}: ${source}`);
+    assert.doesNotMatch(html, /\sstyle="/, `${from} has an inline style`);
+    assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/, `${from} has an inline script`);
+    assert.doesNotMatch(html, /<meta property="og:(url|image)"|rel="canonical"/, `${from} names an address`);
+  }
+  for (const name of readdirSync(join(plain, 'assets')).filter((file) => file.endsWith('.css'))) {
+    assert.doesNotMatch(readFileSync(join(plain, 'assets', name), 'utf8'), /url\(\s*['"]?([a-z]+:)?\/\//i, name);
+  }
+  assert.deepEqual(loaded, []);
+});
+
+test('every page has one title, one description and one first heading', () => {
+  for (const from of htmlFiles(plain)) {
+    const html = page(plain, from);
+    assert.equal(html.match(/<title>[^<]+<\/title>/g)?.length, 1, from);
+    assert.equal(html.match(/<meta name="description" content="[^"]+">/g)?.length, 1, from);
+    assert.equal(html.match(/<h1[\s>]/g)?.length, 1, from);
+    assert.match(html, /<html lang="en">/, from);
+    const ids = attributes(html, 'id');
+    assert.equal(new Set(ids).size, ids.length, `${from} repeats an id`);
+  }
+});
+
+test('the home page shows what the tool printed, whole', () => {
+  const html = page(plain, 'index.html');
+  const terminals = [...html.matchAll(/<pre data-copy="[^"]*">([\s\S]*?)<\/pre>/g)].map(([, inside]) => unescaped(inside));
+  const shown = (key) => {
+    const { args, text } = key.length === 2 ? recorded.runs[key] : recorded[key];
+    return `milkybar ${args.join(' ')}\n${text.replace(/\n+$/, '')}`;
+  };
+  for (const key of [...Object.keys(recorded.runs), 'scan', 'scanSchnorr']) {
+    assert.ok(terminals.includes(shown(key)), `the output of ${key} is not on the page`);
+  }
+  const files = [...html.matchAll(/<pre class="numbered">([\s\S]*?)<\/pre>/g)].map(([, inside]) => unescaped(inside));
+  assert.deepEqual(files, [recorded.proof.source, recorded.schnorr.source]);
+  for (const key of ['check', 'test', 'build']) {
+    const line = recorded[key].text.trimEnd().split('\n').filter((text) => /^(secrecy|summary|built)/.test(text)).pop();
+    assert.ok(unescaped(html).includes(line), `no line of ${key} is on the page`);
+  }
+  for (const key of ['unknown', 'vacuous', 'unsupported']) {
+    const word = key.toUpperCase();
+    const lines = recorded[key].text.split('\n');
+    const at = lines.findIndex((line) => line.endsWith(`  ${word}`));
+    assert.ok(unescaped(html).includes(`${lines[at].trim()}${lines[at + 1].trim()}`), `no ${word} quote is on the page`);
+  }
+});
+
+test('the home page keeps the limits of the tool', () => {
+  const text = unescaped(page(plain, 'index.html'));
+  assert.match(text, /Use test keys, not live ones/);
+  assert.match(text, /There is no package to install yet/);
+  assert.match(text, /No attack within the printed bounds, or the named proof rule applies/);
+  assert.match(text, /milkybar-0\.1/);
+  assert.doesNotMatch(text, /proved secure|proven secure|guarantee/i);
+});
+
+test('the playground starts from files of the repository', () => {
+  const script = page(plain, 'assets/programs.js');
+  const programs = new Function(`const globalThis = {}; ${script}; return globalThis.milkybarPrograms;`)();
+  assert.deepEqual(programs.map(({ id }) => id), PROGRAMS.map(({ id }) => id));
+  for (const { path, source, file } of programs) {
+    assert.equal(source, readFileSync(join(dirname(RECORDED), '../..', path), 'utf8'));
+    assert.equal(file, posix.basename(path));
+  }
+  const html = page(plain, 'playground.html');
+  for (const { id } of PROGRAMS) assert.match(html, new RegExp(`<option id="${id}" value="${id}">`));
+  assert.match(unescaped(html), /Your file is not sent anywhere\. Use test keys, not live ones\./);
+});
+
+test('a site with an address names it, and only then', () => {
+  const home = page(addressed, 'index.html');
+  assert.match(home, new RegExp(`<link rel="canonical" href="${ADDRESS}">`));
+  assert.match(home, new RegExp(`<meta property="og:image" content="${ADDRESS}assets/card.png">`));
+  assert.ok(existsSync(join(addressed, 'assets/card.png')));
+  assert.match(page(addressed, 'docs/library.html'), new RegExp(`<link rel="canonical" href="${ADDRESS}docs/library.html">`));
+  const lost = page(addressed, '404.html');
+  assert.match(lost, new RegExp(`<link rel="stylesheet" href="${ADDRESS}assets/site.css">`));
+  assert.match(lost, new RegExp(`href="${ADDRESS}index.html"`));
+  assert.doesNotMatch(lost, /rel="canonical"/);
+  assert.match(page(plain, '404.html'), /<link rel="stylesheet" href="assets\/site.css">/);
+});
+
+test('a folder that holds something else is left alone', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'milkybar-site-test-'));
+  try {
+    mkdtempSync(join(folder, 'other-'));
+    await assert.rejects(build({ out: folder, engine: 'keep' }), /is not empty/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
