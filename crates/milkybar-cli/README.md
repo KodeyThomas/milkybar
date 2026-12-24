@@ -1142,11 +1142,12 @@ the schema does not allow, a reference to something that is not there, and a cod
 could not replay or that has more than 67,108,864 instructions with the others. The error names the
 place and the rule and never quotes the file. A `milkybar-debug-1` file has to be recorded again.
 
-These checks do not show that the runs took place: whoever wrote the file can claim any verdict.
+These checks do not show that the runs took place: whoever wrote the file can claim any verdict, and
+the page says so on top. To check a protocol, run `milkybar scan` on its source.
 
 A file without secrets shows `left out` in place of a value. `debug` refuses one that says so but
-holds a value that the unchanged run did not send, source text or a code path. A file with secrets
-opens with a warning on top.
+holds a value that the unchanged run did not send, source text or a code path. The page of a file with
+secrets warns of them on top.
 
 #### Format
 
