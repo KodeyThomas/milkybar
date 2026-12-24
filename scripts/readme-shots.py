@@ -4,10 +4,12 @@
     cargo build --release --locked -p milkybar-cli
     python3 scripts/readme-shots.py
 
-Each picture is one command run on a pseudo-terminal, saved as SVG. Set
-MILKYBAR to use another binary.
+Each picture is one command run on a pseudo-terminal, as typed, saved as SVG
+under docs/. A command draws its own seed and times itself, so the pictures
+change every time you run this. Set MILKYBAR to use another binary.
 """
 
+import argparse
 import fcntl
 import os
 import pty
@@ -22,14 +24,13 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = Path(os.environ.get("MILKYBAR") or ROOT / "target/release/milkybar").resolve()
 
-SEED = "0x" + "0" * 63 + "1"
 EXAMPLE = "examples/goals/unsound_no_challenge.mb"
 
-# name, title bar, arguments, terminal columns, expected exit status
+# name, arguments, expected exit status
 TERMINALS = [
-    ("scan", f"milkybar scan {EXAMPLE}", ["scan", EXAMPLE, "--seed", SEED], 112, 2),
-    ("run", "milkybar run --tamper s", ["run", EXAMPLE, "--tamper", "s", "--seed", SEED], 80, 1),
-    ("test", "milkybar test", ["test", "examples/unified/small_cap.mb"], 80, 0),
+    ("scan", ["scan", EXAMPLE], 2),
+    ("run", ["run", EXAMPLE, "--tamper", "s"], 1),
+    ("test", ["test", "lib/lang/sha256.mb"], 0),
 ]
 
 CELL, LINE, PAD, MARGIN, BAR = 8.4, 20, 18, 16, 38
@@ -43,14 +44,14 @@ ESCAPE = re.compile(r"\x1b\[([0-9;]*)([A-Za-z])|(\r)|(\n)|([^\x1b\r\n])")
 PLAIN = (None, None, False, False)
 
 
-def capture(args, columns, status):
+def capture(args, status):
     """Run the binary on a pseudo-terminal and return what a user would see."""
-    env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
-    env.update(COLUMNS=str(columns), LANG="C.UTF-8", LC_ALL="C.UTF-8", TERM="xterm-256color")
+    env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "COLUMNS")}
+    env.update(LANG="C.UTF-8", LC_ALL="C.UTF-8", TERM="xterm-256color")
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 500, columns, 0, 0))
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 500, 1000, 0, 0))
     process = subprocess.Popen(
-        [BINARY, *args, "--color", "always"],
+        [BINARY, *args],
         cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave,
     )
     os.close(slave)
@@ -69,7 +70,7 @@ def capture(args, columns, status):
     return b"".join(chunks).decode()
 
 
-def screen(output, columns):
+def screen(output):
     """Turn terminal output into rows of (character, style) cells."""
     rows, row, column, style = [], [], 0, PLAIN
     position = 0
@@ -105,9 +106,6 @@ def screen(output, columns):
             rows.append(row)
             row, column = [], 0
         else:
-            if column == columns:
-                rows.append(row)
-                row, column = [], 0
             row += [(" ", PLAIN)] * (column + 1 - len(row))
             row[column] = (character, style)
             column += 1
@@ -177,7 +175,9 @@ def draw_row(cells, left, top):
     return shapes + words
 
 
-def svg(title, command, rows, columns):
+def svg(command, rows):
+    """The terminal is as wide as its longest line, so that no line wraps."""
+    columns = max(len(command) + 12, *map(len, rows))
     width = columns * CELL + 2 * (PAD + MARGIN)
     height = BAR + len(rows) * LINE + 2 * PAD + 2 * MARGIN
     inner, top = width - 2 * MARGIN, MARGIN + BAR + PAD
@@ -194,7 +194,7 @@ def svg(title, command, rows, columns):
     ]
     for index, dot in enumerate(("#ff5f57", "#febc2e", "#28c840")):
         parts.append(f'<circle cx="{MARGIN + 18 + index * 20}" cy="{MARGIN + BAR / 2:g}" r="6" fill="{dot}"/>')
-    parts.append(text(MARGIN + 82, MARGIN + BAR / 2 + 4.5, title, DIM,
+    parts.append(text(MARGIN + 82, MARGIN + BAR / 2 + 4.5, command, DIM,
                       ' font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13"'))
     parts.append('<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace" '
                  'font-size="14" aria-hidden="true">')
@@ -204,15 +204,17 @@ def svg(title, command, rows, columns):
     return "\n".join(parts)
 
 
-def terminal(name, title, args, columns, status):
-    command = " ".join(["milkybar", *args, "--color", "always"])
-    prompt = f"\x1b[32m$\x1b[0m {command}\r\n"
-    rows = screen(prompt + capture(args, columns, status), columns)
-    (ROOT / f"docs/{name}.svg").write_text(svg(title, command, rows, columns), encoding="utf-8")
-    print(f"docs/{name}.svg: {command} (exit {status}, {columns} columns)")
+def terminal(name, args, status):
+    command = " ".join(["milkybar", *args])
+    output = capture(args, status)
+    rows = screen(f"\x1b[32m$\x1b[0m {command}\r\n{output}")
+    (ROOT / f"docs/{name}.svg").write_text(svg(command, rows), encoding="utf-8")
+    seed = re.search(r"seed: (0x[0-9a-f]{64})", output)
+    print(f"docs/{name}.svg: {command} (exit {status}{', seed ' + seed[1] if seed else ''})")
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     if not BINARY.is_file():
         sys.exit(f"{BINARY} is missing; run `cargo build --release --locked -p milkybar-cli`")
     commit = subprocess.run(

@@ -27,11 +27,11 @@ Check it, run it, attack it, test it and build it.
 <table>
 <tr>
 <td width="50%"><img src="docs/run.svg" alt="milkybar run with a tampered message: the verification fails"></td>
-<td width="50%"><img src="docs/test.svg" alt="milkybar test: a test passes and a property holds for all 256 inputs"></td>
+<td width="50%"><img src="docs/test.svg" alt="milkybar test: the four SHA-256 tests pass, each with the gas it used"></td>
 </tr>
 <tr>
 <td align="center"><sub><code>milkybar run --tamper s</code></sub></td>
-<td align="center"><sub><code>milkybar test</code></sub></td>
+<td align="center"><sub><code>milkybar test lib/lang/sha256.mb</code></sub></td>
 </tr>
 </table>
 
@@ -55,7 +55,7 @@ export PATH="$PWD/target/release:$PATH"
 milkybar check examples/goals/unsound_no_challenge.mb   # names, types, effects, secrecy
 milkybar run   examples/goals/unsound_no_challenge.mb   # one honest session
 milkybar scan  examples/goals/unsound_no_challenge.mb   # exits 2: it found an attack
-milkybar test  examples/unified/small_cap.mb            # tests and properties
+milkybar test  lib/lang/sha256.mb                       # the SHA-256 tests
 milkybar build examples/goals/unsound_no_challenge.mb --out out
 milkybar run   out/NoChallenge                          # the build, without its source
 ```
