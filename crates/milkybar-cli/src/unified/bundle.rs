@@ -3,6 +3,7 @@ mod event;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -18,7 +19,8 @@ use milkybar_proto::manifest::{
 };
 use milkybar_proto::plan::Repr;
 use milkybar_proto::{
-    Backend, Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
+    Backend, Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, Ty, Var,
+    slots_len,
 };
 use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
@@ -495,6 +497,42 @@ fn text<'a>(json: &'a Json, key: &str) -> Result<&'a str, String> {
         return Err(format!("`{key}` is empty"));
     }
     Ok(value)
+}
+
+fn state_fields<T>(
+    role: &Json,
+    state_len: usize,
+    read: impl Fn(&Json, Range<usize>) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let mut end = 0;
+    let fields = (role.get("state")?.arr()?.iter())
+        .map(|field| {
+            let start = index(field, "offset")?;
+            if start != end {
+                let name = text(field, "var")?;
+                return Err(format!("the field `{name}` has a bad `offset`"));
+            }
+            end = (start.checked_add(index(field, "len")?)).ok_or("the state is too long")?;
+            read(field, start..end)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if end == state_len {
+        Ok(fields)
+    } else {
+        Err("a role has a bad `state_len`".into())
+    }
+}
+
+fn state_of_steps(role: &Json, state_len: usize) -> Result<Vec<Var>, String> {
+    state_fields(role, state_len, |field, bytes| {
+        let is_marked = field.get("persistent").is_ok();
+        Ok(Var {
+            name: text(field, "var")?.to_string(),
+            ty: Ty::Bytes(bytes.len()),
+            offset: bytes.start,
+            persistent: is_marked && flag(field, "persistent")?,
+        })
+    })
 }
 
 fn read_claims(nested: &Json) -> Result<Vec<Claim>, Invalid> {
@@ -988,6 +1026,7 @@ impl Bundle {
                 }
                 role.entries.push(entry);
             }
+            role.state = state_of_steps(r, role.state_len)?;
             self.roles.push(role);
         }
         for symbol in nested.get("schedule")?.arr()? {

@@ -9,7 +9,10 @@ use milkybar_proto::events::{
 use milkybar_proto::manifest::EVENT_FORMAT_2;
 use milkybar_proto::{Backend, DRAW_LEN};
 
-use super::{Bundle, Files, Invalid, arg_lens, closed, flag, index, result_len, text, unsupported};
+use super::{
+    Bundle, Files, Invalid, arg_lens, closed, flag, index, result_len, state_fields, text,
+    unsupported,
+};
 use crate::exec::sidecar_path;
 use crate::json::Json;
 use crate::lower::hex_of;
@@ -471,28 +474,15 @@ fn import(declared: &[Declared], roles: &[Role], id: usize, json: &Json) -> Resu
 }
 
 fn state(role: &Json, state_len: usize) -> Result<Vec<Field>, String> {
-    let mut end = 0;
-    let fields = (role.get("state")?.arr()?.iter())
-        .map(|field| {
-            closed(field, "a state field", &FIELD)?;
-            let field = Field {
-                name: text(field, "var")?.to_string(),
-                ty: text(field, "type")?.to_string(),
-                offset: index(field, "offset")?,
-                len: index(field, "len")?,
-                persistent: flag(field, "persistent")?,
-                secret: flag(field, "secret")?,
-            };
-            if field.offset != end {
-                return Err(format!("the field `{}` has a bad `offset`", field.name));
-            }
-            end = (end.checked_add(field.len)).ok_or("the state is too long")?;
-            Ok(field)
+    state_fields(role, state_len, |field, bytes| {
+        closed(field, "a state field", &FIELD)?;
+        Ok(Field {
+            name: text(field, "var")?.to_string(),
+            ty: text(field, "type")?.to_string(),
+            offset: bytes.start,
+            len: bytes.len(),
+            persistent: flag(field, "persistent")?,
+            secret: flag(field, "secret")?,
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    if end == state_len {
-        Ok(fields)
-    } else {
-        Err("a role has a bad `state_len`".into())
-    }
+    })
 }

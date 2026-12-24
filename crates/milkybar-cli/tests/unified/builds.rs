@@ -475,6 +475,39 @@ pub fn share(n: u64) -> u64 { return rates::per_head(100, n); }
 }
 
 #[test]
+fn a_build_with_an_inconsistent_state_never_runs() {
+    let ws = Workspace::new("builds-state");
+    ws.write("quota.mb", &example("quota.mb"));
+    ws.passes("build quota.mb --out o");
+    let manifest = "Quota.manifest.json";
+    for (from, to, why) in [
+        ("\"persistent\": true", "\"persistent\": 1", "not a boolean"),
+        (
+            "\"offset\": 1",
+            "\"offset\": 0",
+            "`granted` has a bad `offset`",
+        ),
+        (
+            "\"len\": 1, \"label\": \"public\"",
+            "\"len\": 2, \"label\": \"public\"",
+            "`granted` has a bad `offset`",
+        ),
+        (
+            "\"len\": 1, \"label\": \"let\"",
+            "\"len\": 2, \"label\": \"let\"",
+            "bad `state_len`",
+        ),
+    ] {
+        ws.copy_selected("o/Quota", "copy");
+        ws.change_payload("copy", manifest, from, to);
+        let stderr = ws.fails("run copy", 1);
+        assert!(stderr.starts_with("error[V0004]: "), "{stderr}");
+        assert!(stderr.contains(why), "{stderr}");
+        fs::remove_dir_all(ws.0.join("copy")).unwrap();
+    }
+}
+
+#[test]
 fn d5_6_a_map_that_contradicts_its_build_never_runs() {
     type Change = fn(&mut BTreeMap<String, Json>);
 
