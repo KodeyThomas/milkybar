@@ -525,7 +525,7 @@ impl<'a, N: Size> Checker<'a, N> {
         fits.then_some(found)
     }
 
-    fn fitting(&mut self, ty: &Type<N>, of: usize) -> Option<(usize, Found<N>)> {
+    pub(super) fn fitting(&mut self, ty: &Type<N>, of: usize) -> Option<(usize, Found<N>)> {
         let impls = self.traits.impls.get(of)?.clone();
         (impls.into_iter()).find_map(|at| self.fit(at, ty).map(|found| (at, found)))
     }
