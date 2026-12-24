@@ -36,6 +36,8 @@ struct Options {
     seed: Option<[u8; 32]>,
     changes: Vec<Fault>,
     secrets: bool,
+    /// Whether the trace goes to a file of the user, which may not tell where the source is.
+    exports: bool,
 }
 
 pub fn main(args: &Args) -> ! {
@@ -60,6 +62,7 @@ pub fn main(args: &Args) -> ! {
         seed,
         changes: faults(args),
         secrets: allows_secrets || out.is_none(),
+        exports: out.is_some(),
     };
     let stop = |message: String| -> ! { fail(&message, 1) };
     let trace = record(Path::new(source), &options).unwrap_or_else(|message| stop(message));
@@ -162,12 +165,14 @@ fn record(path: &Path, options: &Options) -> Result<String, String> {
     let goals = (report.results.iter().zip(replays))
         .map(|(result, replay)| (result, replay.as_ref().map(|(replay, _)| replay)))
         .collect();
+    let typed = shown.to_string();
     let trace = Trace::new(
         &subject,
         (protocol, program.sources()),
         (&runs, &cases),
         (goals, report.sessions),
         options.secrets,
+        (!options.exports).then_some(typed.as_str()),
     );
     let json = trace.json().map_err(|why| failed(&why))?;
     if json.len() > MAX_BYTES {

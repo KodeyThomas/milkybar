@@ -1131,7 +1131,8 @@ the file and gives it mode 0600.
 
 The file is one line of JSON, `milkybar-debug-2`. [`gui/trace.schema.json`](../../gui/trace.schema.json)
 is its schema, and [`format.ts`](../../gui/src/trace/format.ts) explains the fields. It has at most
-32 MiB.
+32 MiB. Its paths start at the directory of the source file and do not tell where that is. Only the
+page names the source as you typed it.
 
 ### `milkybar fmt`
 

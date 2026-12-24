@@ -110,6 +110,15 @@ fn debug_opens_the_recorded_session_unless_exporting() {
     let html = fs::read_to_string(&path).unwrap();
     let trace = dir.read("session.json").replace('<', "\\u003c");
     assert!(html.contains(trace.trim()));
+    fs::create_dir(dir.0.join("deep")).unwrap();
+    dir.write("deep/schnorr.mb", &schnorr());
+    let named = |typed: &str| format!(r#""path":"{typed}""#);
+    assert!(run(&["debug", "deep/schnorr.mb"]).status.success());
+    let nested = fs::read_to_string(dir.read("opened")).unwrap();
+    assert!(nested.contains(&named("deep/schnorr.mb")));
+    let deep = ["debug", "deep/schnorr.mb", "--out", "deep.json", ALLOW];
+    assert!(run(&deep).status.success());
+    assert!(dir.read("deep.json").contains(&named("schnorr.mb")));
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(Path::new(&path)), 0o600);
     assert_eq!(mode(Path::new(&path).parent().unwrap()), 0o700);
@@ -501,6 +510,133 @@ fn schnorr_is_recorded_with_every_mix_and_its_attack() {
     assert!(
         values(honest).contains(&values(&runs[0])[0]),
         "the mixes share its draws"
+    );
+}
+
+/// The bindings of the trace that `ids` refers to, such as `Prover.x`.
+fn bindings(trace: &Json, ids: &[Json]) -> Vec<String> {
+    let roles = list(trace, "roles");
+    let written = ids.iter().map(|id| {
+        let binding = &list(trace, "bindings")[id.num().unwrap() as usize];
+        let role = roles[index(binding, "role")].str().unwrap();
+        format!("{role}.{}", string(binding, "name"))
+    });
+    written.collect()
+}
+
+#[test]
+fn a_case_tells_which_draws_it_shares_with_the_honest_run() {
+    let dir = Directory::new("shared");
+    let source = schnorr().replace(
+        "goal soundness",
+        "goal agreement Verifier accepts with Prover on { R };\n    goal soundness",
+    );
+    dir.write("two.mb", &source);
+    let (_, trace) = exported(&dir, "two.mb", "t.json", &["--seed", SEED, ALLOW]);
+    let shared: Vec<Vec<_>> = (list(&trace, "cases").iter())
+        .map(|case| {
+            let sessions = list(case, "shared").iter();
+            sessions
+                .map(|ids| bindings(&trace, ids.arr().unwrap()))
+                .collect()
+        })
+        .collect();
+    let every = ["Prover.x", "Prover.k", "Verifier.c"];
+    assert_eq!(shared[0], [every]);
+    let (mixes, attacks) = shared.split_at(15);
+    assert!(
+        mixes
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|name| name == every[1])
+    );
+    let [first, second] = attacks else {
+        panic!("expected two attacks: {attacks:?}")
+    };
+    assert_eq!(first[0], every, "the honest run has the draws of session 0");
+    assert_eq!(first[1], ["Prover.x"], "a later session draws its own");
+    assert_eq!(second.concat(), [""; 0], "another attack has its own draws");
+}
+
+#[test]
+fn a_goal_tells_its_bounds_and_its_attacks_apart() {
+    let dir = Directory::with_schnorr("facts");
+    let (_, full) = exported(&dir, "schnorr.mb", "t.json", &["--seed", SEED, ALLOW]);
+    let (_, export) = exported(&dir, "schnorr.mb", "u.json", &["--seed", SEED]);
+    for trace in [&full, &export] {
+        let goals = list(trace, "goals");
+        let basis = |goal: usize| goals[goal].get("basis").unwrap();
+        assert_eq!(string(basis(0), "kind"), "search");
+        assert_eq!(index(basis(0), "sessions"), 2);
+        assert_eq!(basis(0).get("exhaustive").unwrap(), &Json::Bool(true));
+        assert_eq!(string(basis(1), "name"), "special soundness");
+        assert_eq!(basis(2), &Json::Null);
+        assert_eq!(list(&goals[2], "others").len(), 1);
+    }
+    let agreement = &list(&full, "goals")[2];
+    assert!(!string(agreement, "reason").contains("derivation search"));
+    assert!(list(agreement, "derivation").is_empty());
+    let other = &list(agreement, "others")[0];
+    assert!(string(other, "reason").contains("accepted with"));
+    assert!(!list(other, "steps").is_empty());
+    let hidden = &list(&list(&export, "goals")[2], "others")[0];
+    assert_eq!(hidden.get("reason").unwrap(), &Json::Null);
+    assert!(list(hidden, "steps").is_empty());
+}
+
+#[test]
+fn a_goal_tells_which_secrets_it_gives_away_and_when() {
+    let dir = Directory::new("leaks");
+    let leaks = |path: &str| {
+        dir.write("p.mb", &example(path));
+        let out = format!("{}.json", path.replace('/', "_"));
+        let (_, trace) = exported(&dir, "p.mb", &out, &[]);
+        let leak = |goal: &Json| {
+            let leak = goal.get("leak").unwrap();
+            (leak != &Json::Null).then(|| {
+                let after = leak.get("after").unwrap().num().ok();
+                let after = after
+                    .map(|phase| string(&list(&trace, "phases")[phase as usize], "name").into());
+                (after, bindings(&trace, list(leak, "bindings")))
+            })
+        };
+        list(&trace, "goals").iter().map(leak).collect::<Vec<_>>()
+    };
+    let given = |after: Option<&str>, names: &[&str]| {
+        let names = names.iter().map(ToString::to_string).collect();
+        Some((after.map(String::from), names))
+    };
+    assert_eq!(
+        leaks("goals/diffie_hellman.mb"),
+        [None, given(None, &["Alice.a", "Bob.b"])]
+    );
+    let healing = given(Some("old"), &["Alice.x1"]);
+    assert_eq!(leaks("timed/healing.mb"), [healing.clone(), healing]);
+}
+
+#[test]
+fn a_threat_tells_what_the_file_declares() {
+    let dir = Directory::new("declared");
+    let settings = ["sessions", "network", "corrupt", "leaks"];
+    let declared = |threat: &str, out: &str| {
+        let default = "threat { sessions Prover = 2, Verifier = 2; network active; }";
+        assert!(schnorr().contains(default));
+        dir.write("s.mb", &schnorr().replace(default, threat));
+        let (_, trace) = exported(&dir, "s.mb", out, &[ALLOW]);
+        let declared = trace.get("threat").unwrap().get("declared").unwrap();
+        settings.map(|setting| {
+            let span = declared.get(setting).unwrap();
+            (span != &Json::Null)
+                .then(|| dir.read("s.mb")[index(span, "start")..index(span, "end")].to_string())
+        })
+    };
+    assert_eq!(declared("", "none.json"), [const { None }; 4]);
+    let some = "threat { sessions Prover = 1; network active; leak Prover.x; }";
+    let expected = [Some("Prover"), Some("active"), None, Some("leak Prover.x")];
+    assert_eq!(
+        declared(some, "some.json"),
+        expected.map(|text| text.map(String::from))
     );
 }
 

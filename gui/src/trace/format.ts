@@ -24,12 +24,14 @@ const value = either(
 
 const phase = record({ kind: one('setup', 'step', 'verify'), name, span: nullable(span) });
 
+/** `drawn` marks a value that an entry draws at random. */
 const binding = record({
   role: count,
   phase: count,
   name,
   type: name,
   origin: one('secret', 'nonce', 'public', 'let', 'received', 'knows'),
+  drawn: flag,
   secret: flag,
   span: nullable(span),
 });
@@ -54,21 +56,41 @@ const message = record({
 /** An `assert`. `role` is null in the `verify` without a role. `uses` has the bindings that it names. */
 const check = record({ role: nullable(count), phase: count, span, uses: list(count, MANY), secret: flag });
 
+/** `declared` has the first place that sets each of them, or null if `scan` uses its default. */
 const threat = record({
   span: nullable(span),
   sessions: list(record({ role: count, count }), MANY),
   network: one('active', 'passive'),
   corrupt: list(count, MANY),
   leaks: list(name, MANY),
+  declared: record({ sessions: nullable(span), network: nullable(span), corrupt: nullable(span), leaks: nullable(span) }),
 });
 
-/** `reason` is null if it quotes values and the file leaves values out. */
+/**
+ * What a verdict without an attack rests on: a `search` within these bounds, which is `exhaustive`
+ * if it ran every configuration, or a proof `rule`. An `unknown` can have a search too.
+ */
+const basis = either(
+  record({ kind: one('search'), sessions: count, configurations: count, exhaustive: flag }),
+  record({ kind: one('rule'), name }),
+);
+
+/** The secret `bindings` that a goal itself gives the attacker, `after` a phase or, if null, the whole run. */
+const leak = record({ after: nullable(count), bindings: list(count, MANY) });
+
+/**
+ * `reason` and `derivation` are about the attack that the trace shows, and `others` has those that
+ * it does not show. Every reason is null and has no steps if the file leaves values out.
+ */
 const goal = record({
   text: prose,
   span: nullable(span),
   verdict: one('holds', 'violated', 'unknown', 'unsupported', 'vacuous'),
+  basis: nullable(basis),
+  leak: nullable(leak),
   reason: nullable(prose),
   derivation: list(prose, MANY),
+  others: list(record({ reason: nullable(prose), steps: list(prose, MANY) }), MANY),
   replay: nullable(record({ status: one('confirmed', 'not_reproduced', 'unknown', 'skipped'), detail: nullable(prose) })),
 });
 
@@ -156,13 +178,15 @@ const run = record({ draws: count, setup: list(entry, MANY), sessions: list(sess
  * `moves` has the messages that change, by name as `--tamper` and `--drop` take them, or is null for
  * an attack that `scan` found.
  * `goals` are the goals that the attack breaks. `honest` is the untouched run with the same draws.
- * The first case is the honest run.
+ * The first case is the honest run. `shared` has, for each session of `run`, the `drawn` bindings
+ * that hold the same value as in the first session of that honest run, those of the setup included.
  */
 const scenario = record({
   run: count,
   honest: count,
   moves: nullable(list(record({ name, move: one('alter', 'drop') }), MANY)),
   goals: list(count, MANY),
+  shared: list(list(count, MANY), 1_024),
 });
 
 export const trace = record({
@@ -236,7 +260,13 @@ function references(t: Trace) {
   t.checks.forEach((c, n) => { const at = `trace.checks[${n}]`; within(c.role, t.roles, at); within(c.phase, t.phases, at); c.uses.forEach(b => within(b, t.bindings, at)); place(c.span, at); });
   t.threat.sessions.forEach(s => within(s.role, t.roles, 'trace.threat.sessions'));
   t.threat.corrupt.forEach(r => within(r, t.roles, 'trace.threat.corrupt'));
-  t.goals.forEach((g, n) => place(g.span, `trace.goals[${n}].span`));
+  Object.values(t.threat.declared).forEach(s => place(s, 'trace.threat.declared'));
+  t.goals.forEach((g, n) => {
+    const at = `trace.goals[${n}]`;
+    place(g.span, `${at}.span`);
+    if (g.leak) { within(g.leak.after, t.phases, `${at}.leak`); g.leak.bindings.forEach(b => within(b, t.bindings, `${at}.leak`)); }
+  });
+  t.runs.forEach((r, n) => check(r.sessions.length > 0, `trace.runs[${n}]`, 'must have a session'));
   t.runs.forEach((r, n) => r.sessions.forEach((s, k) => {
     const at = `trace.runs[${n}].sessions[${k}]`;
     check(s.transfers.length === t.messages.length && s.transfers.every((x, i) => x.message === i), `${at}.transfers`, 'must have every message in order');
@@ -257,6 +287,7 @@ function references(t: Trace) {
     within(c.run, t.runs, at); within(c.honest, t.runs, at); c.goals.forEach(g => within(g, t.goals, at));
     check(c.moves === null || (new Set(c.moves.map(m => m.name)).size === c.moves.length && c.moves.every(m => names.has(m.name))), `${at}.moves`, 'must name each changed message on the wire once');
     check(t.runs[c.run]!.draws === t.runs[c.honest]!.draws, `${at}.honest`, 'must be a run with the same draws');
+    check(c.shared.length === t.runs[c.run]!.sessions.length && c.shared.flat().every(b => t.bindings[b]?.drawn), `${at}.shared`, 'must have drawn bindings for every session');
   });
   check(t.cases[0]!.moves?.length === 0 && t.cases[0]!.run === t.cases[0]!.honest, 'trace.cases[0]', 'must be the honest run');
 }

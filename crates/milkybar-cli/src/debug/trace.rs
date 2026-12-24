@@ -1,11 +1,12 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
-use milkybar_core::attack::{GoalResult, Verdict};
+use milkybar_core::attack::{Basis, Compromised, Forgery, GoalResult, Verdict};
 use milkybar_core::span;
 
 use milkybar_core::runtime::Fault;
 use milkybar_lang::module::relative;
-use milkybar_lang::preview::{self, Protocol, SetupItem};
+use milkybar_lang::preview::{self, Protocol, SetupItem, Threat};
 use milkybar_lang::{SourceMap, Span};
 use milkybar_proto::debug::Failure;
 use milkybar_proto::encoding::Change;
@@ -36,6 +37,8 @@ pub struct Trace<'a> {
     pub sessions: usize,
     /// Whether it holds every value. Otherwise it holds only what the untouched run sent.
     pub secrets: bool,
+    /// The path of the root as the user gave it, if the trace may tell it.
+    pub typed: Option<&'a str>,
     /// The files that spans refer to by their index, the root first.
     files: RefCell<Vec<SourceId>>,
 }
@@ -87,6 +90,7 @@ impl<'a> Trace<'a> {
         (runs, cases): (&'a [Run], &'a [Case]),
         (goals, sessions): (Vec<Goal<'a>>, usize),
         secrets: bool,
+        typed: Option<&'a str>,
     ) -> Self {
         Self {
             subject,
@@ -97,6 +101,7 @@ impl<'a> Trace<'a> {
             goals,
             sessions,
             secrets,
+            typed,
             files: RefCell::new(vec![SourceId(0)]),
         }
     }
@@ -128,7 +133,9 @@ impl<'a> Trace<'a> {
             ("runs", runs.collect::<Result<_, _>>()?),
             (
                 "cases",
-                self.cases.iter().map(case).collect::<Result<_, _>>()?,
+                (self.cases.iter())
+                    .map(|case| self.case(case))
+                    .collect::<Result<_, _>>()?,
             ),
         ];
         fields.push(("files", self.files()?));
@@ -136,7 +143,7 @@ impl<'a> Trace<'a> {
     }
 
     /// The files that a span named, so it comes after all spans. Paths start at the directory of
-    /// the root and do not tell where that is.
+    /// the root and do not tell where that is, except that of the root itself if it is `typed`.
     fn files(&self) -> Result<Json, String> {
         let registry = self.sources.registry();
         let path = |id: SourceId| registry.path(id).unwrap_or_default();
@@ -144,8 +151,13 @@ impl<'a> Trace<'a> {
         (self.files.borrow().iter())
             .map(|&id| {
                 let text = registry.get(id).filter(|_| self.secrets);
+                let typed = self.typed.filter(|_| id == SourceId(0));
+                let shown = typed.and_then(|typed| name(typed).ok());
                 Ok(Json::obj([
-                    ("path", name(&relative(root, path(id)))?),
+                    (
+                        "path",
+                        shown.map_or_else(|| name(&relative(root, path(id))), Ok)?,
+                    ),
                     ("text", or_null(text.map(Into::into))),
                 ]))
             })
@@ -256,6 +268,11 @@ impl<'a> Trace<'a> {
         labels.get(binding).is_none_or(|label| label.secret)
     }
 
+    fn is_drawn(&self, binding: usize) -> bool {
+        let mut draws = self.subject.plan.sequence.draws.iter();
+        draws.any(|draw| draw.binding() == Some(binding))
+    }
+
     fn binding(&self, id: usize) -> Result<Json, String> {
         let plan = self.subject.plan;
         let binding = &plan.sequence.bindings[id];
@@ -268,6 +285,7 @@ impl<'a> Trace<'a> {
             ("name", name(&binding.name)?),
             ("type", name(&ty)?),
             ("origin", plan.flow.labels[id].origin.name().into()),
+            ("drawn", Json::Bool(self.is_drawn(id))),
             ("secret", Json::Bool(self.is_secret(id))),
             ("span", self.named(binding.span, &binding.name)),
         ]))
@@ -393,7 +411,23 @@ impl<'a> Trace<'a> {
                 corrupt.filter_map(|role| id(&role.text)).map(num).collect(),
             ),
             ("leaks", leaks.collect::<Result<_, _>>()?),
+            ("declared", self.declared(threat)),
         ]))
+    }
+
+    /// The first place that declares each setting, or none if `scan` uses its default.
+    fn declared(&self, threat: Option<&Threat>) -> Json {
+        let place = |span: Option<Span>| or_null(span.map(|span| self.span(span)));
+        let sessions = threat.and_then(|t| Some(t.sessions.first()?.0.span));
+        let network = threat.and_then(|t| Some(t.network?.span));
+        let corrupt = threat.and_then(|t| Some(t.corrupt.first()?.extent));
+        let leaks = threat.and_then(|t| Some(t.leaks.first()?.extent));
+        Json::obj([
+            ("sessions", place(sessions)),
+            ("network", place(network)),
+            ("corrupt", place(corrupt)),
+            ("leaks", place(leaks)),
+        ])
     }
 
     /// Text of `scan` may quote a value or the source, so without the secrets there is none.
@@ -405,8 +439,18 @@ impl<'a> Trace<'a> {
     fn goal(&self, (result, replay): &Goal) -> Json {
         let span::Span { start, end, .. } = result.span;
         let derivation = match &result.verdict {
-            Verdict::Violated { derivation, .. } if self.secrets => &derivation[..],
+            Verdict::Violated { derivation, .. } => &derivation[..],
             _ => &[],
+        };
+        let (reason, derivation, others) = match result.forgeries.split_first() {
+            Some((shown, others)) => (shown.summary.as_str(), &shown.derivation[..], others),
+            None => (engine::reason(&result.verdict), derivation, &[][..]),
+        };
+        let other = |forgery: &Forgery| {
+            Json::obj([
+                ("reason", self.prose(&forgery.summary)),
+                ("steps", self.steps(&forgery.derivation)),
+            ])
         };
         let replay = replay.map(|replay| {
             let detail = match replay {
@@ -424,13 +468,79 @@ impl<'a> Trace<'a> {
                 "verdict",
                 engine::kind(&result.verdict).to_lowercase().into(),
             ),
-            ("reason", self.prose(engine::reason(&result.verdict))),
+            ("basis", or_null(result.basis.map(basis))),
             (
-                "derivation",
-                derivation.iter().map(String::as_str).collect(),
+                "leak",
+                or_null(result.compromised.as_ref().map(|c| self.leak(c))),
             ),
+            ("reason", self.prose(reason)),
+            ("derivation", self.steps(derivation)),
+            ("others", others.iter().map(other).collect()),
             ("replay", or_null(replay)),
         ])
+    }
+
+    fn steps(&self, derivation: &[String]) -> Json {
+        let shown = if self.secrets { derivation } else { &[] };
+        shown.iter().map(String::as_str).collect()
+    }
+
+    fn leak(&self, compromised: &Compromised) -> Json {
+        let s = &self.subject.plan.sequence;
+        let bindings: Vec<_> = (s.bindings.iter().enumerate())
+            .filter(|&(id, binding)| {
+                let mut values = compromised.values.iter();
+                self.is_secret(id)
+                    && values
+                        .any(|(role, name)| *role == s.roles[binding.role] && *name == binding.name)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let after = compromised.after_step.as_deref();
+        Json::obj([
+            ("after", or_null(after.map(|step| num(self.step(step))))),
+            ("bindings", nums(&bindings)),
+        ])
+    }
+
+    /// The values that a session of `run` drew, those of the setup included.
+    fn drawn<'r>(&self, run: &'r Run, session: &'r SessionRun) -> BTreeMap<usize, &'r [u8]> {
+        let entries = run.setup.iter().chain(&session.entries);
+        let written = entries.flat_map(|entry| entry.outcome.iter().flatten());
+        written
+            .filter(|(binding, _)| self.is_drawn(*binding))
+            .filter_map(|(binding, shown)| Some((*binding, shown.as_deref().ok()?)))
+            .collect()
+    }
+
+    fn case(&self, case: &Case) -> Result<Json, String> {
+        let moves = case.moves.as_ref().map(|moves| {
+            let moves = moves.iter().map(|change| -> Result<Json, String> {
+                let kind = match change {
+                    Fault::Tamper(_) => "alter",
+                    Fault::Drop(_) => "drop",
+                };
+                Ok(Json::obj([
+                    ("name", name(changed(change))?),
+                    ("move", kind.into()),
+                ]))
+            });
+            moves.collect::<Result<Json, _>>()
+        });
+        let honest = self.drawn(&self.runs[0], &self.runs[0].sessions[0]);
+        let run = &self.runs[case.run];
+        let shared = run.sessions.iter().map(|session| {
+            let drawn = self.drawn(run, session).into_iter();
+            let same = drawn.filter(|(binding, value)| honest.get(binding) == Some(value));
+            nums(&same.map(|(binding, _)| binding).collect::<Vec<_>>())
+        });
+        Ok(Json::obj([
+            ("run", num(case.run)),
+            ("honest", num(case.honest)),
+            ("moves", or_null(moves.transpose()?)),
+            ("goals", nums(&case.goals)),
+            ("shared", shared.collect()),
+        ]))
     }
 
     /// The only place that writes a value.
@@ -635,24 +745,18 @@ impl<'a> Trace<'a> {
     }
 }
 
-fn case(case: &Case) -> Result<Json, String> {
-    let moves = case.moves.as_ref().map(|moves| {
-        let moves = moves.iter().map(|change| -> Result<Json, String> {
-            let kind = match change {
-                Fault::Tamper(_) => "alter",
-                Fault::Drop(_) => "drop",
-            };
-            Ok(Json::obj([
-                ("name", name(changed(change))?),
-                ("move", kind.into()),
-            ]))
-        });
-        moves.collect::<Result<Json, _>>()
-    });
-    Ok(Json::obj([
-        ("run", num(case.run)),
-        ("honest", num(case.honest)),
-        ("moves", or_null(moves.transpose()?)),
-        ("goals", nums(&case.goals)),
-    ]))
+fn basis(basis: Basis) -> Json {
+    match basis {
+        Basis::Search {
+            sessions,
+            configurations,
+            exhaustive,
+        } => Json::obj([
+            ("kind", "search".into()),
+            ("sessions", num(sessions)),
+            ("configurations", num(configurations)),
+            ("exhaustive", Json::Bool(exhaustive)),
+        ]),
+        Basis::Rule(rule) => Json::obj([("kind", "rule".into()), ("name", rule.into())]),
+    }
 }
