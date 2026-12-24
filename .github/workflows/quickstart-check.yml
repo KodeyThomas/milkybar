@@ -1,0 +1,36 @@
+name: Quickstart check
+on:
+  push:
+    branches: [scratch/quickstart-check]
+permissions:
+  contents: read
+jobs:
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run each quickstart command as written
+        env:
+          SHA: 27602c779
+        run: |
+          mkdir stub
+          printf '#!/bin/sh\nprintf "%%s" "$1" > "%s/opened"\n' "$PWD" > stub/xdg-open
+          chmod +x stub/xdg-open
+          export PATH="$PWD/stub:$PATH"
+          git clone https://github.com/KodeyThomas/milkybar && cd milkybar
+          git checkout --quiet "$SHA"
+          awk '/^## /{p=/Quickstart/} p' README.md | awk '/^```sh/{c=1;next} /^```/{c=0} c' | sed 's/ *#.*$//' | grep -v '^git clone' | grep -v '^$' > ../commands.txt
+          cat ../commands.txt
+          bad=0
+          while IFS= read -r line; do
+            want=0
+            case $line in *' scan '*) want=2;; esac
+            echo "::group::$line"
+            code=0
+            bash -c "$line" < /dev/null || code=$?
+            echo "::endgroup::"
+            if [ "$code" = "$want" ]; then echo "QUICKSTART ok   exit=$code $line"; else echo "QUICKSTART BAD  exit=$code want=$want $line"; bad=1; fi
+          done < ../commands.txt
+          test -s ../opened && echo "QUICKSTART opened $(cat ../opened)" || { echo "QUICKSTART BAD  nothing opened"; bad=1; }
+          exit $bad
