@@ -40,19 +40,46 @@ If your program is a protocol with goals, start with [declared primitives](#decl
 
 ## Before you depend on a module
 
-Being able to import a module doesn't make it a supported interface. No module has a version or an adopted compatibility promise. This page sorts them by what they were written for.
+Being able to import a module doesn't make it a supported interface. Each one has a class, and the [library policy](#library-policy) says what the class promises.
 
-| Kind | Modules | What to expect |
+| Class | Modules | What to expect |
 |---|---|---|
-| Named by the specification | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1` | The [specification](SPEC.md#supported-mathematical-domains) describes their types and operations. |
-| General library | `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `option`, `result`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
-| Low-level arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You can call them, but you have to get encodings, subgroup checks and variable-time functions right yourself. |
-| Compiler and VM support | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs. |
-| Closed to your code | `counter`, `groups/none` | An import is refused as unsupported. Use `Counter` and `hash` directly. |
+| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `option`, `result` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, and helpers for collections, options, results and bytes |
+| Advanced, schemes | `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). Their names and [errors](#check-how-it-fails) differ from scheme to scheme until [2K6](13b-standard-library.md#work-items) settles them. |
+| Advanced, arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You have to get encodings, subgroup checks and variable-time functions right yourself. |
+| Internal | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs |
+| Internal, closed to your code | `counter`, `groups/none` | An import is refused as unsupported. Use `Counter` and `hash` directly. |
 
 `Option`, `Result`, `Vec` and `Checked` belong to the language. You don't import them, only the [functions](#options-and-results) on the first two.
 
 Only items marked `pub` cross a module boundary. The tables below list every one.
+
+### Library policy
+
+This policy has applied since revision 0.1 was signed off. The third column of the [manifest](../../lib/lang/manifest.txt) gives the class of a module, and the build fails without one.
+
+| Class | Who may import it | Promise |
+|---|---|---|
+| Public | Everyone | Signatures, types, errors, canonical bytes and secrecy labels stay. A change needs a new name or a new language revision. |
+| Advanced | Everyone, with care | None of that yet. It is easy to misuse, or its interface isn't settled. A change is noted in the [changelog](../../CHANGELOG.md). |
+| Internal | `std/` and the compiler | None |
+
+- **An import of an internal module isn't refused.** Programs that have one are valid, so refusing them needs a new [revision](SPEC.md#language-revision) ([S4](SPEC.md#status)). `counter` and `groups/none` were never open.
+- **The specification comes first.** What one of its examples uses stays for the whole revision, whatever the class.
+- **A class can rise at any time.** Lowering one needs a new revision.
+- **Gas may change.** Every change is reviewed. The bytecode of a module isn't promised.
+- **Moving a module is a breaking change.** Each file is its own module ([N1](SPEC.md#names)), so the path is part of a type's identity. Two files with the same text are still [two modules](12a-known-limitations.md#unused-imports-and-items), and values from an old and a new path don't mix. Paths stay unless a real problem outweighs this.
+
+A new public item documents all of the following. Older ones get there with [2K5, 2K6 and 2K11](13b-standard-library.md#work-items).
+
+| Topic | Rule |
+|---|---|
+| Meaning | One sentence, the domain of each input and one example that CI runs |
+| Errors | `Option` for one obvious reason, such as not found. `Result` with a named `enum` for several. A trap only for a broken precondition that the page names. Never an empty or zero value that looks like success. |
+| Secrecy | For each parameter, whether it accepts a secret. For each result, its label. Each `declassify` with its reason ([E11](SPEC.md#secrecy-labels)). |
+| Cost | How gas and frame size grow with each size parameter, a measured example, and the largest size that the `default` profile runs |
+| Encoding | Exact bytes and what is refused, if it has any ([M25](SPEC.md#canonical-encodings)) |
+| Cryptography | The standard it follows, which parameters must be fresh or secret, and what stays the caller's duty. An error never says why a decryption or signature check failed. |
 
 ### What an import pulls in
 
@@ -430,7 +457,7 @@ These are listed so you can recognise them in a trace or an audit. Don't build a
 | `std/mb_wire.mb` | Hash framing | `mb_le`, `mb_bytes32`, `mb_item`, `mb_id`, `mb_item_bytes` |
 | `std/mb_sealed.mb` | Plaintext format of a declared `aead` | `seal`, `open` |
 | `std/mb_ristretto255.mb`, `std/mb_secp256k1.mb` | Protocol wire format; the two export the same names | `MBG_Q`, `MBG_POINT_LEN`, `MBG_WIDE_LEN`; `mbg_domain`, `mbg_scalar_encode`, `mbg_scalar_from32`, `mbg_scalar_from_wide`, `mbg_encode`, `mbg_decode`, `mbg_encodable`, `mbg_wire_bytes`, `mbg_point_bytes`, `mbg_item_point`, `mbg_add`, `mbg_neg`, `mbg_mul`, `mbg_eq`, `mbg_generator`; `mb_item_scalar`, `mb_hash_bytes`, `mb_hash_scalar`, `mb_scalar_from_wide`, `mb_scalar_decode` |
-| `std/mbs_ed25519.mb` | Declared `sig` with fixed-size arrays; also used by the specification's [handler example](SPEC.md#which-participant-is-this) | `mbs_ed25519_pk`, `mbs_ed25519_sign`, `mbs_ed25519_verify` |
+| `std/mbs_ed25519.mb` | Declared `sig` with fixed-size arrays | `mbs_ed25519_pk`, `mbs_ed25519_sign`, `mbs_ed25519_verify` |
 | `std/mbs_bip340.mb` | Declared `sig` with fixed-size arrays; signs with an all-zero `aux` | `mbs_bip340_pk`, `mbs_bip340_sign`, `mbs_bip340_verify` |
 | `std/counter.mb` (not importable) | The `Counter` type | `Counter`, `next`, `be_bytes`, `item` |
 | `std/groups/none.mb` (not importable) | `hash` without a group | `digest`, `default_digest` |
@@ -464,6 +491,6 @@ The VM runs these tests without extra options. On the interpreter, some tests of
 
 ## Proposed, not available
 
-[13b](13b-standard-library.md) proposes a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
+[13b](13b-standard-library.md) proposes a `std/crypto/` layer and Merkle trees. These are proposals. None of those paths exists, and an import of one fails.
 
 If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page in the same pull request.

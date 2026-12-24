@@ -1,11 +1,18 @@
+#[path = "stdlib_manifest/docs.rs"]
+mod docs;
 #[path = "../build/manifest.rs"]
 mod manifest;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use manifest::Class;
 use milkybar_lang::{module, stdlib};
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
 
 fn library() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(manifest::LIBRARY)
@@ -27,8 +34,8 @@ fn directory(name: &str, files: &[&str]) -> PathBuf {
     dir
 }
 
-fn unlisted(library: &Path, modules: &BTreeMap<&str, &str>) -> Vec<String> {
-    let listed: HashSet<&str> = modules.values().copied().collect();
+fn unlisted(library: &Path, modules: &manifest::Modules) -> Vec<String> {
+    let listed: HashSet<&str> = modules.values().map(|(source, _)| *source).collect();
     let mut found = Vec::new();
     let mut dirs = vec![String::new()];
     while let Some(dir) = dirs.pop() {
@@ -64,7 +71,7 @@ fn every_entry_is_embedded_and_importable() {
     let modules = manifest::modules(&text, &library()).expect("valid manifest");
     let embedded: Vec<&str> = stdlib::FILES.iter().map(|(logical, _)| *logical).collect();
     assert_eq!(embedded, modules.keys().copied().collect::<Vec<_>>());
-    for (logical, source) in modules {
+    for (logical, (source, _)) in modules {
         let import = format!("std/{logical}");
         assert_eq!(module::canonical("main.mb", &import), Ok(import.clone()));
         let on_disk = fs::read_to_string(library().join(source)).expect("source");
@@ -81,10 +88,31 @@ fn the_table_does_not_depend_on_line_order() {
         (\"x/b.mb\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../lib/lang/deep/b.mb\"))),\n\
         ]\n";
     assert_eq!(
-        table("# header\n\nstd/a.mb a.mb\nstd/x/b.mb deep/b.mb\n"),
+        table("# header\n\nstd/a.mb a.mb public\nstd/x/b.mb deep/b.mb internal\n"),
         expected
     );
-    assert_eq!(table("std/x/b.mb   deep/b.mb\r\nstd/a.mb a.mb"), expected);
+    assert_eq!(
+        table("std/x/b.mb   deep/b.mb  internal\r\nstd/a.mb a.mb advanced"),
+        expected
+    );
+}
+
+#[test]
+fn an_entry_gives_its_class_wherever_its_source_is() {
+    let library = directory("class", &["a.mb", "b.mb", "deep/c.mb"]);
+    let text = "std/a.mb deep/c.mb public\nstd/b.mb b.mb advanced\nstd/c.mb a.mb internal";
+    let modules = manifest::modules(text, &library).expect("valid");
+    let classes: Vec<_> = (modules.iter())
+        .map(|(logical, (_, class))| (*logical, *class))
+        .collect();
+    assert_eq!(
+        classes,
+        [
+            ("a.mb", Class::Public),
+            ("b.mb", Class::Advanced),
+            ("c.mb", Class::Internal)
+        ]
+    );
 }
 
 #[test]
@@ -94,31 +122,46 @@ fn a_bad_entry_is_rejected_by_name() {
         &["a.mb", "b.mb", "notes.txt", "dir.mb/c.mb"],
     );
     fs::write(library.join("../outside.mb"), "").expect("outside file");
-    let absolute = format!("std/c.mb {}", library.join("a.mb").display());
+    let absolute = format!("std/c.mb {} public", library.join("a.mb").display());
     for (entry, why) in [
-        ("std/a.mb b.mb", "`std/a.mb` is already listed for `a.mb`"),
-        ("std/../c.mb b.mb", "`../c.mb` is not a plain path"),
         (
-            "std/x/../../c.mb b.mb",
+            "std/a.mb b.mb public",
+            "`std/a.mb` is already listed for `a.mb`",
+        ),
+        ("std/../c.mb b.mb public", "`../c.mb` is not a plain path"),
+        (
+            "std/x/../../c.mb b.mb public",
             "`x/../../c.mb` is not a plain path",
         ),
-        ("std//c.mb b.mb", "`/c.mb` is not a plain path"),
-        ("std/./c.mb b.mb", "`./c.mb` is not a plain path"),
+        ("std//c.mb b.mb public", "`/c.mb` is not a plain path"),
+        ("std/./c.mb b.mb public", "`./c.mb` is not a plain path"),
         (
-            "std/c.mb ../outside.mb",
+            "std/c.mb ../outside.mb public",
             "`../outside.mb` is not a plain path",
         ),
-        ("std/c.mb C:\\b.mb", "`C:\\b.mb` is not a plain path"),
+        ("std/c.mb C:\\b.mb public", "`C:\\b.mb` is not a plain path"),
         (&absolute, "is not a plain path"),
-        ("std/c.mb c.mb", "the library has no file `c.mb`"),
-        ("std/c.mb dir.mb", "the library has no file `dir.mb`"),
-        ("std/c.mb notes.txt", "`notes.txt` does not end in `.mb`"),
-        ("std/c b.mb", "`c` does not end in `.mb`"),
-        ("c.mb b.mb", "`c.mb` does not start with `std/`"),
-        ("std/c.mb", "an import path and a source file"),
-        ("std/c.mb b.mb a.mb", "an import path and a source file"),
+        ("std/c.mb c.mb public", "the library has no file `c.mb`"),
+        ("std/c.mb dir.mb public", "the library has no file `dir.mb`"),
+        (
+            "std/c.mb notes.txt public",
+            "`notes.txt` does not end in `.mb`",
+        ),
+        ("std/c b.mb public", "`c` does not end in `.mb`"),
+        ("c.mb b.mb public", "`c.mb` does not start with `std/`"),
+        ("std/c.mb", "an import path, a source file and a class"),
+        ("std/c.mb b.mb", "an import path, a source file and a class"),
+        (
+            "std/c.mb b.mb public a.mb",
+            "an import path, a source file and a class",
+        ),
+        (
+            "std/c.mb b.mb open",
+            "the class `open` is not `public`, `advanced` or `internal`",
+        ),
+        ("std/c.mb b.mb Public", "the class `Public` is not `public`"),
     ] {
-        let text = format!("std/a.mb a.mb\n{entry}\n");
+        let text = format!("std/a.mb a.mb public\n{entry}\n");
         let error = manifest::modules(&text, &library).expect_err(entry);
         assert!(
             error.starts_with(&format!("line 2: `{entry}`: ")),
@@ -134,10 +177,10 @@ fn a_link_out_of_the_library_is_rejected() {
     let library = directory("linked/inner", &["a.mb"]);
     fs::write(library.join("../outside.mb"), "").expect("outside file");
     std::os::unix::fs::symlink("../outside.mb", library.join("link.mb")).expect("link");
-    let error = manifest::modules("std/link.mb link.mb", &library).expect_err("link");
+    let error = manifest::modules("std/link.mb link.mb public", &library).expect_err("link");
     assert_eq!(
         error,
-        "line 1: `std/link.mb link.mb`: `link.mb` links to a file outside the library"
+        "line 1: `std/link.mb link.mb public`: `link.mb` links to a file outside the library"
     );
 }
 
@@ -153,7 +196,8 @@ fn an_unlisted_file_is_found_in_any_directory() {
             "README.md",
         ],
     );
-    let modules = manifest::modules("std/a.mb a.mb\nstd/b.mb deep/b.mb", &library).expect("valid");
+    let text = "std/a.mb a.mb public\nstd/b.mb deep/b.mb internal";
+    let modules = manifest::modules(text, &library).expect("valid");
     assert_eq!(
         unlisted(&library, &modules),
         ["deep/er/c.mb", "forgotten.mb"]

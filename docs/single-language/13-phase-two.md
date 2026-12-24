@@ -61,7 +61,7 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | | 2H1 several sessions | S | `quota.mb` shows its third request being refused |
 | | 2F1 checks across members | S–M | "All members agree" can be written and checked after a run |
 | | 2G7 timing on hardware | S | Which operations keep their timing on a real processor is measured, not assumed |
-| | 2K1 library policy, 2K12 library evidence | S + M | An author knows which modules to use and what supports them |
+| | 2K1 library policy (done), 2K12 library evidence | S + M | An author knows which modules to use and what supports them |
 | | 2K2 `Option` and `Result`, 2K3 collections, 2K4 bytes (done) | S + M + M | Examples stop defining `is_some`, `filled` and byte loops again |
 | | 2J2 expenses, 2J1 inclusion proof with its part of 2K6 | M each | Two complete programs show the language at its strongest |
 | **2 · One real channel** | 2G1 passive network | S | Honest-network goals are not given up for forged messages |
@@ -141,8 +141,8 @@ Everything waits for R7, R8 and the decisions below. 2I1 was a release fix and i
 | 8 | Which cost makes ML-KEM in ordinary bytecode acceptable? | Fix the limit before measuring. Propose a new instruction only if it is missed. | 2H4 |
 | 9 | Do the approved engine designs without specification rules (XOR, hash to group, low-entropy secrets, state rollback) belong to this language version? | Take persistent state only, as part of 2G5. Give the others a rule or a clear no. | G |
 | 10 | Who reviews changes that can make a verdict stronger? | A named second reviewer for every such change | 2G1–2G5 |
-| 11 | What does a public library item promise? | Signature, errors, bytes and secrecy labels stay. Gas may change after review. Existing paths stay. | 2K1 |
-| 12 | May an author import internal modules such as `std/prims.mb`? | No, once public interfaces replace them and the example of [H11](SPEC.md#which-participant-is-this) no longer needs them. This is a breaking change and needs a rule. | 2K1, 2K6 |
+| 11 | What does a public library item promise? | Signature, errors, bytes and secrecy labels stay. Gas may change after review. Existing paths stay. The [library policy](14b-library-reference.md#library-policy) says so since 2K1. | 2K1 |
+| 12 | May an author import internal modules such as `std/prims.mb`? | No, once public interfaces replace them. The example of [H11](SPEC.md#which-participant-is-this) no longer needs them. This is a breaking change and needs a rule. | 2K1, 2K6 |
 | 13 | How does the library report an error? | `Option` for one reason, `Result` with a named `enum` for several. Keep the old functions until nothing uses them. | 2K1–2K6 |
 | 14 | Should the parser go on after a syntax error? It stops at the first one in a file, so `check` and the editor show one at a time. | Yes, at the next item, if no error is shown that only follows from an earlier one | I |
 

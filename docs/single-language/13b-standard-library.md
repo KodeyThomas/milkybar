@@ -14,9 +14,9 @@ An author should find an ordinary operation in `std/`, see its errors and cost, 
 
 ## What exists today
 
-At the baseline the [manifest](../../lib/lang/manifest.txt) listed 36 modules. They export about 330 items, and half of those are in five low-level curve modules. "Suggested use" is this proposal's reading. No such classification exists yet.
+The [manifest](../../lib/lang/manifest.txt) lists 42 modules. About half of their exported items are in five low-level curve modules. The manifest gives each one a class, which the [library policy](14b-library-reference.md#library-policy) explains.
 
-| Modules in `std/` | What they offer | Suggested use |
+| Modules in `std/` | What they offer | Class |
 |---|---|---|
 | `algebra` | `Equal`, the ring, field, group and pairing traits, `Codec`, `ArithmeticError`, `sum`, `multiply`, `power` | Public |
 | `rational`, `residue`, `linear`, `polynomial`, `quotient`, `binary`, `curve` | Exact fractions, modular values, vectors, matrices, polynomials, extension and binary fields, curves | Public |
@@ -26,10 +26,10 @@ At the baseline the [manifest](../../lib/lang/manifest.txt) listed 36 modules. T
 | `bytes` | Conversions between `bytes`, arrays and integers, length-prefixed fields and a checked reader, added by 2K4 | Public |
 | `collections/count` | `count_true` and nothing else | Public |
 | `option`, `result` | Helpers for `Option` and `Result`, added by 2K2 | Public |
-| `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Public after 2K6 |
-| `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Schemes over `bytes` and arrays | Public after 2K6 |
-| `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | Signatures and key agreement, each with its own result types | Public after 2K6 |
-| `ed25519`, `secp256k1`, `ristretto255` | Field, scalar and point arithmetic on `u256`, with constant-time and variable-time versions | Advanced or internal |
+| `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Advanced, public after 2K6 |
+| `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Schemes over `bytes` and arrays | Advanced, public after 2K6 |
+| `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | Signatures and key agreement, each with its own result types | Advanced, public after 2K6 |
+| `ed25519`, `secp256k1`, `ristretto255` | Field, scalar and point arithmetic on `u256`, with constant-time and variable-time versions | Advanced |
 | `prims` | The operations that the VM runs as precompiles | Internal |
 | `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Formats and adapters for compiled protocols | Internal |
 | `counter`, `groups/none` | Support for `Counter` and for `hash` without a group | Internal. The [loader](../../crates/milkybar-lang/src/preview.rs) already refuses to import them from outside `std/`. |
@@ -38,7 +38,7 @@ At the baseline the [manifest](../../lib/lang/manifest.txt) listed 36 modules. T
 
 **What this shows**
 
-- **Internals are open.** Except for the last row, an author can import every internal module. The specification itself does so: the signed shares of [H11](SPEC.md#which-participant-is-this) use `mbs_ed25519`, and `bytes32` from `hmac_sha256`.
+- **Internals are open.** Except for the last row, an author can import every internal module. No tutorial, no example of the specification and no program in `examples/unified` does.
 - **Errors take five forms:** `Option`, `Result`, `Checked`, structures with an `ok` field, and an empty buffer.
 - **One form is ambiguous.** `dec` of `chacha20_poly1305` returns an empty buffer for a failed check and also for a valid empty message. The declared `aead` is not affected, since its plaintext always starts with a type byte ([Y8](SPEC.md#declared-primitives)).
 - **Small helpers are copied.** Conversion from `[u8; 32]` to `bytes` exists in `hmac_sha256` and in `mb_wire`. `eq32` exists in `ed25519` and in `keccak`.
@@ -46,7 +46,7 @@ At the baseline the [manifest](../../lib/lang/manifest.txt) listed 36 modules. T
 
 ## Possible layout
 
-Illustration only. These paths are not reserved, and 2K1 decides whether any existing path changes.
+Illustration only. These paths are not reserved. Existing paths [stay](14b-library-reference.md#library-policy).
 
 ```text
 std/option.mb   std/result.mb                    2K2
@@ -64,7 +64,7 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 
 | Item | Priority | Gap | Result | Needs |
 |---|---|---|---|---|
-| **2K1** Inventory and API policy | P0 | No line between public and internal, no promise about changes | A generated inventory and a short [policy](#proposed-policy) | Decisions 11 to 13 |
+| **2K1** Inventory and API policy | P0 | Done: every manifest entry has a class, the [policy](14b-library-reference.md#library-policy) applies, and a [test](../../crates/milkybar-lang/tests/stdlib_manifest/docs.rs) keeps internal modules out of the examples | None, it's done | — |
 | **2K2** `Option` and `Result` | P0 | Done: [`std/option.mb` and `std/result.mb`](14b-library-reference.md#options-and-results) have the helpers, and examples no longer define `is_some` | None, it's done | — |
 | **2K3** Arrays and bounded collections | P0 | [reconstruct.mb](../../examples/unified/reconstruct.mb) and [commit_reveal.mb](../../examples/unified/commit_reveal.mb) still define `filled`. `slots::count_filled` replaces it once 2K2 has changed the same lines. | Done: `std/collections/array.mb`, `vec.mb` and `slots.mb`. [Library reference](14b-library-reference.md#collections), [sign_up.mb](../../examples/unified/sign_up.mb), [collections.rs](../../crates/milkybar-proto/tests/collections.rs) | 2K2, for `filled` only |
 | **2K4** Bytes and serialization | P0 | None, it's done | Done in [`std/bytes.mb`](../../lib/lang/unified/bytes.mb): exact conversions, integers in both byte orders, length-prefixed fields and a checked reader. [parcel.mb](../../examples/unified/parcel.mb) reads a record with it. Tests are in [library_bytes.rs](../../crates/milkybar-proto/tests/library_bytes.rs) and [records.rs](../../crates/milkybar-cli/tests/unified/records.rs). | — |
@@ -93,32 +93,6 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | 2K10 | Adding up the readings of a day | The bound is known before execution. Cost and clarity are compared with the `for` version. Otherwise the item is dropped. |
 | 2K11 | A reader finds the errors of `Rational::div` without opening the source | The page is regenerated in CI and differs in nothing. Every public item has a description and an example. |
 | 2K12 | A maintainer sees which evidence supports `hkdf_sha256` | Each public module has a filled row. A missing result reads "none" and is never left out. |
-
-## Proposed policy
-
-**Classes**
-
-| Class | Who may import it | Promise |
-|---|---|---|
-| Public | Everyone | Signatures, types, errors, canonical bytes and secrecy labels stay. A change needs a new name or a new language revision. |
-| Advanced | Everyone, with a warning in the documentation | Correct, but easy to misuse, such as variable-time arithmetic. May change with a note. |
-| Internal | Only `std/` and the compiler | None |
-
-Gas may change, but every change is reviewed. Which bytecode a module gives is not promised.
-
-**Every public item documents**
-
-| Topic | Rule |
-|---|---|
-| Meaning | One sentence, the domain of each input and one example that CI runs |
-| Errors | `Option` for one obvious reason, such as not found. `Result` with a named `enum` for several. A trap only for a broken precondition that the page names. Never an empty or zero value that looks like success. |
-| Secrecy | For each parameter, whether it accepts a secret. For each result, its label. Each `declassify` with its reason ([E11](SPEC.md#secrecy-labels)). |
-| Cost | How gas and frame size grow with each size parameter, a measured example, and the largest size that the `default` profile runs |
-| Encoding | Exact bytes and what is refused, if it has any ([M25](SPEC.md#canonical-encodings)) |
-
-**Cryptographic items also state** the standard they follow, which parameters must be fresh or secret, and what stays the caller's duty. An error never says why a decryption or signature check failed.
-
-**Moving a module is a breaking change.** Each file is its own module ([N1](SPEC.md#names)), so the path is part of a type's identity. Two files with the same text are still [two modules](12a-known-limitations.md#unused-imports-and-items), and values from an old and a new path would not mix. Keep the existing paths unless a real problem outweighs this.
 
 ## What is known about a module
 
@@ -159,7 +133,7 @@ The library cannot solve these. Each needs its own rule and decision. "Meanwhile
 | Only the owner of a type can add functions to it ([M14](SPEC.md#implementations-and-coherence)). `Option` and `Vec` belong to the language. | 2K2, 2K3 | Free functions, as in `option::is_some(x)` | No change proposed |
 | The VM does not support `bytes` inside a structure or an array, and a message cannot hold one ([X10](SPEC.md#byte-buffers)) | 2K4, 2K6 | Fixed sizes, as in `Option<[u8; N]>` | Later, if a reference program needs open lengths |
 | An alias takes no parameters, and a module cannot pass on another module's functions | 2K1. A generic type cannot get a second path. | Keep the paths | 2K1, if a path has to move |
-| Hiding an internal module needs an entry in the loader | 2K1 | Mark it in the documentation | Decision 12 |
+| Refusing an import of an internal module needs a new language revision ([S4](SPEC.md#status)) | 2K6 | The class says that nothing is promised | Decision 12 |
 | A test cannot call the protocol's `hash` | 2K6, 2K7, 2K9 | Test the parts around it | 2E3 |
 | Templates cannot use declared primitives. Protocols with steps cannot use templates ([H17](SPEC.md#steps-and-families)). | 2K7 | Library functions for the shared computation | 2F2. H17 stays. |
 | A module cannot own a field of a role | 2K8 | The role keeps the field and calls a pure update function | No change proposed |
@@ -187,7 +161,7 @@ One item owns each piece of work. The others use it.
 
 The [common criteria](13a-phase-two-work.md#acceptance-for-every-item) and the [extension contract](08-library.md#extension-contract) apply. In addition:
 
-1. The change follows the [policy](#proposed-policy), and at least one reference program or tutorial uses it.
+1. The change follows the [policy](14b-library-reference.md#library-policy), and at least one reference program or tutorial uses it.
 2. Accepted input, refused input and size limits are tested, including size 0 where it is legal.
 3. The interpreter and the VM agree wherever both support it. Where one does not, the table says so.
 4. Cryptography and encodings match a pinned external vector or an independent implementation. A test written from the library's own output does not count.

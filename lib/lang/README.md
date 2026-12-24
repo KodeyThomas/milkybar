@@ -221,14 +221,14 @@ milkybar test lib/lang/ed25519.mb --interpreter --fuel 2000000000 --mem 26843545
 No Rust file changes.
 
 1. Write the source file in this directory or a subdirectory. A file that declares a `trait`, or imports one that does, goes into `unified/`, which the scripts for implementation files skip. Its tests run with `cargo test -p milkybar-lang --test preview_library`. Give a local that starts from a byte literal the type of a buffer, if it is one: `let b: bytes = b"..";`. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
-2. Add a line to `manifest.txt`: the path programs import, then the source file relative to this directory.
+2. Add a line to `manifest.txt`: the path programs import, the source file relative to this directory and the class.
 
    ```text
-   std/collections/count.mb          collections/count.mb
+   std/collections/count.mb          collections/count.mb              public
    ```
 
-   Both paths use `/`, end in `.mb` and contain no `.` or `..` segment. The build fails, naming the line, if an import path is listed twice, a path leaves this directory or the source file does not exist. Moving a file changes only the second column, so its imports keep working.
-3. Document the module in this file: its exported signatures, what it rejects and any resource limits.
+   Both paths use `/`, end in `.mb` and contain no `.` or `..` segment. The class is `public`, `advanced` or `internal`, and the [library policy](../../docs/single-language/14b-library-reference.md#library-policy) says what each promises. If in doubt, choose the weaker one: a class can rise later, but not fall. The build fails, naming the line, if an import path is listed twice, a path leaves this directory, the source file does not exist, or the class is missing or unknown. Moving a file changes only the second column, so its imports keep working.
+3. Document the module in this file: what it rejects and any resource limits. Add it to the class table of the [library reference](../../docs/single-language/14b-library-reference.md).
 4. Put `test` blocks in the source file, covering accepted and rejected inputs, and run them with `milkybar test lib/lang/FILE.mb`. `scripts/check-lower-libs.sh` also compares the interpreter with the VM and pins each test's gas in `test-gas-isa2.txt`; add the new lines with `MILKYBAR_BLESS=1`. `scripts/check-lang-libs.sh` fails on a secrecy diagnostic.
 5. Format it with `milkybar fmt lib/lang/FILE.mb`. CI checks the layout of every module here and of `examples/unified`.
 6. Run `cargo test -p milkybar-lang --test stdlib_manifest`. It fails if a `.mb` file here is missing from the manifest.

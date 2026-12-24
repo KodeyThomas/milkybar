@@ -29,7 +29,10 @@ needs no Rust edit; `lib/lang/README.md` gives the steps.
 code, so `tests/stdlib_manifest.rs` includes the same file and checks its errors
 without a failing build. The table is sorted by import path and names sources
 relative to `CARGO_MANIFEST_DIR`, so it is the same text for any manifest order
-and checkout.
+and checkout. It leaves out the class of a module: the compiler treats every
+class alike, and only the tests of the
+[library policy](../../docs/single-language/14b-library-reference.md#library-policy)
+read it.
 
 The build script watches the manifest and the files it lists, not the directory:
 watching the directory would rebuild the crate when a README or a gas list there

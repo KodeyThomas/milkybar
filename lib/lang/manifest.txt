@@ -1,45 +1,46 @@
-# The standard library: the path a program imports, then its source file in this directory.
+# The standard library: the path a program imports, its source file in this directory, and its class,
+# which the library policy in docs/single-language/14b-library-reference.md explains.
 # Every `.mb` file here is listed once; see "Adding a module" in README.md.
 
-std/algebra.mb                    unified/algebra.mb
-std/binary.mb                     unified/binary.mb
-std/bip340.mb                     bip340.mb
-std/bytes.mb                      unified/bytes.mb
-std/chacha20_poly1305.mb          chacha20_poly1305.mb
-std/collections/array.mb          unified/collections/array.mb
-std/collections/count.mb          collections/count.mb
-std/collections/slots.mb          collections/slots.mb
-std/collections/vec.mb            unified/collections/vec.mb
-std/counter.mb                    counter.mb
-std/curve.mb                      unified/curve.mb
-std/dhkem_x25519_hkdf_sha256.mb   dhkem_x25519_hkdf_sha256.mb
-std/ecdh_secp256k1.mb             ecdh_secp256k1.mb
-std/ecdsa_secp256k1.mb            ecdsa_secp256k1.mb
-std/ed25519.mb                    ed25519.mb
-std/ed25519_sig.mb                ed25519_sig.mb
-std/encoding.mb                   unified/encoding.mb
-std/groups/none.mb                groups/none.mb
-std/groups/ristretto255.mb        unified/groups/ristretto255.mb
-std/groups/secp256k1.mb           unified/groups/secp256k1.mb
-std/hkdf_sha256.mb                hkdf_sha256.mb
-std/hmac_sha256.mb                hmac_sha256.mb
-std/keccak.mb                     keccak.mb
-std/linear.mb                     unified/linear.mb
-std/mb_ristretto255.mb            mb_ristretto255.mb
-std/mb_secp256k1.mb               mb_secp256k1.mb
-std/mb_sealed.mb                  mb_sealed.mb
-std/mb_wire.mb                    mb_wire.mb
-std/mbs_bip340.mb                 mbs_bip340.mb
-std/mbs_ed25519.mb                mbs_ed25519.mb
-std/option.mb                     option.mb
-std/polynomial.mb                 unified/polynomial.mb
-std/prims.mb                      prims.mb
-std/quotient.mb                   unified/quotient.mb
-std/rational.mb                   unified/rational.mb
-std/residue.mb                    unified/residue.mb
-std/result.mb                     result.mb
-std/ristretto255.mb               ristretto255.mb
-std/secp256k1.mb                  secp256k1.mb
-std/sha256.mb                     sha256.mb
-std/sha512.mb                     sha512.mb
-std/x25519.mb                     x25519.mb
+std/algebra.mb                    unified/algebra.mb                public
+std/binary.mb                     unified/binary.mb                 public
+std/bip340.mb                     bip340.mb                         advanced
+std/bytes.mb                      unified/bytes.mb                  public
+std/chacha20_poly1305.mb          chacha20_poly1305.mb              advanced
+std/collections/array.mb          unified/collections/array.mb      public
+std/collections/count.mb          collections/count.mb              public
+std/collections/slots.mb          collections/slots.mb              public
+std/collections/vec.mb            unified/collections/vec.mb        public
+std/counter.mb                    counter.mb                        internal
+std/curve.mb                      unified/curve.mb                  public
+std/dhkem_x25519_hkdf_sha256.mb   dhkem_x25519_hkdf_sha256.mb       advanced
+std/ecdh_secp256k1.mb             ecdh_secp256k1.mb                 advanced
+std/ecdsa_secp256k1.mb            ecdsa_secp256k1.mb                advanced
+std/ed25519.mb                    ed25519.mb                        advanced
+std/ed25519_sig.mb                ed25519_sig.mb                    advanced
+std/encoding.mb                   unified/encoding.mb               public
+std/groups/none.mb                groups/none.mb                    internal
+std/groups/ristretto255.mb        unified/groups/ristretto255.mb    public
+std/groups/secp256k1.mb           unified/groups/secp256k1.mb       public
+std/hkdf_sha256.mb                hkdf_sha256.mb                    advanced
+std/hmac_sha256.mb                hmac_sha256.mb                    advanced
+std/keccak.mb                     keccak.mb                         advanced
+std/linear.mb                     unified/linear.mb                 public
+std/mb_ristretto255.mb            mb_ristretto255.mb                internal
+std/mb_secp256k1.mb               mb_secp256k1.mb                   internal
+std/mb_sealed.mb                  mb_sealed.mb                      internal
+std/mb_wire.mb                    mb_wire.mb                        internal
+std/mbs_bip340.mb                 mbs_bip340.mb                     internal
+std/mbs_ed25519.mb                mbs_ed25519.mb                    internal
+std/option.mb                     option.mb                         public
+std/polynomial.mb                 unified/polynomial.mb             public
+std/prims.mb                      prims.mb                          internal
+std/quotient.mb                   unified/quotient.mb               public
+std/rational.mb                   unified/rational.mb               public
+std/residue.mb                    unified/residue.mb                public
+std/result.mb                     result.mb                         public
+std/ristretto255.mb               ristretto255.mb                   advanced
+std/secp256k1.mb                  secp256k1.mb                      advanced
+std/sha256.mb                     sha256.mb                         advanced
+std/sha512.mb                     sha512.mb                         advanced
+std/x25519.mb                     x25519.mb                         advanced
