@@ -1,3 +1,4 @@
+import { code, detail } from './path.ts';
 import { count, either, flag, hex, list, nullable, one, record, source, text, type Of } from './shape.ts';
 
 export const VERSION = 'milkybar-debug-2';
@@ -80,6 +81,11 @@ const action = either(
 /** `sent` is null if the sender never sent it. `delivered` is null if nothing arrived. */
 const transfer = record({ message: count, action, sent: nullable(value), delivered: nullable(value) });
 
+const operand = record({ span, type: name, value });
+
+/** The two sides of an assertion that compares. */
+const sides = record({ operator: one('==', '!=', '<', '<=', '>', '>='), left: operand, right: operand });
+
 /**
  * A call of a role's code. `binds` has what this call wrote, never a value that it did not reach.
  * `instructions` and `gas` are null if the file leaves values out.
@@ -94,6 +100,10 @@ const entry = record({
   receives: list(count, MANY),
   sends: list(count, MANY),
   binds: list(record({ binding: count, value }), MANY),
+  /** Every operation of the role's statements that ran, in order, or null if it is not known. */
+  computed: nullable(list(operand, MANY)),
+  /** How it ran on the VM. Null if the file leaves values out. */
+  detail: nullable(detail),
 });
 
 /**
@@ -116,6 +126,8 @@ const session = record({
   entries: list(entry, MANY),
   outcomes: list(outcome, MANY),
   checks: list(one('holds', 'fails', 'not_run'), MANY),
+  /** Null for an assertion that does not compare, did not run, or whose sides are not known. */
+  sides: list(nullable(sides), MANY),
   verify: nullable(record({ result: one('passed', 'rejected', 'trapped', 'exhausted', 'not_run'), span: nullable(span) })),
 });
 
@@ -150,6 +162,11 @@ export const trace = record({
   checks: list(check, MANY),
   threat,
   goals: list(goal, MANY),
+  codes: list(code, MANY),
+  /** Each is the JSON of a `path`, which is read only when it is shown. */
+  paths: list(source(1 << 27), MANY),
+  /** What was left out to keep the file small. */
+  missing: one('nothing', 'packing', 'words'),
   runs: list(run, MANY),
   cases: list(scenario, MANY),
 });
@@ -197,13 +214,14 @@ function references(t: Trace) {
     const at = `trace.runs[${n}].sessions[${k}]`;
     check(s.transfers.length === t.messages.length && s.transfers.every((x, i) => x.message === i), `${at}.transfers`, 'must have every message in order');
     check(s.outcomes.length === t.roles.length, `${at}.outcomes`, 'must have every role');
-    check(s.checks.length === t.checks.length, `${at}.checks`, 'must have every check');
+    check(s.checks.length === t.checks.length && s.sides.length === t.checks.length, `${at}.checks`, 'must have every check');
     place(s.verify?.span ?? null, `${at}.verify`);
     for (const o of s.outcomes) { within(o.message, t.messages, `${at}.outcomes`); place(o.span, `${at}.outcomes`); }
     for (const e of [...r.setup, ...s.entries]) {
       within(e.role, t.roles, `${at}.entries`); within(e.phase, t.phases, `${at}.entries`);
       for (const m of [...e.receives, ...e.sends]) within(m, t.messages, `${at}.entries`);
       for (const b of e.binds) within(b.binding, t.bindings, `${at}.entries`);
+      if (e.detail) { within(e.detail.code, t.codes, `${at}.entries`); within(e.detail.path, t.paths, `${at}.entries`); }
     }
   }));
   t.cases.forEach((c, n) => {
