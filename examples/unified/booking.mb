@@ -1,0 +1,40 @@
+import "std/option.mb" as option;
+import "std/result.mb" as result;
+
+const TABLES: usize = 4;
+
+enum Refusal { NoSuchTable, Taken }
+
+fn book(wanted: Option<u8>, taken: [bool; TABLES]) -> Result<u8, Refusal> {
+    let table = option::unwrap_or(wanted, 1);
+    if table < 1 || table as u64 > TABLES { return Result::Err(Refusal::NoSuchTable); }
+    if taken[table - 1] { return Result::Err(Refusal::Taken); }
+    return Result::Ok(table);
+}
+
+protocol Booking {
+    role Guest { let wanted: Option<u8> = Option::None; }
+    role Host { let taken = [false, true, false, false]; }
+
+    step book {
+        Guest -> Host: wanted;
+        Host { let reply = book(wanted, taken); }
+        Host -> Guest: reply;
+        Guest { let table = result::ok(reply); }
+    }
+
+    verify Host { assert result::is_ok(reply); }
+    verify Guest { assert table == Option::Some(1); }
+}
+
+test "a guest without a wish gets table 1" {
+    assert book(Option::Some(3), [false; TABLES]) == Result::Ok(3);
+    assert book(Option::None, [false; TABLES]) == Result::Ok(1);
+}
+
+test "a refusal names its reason" {
+    let taken = [true, false, false, false];
+    assert result::err(book(Option::None, taken)) == Option::Some(Refusal::Taken);
+    assert result::err(book(Option::Some(0), taken)) == Option::Some(Refusal::NoSuchTable);
+    assert result::err(book(Option::Some(5), taken)) == Option::Some(Refusal::NoSuchTable);
+}

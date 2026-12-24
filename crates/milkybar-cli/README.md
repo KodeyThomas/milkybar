@@ -276,7 +276,8 @@ role A { let g = G; let h = H; }
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
 draw random values and import each other's public ones, `quorum.mb`, whose role and
-test call a function of the standard library, `quota.mb`, whose role keeps a count for
+test call a function of the standard library, `booking.mb`, which answers with a value
+or a reason, `quota.mb`, whose role keeps a count for
 later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events),
 `packed.mb`, which sends field values in a byte order of its own, and `reconstruct.mb` and
 `commit_reveal.mb`, whose roles are [families](#role-families).

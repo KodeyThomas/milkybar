@@ -4,6 +4,7 @@
   "targets": [
     { "name": "approval", "root": "approval.mb" },
     { "name": "approval_imported", "root": "approval_imported.mb" },
+    { "name": "booking", "root": "booking.mb" },
     { "name": "checkout", "root": "checkout.mb" },
     { "name": "commit_reveal", "root": "commit_reveal.mb" },
     { "name": "jobs", "root": "jobs.mb" },
