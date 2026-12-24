@@ -249,13 +249,22 @@ export function sessionsOf(t: Trace) {
   return counts.size === 1 ? String([...counts][0]) : t.threat.sessions.map(s => `${t.roles[s.role]} ${s.count}`).join(', ') || '1';
 }
 
-/** The file, as a shell takes it. */
-export function pathOf(t: Trace): string {
-  const file = t.files[0]!.path;
-  return /^[\w./-]+$/.test(file) ? file : `'${file.replaceAll("'", `'\\''`)}'`;
+/**
+ * The root file, as a word of a command. Shells quote in different ways, and a trace may come from
+ * anybody, so a path with more than letters, digits, spaces and `_./-` is not put into a command.
+ */
+export function fileWord(t: Trace): string {
+  const { path } = t.files[0]!;
+  if (!/^[\p{L}\p{M}\p{N}_./ -]+$/u.test(path)) return 'FILE.mb';
+  const file = path.startsWith('-') ? `./${path}` : path;
+  return file.includes(' ') ? `'${file}'` : file;
 }
+
+/** The flags that make these changes. A name that the language does not allow becomes `NAME`. */
+export const flagsOf = (moves: { name: string; move: 'alter' | 'drop' }[]) =>
+  moves.map(m => ` --${m.move === 'alter' ? 'tamper' : 'drop'} ${/^[\p{L}\p{M}\p{N}_]+$/u.test(m.name) ? m.name : 'NAME'}`).join('');
+
 export function commandOf(t: Trace, n: number): string {
-  const { moves } = t.cases[n]!, path = pathOf(t);
-  if (moves === null) return `milkybar scan ${path}`;
-  return `milkybar run ${path}${moves.map(m => ` --${m.move === 'alter' ? 'tamper' : 'drop'} ${m.name}`).join('')}`;
+  const { moves } = t.cases[n]!;
+  return moves === null ? `milkybar scan ${fileWord(t)}` : `milkybar run ${fileWord(t)}${flagsOf(moves)}`;
 }

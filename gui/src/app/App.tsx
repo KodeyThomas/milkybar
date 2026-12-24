@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../trace/format.ts';
-import { capital, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
+import { capital, fileWord, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
 import { commandNow, type Act, type Store, type View } from '../state/store.ts';
 import { Explain } from '../explain/Explain.tsx';
 import { CodeView, Instruction } from '../code/Code.tsx';
@@ -76,7 +76,7 @@ function Window() {
       <main className={state.explain && state.view !== 'compare' ? 'panel' : 'panel noinsp'}><div className="view">{state.view === 'messages' ? <Messages /> : state.view === 'code' ? <CodeView /> : <Compare />}</div><aside className="insp" aria-label="Explanation">{state.view === 'code' && state.goal === null && !state.missing ? <Instruction /> : <Explain />}</aside></main>
       <Dock />
     </div>
-    <p className="secrets">{trace.secrets ? <><b>This page holds the secrets of this run.</b> Do not share it. For a file without them, use <span className="mono">milkybar debug {trace.files[0]!.path} --out trace.json</span></> : 'This file leaves out secrets, and the values of every run but the honest one.'}</p>
+    <p className="secrets">{trace.secrets ? <><b>This page holds the secrets of this run.</b> Do not share it. For a file without them, use <span className="mono">milkybar debug {fileWord(trace)} --out trace.json</span></> : 'This file leaves out secrets, and the values of every run but the honest one.'}</p>
     <Over />
   </>;
 }
