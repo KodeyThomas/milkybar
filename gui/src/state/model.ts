@@ -140,7 +140,17 @@ export function rejecters(t: Trace, session: Session) {
 export const marked = (name: string) => `\u0001${name}\u0001`;
 export const plain = (text: string) => text.replaceAll('\u0001', '');
 
-export const goalKind = (text: string) => (text.split(' ', 1)[0] ?? '').replace('_', ' ');
+/** What a goal is about, in a word or two. A `forward` goal lets the secrets of the roles leak afterwards. */
+export function goalKind(text: string): string {
+  const [kind = '', , when] = text.split(' ');
+  return kind === 'secrecy' && when === 'forward' ? 'forward secrecy' : kind === 'secrecy' && when === 'healing' ? 'secrecy after healing' : kind.replace('_', ' ');
+}
+/** The first session in which the attacker did something, or null. */
+export function busySession(t: Trace, n: number): number | null {
+  const at = t.runs[t.cases[n]!.run]!.sessions.findIndex(s => changed(s).length);
+  return at < 0 ? null : at;
+}
+export const untouched = (t: Trace, n: number) => t.runs[t.cases[n]!.run]!.sessions.every(s => !changed(s).length);
 export const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
 export function verdictOf(t: Trace, n: number): { text: string; tone: Tone; short: string } {
@@ -193,7 +203,7 @@ export function markedTitle(t: Trace, n: number): string {
     const words = actionWords(t, x.message, x.action), key = words.verb + words.object;
     if (!seen.has(key)) { seen.add(key); said.push(words); }
   }
-  if (!said.length) return t.cases[n]!.goals.length ? 'Listen only' : 'Honest run';
+  if (!said.length) return t.cases[n]!.goals.length ? 'No message changed' : 'Honest run';
   return capital(said.map((w, i) => i && said[i - 1]!.verb === w.verb ? w.object : `${w.verb} ${w.object}`).join(', '));
 }
 
@@ -239,8 +249,22 @@ export function sessionsOf(t: Trace) {
   return counts.size === 1 ? String([...counts][0]) : t.threat.sessions.map(s => `${t.roles[s.role]} ${s.count}`).join(', ') || '1';
 }
 
+/**
+ * The root file, as a word of a command. Shells quote in different ways, and a trace may come from
+ * anybody, so a path with more than letters, digits, spaces and `_./-` is not put into a command.
+ */
+export function fileWord(t: Trace): string {
+  const { path } = t.files[0]!;
+  if (!/^[\p{L}\p{M}\p{N}_./ -]+$/u.test(path)) return 'FILE.mb';
+  const file = path.startsWith('-') ? `./${path}` : path;
+  return file.includes(' ') ? `'${file}'` : file;
+}
+
+/** The flags that make these changes. A name that the language does not allow becomes `NAME`. */
+export const flagsOf = (moves: { name: string; move: 'alter' | 'drop' }[]) =>
+  moves.map(m => ` --${m.move === 'alter' ? 'tamper' : 'drop'} ${/^[\p{L}\p{M}\p{N}_]+$/u.test(m.name) ? m.name : 'NAME'}`).join('');
+
 export function commandOf(t: Trace, n: number): string {
-  const { moves } = t.cases[n]!, file = t.files[0]!.path, path = /^[\w./-]+$/.test(file) ? file : `'${file.replaceAll("'", `'\\''`)}'`;
-  if (moves === null) return `milkybar scan ${path}`;
-  return `milkybar run ${path}${moves.map(m => ` --${m.move === 'alter' ? 'tamper' : 'drop'} ${m.name}`).join('')}`;
+  const { moves } = t.cases[n]!;
+  return moves === null ? `milkybar scan ${fileWord(t)}` : `milkybar run ${fileWord(t)}${flagsOf(moves)}`;
 }

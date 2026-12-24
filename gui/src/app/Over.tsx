@@ -48,7 +48,7 @@ function Help() {
     <h2>Step through</h2>{rows([['←', '→'], 'Step back or forward'], [['↑', '↓'], 'Bigger or smaller steps. ↓ also opens a fold'], [['space'], 'Play or pause'], [['f', 'Home'], 'Where it ends, or the start'])}
     <h2>Change the attack</h2>{rows([[...keys.values()].slice(0, 6), 'Change what the attacker does to that message'], [['j', 'k'], 'Next or previous case'])}
     <h2>Look around</h2>{rows([['1', '2', '3'], 'Messages, Code, Compare'], [['g'], 'Find in the instructions'], [['⌘K', '/'], 'Search cases, steps and commands'], [['b', 'i'], 'Sidebar, explanation'], [['y'], 'Copy the command for this case'], [['t'], 'Light or dark'])}
-    <h2>Marks</h2><dl><dt className="mono">′</dt><dd>A value that differs from the honest run</dd></dl>
+    <h2>Marks</h2><dl><dt className="mono">′</dt><dd>A value that is different without the attacker</dd></dl>
   </div></div>;
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../trace/format.ts';
-import { capital, commandOf, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
-import type { Act, Store, View } from '../state/store.ts';
+import { capital, fileWord, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
+import { commandNow, type Act, type Store, type View } from '../state/store.ts';
 import { Explain } from '../explain/Explain.tsx';
 import { CodeView, Instruction } from '../code/Code.tsx';
 import { Compare } from '../compare/Compare.tsx';
@@ -37,7 +37,7 @@ function Side() {
 
 const PACE = { message: 1300, line: 1000, operation: 750, instruction: 90 };
 
-function Window() {
+function Window({ opened }: { opened: boolean }) {
   const { trace, state, keys, send, store, tell } = useNow(), back = useRef<Element | null>(null);
   useEffect(() => { document.documentElement.dataset['theme'] = state.theme; }, [state.theme]);
   useEffect(() => { if (!state.playing) return; const timer = setInterval(() => send({ do: 'tick' }), PACE[state.unit]); return () => clearInterval(timer); }, [state.playing, state.unit, send]);
@@ -58,7 +58,7 @@ function Window() {
       if (target.matches('button:focus-visible') && (ev.key === 'Enter' || ev.key === ' ')) return;
       if (target.matches('input')) return;
       if (ev.key === 'g' && now.view === 'code') { ev.preventDefault(); document.getElementById('find')?.focus(); return; }
-      if (ev.key === 'y') { ev.preventDefault(); void copy(commandOf(trace, now.case), 'Command copied', tell); hit('y'); return; }
+      if (ev.key === 'y') { ev.preventDefault(); void copy(commandNow(trace, now).text, 'Command copied', tell); hit('y'); return; }
       const acts: { [key: string]: Act } = { 1: { do: 'view', view: 'messages' }, 2: { do: 'view', view: 'code' }, 3: { do: 'view', view: 'compare' }, ArrowDown: { do: 'resize', by: 1 }, ArrowUp: { do: 'resize', by: -1 }, ArrowRight: { do: 'step', by: 1 }, ArrowLeft: { do: 'step', by: -1 }, ' ': { do: now.playing ? 'pause' : 'play' }, f: { do: 'last' }, End: { do: 'last' }, Home: { do: 'first' }, j: { do: 'neighbour', by: 1 }, k: { do: 'neighbour', by: -1 }, i: { do: 'explain' }, b: { do: 'side', narrow: narrow() }, t: { do: 'theme' }, '?': { do: 'over', what: 'help' }, '/': { do: 'over', what: 'palette' } };
       const name = named.get(ev.key), act = name === undefined ? Object.hasOwn(acts, ev.key) ? acts[ev.key] : undefined : { do: 'cycle' as const, name };
       if (!act) return;
@@ -70,19 +70,22 @@ function Window() {
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [keys, send, store, trace, tell]);
+  const warns = opened && trace.secrets;
   return <>
+    {warns && <p className="secrets top" role="note"><b>This file holds the secrets of its runs.</b> Whoever has it can read every secret and nonce in it, so do not pass it on.</p>}
     <div className={`app${state.side ? '' : ' noside'}${state.pin ? ' pinside' : ''}`} data-view={state.view} inert={state.over !== null} onClick={ev => { if (ev.detail) (ev.target as Element).closest('button')?.blur(); }}>
       <Head /><Side />
       <main className={state.explain && state.view !== 'compare' ? 'panel' : 'panel noinsp'}><div className="view">{state.view === 'messages' ? <Messages /> : state.view === 'code' ? <CodeView /> : <Compare />}</div><aside className="insp" aria-label="Explanation">{state.view === 'code' && state.goal === null && !state.missing ? <Instruction /> : <Explain />}</aside></main>
       <Dock />
     </div>
-    <p className="secrets">{trace.secrets ? <><b>This page holds the secrets of this run.</b> Do not share it. For a file without them, use <span className="mono">milkybar debug {trace.files[0]!.path} --out trace.json</span></> : 'This file leaves out secrets, and the values of every run but the honest one.'}</p>
+    {warns || <p className="secrets">{trace.secrets ? <><b>This page holds the secrets of this run.</b> Do not share it. For a file without them, use <span className="mono">milkybar debug {fileWord(trace)} --out trace.json</span></> : 'This file leaves out secrets, and the values of every run but the honest one.'}</p>}
     <Over />
   </>;
 }
 
-export function App({ trace, store }: { trace: Trace; store: Store }) {
+/** `opened` tells that the trace is from a file and not from a run of this command. */
+export function App({ trace, store, opened }: { trace: Trace; store: Store; opened: boolean }) {
   const [toast, setToast] = useState(''), timer = useRef(0);
   const world = useMemo(() => ({ ...factsOf(trace), store, tell(text: string) { setToast(text); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 1800); } }), [trace, store]);
-  return <WorldContext value={world}><Window />{toast && <div className="toast" role="status">{toast}</div>}</WorldContext>;
+  return <WorldContext value={world}><Window opened={opened} />{toast && <div className="toast" role="status">{toast}</div>}</WorldContext>;
 }

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from '../trace/format.ts';
-import { inksOf, keptSecret, keysOf, listed, playOf, rowsOf, sentName, titleOf, verdictOf } from './model.ts';
+import { endStory } from '../explain/story.ts';
+import { commandOf, fileWord, flagsOf, inksOf, keptSecret, keysOf, listed, playOf, rowsOf, sentName, titleOf, verdictOf } from './model.ts';
 import { initial, reduce, type Act, type State } from './store.ts';
 
 const read = (name: string) => parse(readFileSync(`fixtures/${name}.json`, 'utf8'));
@@ -43,6 +44,15 @@ test('the switches lead to the attack, and to the case without its last change',
   assert.equal(reduce(schnorr, without, { do: 'move', name: 's', to: 'alter' }).case, start.case);
 });
 
+test('an attack that changes nothing does not look like listening alone', () => {
+  const t = read('diffie_hellman'), n = t.cases.findIndex(c => c.moves === null && t.goals[c.goals[0]!]!.text.endsWith(' forward'));
+  assert.deepEqual([titleOf(t, n), verdictOf(t, n).text], ['No message changed', 'Forward secrecy violated']);
+  const { head, parts } = endStory(t, n, playOf(t, t.cases[n]!.run, 0)), said = parts.flatMap(p => p.text).join(' ');
+  assert.equal(head, 'Alice.shared_a does not survive a later leak');
+  assert.match(said, /changed no message.*leaks later/s);
+  assert.doesNotMatch(said, /Nothing in this session/);
+});
+
 test('dropping a message lets go of a change to one that is then never sent', () => {
   const s = after(schnorr, { do: 'move', name: 'R', to: 'drop' });
   assert.equal(titleOf(schnorr, s.case), 'Drop R');
@@ -79,6 +89,19 @@ test('a sent value is public although its own copy has a secret label', () => {
   const { session, held } = playOf(t, 0, 0);
   assert.deepEqual(held.get(s)?.value, session.transfers[3]!.sent);
   assert.deepEqual([keptSecret(t, session, s), keptSecret(t, session, x)], [false, true]);
+});
+
+test('a command to copy holds no text of a trace that a shell could run', () => {
+  for (const name of ['x; echo hi', '$(id)', '`id`', "a'b", '--drop', 'a & calc', 'a|b', 'a b', '%PATH%', '’; id']) {
+    assert.equal(flagsOf([{ name, move: 'alter' }]), ' --tamper NAME', name);
+  }
+  assert.equal(flagsOf([{ name: 'tag_b', move: 'drop' }, { name: 'größe', move: 'alter' }]), ' --drop tag_b --tamper größe');
+  const file = (path: string) => fileWord({ ...schnorr, files: [{ path, text: null }] });
+  for (const path of ['x; echo hi.mb', '$(id).mb', '`id`.mb', "a'b.mb", 'a & calc.mb', '~/a.mb', '%PATH%.mb', '’; id.mb']) assert.equal(file(path), 'FILE.mb', path);
+  assert.deepEqual(['../a/b-c.mb', '--drop.mb', 'my file.mb', '-my file.mb'].map(file), ['../a/b-c.mb', './--drop.mb', "'my file.mb'", "'./-my file.mb'"]);
+  const attack = schnorr.cases.findIndex(c => c.moves === null), altered = schnorr.cases.findIndex(c => c.moves?.length === 1);
+  assert.equal(commandOf(schnorr, attack), 'milkybar scan schnorr.mb');
+  assert.match(commandOf(schnorr, altered), /^milkybar run schnorr\.mb --(tamper|drop) \w+$/);
 });
 
 test('a change that only the check across roles catches is not called rejected', () => {

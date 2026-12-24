@@ -1,5 +1,6 @@
 // usage: node build.mjs            writes dist/debugger.html, the page that the CLI embeds
-//        node build.mjs TRACE OUT  also writes a page with a trace in it, as the CLI does
+//        node build.mjs TRACE OUT [file]  also writes a page with a trace in it, as the CLI does
+//                                         for a run, or for a file that it opens
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { build } from 'esbuild';
@@ -28,7 +29,7 @@ ${licences}
 </head>
 <body>
 <div id="root"></div>
-<script type="application/json" id="trace">/*TRACE*/</script>
+<script type="application/json" id="trace" data-from="run">/*TRACE*/</script>
 <script>${script}</script>
 </body>
 </html>
@@ -38,5 +39,5 @@ mkdirSync('dist', { recursive: true });
 writeFileSync('dist/debugger.html', page);
 console.log(`dist/debugger.html ${Buffer.byteLength(page)} bytes`);
 
-const [trace, out] = process.argv.slice(2);
-if (trace && out) writeFileSync(out, page.replace('/*TRACE*/', () => text(trace).trim().replaceAll('<', '\\u003c')));
+const [trace, out, from = 'run'] = process.argv.slice(2);
+if (trace && out) writeFileSync(out, page.replace('data-from="run">/*TRACE*/', () => `data-from="${from}">${text(trace).trim().replaceAll('<', '\\u003c')}`));
