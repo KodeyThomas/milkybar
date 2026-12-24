@@ -124,7 +124,7 @@ protocol NoChallenge {
 - **Good randomness is assumed.** Every `HOLDS` assumes that random draws of at least 128 bits can't be guessed.
 - **Timing on hardware isn't established.** Use test keys, not live ones. [What has been checked](docs/single-language/12a-known-limitations.md#timing-on-hardware).
 
-The full model is in the [attack engine reference](crates/milkybar-core/src/attack/README.md).
+The [attack engine reference](crates/milkybar-core/src/attack/README.md#what-the-search-covers-today) has the finer points.
 
 ## Read on
 
