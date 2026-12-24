@@ -8,6 +8,8 @@ exec(text[text.index("class Program:"):text.index("def compared(")])
 PROTOCOL = open(os.path.join(ROOT, "examples/checks/paired_echo.mb")).read()
 
 def cap():
+    if sys.platform != "linux":
+        return
     resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
     resource.setrlimit(resource.RLIMIT_CPU, (40, 45))
 
@@ -16,15 +18,15 @@ def run(binary, args, cwd):
     return p.returncode, p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace")
 
 def place(site):
-    return site and (site["path"], site["start"], site["end"])
+    return site and (site.get("path"), site.get("start"), site.get("end"))
 
 def finding(d):
     """All that a finding says but for the names of the parts on its way."""
-    sinks = tuple((r["message"].rsplit(" -> ", 1)[-1], place(r)) for r in d["related"])
-    return d["code"], d["severity"], d["message"], place(d["site"]), d["stage"], d["help"], sinks
+    sinks = tuple((r["message"].rsplit(" -> ", 1)[-1], place(r)) for r in d.get("related") or ())
+    return d.get("code"), d.get("severity"), d.get("message"), place(d.get("site")), d.get("stage"), d.get("help"), sinks
 
 def way(d):
-    return tuple(r["message"] for r in d["related"])
+    return tuple(r["message"] for r in d.get("related") or ())
 
 def check(binary, path, cwd):
     code, out, _ = run(binary, ["check", "--json", path], cwd)
@@ -44,11 +46,11 @@ def record(binary, name, source, root):
     with tempfile.TemporaryDirectory() as out:
         code, a, b = run(binary, ["--root", root, "--source", source, "--out", os.path.join(out, "c.json"), "--engine-binary", "/bin/true", "--commit", "0" * 40, "--budget", "1"], root)
         text = (a + b).replace(out, "OUT")
-        count = re.search(r"not clean \((\d+) diagnostic", text)
+        count = re.search(r"(\d+) diagnostic", text)
         return code, text, count and int(count[1])
 
 with tempfile.TemporaryDirectory() as d:
-    files = subprocess.run(["git", "ls-files", "*.mb"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    files = subprocess.run(["git", "ls-files", "*.mb"], cwd=ROOT, capture_output=True, text=True).stdout.split()[: int(os.environ.get("FILES", 100_000))]
     jobs = [("tracked " + f, f, ROOT) for f in files]
     recorded = [("tracked " + f, f, ROOT) for f in files]
     for held in (((127, "a"), (128, "b"), (129, "a")), ((127, "a"), (130, "b"))):
@@ -56,7 +58,8 @@ with tempfile.TemporaryDirectory() as d:
             name = f"callers{len(held)}_{'_'.join(which)}.mb"
             open(os.path.join(d, name), "w").write(two(which, held))
             jobs.append((name, name, d))
-    for seed in range(500_000, 502_000):
+    LAST = int(os.environ.get("LAST", 502_000))
+    for seed in range(500_000, LAST):
         source = Program(seed).text()
         open(os.path.join(d, f"r{seed}.mb"), "w").write(source)
         jobs.append((f"random {seed}", f"r{seed}.mb", d))
@@ -101,12 +104,14 @@ with tempfile.TemporaryDirectory() as d:
         name, path, cwd = job
         return name, record(OLD + "-record", name, path, cwd), record(NEW + "-record", name, path, cwd)
     print("== milkybar-record")
-    kinds, changed = collections.Counter(), []
+    kinds, texts, changed = collections.Counter(), collections.Counter(), []
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for name, old, new in pool.map(both, recorded):
             kind = name.split()[0]
-            kinds[kind, "refused as not clean" if old[2] else "other refusal" if old[0] else "recorded"] += 1
-            kinds[kind, "not clean, count above 1"] += bool(old[2] and old[2] > 1)
+            kinds[kind, "refused with a count" if old[2] else "other refusal" if old[0] else "recorded"] += 1
+            kinds[kind, "count above 1"] += bool(old[2] and old[2] > 1)
+            texts[kind, re.sub(r"\d+", "N", old[1].strip().split("\n")[0])[:110]] += 1
             if old != new: changed.append((name, old[0], old[2], new[0], new[2]))
     for key, n in sorted(kinds.items()): print(*key, n)
+    for key, n in texts.most_common(12): print("  ", n, *key)
     print(len(changed), "with another exit code, text or count", changed[:12])
