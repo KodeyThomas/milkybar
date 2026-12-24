@@ -1,0 +1,331 @@
+// Explained in docs/reference/shared-expenses.md. scripts/gen-expenses-vectors.py computes the
+// expected splits, payments and messages.
+import "std/algebra.mb" as algebra;
+import "std/rational.mb" as rational;
+
+type Cents = distinct u32;
+type Balance = distinct i64;
+type Share = rational::Rational<i32>;
+
+struct Bill { amount: Cents, shares: [Share; 3] }
+struct Statement { owes: [Cents; 3], pays: [Cents; 3] }
+
+enum SplitError { NegativeShare, NotWhole }
+
+const ANA: u64 = 0;
+const BEN: u64 = 1;
+const CEM: u64 = 2;
+
+fn share(n: i32, d: i32) -> Share {
+    let none: Vec<Share, 1> = Vec::empty();
+    return match Share::new(n, d) {
+        Result::Ok(q) => q,
+        Result::Err(e) => none[0]
+    };
+}
+
+fn sum<const N: usize>(shares: [Share; N]) -> Result<Share, algebra::ArithmeticError> {
+    let mut so_far = Share::new(0, 1);
+    for i in 0..N {
+        so_far = match so_far {
+            Result::Ok(q) => Share::add(q, shares[i]),
+            Result::Err(e) => Result::Err(e)
+        };
+    }
+    return so_far;
+}
+
+fn larger(a: Share, b: Share) -> bool {
+    let left = (Share::numerator(a) as i64) * (Share::denominator(b) as i64);
+    let right = (Share::numerator(b) as i64) * (Share::denominator(a) as i64);
+    return left > right;
+}
+
+fn split<const N: usize>(amount: Cents, shares: [Share; N]) -> Result<[Cents; N], SplitError> {
+    for i in 0..N {
+        if Share::numerator(shares[i]) < 0 {
+            return Result::Err(SplitError::NegativeShare);
+        }
+    }
+    if sum(shares) != Share::new(1, 1) {
+        return Result::Err(SplitError::NotWhole);
+    }
+
+    let mut parts = [Cents(0); N];
+    let mut remainders = shares;
+    let mut left_over = amount.value;
+    for i in 0..N {
+        let d = Share::denominator(shares[i]) as u64;
+        let exact = (amount.value as u64) * (Share::numerator(shares[i]) as u64);
+        parts[i] = Cents((exact / d) as u32);
+        remainders[i] = share((exact % d) as i32, d as i32);
+        left_over = left_over - parts[i].value;
+    }
+
+    for i in 0..N {
+        let mut ahead = 0u32;
+        for j in 0..N {
+            let tie = remainders[j] == remainders[i];
+            if larger(remainders[j], remainders[i]) || (tie && j < i) {
+                ahead = ahead + 1;
+            }
+        }
+        if ahead < left_over {
+            parts[i] = Cents(parts[i].value + 1);
+        }
+    }
+    return Result::Ok(parts);
+}
+
+fn parts(bill: Bill) -> [Cents; 3] {
+    let found = split(bill.amount, bill.shares);
+    let accepted = match found {
+        Result::Ok(p) => true,
+        Result::Err(e) => false
+    };
+    assert accepted;
+    return match found {
+        Result::Ok(p) => p,
+        Result::Err(e) => [Cents(0); 3]
+    };
+}
+
+fn debts(bills: [Bill; 3]) -> [[Cents; 3]; 3] {
+    let mut owed = [[Cents(0); 3]; 3];
+    for payer in 0..3 {
+        let share_of = parts(bills[payer]);
+        for debtor in 0..3 {
+            owed[debtor][payer] = share_of[debtor];
+        }
+    }
+    return owed;
+}
+
+fn payments(owed: [[Cents; 3]; 3]) -> [[Cents; 3]; 3] {
+    let mut paid = [[Cents(0); 3]; 3];
+    for from in 0..3 {
+        for to in 0..3 {
+            paid[from][to] = Cents(saturating_sub(owed[from][to].value, owed[to][from].value));
+        }
+    }
+    return paid;
+}
+
+fn balances(bills: [Bill; 3], paid: [[Cents; 3]; 3]) -> [Balance; 3] {
+    let owed = debts(bills);
+    let mut open = [Balance(0); 3];
+    for i in 0..3 {
+        let mut value = bills[i].amount.value as i64;
+        for j in 0..3 {
+            value = value - (owed[i][j].value as i64);
+            value = value + (paid[i][j].value as i64) - (paid[j][i].value as i64);
+        }
+        open[i] = Balance(value);
+    }
+    return open;
+}
+
+fn settled(bills: [Bill; 3], paid: [[Cents; 3]; 3]) -> bool {
+    return balances(bills, paid) == [Balance(0); 3];
+}
+
+fn statement(bills: [Bill; 3], who: u64) -> Statement {
+    let owed = debts(bills);
+    return Statement { owes: owed[who], pays: payments(owed)[who] };
+}
+
+fn agreed(bills: [Bill; 3], said: [Statement; 3]) -> bool {
+    for who in 0..3 {
+        if said[who] != statement(bills, who) {
+            return false;
+        }
+    }
+    return settled(bills, [said[ANA].pays, said[BEN].pays, said[CEM].pays]);
+}
+
+fn groceries_bill() -> Bill {
+    return Bill { amount: Cents(10_000), shares: [share(1, 3), share(1, 3), share(1, 3)] };
+}
+
+fn dinner_bill() -> Bill {
+    return Bill { amount: Cents(8_645), shares: [share(1, 2), share(1, 3), share(1, 6)] };
+}
+
+fn power_bill() -> Bill {
+    return Bill { amount: Cents(5_000), shares: [share(2, 7), share(2, 7), share(3, 7)] };
+}
+
+fn three_bills() -> [Bill; 3] {
+    return [groceries_bill(), dinner_bill(), power_bill()];
+}
+
+protocol SettleUp {
+    role Ana { let groceries = groceries_bill(); }
+    role Ben { let dinner = dinner_bill(); }
+    role Cem { let power = power_bill(); }
+
+    step show_bills {
+        Ana -> Ben: groceries;
+        Ana -> Cem: groceries;
+        Ben -> Ana: dinner;
+        Ben -> Cem: dinner;
+        Cem -> Ana: power;
+        Cem -> Ben: power;
+    }
+
+    step settle {
+        Ana { let ana_says = statement([groceries, dinner, power], ANA); }
+        Ben { let ben_says = statement([groceries, dinner, power], BEN); }
+        Cem { let cem_says = statement([groceries, dinner, power], CEM); }
+        Ana -> Ben: ana_says;
+        Ana -> Cem: ana_says;
+        Ben -> Ana: ben_says;
+        Ben -> Cem: ben_says;
+        Cem -> Ana: cem_says;
+        Cem -> Ben: cem_says;
+    }
+
+    verify Ana { assert agreed([groceries, dinner, power], [ana_says, ben_says, cem_says]); }
+    verify Ben { assert agreed([groceries, dinner, power], [ana_says, ben_says, cem_says]); }
+    verify Cem { assert agreed([groceries, dinner, power], [ana_says, ben_says, cem_says]); }
+}
+
+test "a split gives the leftover cents to the largest remainders" {
+    let bills = three_bills();
+    assert parts(bills[ANA]) == [Cents(3334), Cents(3333), Cents(3333)];
+    assert parts(bills[BEN]) == [Cents(4322), Cents(2882), Cents(1441)];
+    assert parts(bills[CEM]) == [Cents(1429), Cents(1428), Cents(2143)];
+}
+
+test "a share of zero, four flatmates and the largest numbers" {
+    let half = share(1, 2);
+    let without_ben = split(Cents(1_001), [half, share(0, 1), half]);
+    assert without_ben == Result::Ok([Cents(501), Cents(0), Cents(500)]);
+    let four = split(Cents(9_999), [share(1, 10), share(2, 10), share(3, 10), share(4, 10)]);
+    assert four == Result::Ok([Cents(1000), Cents(2000), Cents(3000), Cents(3999)]);
+    let d = 2_147_483_647i32;
+    let shares = [share(1_000_000_007, d), share(715_827_882, d), share(431_655_758, d)];
+    let largest = split(Cents(4_294_967_295), shares);
+    assert largest == Result::Ok([Cents(2_000_000_015), Cents(1_431_655_764), Cents(863_311_516)]);
+}
+
+test "shares that are negative or not a whole are refused" {
+    let third = share(1, 3);
+    assert split(Cents(100), [third, third, share(1, 4)]) == Result::Err(SplitError::NotWhole);
+    assert split(Cents(100), [third, third, share(1, 2)]) == Result::Err(SplitError::NotWhole);
+    let refund = split(Cents(100), [share(3, 2), share(-1, 2)]);
+    assert refund == Result::Err(SplitError::NegativeShare);
+    let too_fine = split(Cents(100), [share(1, 2_147_483_647), share(1, 2_147_483_646)]);
+    assert too_fine == Result::Err(SplitError::NotWhole);
+}
+
+test "three bills are settled with three payments" {
+    let bills = three_bills();
+    let nothing = [[Cents(0); 3]; 3];
+    assert balances(bills, nothing) == [Balance(915), Balance(1002), Balance(-1917)];
+    let mut paid = nothing;
+    paid[ANA][BEN] = Cents(989);
+    paid[CEM][ANA] = Cents(1904);
+    paid[CEM][BEN] = Cents(13);
+    assert payments(debts(bills)) == paid;
+    assert settled(bills, paid);
+}
+
+test "one payer gets back all but their own share" {
+    let mut bills = three_bills();
+    bills[CEM] = bills[ANA];
+    bills[ANA].amount = Cents(0);
+    bills[BEN].amount = Cents(0);
+    let mut paid = [[Cents(0); 3]; 3];
+    paid[ANA][CEM] = Cents(3334);
+    paid[BEN][CEM] = Cents(3333);
+    assert payments(debts(bills)) == paid;
+}
+
+test "one cent too little leaves a debt" {
+    let bills = three_bills();
+    let mut paid = payments(debts(bills));
+    paid[CEM][BEN] = Cents(12);
+    assert balances(bills, paid) == [Balance(0), Balance(1), Balance(-1)];
+    assert !settled(bills, paid);
+}
+
+test "a change of fractions that changes no cent goes unnoticed" {
+    let own = three_bills();
+    let mut altered = own;
+    altered[BEN].shares = [share(4322, 8645), share(2882, 8645), share(1441, 8645)];
+    assert altered != own;
+    let said = [statement(altered, ANA), statement(own, BEN), statement(altered, CEM)];
+    assert agreed(altered, said) && agreed(own, said);
+}
+
+test "a bill is read only in its one encoding" {
+    let sent: [u8; 28] = b"\x00\x00\x21\xc5\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00\x06";
+    assert algebra::Codec::encode(dinner_bill()) == Option::Some(sent);
+    assert algebra::Codec::decode(sent) == Option::Some(dinner_bill());
+    let mut two_quarters = sent;
+    two_quarters[7] = 2;
+    two_quarters[11] = 4;
+    let refused: Option<Bill> = algebra::Codec::decode(two_quarters);
+    assert refused == Option::None;
+}
+
+enum Weight { Zero, One, Two, Three }
+
+fn weight(w: Weight) -> i32 {
+    return match w {
+        Weight::Zero => 0,
+        Weight::One => 1,
+        Weight::Two => 2,
+        Weight::Three => 3
+    };
+}
+
+property no_fairer_split(amount: u8, a: Weight, b: Weight, c: Weight)
+    where weight(a) + weight(b) + weight(c) > 0
+{
+    let weights = [weight(a), weight(b), weight(c)];
+    let whole = weights[0] + weights[1] + weights[2];
+    let shares = [share(weights[0], whole), share(weights[1], whole), share(weights[2], whole)];
+    let found = parts(Bill { amount: Cents(amount as u32), shares: shares });
+    assert found[0].value + found[1].value + found[2].value == amount as u32;
+
+    let mut errors = [0i32; 3];
+    for i in 0..3 {
+        errors[i] = (found[i].value as i32) * whole - (amount as i32) * weights[i];
+        assert -whole < errors[i] && errors[i] < whole;
+    }
+    for i in 0..3 {
+        for j in 0..3 {
+            let gap = errors[i] - errors[j];
+            assert gap < whole || (gap == whole && i < j);
+        }
+    }
+}
+
+property only_whole_shares_are_accepted(a: i8, b: i8) {
+    let found = split(Cents(100), [share(a as i32, 12), share(b as i32, 12)]);
+    let accepted = match found {
+        Result::Ok(p) => true,
+        Result::Err(e) => false
+    };
+    assert accepted == (a >= 0 && b >= 0 && (a as i32) + (b as i32) == 12);
+}
+
+property every_debt_is_settled(groceries: u8, dinner: u8) where groceries < 32 && dinner < 32 {
+    let mut bills = three_bills();
+    bills[ANA].amount = Cents(groceries as u32);
+    bills[BEN].amount = Cents(dinner as u32);
+    bills[CEM].amount = Cents(10);
+    assert settled(bills, payments(debts(bills)));
+}
+
+property an_altered_dinner_is_noticed(sent: u8, received: u8) where sent < 16 && received < 16 {
+    let mut own = three_bills();
+    own[BEN].amount = Cents(sent as u32);
+    let mut altered = own;
+    altered[BEN].amount = Cents(received as u32);
+    let said = [statement(altered, ANA), statement(own, BEN), statement(altered, CEM)];
+    let nobody_objects = agreed(altered, said) && agreed(own, said);
+    assert nobody_objects == (sent == received);
+}

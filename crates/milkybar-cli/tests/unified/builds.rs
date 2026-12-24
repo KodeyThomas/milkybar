@@ -1056,3 +1056,29 @@ fn damaged_artifacts_from_earlier_compilers_never_run() {
         fs::remove_dir_all(ws.0.join("copy")).unwrap();
     }
 }
+
+#[test]
+fn flatmates_settle_alike_from_source_and_from_a_build() {
+    let ws = Workspace::new("expenses");
+    ws.write("expenses.mb", &example("expenses.mb"));
+    ws.passes("build expenses.mb --out o");
+    let both = |fault: &str| {
+        let [source, build] = ["expenses.mb", "o/SettleUp"]
+            .map(|program| session(&ws, "", &format!("run {program} --seed {SEED}{fault}")));
+        assert_eq!(build, source, "{fault}");
+        source.0
+    };
+    let honest = both("");
+    assert_eq!(honest.matches(": PASS").count(), 3, "{honest}");
+    for sent in [
+        "groceries",
+        "dinner",
+        "power",
+        "ana_says",
+        "ben_says",
+        "cem_says",
+    ] {
+        let altered = both(&format!(" --tamper {sent}"));
+        assert!(altered.contains(": FAIL"), "{sent}: {altered}");
+    }
+}
