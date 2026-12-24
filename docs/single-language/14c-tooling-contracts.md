@@ -26,10 +26,10 @@ No flag chooses a language revision for a single source file. The compiler reads
 | `check FILE` | `--all`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | [JSONL v2](#jsonl-v2-records) |
 | `test FILE` | `--interpreter`, `--fuel N`, `--mem N`, `--depth N`, `--max-cases N`, `--samples N`, `--sampler ID`, `--seed HEX`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `build FILE --out DIR` | `--entry NAME`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 and a [build directory](#publish-and-load-a-build) |
-| `run FILE` or `run BUILD` | `--seed HEX`, `--tamper VAR`, `--drop VAR`, `--trace`, `--full-values`, `--events FILE`, `--event-limit N`, `--policy P`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
+| `run FILE` or `run BUILD` | `--seed HEX`, `--tamper VAR`, `--drop VAR`, `--trace`, `--dangerously-allow-secrets`, `--full-values`, `--events FILE`, `--event-limit N`, `--policy P`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `debug FILE` | None | Local debugger page opened in the default browser |
 | `debug FILE --out TRACE.json` | None | [`milkybar-debug-1`](../../crates/milkybar-cli/README.md#milkybar-debug) in `TRACE.json` |
-| `scan FILE` | `--json`, `--engine ast\|vm\|both`, `--budget N`, `--seed HEX`, `--no-confirm-vm`, `--full-values`, `--gas-detail`, `--profile P`, `--gas N` | [One object for each goal](#read-scan-results) |
+| `scan FILE` | `--json`, `--engine ast\|vm\|both`, `--budget N`, `--seed HEX`, `--no-confirm-vm`, `--dangerously-allow-secrets`, `--full-values`, `--gas-detail`, `--profile P`, `--gas N` | [One object for each goal](#read-scan-results) |
 | `audit FILE` | `--stdin-filename PATH`, `--project FILE` | None |
 | `inspect FILE --ir` | `--stdin-filename PATH`, `--project FILE` | None |
 | `fuzz FILE` | `--role R`, `--iterations N`, `--seed HEX` (64 bits), `--replay SCRIPT`, `--unchecked`, `--profile P`, `--gas N` | None |
@@ -39,7 +39,7 @@ No flag chooses a language revision for a single source file. The compiler reads
 | `lower ct FILE` | `--entry NAME`, `--secret-arg NAME`, `--arg NAME=VALUE`, `--samples N`, `--seed N`, `--bytes-arg NAME=K`, `--bytes-result K`, and the profile flags of `lower exec` | None |
 | `explain CODE` | None | None |
 
-The command definitions are in [flags.rs](../../crates/milkybar-cli/src/flags.rs). Some flags depend on others: `check` takes `--profile`, `--gas` and `--contracts` only with `--all`, `--event-limit` and `--policy` need `--events`, and a finished build refuses `--profile`, `--gas`, `--contracts` and `--trace`.
+The command definitions are in [flags.rs](../../crates/milkybar-cli/src/flags.rs). Some flags depend on others: `check` takes `--profile`, `--gas` and `--contracts` only with `--all`, `--event-limit` and `--policy` need `--events`, `run --dangerously-allow-secrets` needs `--trace`, and a finished build refuses `--profile`, `--gas`, `--contracts` and `--trace`.
 
 A [project file](11a-project.md) sets the root, entry, profile and output directory, so `--project` refuses those options. `--json` needs exactly one target ([O10–O12](SPEC.md#project-files)).
 

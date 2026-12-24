@@ -11,6 +11,7 @@ use common::{protocol_files, repo_root, run_at_repo_root, text};
 use frozen::{Frozen, Record};
 
 const SEED: &str = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+const ALLOW: &str = "--dangerously-allow-secrets";
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
 
 fn run(args: &[&str]) -> (i32, String, String) {
@@ -96,7 +97,7 @@ fn same_runs(frozen: &Frozen, name: &str) -> usize {
     let run = |options: &[&str]| run(&[&["run", file, "--seed", SEED], options].concat());
     let kept = |what: &str| frozen.get(what).unwrap_or_else(|e| panic!("{e}"));
     let honest = kept(&format!("{name} --trace"));
-    let (code, shown, gas) = run(&["--trace"]);
+    let (code, shown, gas) = run(&["--trace", ALLOW]);
     assert_eq!(honest.exit, code, "{name}: {gas}");
     if honest.lines.is_empty() {
         assert_eq!(shown, "", "{name}");
@@ -109,7 +110,7 @@ fn same_runs(frozen: &Frozen, name: &str) -> usize {
     for var in &names {
         let what = format!("{name} --trace --tamper {var}");
         let tampered = kept(&what);
-        let (code, shown, errors) = run(&["--trace", "--tamper", var]);
+        let (code, shown, errors) = run(&["--trace", ALLOW, "--tamper", var]);
         assert_eq!(tampered.exit, code, "{what}: {errors}");
         assert!(shown.contains("(TAMPERED, sent "), "{what}: {errors}");
         same_session(&what, tampered, &shown);

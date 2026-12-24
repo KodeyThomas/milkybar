@@ -176,7 +176,10 @@ impl<'p> Domain<'p> {
     }
 }
 
-/// Names each input with its value, as in `x = 11, b = true`, or with `<secret>` in place of
+/// What a report shows in place of a secret value.
+pub const HIDDEN: &str = "<secret>";
+
+/// Names each input with its value, as in `x = 11, b = true`, or with [`HIDDEN`] in place of
 /// every value labelled `secret`.
 pub fn describe(
     params: &[(String, Type)],
@@ -205,7 +208,7 @@ fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef]
     while let Some(next) = open.pop() {
         match next {
             Shown::Text(text) => out.push_str(text),
-            Shown::Value(Some(Label::Secret), ..) => out.push_str("<secret>"),
+            Shown::Value(Some(Label::Secret), ..) => out.push_str(HIDDEN),
             Shown::Value(_, ty, value) => {
                 let mut parts = show_whole(out, ty, structs, value);
                 parts.reverse();

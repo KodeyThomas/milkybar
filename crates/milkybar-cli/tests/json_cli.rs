@@ -40,7 +40,8 @@ fn snapshots() {
     let bless = std::env::var_os("MILKYBAR_BLESS").is_some();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/attack_json");
     for &(file, exit) in CASES {
-        let (code, out) = attack(file, &["--no-confirm-vm"], &[]);
+        let every_value = ["--no-confirm-vm", "--dangerously-allow-secrets"];
+        let (code, out) = attack(file, &every_value, &[]);
         assert_eq!(code, exit, "{file}: {out}");
         out.lines().for_each(|line| goal(line, "disabled"));
         let stem = Path::new(file).file_stem().unwrap().to_str().unwrap();
@@ -130,7 +131,8 @@ fn arr(v: &Json) -> &[Json] {
 fn value(v: &Json) {
     let s = text(v);
     assert!(
-        s.split_once('(').is_some_and(|(kind, _)| !kind.is_empty()) && s.ends_with(')'),
+        s == "<secret>"
+            || s.split_once('(').is_some_and(|(kind, _)| !kind.is_empty()) && s.ends_with(')'),
         "not a value: {s}"
     );
 }

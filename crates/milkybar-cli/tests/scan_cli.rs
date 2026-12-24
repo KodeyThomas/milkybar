@@ -3,6 +3,7 @@ mod common;
 use common::{run_at_repo_root, temp_path, text};
 
 const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+const ALLOW: &str = "--dangerously-allow-secrets";
 
 #[test]
 fn scan_reports_every_verdict_in_text_and_json() {
@@ -268,9 +269,10 @@ fn a_scan_prints_what_the_legacy_scan_printed() {
             notes.as_str(),
         ),
     ] {
-        let scan = Scan::unified(LOGIN, extra);
+        let scan = Scan::unified(LOGIN, &[extra, &[ALLOW]].concat());
         assert_eq!(scan.code, Some(2), "{extra:?}");
-        assert_eq!(scan.stderr, format!("{seed}{notes}"), "{extra:?}");
+        let warning = format!("warning: {ALLOW} prints every secret of this run\n");
+        assert_eq!(scan.stderr, format!("{warning}{seed}{notes}"), "{extra:?}");
         assert_eq!(
             without_artifact(&scan.stdout),
             without_artifact(&legacy_scan(recorded)),
@@ -541,7 +543,7 @@ fn c105_a_misplaced_draw_is_analysed_where_it_is_written() {
         let path = temp_path("scan", "draw.mb");
         std::fs::write(&path, &source).unwrap();
         let file = path.to_str().unwrap();
-        let scan = Scan::of(&[file, "--json", "--no-confirm-vm"]);
+        let scan = Scan::of(&[file, "--json", "--no-confirm-vm", ALLOW]);
         let on_the_vm = Scan::of(&[file, "--engine", "vm"]);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(scan.stdout.trim_end(), recorded.next().unwrap(), "{source}");

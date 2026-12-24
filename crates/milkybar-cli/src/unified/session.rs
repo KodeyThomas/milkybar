@@ -8,6 +8,7 @@ use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{counter::is_increment, encodes_operand, failing_operation};
+use milkybar_lang::property::HIDDEN;
 use milkybar_lang::value::Value;
 use milkybar_lang::{Diagnostic, SourceMap, Span, U256};
 use milkybar_lower::{Manifest, RejectTag, Sites, source_trap};
@@ -21,6 +22,7 @@ use rand_core::RngCore;
 
 use super::report::{Finding, Status};
 use super::{blamed, called_from, has_open_calls};
+use crate::secrets::is_secret;
 
 pub struct Entry<'a> {
     pub manifest: &'a Manifest,
@@ -62,6 +64,8 @@ pub struct Request {
     pub seed: Option<[u8; 32]>,
     pub faults: Vec<Fault>,
     pub trace: bool,
+    /// Whether the trace shows secrets.
+    pub allows_secrets: bool,
     pub full_values: bool,
 }
 
@@ -371,13 +375,15 @@ pub fn call(
 }
 
 impl Runnable<'_> {
-    /// Runs a session, whose transcript shows the bindings of the roles of `traced`.
+    /// Runs a session, whose transcript shows the bindings of the roles of `traced`. Their secrets
+    /// are hidden unless it `allows_secrets`.
     pub fn run(
         &self,
         profile: &Profile,
         seed: Option<[u8; 32]>,
         faults: &Faults,
         traced: Option<&Direct>,
+        allows_secrets: bool,
     ) -> Run {
         let mut stream = (seed.is_some() || !self.draw_lens.is_empty())
             .then(|| Sha256CtrDrbg::new(crate::resolve_seed(seed)));
@@ -409,7 +415,7 @@ impl Runnable<'_> {
         let ran = (self.schedule).run(&mut execute, &malformed, &wanted, &mut draws, deliver);
         match ran {
             Ok(session) => Run {
-                transcript: self.transcript(&session, traced),
+                transcript: self.transcript(&session, traced, allows_secrets),
                 gas,
                 troubles: self.troubles(session),
             },
@@ -440,6 +446,7 @@ impl Runnable<'_> {
         &self,
         session: &Session<(Box<Call>, RejectTag)>,
         traced: Option<&Direct>,
+        allows_secrets: bool,
     ) -> String {
         let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let mut out = format!("protocol {}\n", self.protocol);
@@ -470,10 +477,18 @@ impl Runnable<'_> {
                 let Some(state) = &session.states[role] else {
                     continue;
                 };
-                let mut bindings = direct.bindings(role, state);
+                let labels = &self.schedule.roles[role].labels;
+                let bindings = direct.bindings(role, state).into_iter().enumerate();
+                let mut bindings: Vec<_> = bindings
+                    .map(|(at, (name, value))| (name, value, is_secret(labels.get(at))))
+                    .collect();
                 bindings.sort_unstable();
-                for (name, value) in bindings {
-                    let value = value.map_or_else(Into::into, |bytes| hex(&bytes));
+                for (name, value, is_secret) in bindings {
+                    let value = if is_secret && !allows_secrets {
+                        HIDDEN.into()
+                    } else {
+                        value.map_or_else(Into::into, |bytes| hex(&bytes))
+                    };
                     let _ = writeln!(out, "    {name} = {value}");
                 }
             }

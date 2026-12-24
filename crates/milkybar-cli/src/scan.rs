@@ -12,6 +12,7 @@ use milkybar_proto::schemes::LangSchemes;
 use crate::confirm_vm::{self, Compiled, ConfirmVm, Replay};
 use crate::engine::{self, Disagreement, Engine};
 use crate::flags::{Args, usage};
+use crate::secrets::Shown;
 use crate::{attack_header, attack_json, attack_view, tty};
 
 const UNDECIDED: i32 = 3;
@@ -65,6 +66,7 @@ pub struct Subject<'a> {
     /// Gives the names of `protocol` in a text the spelling of `source`.
     pub as_written: fn(&mut String),
     pub compile: &'a dyn Fn(&milkybar_vm::Profile) -> Result<Compiled, String>,
+    pub shown: Shown,
 }
 
 struct Row<'a> {
@@ -101,7 +103,8 @@ impl Request<'_> {
         let mut replays: Vec<_> = (report.results.iter())
             .map(|r| match (&r.verdict, vm.as_mut()) {
                 (Verdict::Violated { attack_trace, .. }, Some(vm)) => {
-                    let replay = vm.confirm(subject.compile, subject.source, attack_trace);
+                    let (compile, source) = (subject.compile, subject.source);
+                    let replay = vm.confirm(compile, source, attack_trace, &subject.shown);
                     Some((replay, vm.isa()))
                 }
                 _ => None,
@@ -179,7 +182,7 @@ impl Request<'_> {
             if let Some(note) = note {
                 eprintln!("note: {note}");
             }
-            rows.for_each(|row| print_json_row(source, &row, self.engine));
+            rows.for_each(|row| print_json_row(source, &row, self.engine, &Shown::All));
         } else if tty::stdout_is_tty() {
             let rerun: Vec<String> = env::args().skip(1).collect();
             let rows: Vec<attack_view::Row<'_>> =
@@ -222,7 +225,15 @@ impl Request<'_> {
             vm.profile().clone()
         });
         let rng = || Sha256CtrDrbg::new(seed);
-        let on_vm = || engine::vm_report(protocol, subject.compile, &profile, options, &mut rng());
+        let shown = |mut report: AttackReport| {
+            for result in &mut report.results {
+                subject.shown.in_text(&mut result.verdict);
+            }
+            report
+        };
+        let on_vm = || {
+            engine::vm_report(protocol, subject.compile, &profile, options, &mut rng()).map(shown)
+        };
         let refuse =
             |errors: &[Diagnostic]| -> ! { crate::exit_with(errors, subject.path, subject.source) };
         let searched = {
@@ -234,7 +245,7 @@ impl Request<'_> {
             if engine == Engine::Vm {
                 on_vm()
             } else {
-                attack::attack(protocol, options, &mut rng())
+                attack::attack(protocol, options, &mut rng()).map(shown)
             }
         };
         let report = match searched {
@@ -316,13 +327,13 @@ fn print_json(subject: &Subject, report: &AttackReport, rows: &[Row], engine: En
         eprintln!("note: {n}");
     }
     for row in rows {
-        print_json_row(subject.source, row, engine);
+        print_json_row(subject.source, row, engine, &subject.shown);
     }
 }
 
-fn print_json_row(source: &str, row: &Row, engine: Engine) {
+fn print_json_row(source: &str, row: &Row, engine: Engine, shown: &Shown) {
     let line = row.result.span.line_col(source).0;
-    let goal = attack_json::goal(line, row.result, row.replay);
+    let goal = attack_json::goal(line, row.result, row.replay, shown);
     println!("{}", attack_json::with_engine(goal, engine, row.differ));
 }
 

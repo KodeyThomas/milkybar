@@ -13,6 +13,8 @@ Breaking changes to the language, the commands and the file formats are announce
 - `check --json` writes [JSONL v2](docs/single-language/14c-tooling-contracts.md#jsonl-v2-records) in place of check JSON v1.
 - `build` refuses a protocol with a declaration that its manifest cannot record, where `compile` left the declaration out. [Known limitations](docs/single-language/12a-known-limitations.md#builds) lists the cases.
 - `run` refuses the directory that `compile` wrote. Its entries still run with `lower exec`. See [old artifacts](docs/single-language/14c-tooling-contracts.md#old-artifacts).
+- `run --trace` and `scan` print `<secret>` in place of a secret value. In `scan --json` this concerns the `value` fields in `draws` and `claim` and the `reason` of an agreement goal. `--dangerously-allow-secrets` prints the values as before, with a warning on stderr. Seeds are still printed, and a seed is [as sensitive as every secret of its run](crates/milkybar-cli/README.md#seeds).
+- `lower exec` names the position of a malformed argument and no longer prints its text.
 - What the library computes from a key is secret, even if you haven't labelled the key. This covers `mac`, `extract`, `expand`, `enc`, `dec`, `sha256_hmac32_1`, `sha256_hmac32_2`, `sha256_hmac32_4`, the field `k` that `kem::key` and `kem::decaps` return, and the field `b` of `ecdh_shared`. `check` refuses a branch on such a value, `build --entry` refuses a function that returns one, and a protocol needs `reveal` to send one. Operations of a declared `mac`, `kdf`, `aead` or `kem` keep their labels. Release the value with a reason, as [Secrets and results](docs/single-language/14b-library-reference.md#secrets-and-results) describes.
 
   Before:

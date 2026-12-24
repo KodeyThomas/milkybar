@@ -8,6 +8,8 @@ use milkybar_proto::drive::{Abort, Session};
 use milkybar_proto::{Channel, EntryKind, Generated, Ty};
 use milkybar_vm::Profile;
 
+use crate::secrets::Shown;
+
 pub const NOT_REPRODUCED: i32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,14 +106,21 @@ impl ConfirmVm {
         milkybar_vm::verifier::ISA_VERSION
     }
 
-    pub fn confirm(&mut self, compile: &Compile, source: &str, trace: &AttackTrace) -> Replay {
+    /// Replays `trace`. A reason why it fails has the values that are `shown`.
+    pub fn confirm(
+        &mut self,
+        compile: &Compile,
+        source: &str,
+        trace: &AttackTrace,
+        shown: &Shown,
+    ) -> Replay {
         let _progress = crate::tty::Progress::start("replaying the attack on the VM");
         let profile = &self.profile;
         let replay = match self
             .lowered
             .get_or_insert_with(|| Lowered::new(compile, source, profile))
         {
-            Ok(lowered) => lowered.replay(profile, trace),
+            Ok(lowered) => lowered.replay(profile, trace, shown),
             Err(e) => Replay::Skipped(e.clone()),
         };
         let replay = match std::env::var_os("MILKYBAR_TEST_FORCE_VM_MISMATCH") {
@@ -148,12 +157,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
-    bytes.map_or("nothing sent".into(), |b| {
-        format!("{}({})", ty.name(), hex(b))
-    })
-}
-
 impl Lowered {
     pub fn new(compile: &Compile, source: &str, profile: &Profile) -> Result<Self, String> {
         let (g, artifacts) = compile(profile).map_err(|why| format!("lowering failed: {why}"))?;
@@ -164,7 +167,7 @@ impl Lowered {
         })
     }
 
-    pub fn replay(&self, profile: &Profile, trace: &AttackTrace) -> Replay {
+    pub fn replay(&self, profile: &Profile, trace: &AttackTrace, shown: &Shown) -> Replay {
         let run = || {
             let mut host = Host::new(&self.g, &self.artifacts, profile.clone());
             host.sessions = trace.sessions;
@@ -173,9 +176,9 @@ impl Lowered {
                 .run(&mut TraceDraws::new(trace), &mut net)
                 .map_err(|u| Replay::Unknown(u.to_string()))?;
             if let Some(d) = net.finish().first() {
-                return Err(Replay::NotReproduced(self.divergence(&run, d)));
+                return Err(Replay::NotReproduced(self.divergence(&run, d, shown)));
             }
-            let role = self.check(&run, &trace.claim)?;
+            let role = self.check(&run, &trace.claim, shown)?;
             let set = self.artifacts.roles[role].as_ref().ok_or_else(|| {
                 Replay::Unknown(format!("role {} has no artifact", self.g.roles[role].name))
             })?;
@@ -195,18 +198,23 @@ impl Lowered {
         run().unwrap_or_else(|r| r)
     }
 
-    fn divergence(&self, run: &Run, d: &Divergence) -> String {
+    fn divergence(&self, run: &Run, d: &Divergence, shown: &Shown) -> String {
         let m = &self.g.messages[d.message];
         let Channel::Wire { step, .. } = &m.channel else {
             unreachable!("the network only sees wire messages")
+        };
+        let show = |bytes: Option<&[u8]>| {
+            bytes.map_or("nothing sent".into(), |b| {
+                shown.binding(&m.from, &m.var, format!("{}({})", m.ty.name(), hex(b)))
+            })
         };
         let mut s = format!(
             "role {}, step {step}, variable {}, session {}: expected {}, got {}",
             m.from,
             m.var,
             d.session,
-            show(m.ty, d.expected.as_deref()),
-            show(m.ty, d.got.as_deref())
+            show(d.expected.as_deref()),
+            show(d.got.as_deref())
         );
         let sender = self.g.roles.iter().position(|r| r.name == m.from);
         let abort = sender.and_then(|r| run.sessions.get(d.session)?.aborted[r].as_ref());
@@ -271,9 +279,14 @@ impl Lowered {
         s: &Session,
         role: usize,
         values: &[(String, Value)],
+        shown: &Shown,
     ) -> Result<Option<String>, Replay> {
-        let show = |b: Option<&[u8]>| b.map_or("unbound".into(), hex);
         for (name, value) in values {
+            let show = |bytes: Option<&[u8]>| {
+                bytes.map_or("unbound".into(), |b| {
+                    shown.binding(&self.g.roles[role].name, name, hex(b))
+                })
+            };
             let (want, got) = (wire_bytes(value), self.value(s, role, name)?);
             if got != want {
                 return Ok(Some(format!(
@@ -300,7 +313,7 @@ impl Lowered {
         )))
     }
 
-    fn check(&self, run: &Run, claim: &AttackClaim) -> Result<usize, Replay> {
+    fn check(&self, run: &Run, claim: &AttackClaim, shown: &Shown) -> Result<usize, Replay> {
         match claim {
             AttackClaim::SecrecyDerived {
                 owner,
@@ -313,7 +326,8 @@ impl Lowered {
                     Some(s) => (self.session(run, *s)?, format!("session {s}")),
                     None => (&run.setup, "setup".into()),
                 };
-                if let Some(m) = self.mismatch(s, r, &[(var.clone(), value.clone())])? {
+                let values = [(var.clone(), value.clone())];
+                if let Some(m) = self.mismatch(s, r, &values, shown)? {
                     return Err(Replay::NotReproduced(format!(
                         "role {owner}, {at} state, {m} (the attacker's derivation)"
                     )));
@@ -329,7 +343,8 @@ impl Lowered {
             } => {
                 let (v, p) = (self.role(verifier)?, self.role(peer)?);
                 self.accepts(run, v, *session)?;
-                if let Some(m) = self.mismatch(self.session(run, *session)?, v, values)? {
+                let accepting = self.session(run, *session)?;
+                if let Some(m) = self.mismatch(accepting, v, values, shown)? {
                     return Err(Replay::NotReproduced(format!(
                         "role {verifier}, session {session} state, {m}"
                     )));
@@ -337,7 +352,9 @@ impl Lowered {
                 let matching = |r: usize| -> Result<Vec<usize>, Replay> {
                     let mut out = Vec::new();
                     for (i, s) in run.sessions.iter().enumerate() {
-                        if (r == p || s.accepted[r]) && self.mismatch(s, r, values)?.is_none() {
+                        if (r == p || s.accepted[r])
+                            && self.mismatch(s, r, values, shown)?.is_none()
+                        {
                             out.push(i);
                         }
                     }

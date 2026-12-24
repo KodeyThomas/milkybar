@@ -49,7 +49,7 @@ fn a_role_that_skips_an_assert_is_not_reproduced() {
     assert!(trace.wires.iter().any(|w| w.injected));
     let original = lowered(&honest, &profile);
     assert!(matches!(
-        original.replay(&profile, &trace),
+        original.replay(&profile, &trace, &Shown::All),
         Replay::Confirmed { .. }
     ));
 
@@ -68,7 +68,7 @@ fn a_role_that_skips_an_assert_is_not_reproduced() {
         "assert tB == tB;",
     );
     let broken = lowered(&example(path, Some(skipped)), &profile);
-    let replay = broken.replay(&profile, &trace).line(2);
+    let replay = broken.replay(&profile, &trace, &Shown::All).line(2);
     assert!(
         replay.starts_with(
             "NOT reproduced on vm-isa-2: role Alice, step respond, variable tA, session 0: expected nothing sent, got Bytes("
@@ -84,7 +84,7 @@ fn a_wrong_secret_is_not_reproduced() {
     let mut trace = first_attack(&example);
     let lowered = lowered(&example, &profile);
     assert!(matches!(
-        lowered.replay(&profile, &trace),
+        lowered.replay(&profile, &trace, &Shown::All),
         Replay::Confirmed { .. }
     ));
     let AttackClaim::SecrecyDerived { value, .. } = &mut trace.claim else {
@@ -94,10 +94,14 @@ fn a_wrong_secret_is_not_reproduced() {
         panic!("a scalar secret")
     };
     *s = *s + *s;
-    let replay = lowered.replay(&profile, &trace).line(2);
+    let replay = lowered.replay(&profile, &trace, &Shown::All).line(2);
     assert!(
         replay.starts_with("NOT reproduced on vm-isa-2: role Alice, ")
             && replay.contains("variable x: expected "),
         "{replay}"
     );
+    let shown = Shown::new(false, example.1.plan().unwrap());
+    let replay = lowered.replay(&profile, &trace, &shown).line(2);
+    let hidden = "variable x: expected <secret>, got <secret> (the attacker's derivation)";
+    assert!(replay.ends_with(hidden), "{replay}");
 }

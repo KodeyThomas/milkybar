@@ -3260,7 +3260,7 @@ These distinctions explain why the fixture includes a unit test, a property and 
 | Resource limit | Expression or layout requiring the resource | Requested quantity, configured limit and profile |
 | Property failure | Executed assertion, failing contract or trap | Property name, allowed input details and coverage counts |
 
-Preserve secrecy labels in reports. Redact secret values in ordinary diagnostic output. Keep the original source site through generated code, generic instantiation and inlining. A failure in a library should include the user call site.
+Preserve secrecy labels in reports. Redact secret values in ordinary diagnostic output. A trace of `run` and a report of `scan` show `<secret>` in place of a secret value, or of one without a label, unless the user asks for the secrets with `--dangerously-allow-secrets`. Keep the original source site through generated code, generic instantiation and inlining. A failure in a library should include the user call site.
 
 ### Unified diagnostic stream
 

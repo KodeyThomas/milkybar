@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::process;
 
 use crate::diag::Color;
+use crate::secrets::ALLOW_SECRETS;
 use crate::unified::LANGUAGE_NAMES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +118,9 @@ const JSON_FLAG: Flag = switch(
     "--json",
     "emit JSON Lines v2 on stdout and progress on stderr",
 );
+
+/// A seed gives every value that a command draws.
+const SEED_HELP: &str = "0x plus 64 lowercase hex digits; printed to stderr, and as sensitive as every secret of the run";
 
 const PROFILE_FLAG: Flag = opt(
     "--profile",
@@ -239,7 +243,7 @@ const COMMANDS: &[Command] = &[
             opt(
                 "--seed",
                 "HEX",
-                "0x plus 64 lowercase hex digits; makes --samples repeatable (default: random)",
+                "0x plus 64 lowercase hex digits; makes --samples repeatable (default: random); printed, and as sensitive as every secret input",
             ),
         ],
         shared: &[],
@@ -260,16 +264,13 @@ const COMMANDS: &[Command] = &[
             ),
             rep_opt("--tamper", "VAR", "corrupt every message carrying VAR"),
             rep_opt("--drop", "VAR", "drop every message carrying VAR"),
-            switch("--trace", "print each role's bindings"),
+            switch("--trace", "print each role's bindings, without the secrets"),
+            switch(ALLOW_SECRETS, "print the secrets too (with --trace)"),
             switch(
                 "--full-values",
                 "print points, scalars and digests in full on a terminal",
             ),
-            opt(
-                "--seed",
-                "HEX",
-                "0x plus 64 lowercase hex digits; printed to stderr",
-            ),
+            opt("--seed", "HEX", SEED_HELP),
             switch("--json", "emit JSON Lines v2 on stdout"),
             opt(
                 "--stdin-filename",
@@ -302,7 +303,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Make every check of `check`, lower and verify the root's protocol, then run one session on\nthe VM and check every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of\ngas. `test` blocks do not run. Given a directory written by `build`, validate the selected\nbuild and run it without its sources; --trace then is not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. Each message that a handler sends is only printed, unless --policy fifo-v1 delivers it\nat the same tick, after the events of the file at that tick.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --tamper,\n--drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.",
+        notes: "Make every check of `check`, lower and verify the root's protocol, then run one session on\nthe VM and check every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of\ngas. `test` blocks do not run. Given a directory written by `build`, validate the selected\nbuild and run it without its sources; --trace then is not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. Each message that a handler sends is only printed, unless --policy fifo-v1 delivers it\nat the same tick, after the events of the file at that tick.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --tamper,\n--drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.\n\nThe seed gives every secret of the run to whoever has the source, so share it as you would\nshare them. Two runs with one seed that differ in a message can give a secret away without it:\nfrom two answers to different challenges, anybody can compute the key of a Schnorr prover.",
     },
     Command {
         group: Group::Programs,
@@ -362,10 +363,10 @@ const COMMANDS: &[Command] = &[
                 "N",
                 "attacker configurations to search (default 20000)",
             ),
-            opt(
-                "--seed",
-                "HEX",
-                "0x plus 64 lowercase hex digits; printed to stderr",
+            opt("--seed", "HEX", SEED_HELP),
+            switch(
+                ALLOW_SECRETS,
+                "print the secrets of the sessions under attack",
             ),
             switch(
                 "--json",
@@ -392,7 +393,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed. If the protocol declares a primitive or a `psk`, an attack that\nthe VM does not confirm is UNKNOWN instead, also with --no-confirm-vm.\n\nThe root is resolved and type-checked first, and a failure exits 1 without a verdict.\nA secrecy error of `check` does not stop the scan. If the protocol uses a construct that the\nengine cannot read, such as an integer or `if`, every goal is UNSUPPORTED and names it. So is every goal of a protocol with handlers, where any error stops the scan.",
+        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed. If the protocol declares a primitive or a `psk`, an attack that\nthe VM does not confirm is UNKNOWN instead, also with --no-confirm-vm.\n\nThe root is resolved and type-checked first, and a failure exits 1 without a verdict.\nA secrecy error of `check` does not stop the scan. If the protocol uses a construct that the\nengine cannot read, such as an integer or `if`, every goal is UNSUPPORTED and names it. So is every goal of a protocol with handlers, where any error stops the scan.\n\nThe report shows <secret> in place of a secret value; --dangerously-allow-secrets shows it.\nThe seed gives every secret of the run to whoever has the source, so share it as you would\nshare them.",
     },
     Command {
         group: Group::Programs,

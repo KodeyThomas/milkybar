@@ -61,6 +61,26 @@ the seed comes from the OS. Either way it is printed to stderr as
 `seed: 0x...`, so any run can be repeated. `run` prints a seed only if the
 protocol draws or `--seed` is given.
 
+**A seed is as sensitive as every secret of its run.** Whoever has it and the source can compute
+them all, so share a seed only if you could share the secrets.
+
+**Two runs with one seed can reveal a key without the seed.** Run a Schnorr proof with `--seed S`,
+then again with `--seed S --tamper c`. The prover answers two challenges with one nonce, and its key
+is `x = (s1 - s2) / (c1 - c2)`. Everything in that formula is a message that the two runs print.
+
+## Secrets
+
+`run --trace` and `scan` print `<secret>` in place of a secret value. That is every value labelled
+`secret` or `nonce` and every value computed from one, until it is
+[released](../../docs/single-language/SPEC.md#secrecy-labels). A value without a label counts as
+secret. `--dangerously-allow-secrets` prints the values, with a warning on stderr. A message that was
+sent is shown, whatever its label.
+
+An attack that `scan` finds can still give a secret away, since the messages in its trace are what
+the attacker computes the secret from.
+
+`lower exec` doesn't print an `--arg` that it can't read. It says which character is wrong.
+
 ## `milkybar run`
 
 `run` lowers the protocol under the default profile (`vm-isa-2`, or an explicit
@@ -109,7 +129,9 @@ same on a terminal.
 
 Keys are printed in sorted order with no whitespace, so one seed gives the same
 bytes. Every value written `value` below is a string in the text report's
-form, such as `Scalar(<hex>)`. A goal object has:
+form, such as `Scalar(<hex>)`, or `<secret>` if the value is [secret](#secrets).
+Only `draws` and `claim` can hide one: `sent` and `delivered` are what the network
+carried. A goal object has:
 
 | Field | Type | |
 |---|---|---|
@@ -800,8 +822,9 @@ at `execute`, not a passing run: a name that no step sends, a type with a single
 [`fuzz`](../milkybar-fuzz/README.md) delivers many such values, malformed ones included,
 to one role and compares its decisions with those of the reference runtime.
 
-`--trace` also prints the value of each binding at the end of its role, secrets included, in the
-bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not
+`--trace` also prints the value of each binding at the end of its role, in the bytes of a message,
+and lists the gas of each entry on stderr. A [secret](#secrets) shows as `<secret>` unless
+`--dangerously-allow-secrets` is given. A binding that the role has not
 reached is zero. A build does not record the types of the bindings, so `--trace` needs the source.
 On a terminal, values are shortened unless `--full-values` is given.
 

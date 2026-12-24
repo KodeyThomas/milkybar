@@ -138,7 +138,8 @@ fn scan(
     options: &[&str],
     shown: fn(&str) -> Result<Json, String>,
 ) -> Result<(Record, String), String> {
-    let output = run_at_repo_root(&[&["scan", file, "--json", "--seed", SEED], options].concat());
+    let every_value = ["--json", "--dangerously-allow-secrets", "--seed", SEED];
+    let output = run_at_repo_root(&[&["scan", file], &every_value[..], options].concat());
     let exit = output.status.code().ok_or("a signal ended the scan")?;
     let goals = String::from_utf8(output.stdout).map_err(|e| format!("{file}: {e}"))?;
     let errors = String::from_utf8_lossy(&output.stderr).into_owned();

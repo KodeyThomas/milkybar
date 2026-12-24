@@ -10,9 +10,14 @@ use super::report::{Finding, Status};
 use super::{Findings, analyse, refuse, role_entries, unread};
 use crate::flags::Args;
 use crate::scan::{Request, Subject};
+use crate::secrets::{self, ALLOW_SECRETS, Shown};
 
 pub fn scan(args: &Args) -> ! {
     let request = Request::from_flags(args);
+    let allows_secrets = args.has(ALLOW_SECRETS);
+    if allows_secrets {
+        secrets::warn();
+    }
     let (root, loaded) = super::load(&args.operands[0], None, DEFAULT_INTEGER_BITS);
     let refuse =
         |findings: Findings, sources: &SourceMap| -> ! { refuse("scan", &root, findings, sources) };
@@ -72,6 +77,7 @@ pub fn scan(args: &Args) -> ! {
         unsupported: unsupported(plan, sources),
         as_written,
         compile: &|profile| program.for_replay(profile),
+        shown: Shown::new(allows_secrets, plan),
     })
 }
 

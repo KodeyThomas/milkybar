@@ -6,6 +6,7 @@ use milkybar_core::term::Value;
 use crate::confirm_vm::Replay;
 use crate::engine::{self, Disagreement, Engine};
 use crate::json::Json;
+use crate::secrets::Shown;
 
 fn num(n: usize) -> Json {
     Json::Num(n as u64)
@@ -15,14 +16,22 @@ fn value(v: &Value) -> Json {
     v.display().into()
 }
 
-fn named(values: &[(String, Value)]) -> Json {
+fn named(values: &[(String, Value)], shown: impl Fn(&str, String) -> String) -> Json {
     values
         .iter()
-        .map(|(name, v)| Json::obj([("name", name.as_str().into()), ("value", value(v))]))
+        .map(|(name, v)| {
+            let value = shown(name, v.display());
+            Json::obj([("name", name.as_str().into()), ("value", value.into())])
+        })
         .collect()
 }
 
-pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) -> Json {
+pub(crate) fn goal(
+    line: usize,
+    r: &GoalResult,
+    replay: Option<&(Replay, u16)>,
+    shown: &Shown,
+) -> Json {
     let mut out = Json::obj([
         ("goal", r.goal.as_str().into()),
         ("line", num(line)),
@@ -47,7 +56,7 @@ pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) 
             "derivation".into(),
             derivation.iter().map(String::as_str).collect(),
         );
-        map.insert("attack_trace".into(), trace(attack_trace));
+        map.insert("attack_trace".into(), trace(attack_trace, shown));
         map.insert("vm_replay".into(), vm_replay(replay));
     }
     out
@@ -97,7 +106,7 @@ fn vm_replay(replay: Option<&(Replay, u16)>) -> Json {
     }
 }
 
-fn trace(t: &AttackTrace) -> Json {
+fn trace(t: &AttackTrace, shown: &Shown) -> Json {
     let wires = t.wires.iter().map(|w| {
         let action = match &w.action {
             WireAction::Honest => Json::obj([("kind", "honest".into())]),
@@ -137,7 +146,7 @@ fn trace(t: &AttackTrace) -> Json {
             ("owner", owner.as_str().into()),
             ("var", var.as_str().into()),
             ("session", session.map(|s| s as u64).into()),
-            ("value", value(v)),
+            ("value", shown.binding(owner, var, v.display()).into()),
         ]),
         AttackClaim::AgreementViolated {
             verifier,
@@ -151,7 +160,10 @@ fn trace(t: &AttackTrace) -> Json {
             ("peer", peer.as_str().into()),
             ("session", num(*session)),
             ("injective", Json::Bool(*injective)),
-            ("values", named(values)),
+            (
+                "values",
+                named(values, |name, value| shown.binding(verifier, name, value)),
+            ),
         ]),
         AttackClaim::SoundnessForged { verifier, session } => Json::obj([
             ("kind", "soundness_forged".into()),
@@ -171,7 +183,10 @@ fn trace(t: &AttackTrace) -> Json {
     };
     Json::obj([
         ("sessions", num(t.sessions)),
-        ("draws", named(&t.draws)),
+        (
+            "draws",
+            named(&t.draws, |name, value| shown.draw(name, value)),
+        ),
         ("wires", Json::Arr(wires.collect())),
         ("claim", claim),
     ])
@@ -185,6 +200,7 @@ mod tests {
     use milkybar_proto::plan::Program;
 
     use crate::json::Json;
+    use crate::secrets::Shown;
 
     #[test]
     fn an_attack_carries_its_trace() {
@@ -201,7 +217,7 @@ mod tests {
         let mut rng = Sha256CtrDrbg::new([7; 32]);
         let report = attack(input, &AttackOptions::default(), &mut rng).unwrap();
         let r = &report.results[0];
-        let json = Json::parse(&super::goal(40, r, None).to_string()).unwrap();
+        let json = Json::parse(&super::goal(40, r, None, &Shown::All).to_string()).unwrap();
         assert_eq!(json.get("verdict").unwrap().str(), Ok("VIOLATED"));
         assert_eq!(json.get("goal").unwrap().str(), Ok("secrecy Prover.x"));
         assert_eq!(json.get("line").unwrap().num(), Ok(40));

@@ -24,6 +24,7 @@ mod options;
 mod root;
 mod run_view;
 mod scan;
+mod secrets;
 mod style;
 mod timing;
 mod tty;

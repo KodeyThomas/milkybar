@@ -45,6 +45,7 @@ use crate::flags::{Args, usage};
 use crate::json::escaped;
 use crate::lower::hex_of;
 use crate::options::{faults, named_profile};
+use crate::secrets::{self, ALLOW_SECRETS};
 use crate::timing::{phase, work_counts};
 use crate::tty::print_gas;
 pub use bundle::LANGUAGE_NAMES;
@@ -261,6 +262,7 @@ impl<'a> Request<'a> {
                     seed,
                     faults: faults(args),
                     trace: args.has("--trace"),
+                    allows_secrets: allows_secrets(cmd, args),
                     full_values: args.has("--full-values"),
                 },
                 supply: supply(cmd, args),
@@ -1492,6 +1494,17 @@ fn publish(report: &Report, draft: &Draft, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn allows_secrets(cmd: &str, args: &Args) -> bool {
+    let allows = args.has(ALLOW_SECRETS);
+    if allows {
+        if !args.has("--trace") {
+            usage(cmd, &format!("`{ALLOW_SECRETS}` needs --trace"));
+        }
+        secrets::warn();
+    }
+    allows
+}
+
 fn blamed(blame: Option<Blame>) -> Option<(String, Option<Span>)> {
     let (what, at) = match blame? {
         Blame::Call(at) => ("called here", at?),
@@ -1628,7 +1641,13 @@ fn run_session(
         }
     };
     let traced = traced.filter(|_| session.trace);
-    let run = runnable.run(profile, session.seed, &faults, traced);
+    let run = runnable.run(
+        profile,
+        session.seed,
+        &faults,
+        traced,
+        session.allows_secrets,
+    );
     report.transcript(&run.transcript, session.full_values);
     if session.trace {
         let gas: Vec<_> = (run.gas.iter())
