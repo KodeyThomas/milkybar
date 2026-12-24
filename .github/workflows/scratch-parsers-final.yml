@@ -1,0 +1,36 @@
+name: Scratch parsers final
+
+on:
+  push:
+    branches: [scratch/r7-parsers-final]
+
+permissions:
+  contents: read
+
+jobs:
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+  debug-stack:
+    name: programs at the limit of nesting in a debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      # The runners give a main thread 16 MiB. The excluded test takes minutes in a debug build.
+      - run: |
+          ulimit -s 8192
+          cargo nextest run --locked --no-fail-fast -p milkybar-cli -p milkybar-lang -p milkybar-proto \
+            --test nesting --test frontend_smoke --test check_time --test generics \
+            --test preview_syntax --test expansion --test deep_types --test typed \
+            -E 'not test(=j7_a_proof_over_functions_keeps_its_verdicts)'
+      - if: ${{ !cancelled() }}
+        run: cargo nextest run --locked --no-fail-fast -p milkybar-source -p milkybar-lang --lib
