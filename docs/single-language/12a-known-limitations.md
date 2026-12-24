@@ -181,7 +181,9 @@ A call of a generic function adds no level. Its deepest type argument is what co
 
 The 256-level syntax limit applies to each type as you write it. It doesn't add up types that refer to each other: an array built through `type` aliases, or a chain of non-generic structs, can be far deeper than 256 levels and still check.
 
-**Known gap.** M14 says all profiles allow types nested 64 levels deep, but the compiler counts only the levels above, so it accepts deeper types than that sentence suggests. It also has no depth check for chains of aliases or non-generic structs. In a release build made on 23 December 2026, before the last legacy code was deleted, a chain of 20,000 structs overflowed the stack instead of reporting a limit, and a chain of 100,000 array aliases was killed by the operating system. Neither has been checked again on a current build. If you generate types, keep these chains short.
+**Known gap.** M14 says all profiles allow types nested 64 levels deep, but the compiler counts only the levels above, so it accepts deeper types than that sentence suggests. There's no depth limit for chains of aliases or non-generic structs. Long chains are accepted: [tests](../../crates/milkybar-cli/tests/deep_types_cli.rs) run `check`, `check --all`, `test` and `test --interpreter` on 20,000 nested structs and on 100,000 array aliases.
+
+Using `==` or `Codec` on such a type costs more. The time grows at least with the square of the levels, and memory can run out: `Codec::encode` or `Codec::decode` at 200 levels has passed 4 GB on a Linux x86-64 release build. Keep the types you compare or encode shallow.
 
 ## Outside this version
 
