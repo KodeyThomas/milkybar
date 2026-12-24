@@ -5,7 +5,7 @@ use milkybar_lang::ast::UnOp;
 use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt};
 use milkybar_lang::preview::{Curve, Operation};
 use milkybar_lang::secrecy::{Reached, Unreleased};
-use milkybar_lang::{Diagnostic, Span, Type};
+use milkybar_lang::{Diagnostic, Span, Type, condition_sides};
 
 use super::algebra::Algebra;
 use super::walk::{Bound, operands, operands_mut};
@@ -22,6 +22,8 @@ pub struct Flow {
     pub public_operations: Vec<Span>,
     /// The secret operands of the signature checks, whose time depends on them.
     pub verified: Vec<Span>,
+    /// What assertions compare or give to a call that does not depend on a secret.
+    pub public_sides: Vec<Span>,
     pub(super) assignments: Assignments,
 }
 
@@ -196,6 +198,7 @@ impl<'a> Used<'a> {
 }
 
 struct Tracker<'a> {
+    program: &'a ir::Program,
     algebra: &'a Algebra,
     used: Used<'a>,
     sequence: &'a Sequence<Stmt>,
@@ -210,6 +213,7 @@ struct Tracker<'a> {
     /// Whether all operands of an operation were public each time that it was read. A later round
     /// of a loop can make one secret.
     operations: Vec<(Span, bool)>,
+    sides: Vec<(Span, bool)>,
     verified: Vec<Span>,
     scalar: Option<Type>,
     releases: bool,
@@ -230,6 +234,7 @@ pub(super) fn track(
     let scalar = curve.map(|curve| curve.item("Scalar"));
     let scalar = scalar.and_then(|name| program.fields.iter().position(|f| f.name == name));
     let mut tracker = Tracker {
+        program,
         algebra,
         used: Used::new(program, algebra)?,
         sequence,
@@ -251,6 +256,7 @@ pub(super) fn track(
         secret_checks: Vec::new(),
         released: Vec::new(),
         operations: Vec::new(),
+        sides: Vec::new(),
         verified: Vec::new(),
         releases: scalar.is_some()
             || algebra.has_groups()
@@ -266,12 +272,21 @@ pub(super) fn track(
     Ok(tracker.finish())
 }
 
+/// Keeps that something is public only if it was so each time.
+fn note(seen: &mut Vec<(Span, bool)>, at: Span, is_public: bool) {
+    match seen.iter_mut().find(|(known, _)| *known == at) {
+        Some((_, public)) => *public &= is_public,
+        None => seen.push((at, is_public)),
+    }
+}
+
 impl Tracker<'_> {
     fn follow(&mut self) -> Result<(), Diagnostic> {
         self.relabelled = false;
         self.secret_checks.clear();
         self.released.clear();
         self.operations.clear();
+        self.sides.clear();
         self.verified.clear();
         let (sequence, global) = (self.sequence, self.global);
         for t in &sequence.transitions {
@@ -309,6 +324,9 @@ impl Tracker<'_> {
             released: self.released,
             public_operations,
             verified: self.verified,
+            public_sides: (self.sides.into_iter())
+                .filter_map(|(at, all_public)| all_public.then_some(at))
+                .collect(),
             assignments: Assignments::new(self.stored),
         }
     }
@@ -457,13 +475,6 @@ impl Tracker<'_> {
         Ok(())
     }
 
-    fn note_operands(&mut self, at: Span, all_public: bool) {
-        match self.operations.iter_mut().find(|(seen, _)| *seen == at) {
-            Some((_, public)) => *public &= all_public,
-            None => self.operations.push((at, all_public)),
-        }
-    }
-
     /// Drops the operands of an operation whose result is public although one of them is secret.
     fn settle_operation(
         &mut self,
@@ -494,7 +505,7 @@ impl Tracker<'_> {
             return Ok(());
         }
         if primitive.operation.has_labelled_result() {
-            self.note_operands(*span, !secret.contains(&true));
+            note(&mut self.operations, *span, !secret.contains(&true));
         }
         let is_public = match primitive.operation {
             Operation::Sign => !secret[1..].contains(&true),
@@ -605,6 +616,11 @@ impl Tracker<'_> {
                 self.evaluate(reader, e, locals)?;
             }
             Stmt::Assert { cond, span, .. } => {
+                for side in condition_sides(self.program, cond) {
+                    let roots = self.read(reader, side, locals);
+                    let is_public = path.is_empty() && roots.is_ok_and(|roots| roots.is_empty());
+                    note(&mut self.sides, side.span(), is_public);
+                }
                 let secret = !self.evaluate(reader, cond, locals)?.is_empty();
                 if secret && !self.secret_checks.contains(span) {
                     self.secret_checks.push(*span);

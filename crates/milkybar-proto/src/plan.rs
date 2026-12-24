@@ -22,7 +22,10 @@ use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type}
 use crate::encoding::MAX_LEN;
 use crate::{DRAW_LEN, EntryKind, Origin, Ty, slots_len};
 use algebra::Algebra;
-pub use direct::{Direct, Events, Malformed, Oversized, Repr, Site};
+pub use direct::{
+    Compared, Comparisons, Direct, Events, Judged, MAX_ROUNDS, Malformed, Oversized, Repr, Round,
+    Shown, Side, Site,
+};
 pub use engine::as_written;
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Drawn, Global, Lifetime, Message, Sequence, Transition};

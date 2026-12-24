@@ -64,7 +64,16 @@ pub fn attempt(
     symbol: &str,
     args: &[&[u8]],
 ) -> Result<Vec<u8>, Halt<Span>> {
-    let failure = match milkybar_lang::call_function(program, symbol, byte_arrays(args), options) {
+    let result = milkybar_lang::call_function(program, symbol, byte_arrays(args), options);
+    halted(program, symbol, result)
+}
+
+pub(crate) fn halted(
+    program: &ir::Program,
+    symbol: &str,
+    result: Result<Value, CallFailure>,
+) -> Result<Vec<u8>, Halt<Span>> {
+    let failure = match result {
         Ok(v) => return returned(&v).map_err(Halt::Fault),
         Err(failure) => failure,
     };
