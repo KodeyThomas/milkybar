@@ -1,0 +1,67 @@
+name: Scratch debug stack
+
+on:
+  push:
+    branches: [scratch/r7-debug-stack]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - run: cargo build --workspace --locked --tests
+      - run: |
+          ulimit -s 8192 && ulimit -s
+          cargo nextest run --config-file .config/scratch-debug.toml --workspace --locked --no-fail-fast --partition hash:${{ matrix.part }}/4 > /tmp/tests.txt 2>&1 || true
+          echo "== overflowed"; grep -E "has overflowed its stack" /tmp/tests.txt | sort | uniq -c
+          echo "== not passed"; grep -E "^ +(FAIL|SIGABRT|SIGSEGV|TIMEOUT|ABORT|TERMINATING|TMT)" /tmp/tests.txt | sed -E 's/\[ *[0-9.]+s\]//' | sort -u
+          echo "== summary"; grep -E "Summary" /tmp/tests.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-${{ matrix.part }}
+          path: /tmp/tests.txt
+  frames:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb && gdb --version | head -1
+      - run: chmod +x .scratch-stack/limited.sh && cargo build --locked -p milkybar-cli
+      - run: python3 .scratch-stack/stack.py
+  libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: 1623faef8b02a16b4ed872ed437ac0a11a33a283
+          path: old
+      - uses: actions/checkout@v5
+        with:
+          ref: 8bed58c5e6ba8449256c987e8505f1bcfaa2809f
+          path: new
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          (cd new && cargo build --release --locked -p milkybar-cli --target-dir /tmp/target-new)
+          (cd old && cargo build --release --locked -p milkybar-cli --target-dir /tmp/target-old)
+          cp /tmp/target-new/release/milkybar /tmp/new && cp /tmp/target-old/release/milkybar /tmp/old
+          sha256sum /tmp/old /tmp/new && rm -rf old new
+      - run: python3 .scratch-stack/differential.py /tmp/old /tmp/new 0 1 12
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: differences
+          path: differences-*.jsonl
