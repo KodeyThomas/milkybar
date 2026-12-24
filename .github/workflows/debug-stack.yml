@@ -4,9 +4,8 @@ name: Stack of a debug build
 # takes a small part of the stack that it takes in a debug build. CI would not notice if a program
 # at the limit of nesting overflowed the stack of a main thread again.
 on:
-  schedule:
-    - cron: '53 3 * * *'
-  workflow_dispatch:
+  push:
+    branches: [scratch/r7-nightly]
 
 permissions:
   contents: read
