@@ -40,6 +40,7 @@ None of these is evidence that a protocol is secure, and neither is a successful
 | An operation of a declared primitive, or `c + 1` on a `Counter`, in `verify { .. }` over all roles | Compute it in a role | [Y5](SPEC.md#declared-primitives), [Y12](SPEC.md#counters) |
 | A `psk` in a protocol with handlers | — | [Y6](SPEC.md#declared-primitives) |
 | A module item whose name the compiler needs for an entry, such as a function `Server_verify` for a role `Server`, or a constant `state`, `msgs` or `rand` | Another name | [N3](SPEC.md#names) |
+| A secrecy label for every part of a function's parameters. A scalar is a part, and so is a whole array, `Vec`, `bytes` or enum value. With more than 127 parts, those from the 127th on share one, so a public part can be refused: with `L0402` at a call, or with the sink's own code, such as `L0401`, inside the function. Only the `L0402` finding says the flow is a possible one. Nothing secret is treated as public. | Put the parameters you branch or index on, and the `secret` ones, before any structure with many fields | [E10](SPEC.md#secrecy-labels) |
 
 **Schemes without an implementation.** `ecdsa_secp256k1`, `ml_kem_512`, `ml_kem_768` and `ml_kem_1024` pass a plain `check`. `check --all`, `build` and `run` stop at the scheme with `M1001`, and nothing replaces it ([Y11](SPEC.md#declared-primitives), C143).
 
@@ -149,13 +150,57 @@ The engine input holds scalars, points, `Bytes<N>`, counters, declared primitive
 
 | Limit in every profile | Value | Rules |
 |---|---:|---|
-| Nesting of blocks and expressions | 256 levels | |
-| Nesting of generic types | 64 levels | [M14](SPEC.md#implementations-and-coherence) |
+| Nesting of blocks, expressions and written types | 256 levels | |
+| Nesting of generic types, [as counted below](#how-type-nesting-is-counted) | 64 levels | [M14](SPEC.md#implementations-and-coherence) |
 | Instances of generic types, functions and implementations | 4,096 | M14 |
 | Width of `Bytes<N>` | 65,536 | [X10](SPEC.md#byte-buffers) |
 | Session count of a role in a `threat` block | 8 | [J1](SPEC.md#declaring-a-threat-and-a-goal) |
 
 `test --max-cases` and `run --event-limit` change two further defaults, 65,536 cases of a property and 10,000 dispatched events.
+
+### How type nesting is counted
+
+This describes what the compiler does. The rule itself is [M14](SPEC.md#implementations-and-coherence).
+
+The 64-level limit counts generic types such as your own `Wrap<T>`, `Option`, `Result` and `Vec`, and the arrays inside them.
+
+```milkybar
+struct Wrap<T> { inner: T }
+struct Row { cells: Wrap<Wrap<u8>> }
+```
+
+| Type | Levels |
+|---|---:|
+| `Wrap<u8>` or `Option<u8>` | 1 |
+| `Wrap<[u8; 4]>` | 1, because an array of scalars adds none |
+| `Wrap<[[u8; 4]; 2]>` | 2 |
+| `Wrap<Wrap<u8>>` | 2 |
+| `Wrap<Row>` | 1, because `Row` isn't generic and the count starts again |
+| `[[[u8; 2]; 2]; 2]` on its own | Not counted |
+
+A call of a generic function adds no level. Its deepest type argument is what counts. An array type written on a `let` inside a generic function isn't counted either.
+
+The 256-level syntax limit applies to each type as you write it. It doesn't add up types that refer to each other: an array built through `type` aliases, or a chain of non-generic structs, can be far deeper than 256 levels and still check.
+
+**Known gap.** M14 says all profiles allow types nested 64 levels deep, but the compiler counts generic nesting only. Types nested through aliases or non-generic structs have no depth limit. Long chains are accepted: [tests](../../crates/milkybar-cli/tests/deep_types_cli.rs) run `check`, `check --all`, `test` and `test --interpreter` on 20,000 nested structs and on 100,000 array aliases.
+
+### What deep types cost
+
+Most uses of a long chain check quickly. `==` and `Codec` don't. These are costs, not limits: the program is valid, and `check` accepts it if you give it the time and memory. Measured with a release build on Linux x86-64:
+
+| `milkybar check` of | Cost |
+|---|---|
+| `Codec::encode`, 640 levels | 4 s, 368 MB |
+| `Codec::decode`, 640 levels | 14 s, 1.7 GB |
+| `==`, 8,000 levels with one opaque type inside | 18 s, under 90 MB |
+| `==`, 8,000 levels with an opaque type at each | 13 s, under 90 MB |
+| Either of those at 20,000 levels | Stopped after 90 s |
+| `==`, 4,000 levels, each with an opaque type whose `equal` branches | 24 s, 111 MB |
+| The same at 8,000 levels | Stopped after 90 s |
+
+The time for `==` grows with the square of the levels or a little faster. At 640 levels, `Codec::encode` is close to the limit of 4,096 instances (`L0214`).
+
+Running the code meets a limit much sooner. In the interpreter's default 64 MiB, encoding, decoding and comparing a value runs at 30 levels and exceeds the budget at 60. `--mem` raises it.
 
 ## Outside this version
 

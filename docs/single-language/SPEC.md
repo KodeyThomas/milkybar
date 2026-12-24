@@ -1663,6 +1663,8 @@ type Two = Nest<Nest<Leaf>>;
 test "smaller instances terminate" { assert(Two::depth() == 2); }
 ```
 
+This note isn't part of the rule: the compiler counts generic nesting only, and types nested through aliases or non-generic structures have no depth limit. See [how type nesting is counted](12a-known-limitations.md#how-type-nesting-is-counted).
+
 ### Calls to generic functions
 
 **M15. Target.** Infer arguments by matching, without search. Take the expected result type and the type of every operand that has one without context. Match each against the declared type. A parameter is fixed only where it stands alone as a type, a type argument, an array length or a constant argument. An associated type such as `T::Scalar` and an expression such as `N + M - 1` fix nothing and are checked afterwards. All matches must agree. Then check the remaining operands, such as unsuffixed literals and `Option::None`, against the resulting types. An operand of `==` that has no type of its own takes the type of the other operand.
