@@ -1,0 +1,2 @@
+gui/dist/debugger.html -text -diff linguist-generated
+gui/trace.schema.json linguist-generated
