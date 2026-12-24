@@ -28,8 +28,8 @@ EXAMPLE = "examples/goals/unsound_no_challenge.mb"
 # name, title bar, arguments, terminal columns, expected exit status
 TERMINALS = [
     ("scan", f"milkybar scan {EXAMPLE}", ["scan", EXAMPLE, "--seed", SEED], 112, 2),
-    ("run", "milkybar run --tamper s", ["run", EXAMPLE, "--tamper", "s", "--seed", SEED], 92, 1),
-    ("test", "milkybar test", ["test", "examples/unified/small_cap.mb"], 92, 0),
+    ("run", "milkybar run --tamper s", ["run", EXAMPLE, "--tamper", "s", "--seed", SEED], 80, 1),
+    ("test", "milkybar test", ["test", "examples/unified/small_cap.mb"], 80, 0),
 ]
 
 CELL, LINE, PAD, MARGIN, BAR = 8.4, 20, 18, 16, 38
