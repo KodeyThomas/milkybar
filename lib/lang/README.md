@@ -84,6 +84,57 @@ No operation needs an integer wider than its operands. A product therefore takes
 
 The compiled functions pass arrays on the stack, so on the default profile a payload is limited to about 1,000 bytes. A larger one is a compile error (V0004). [`examples/unified/packed.mb`](../../examples/unified/packed.mb) sends three wrapped values and refuses a malformed payload.
 
+**Bytes.** `unified/bytes.mb` (`std/bytes.mb`) converts between `bytes`, arrays and unsigned integers, and reads a record one part at a time. Import it under a name other than `bytes`, which is a type. `B` is the width of an integer in bits and `N` a number of bytes.
+
+| Function | Result | Refuses | Takes a secret |
+|---|---|---|---|
+| `from_array(a: [u8; N]) -> bytes` | The N bytes | Nothing | Yes |
+| `to_array::<N>(b: bytes) -> Option<[u8; N]>` | The same bytes | `None` for another length | Not usefully: a `match` on the secret result is an error. Use `fixed`. |
+| `fixed::<N>(b: bytes) -> [u8; N]` | The same bytes | Its precondition is `len(b) == N`. A false one fails an assertion, so use `to_array` for input that you have not checked. | Yes |
+| `to_be(x: UInt<B>) -> [u8; B / 8]`, `to_le` | The integer in big-endian or little-endian order | Nothing | Yes |
+| `from_be(wire: [u8; B / 8]) -> UInt<B>`, `from_le` | The integer | Nothing, since every value of the bytes is an integer | Yes |
+| `encode_be(x: UInt<B>) -> bytes`, `encode_le` | As `to_be` and `to_le`, in a buffer | Nothing | Yes |
+| `decode_be::<B>(b: bytes) -> Option<UInt<B>>`, `decode_le` | The integer in the whole buffer | `None` for another length | As `to_array`. Use `from_be(fixed(b))`. |
+| `encode_prefixed_be::<B>(body: bytes) -> bytes`, `encode_prefixed_le` | The length of `body` as an integer of B bits, then `body`. B is at most 64. | Its precondition is `len(body) < 2^B`. A longer body is an arithmetic overflow. | Yes, `body` |
+| `read::<T>(b: bytes, at: u64) -> Result<Read<T>, ReadError>` | The value at offset `at`, for any `T` with a `Codec`. Integers are big-endian. | `TooShort`, `NotCanonical` | No |
+| `read_le::<B>(b, at) -> Result<Read<UInt<B>>, ReadError>` | A little-endian integer | `TooShort` | No |
+| `read_array::<N>(b, at) -> Result<Read<[u8; N]>, ReadError>` | N bytes, for a tenth of the gas of `read` | `TooShort` | No |
+| `read_prefixed_be::<B>(b, at) -> Result<Span, ReadError>`, `read_prefixed_le` | Where a field with a length prefix of B bits lies. B is at most 64. | `TooShort` if the prefix or the field ends after the buffer | No |
+| `finish(b: bytes, at: u64, value: T) -> Result<T, ReadError>` | `value`, if `at` is the end of the buffer | `TrailingBytes` before the end, `TooShort` after it | `b` yes. `value` not usefully, as for `to_array`: pass a public one and keep the secret beside it. |
+
+A reader keeps no state. `Read<T>` holds `value` and `next`, the offset of the next part. `Span` holds `start` and `next`, and the field is `b[start..next]`, which may be empty. Pass `next` to the next call and end with `finish`, so that no byte is left unread. A structure of fixed size is one `read`. The [library reference](../../docs/single-language/14b-library-reference.md#bytes-and-records) shows a short reader.
+
+Any offset up to 2^64 - 1 and any length prefix gives a result, never a trap. The length of a buffer and every offset are public. The readers check the form of a record, not who wrote it: a changed digit is another valid number, so authenticate the record if that matters. To split a secret buffer, slice it at public offsets and use `fixed`.
+
+Gas of one call on the VM, for a small and a large size:
+
+| Call | Small | Large |
+|---|---:|---:|
+| `from_array` | 1,039 (1 byte) | 178,330 (900 bytes) |
+| `fixed` | 436 (1 byte) | 268,508 (900 bytes) |
+| `to_array` | 691 (1 byte) | 313,319 (900 bytes) |
+| `read_array` | 1,274 (1 byte) | 314,792 (900 bytes) |
+| `to_be`, `to_le` | 952, 705 (16 bits) | 11,837, 8,798 (256 bits) |
+| `from_be`, `from_le` | 764, 532 (16 bits) | 8,754, 5,730 (256 bits) |
+| `encode_be`, `encode_le` | 2,294, 2,047 (16 bits) | 19,004, 15,965 (256 bits) |
+| `decode_be`, `decode_le` | 1,770, 1,538 (16 bits) | 18,082, 15,058 (256 bits) |
+| `read` of an integer, `read_le` | 3,763, 2,539 (16 bits) | 31,352, 17,267 (256 bits) |
+| `encode_prefixed_be::<16>` | 2,648 (empty body) | 3,344 (900 bytes) |
+| `read_prefixed_be::<16>` | 4,722 (empty field) | 6,000 (900 bytes) |
+| `finish` | 399 (empty buffer) | 666 (900 bytes) |
+
+Cost grows linearly with the bytes moved. An array is limited to about 1,000 bytes on the default profile, as above. A buffer is not, so a prefixed field can be longer.
+
+The expected bytes in the tests come from Python, not from this module. This prints the integers of the tests:
+
+```sh
+python3 -c '
+for bits in (8, 16, 32, 64, 128, 256):
+    size = bits // 8
+    for x in (int.from_bytes(bytes(range(1, size + 1)), "big"), 2**bits - 2):
+        print(bits, x, x.to_bytes(size, "big").hex(), x.to_bytes(size, "little").hex())'
+```
+
 **Collections.** `collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`, the number of true flags in an array of any length, 0 for an empty one. It accepts every input, never traps, and has no branch on a flag, so its control flow depends only on N. The cost grows linearly with N, about 250 gas for each flag. The result is secret if a flag is. An array of `bool` has no entry layout, so call it from a role, a function or a test; it cannot be built as an entry. [`examples/unified/quorum.mb`](../../examples/unified/quorum.mb) imports it.
 
 `collections/array.mb`, `collections/vec.mb` and `collections/slots.mb` hold the common loops over an array `[T; N]`, a `Vec<T, N>` ([T5](../../docs/single-language/SPEC.md#constructing-and-inspecting-values)) and an array of options. N may be 0 and an element may have any type, but elements that are or contain `bytes` run [only on the interpreter](../../docs/single-language/12a-known-limitations.md#language). `count`, `find` and `contains` need `T: algebra::Equal`, which every type with `==` has, and compare opaque elements with their own `equal`. No function traps by itself.

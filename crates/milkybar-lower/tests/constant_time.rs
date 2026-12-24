@@ -136,3 +136,22 @@ fn secret_mul(k: u256) -> [u8; 32] {
         ],
     );
 }
+
+#[test]
+fn a_key_in_a_record_is_moved_in_constant_time() {
+    assert_constant_time(
+        "bytes.mb",
+        "import \"std/bytes.mb\" as wire;
+        fn secret_mul(k: u256) -> [u8; 32] {
+            let record = wire::encode_prefixed_le::<16>(wire::encode_le(k));
+            let key: u256 = wire::from_le(wire::fixed(record[2..34]));
+            let again: u256 = wire::from_be(wire::fixed(wire::encode_be(key)));
+            return wire::to_be(again);
+        }",
+        &[
+            "1",
+            "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+            "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
+        ],
+    );
+}

@@ -30,6 +30,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Use a prime-order group or your own curve | `std/groups/…`, `std/curve.mb` | [Groups, curves and encodings](#groups-curves-and-encodings) |
 | Count, find or copy elements, or fill a list up to a limit | `std/collections/…` | [Collections](#collections) |
 | Test, replace or convert an `Option` or a `Result` | `std/option.mb`, `std/result.mb` | [Options and results](#options-and-results) |
+| Convert `bytes`, or read a record from them | `std/bytes.mb` | [Bytes and records](#bytes-and-records) |
 | Hash | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Authenticate, derive keys or encrypt | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
 | Agree on a key | `std/x25519.mb`, `std/dhkem_x25519_hkdf_sha256.mb`, `std/ecdh_secp256k1.mb` | [Key agreement](#key-agreement) |
@@ -44,7 +45,7 @@ Being able to import a module doesn't make it a supported interface. No module h
 | Kind | Modules | What to expect |
 |---|---|---|
 | Named by the specification | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1` | The [specification](SPEC.md#supported-mathematical-domains) describes their types and operations. |
-| General library | `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `option`, `result`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
+| General library | `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `option`, `result`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
 | Low-level arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You can call them, but you have to get encodings, subgroup checks and variable-time functions right yourself. |
 | Compiler and VM support | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs. |
 | Closed to your code | `counter`, `groups/none` | An import is refused as unsupported. Use `Counter` and `hash` directly. |
@@ -119,10 +120,11 @@ There isn't one error convention. Look up the operation.
 |---|---|---|
 | `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | `Result<T, CapacityError>` | `vec::append` | `match` on it. Nothing was added on `Full`. |
-| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `Polynomial::degree`, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
+| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `to_array`, `decode_be`, `decode_le`, `Polynomial::degree`, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
+| `Result<T, ReadError>` | The readers and `finish` of `std/bytes.mb` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | A structure with `ok: bool` | Signatures, ECDH, DHKEM, low-level arithmetic | Test `ok` before you read any other field. |
 | `bool` | `…_verify` and `…_eq` functions | `false` doesn't say what was wrong. Assert it if the entry must reject. |
-| A trap or failed assertion | Checked integer overflow, `/` by an element with no inverse, `expand` above 8,160 bytes, `shake256` above 512 bytes | Check the bound first. You can't catch either. |
+| A trap or failed assertion | Checked integer overflow, `/` by an element with no inverse, `expand` above 8,160 bytes, `shake256` above 512 bytes, `fixed` for another length, `encode_prefixed_be` and `encode_prefixed_le` for a longer body | Check the bound first. You can't catch either. |
 | Empty `bytes` | `chacha20_poly1305::dec`, `mb_sealed::open` | See below. |
 
 A residue is one you can handle in place:
@@ -313,6 +315,45 @@ test "a guest without a wish gets table 1" {
 
 [booking.mb](../../examples/unified/booking.mb) uses both modules, and [reconstruct.mb](../../examples/unified/reconstruct.mb) looks at the shares it holds with `is_some`.
 
+## Bytes and records
+
+`std/bytes.mb` moves values between `bytes`, `[u8; N]` and unsigned integers of any width. Import it under a name other than `bytes`, which is a type.
+
+| Exports | Result |
+|---|---|
+| `from_array(a)`, `to_array::<N>(b)`, `fixed::<N>(b)` | `to_array` gives `None` for another length. `fixed` fails an assertion, so keep it for a length you have checked, or for a secret. |
+| `to_be(x)`, `to_le(x)`, `from_be(wire)`, `from_le(wire)` | An integer to and from `[u8; B / 8]`. These can't fail. |
+| `encode_be(x)`, `encode_le(x)`, `decode_be::<B>(b)`, `decode_le::<B>(b)` | An integer to and from a whole buffer. `None` for another length. |
+| `encode_prefixed_be::<B>(body)`, `encode_prefixed_le::<B>(body)` | A length of B ≤ 64 bits, then the body. Traps if the length doesn't fit. |
+| `read::<T>(b, at)`, `read_le::<B>(b, at)`, `read_array::<N>(b, at)` | `Result<Read<T>, ReadError>`. `Read` has the `value` and the `next` offset. |
+| `read_prefixed_be::<B>(b, at)`, `read_prefixed_le::<B>(b, at)` | `Result<Span, ReadError>`. The field is `b[start..next]`. |
+| `finish(b, at, value)` | `value` only if nothing is left after `at` |
+
+`ReadError` is `TooShort`, `NotCanonical` or `TrailingBytes`. A record of several parts passes the buffer and the offset from one reader to the next:
+
+```milkybar
+import "std/bytes.mb" as wire;
+
+fn ended(b: bytes, name: wire::Span) -> Result<u64, wire::ReadError> {
+    return wire::finish(b, name.next, name.next - name.start);
+}
+
+fn name_length(b: bytes) -> Result<u64, wire::ReadError> {
+    return match wire::read_prefixed_be::<8>(b, 0) {
+        Result::Ok(name) => ended(b, name),
+        Result::Err(e) => Result::Err(e)
+    };
+}
+
+test "a name is read to its end" {
+    assert(name_length(b"\x03Ada") == Result::Ok(3));
+    assert(name_length(b"\x04Ada") == Result::Err(wire::ReadError::TooShort));
+    assert(name_length(b"\x02Ada") == Result::Err(wire::ReadError::TrailingBytes));
+}
+```
+
+The conversions accept a secret and have no branch on it. The readers need a public buffer, because their errors depend on its content. For a secret one, slice it at public offsets and use `fixed`. The [library README](../../lib/lang/README.md) has each signature and its cost.
+
 ## Hashes
 
 | Module | Exports |
@@ -405,6 +446,7 @@ Agreement between the interpreter and the VM:
 | `algebra`, `binary`, `curve`, `residue`, both group modules | Each module's tests [agree on both](../../crates/milkybar-proto/tests/curve.rs). |
 | `collections/array`, `collections/vec` | Each module's tests [agree on both](../../crates/milkybar-proto/tests/collections.rs), and the gas of each function is pinned. |
 | `linear`, `polynomial`, `quotient`, `rational`, `encoding` | Each module's tests run on the [interpreter](../../crates/milkybar-lang/tests/preview_library.rs). Separate tests compare both engines: [linear](../../crates/milkybar-proto/tests/linear.rs), [polynomial](../../crates/milkybar-proto/tests/polynomial.rs), [quotient](../../crates/milkybar-proto/tests/quotient.rs), [rational](../../crates/milkybar-proto/tests/rational.rs), [encoding](../../crates/milkybar-proto/tests/collections.rs). |
+| `bytes` | Its tests [agree on both](../../crates/milkybar-proto/tests/library_bytes.rs). |
 | All other modules | Each module's tests [run on both](../../scripts/check-lower-libs.sh), with pinned gas. |
 
 Comparison with results produced elsewhere:
@@ -414,6 +456,7 @@ Comparison with results produced elsewhere:
 | `keccak`, `ristretto255`, `ed25519`, `secp256k1`, `mb_ristretto255`, `mb_secp256k1` | [Pinned and generated vectors](../../conformance/README.md), run by [check-lang-libs.sh](../../scripts/check-lang-libs.sh) |
 | `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | RFC 8032, BIP 340 and Wycheproof files, run by [check-lang-signatures.py](../../scripts/check-lang-signatures.py) |
 | `sha256`, `sha512`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Published examples inside each module's own tests, with no pinned external file |
+| `bytes` | Values from Python inside the module's own tests, and [integers from Rust](../../crates/milkybar-proto/tests/library_bytes.rs) |
 
 [check-lower-libs.sh](../../scripts/check-lower-libs.sh) also samples constant-time behaviour of `emul`, `pmul`, the signing and key functions, `ecdh_shared`, `decaps` and the functions for MACs, key derivation and encryption. A clean sample isn't a proof.
 
@@ -421,6 +464,6 @@ The VM runs these tests without extra options. On the interpreter, some tests of
 
 ## Proposed, not available
 
-[13b](13b-standard-library.md) proposes byte readers, a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
+[13b](13b-standard-library.md) proposes a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
 
 If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page in the same pull request.

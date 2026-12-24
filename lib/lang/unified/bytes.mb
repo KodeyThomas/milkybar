@@ -1,0 +1,293 @@
+import "algebra.mb" as algebra;
+import "encoding.mb" as encoding;
+
+pub enum ReadError { TooShort, NotCanonical, TrailingBytes }
+
+pub struct Read<T> { value: T, next: u64 }
+
+pub struct Span { start: u64, next: u64 }
+
+fn zeros<const K: usize>() -> bytes {
+    let mut out: bytes = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..K {
+        out = out + out;
+    }
+    return out;
+}
+
+pub fn from_array<const N: usize>(a: [u8; N]) -> bytes {
+    let mut out = zeros::<bit_len(N / 32)>()[0..N];
+    for i in 0..N {
+        out[i] = a[i];
+    }
+    return out;
+}
+
+pub fn fixed<const N: usize>(b: bytes) -> [u8; N] {
+    assert(len(b) == N);
+    let mut out = [0u8; N];
+    for i in 0..N {
+        out[i] = b[i];
+    }
+    return out;
+}
+
+pub fn to_array<const N: usize>(b: bytes) -> Option<[u8; N]> {
+    if len(b) != N {
+        return Option::None;
+    }
+    return Option::Some(fixed(b));
+}
+
+pub fn to_be<const B: usize>(x: UInt<B>) -> [u8; B / 8] {
+    return algebra::bytes_of(x);
+}
+
+pub fn to_le<const B: usize>(x: UInt<B>) -> [u8; B / 8] {
+    let mut wire = [0u8; B / 8];
+    for i in 0..B / 8 {
+        wire[i] = ((x >> (8 * i)) & 255) as u8;
+    }
+    return wire;
+}
+
+pub fn from_be<const B: usize>(wire: [u8; B / 8]) -> UInt<B> {
+    return algebra::integer_of(wire);
+}
+
+pub fn from_le<const B: usize>(wire: [u8; B / 8]) -> UInt<B> {
+    let mut x: UInt<B> = 0;
+    for i in 0..B / 8 {
+        x = x | ((wire[i] as UInt<B>) << (8 * i));
+    }
+    return x;
+}
+
+pub fn encode_be<const B: usize>(x: UInt<B>) -> bytes {
+    return from_array(to_be(x));
+}
+
+pub fn encode_le<const B: usize>(x: UInt<B>) -> bytes {
+    return from_array(to_le(x));
+}
+
+pub fn decode_be<const B: usize>(b: bytes) -> Option<UInt<B>> {
+    if len(b) != B / 8 {
+        return Option::None;
+    }
+    return Option::Some(from_be(fixed(b)));
+}
+
+pub fn decode_le<const B: usize>(b: bytes) -> Option<UInt<B>> {
+    if len(b) != B / 8 {
+        return Option::None;
+    }
+    return Option::Some(from_le(fixed(b)));
+}
+
+pub fn encode_prefixed_be<const B: usize>(body: bytes) -> bytes where B <= 64 {
+    return encode_be(len(body) as UInt<B>) + body;
+}
+
+pub fn encode_prefixed_le<const B: usize>(body: bytes) -> bytes where B <= 64 {
+    return encode_le(len(body) as UInt<B>) + body;
+}
+
+fn holds(b: bytes, at: u64, size: u64) -> bool {
+    return at <= len(b) && size <= len(b) - at;
+}
+
+pub fn read<T: algebra::Codec>(b: bytes, at: u64) -> Result<Read<T>, ReadError> {
+    if !holds(b, at, T::SIZE) {
+        return Result::Err(ReadError::TooShort);
+    }
+    let next = at + T::SIZE;
+    return match encoding::decode_bytes::<T>(b[at..next]) {
+        Option::Some(value) => Result::Ok(Read { value: value, next: next }),
+        Option::None => Result::Err(ReadError::NotCanonical)
+    };
+}
+
+pub fn read_array<const N: usize>(b: bytes, at: u64) -> Result<Read<[u8; N]>, ReadError> {
+    if !holds(b, at, N) {
+        return Result::Err(ReadError::TooShort);
+    }
+    let next = at + N;
+    return Result::Ok(Read { value: fixed(b[at..next]), next: next });
+}
+
+pub fn read_le<const B: usize>(b: bytes, at: u64) -> Result<Read<UInt<B>>, ReadError> {
+    return match read_array::<B / 8>(b, at) {
+        Result::Ok(wire) => Result::Ok(Read { value: from_le(wire.value), next: wire.next }),
+        Result::Err(e) => Result::Err(e)
+    };
+}
+
+fn span(b: bytes, start: u64, size: u64) -> Result<Span, ReadError> {
+    if !holds(b, start, size) {
+        return Result::Err(ReadError::TooShort);
+    }
+    return Result::Ok(Span { start: start, next: start + size });
+}
+
+pub fn read_prefixed_be<const B: usize>(b: bytes, at: u64) -> Result<Span, ReadError> where B <= 64 {
+    return match read::<UInt<B>>(b, at) {
+        Result::Ok(size) => span(b, size.next, size.value as u64),
+        Result::Err(e) => Result::Err(e)
+    };
+}
+
+pub fn read_prefixed_le<const B: usize>(b: bytes, at: u64) -> Result<Span, ReadError> where B <= 64 {
+    return match read_le::<B>(b, at) {
+        Result::Ok(size) => span(b, size.next, size.value as u64),
+        Result::Err(e) => Result::Err(e)
+    };
+}
+
+pub fn finish<T>(b: bytes, at: u64, value: T) -> Result<T, ReadError> {
+    if at > len(b) {
+        return Result::Err(ReadError::TooShort);
+    }
+    if at < len(b) {
+        return Result::Err(ReadError::TrailingBytes);
+    }
+    return Result::Ok(value);
+}
+
+fn converts<const B: usize>(x: UInt<B>, big: bytes, little: bytes) -> bool {
+    return from_array(to_be(x)) == big && from_array(to_le(x)) == little
+        && encode_be(x) == big && encode_le(x) == little
+        && from_be(fixed(big)) == x && from_le(fixed(little)) == x
+        && decode_be(big) == Option::Some(x) && decode_le(little) == Option::Some(x)
+        && decode_be::<B>(big[1..B / 8]) == Option::None && decode_be::<B>(b"\x00" + big) == Option::None
+        && decode_le::<B>(little[1..B / 8]) == Option::None && decode_le::<B>(little + b"\x00") == Option::None
+        && decode_be::<B>(b"") == Option::None && decode_le::<B>(b"") == Option::None;
+}
+
+test "an array and a buffer of its length convert both ways" {
+    assert(from_array([]) == b"" && from_array([7]) == b"\x07");
+    assert(from_array([1, 2, 3, 4]) == b"\x01\x02\x03\x04");
+    assert(to_array::<0>(b"") == Option::Some([]) && to_array::<1>(b"\x07") == Option::Some([7]));
+    assert(to_array::<4>(b"\x01\x02\x03\x04") == Option::Some([1, 2, 3, 4]));
+    assert(fixed::<0>(b"") == [] && fixed::<4>(b"\x01\x02\x03\x04") == [1, 2, 3, 4]);
+}
+
+test "a buffer of another length is no array" {
+    assert(to_array::<0>(b"a") == Option::None);
+    assert(to_array::<4>(b"") == Option::None && to_array::<4>(b"a") == Option::None);
+    assert(to_array::<4>(b"abc") == Option::None && to_array::<4>(b"abcde") == Option::None);
+}
+
+test "every byte moves at the sizes around a block of zeros" {
+    let mut a = [0u8; 65];
+    for i in 0..65 {
+        a[i] = i as u8 + 1;
+    }
+    let whole = from_array(a);
+    assert(len(whole) == 65 && fixed::<65>(whole) == a);
+    for i in 0..65 {
+        assert(whole[i] == i as u8 + 1);
+    }
+    assert(from_array(fixed::<31>(whole[0..31])) == whole[0..31]);
+    assert(from_array(fixed::<32>(whole[0..32])) == whole[0..32]);
+    assert(from_array(fixed::<33>(whole[0..33])) == whole[0..33]);
+    assert(from_array(fixed::<64>(whole[0..64])) == whole[0..64]);
+}
+
+test "8 bits in both byte orders" {
+    assert(converts(1u8, b"\x01", b"\x01"));
+    assert(converts(254u8, b"\xfe", b"\xfe"));
+}
+
+test "16 bits in both byte orders" {
+    assert(converts(258u16, b"\x01\x02", b"\x02\x01"));
+    assert(converts(65534u16, b"\xff\xfe", b"\xfe\xff"));
+}
+
+test "32 bits in both byte orders" {
+    assert(converts(16909060u32, b"\x01\x02\x03\x04", b"\x04\x03\x02\x01"));
+    assert(converts(4294967294u32, b"\xff\xff\xff\xfe", b"\xfe\xff\xff\xff"));
+}
+
+test "64 bits in both byte orders" {
+    assert(converts(72623859790382856u64, b"\x01\x02\x03\x04\x05\x06\x07\x08", b"\x08\x07\x06\x05\x04\x03\x02\x01"));
+    assert(converts(18446744073709551614u64, b"\xff\xff\xff\xff\xff\xff\xff\xfe", b"\xfe\xff\xff\xff\xff\xff\xff\xff"));
+}
+
+test "128 bits in both byte orders" {
+    assert(converts(1339673755198158349044581307228491536u128, b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10", b"\x10\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08\x07\x06\x05\x04\x03\x02\x01"));
+    assert(converts(340282366920938463463374607431768211454u128, b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe", b"\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"));
+}
+
+test "256 bits in both byte orders" {
+    assert(converts(455867356320691211509944977504407603390036387149619137164185182714736811808u256, b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20", b"\x20\x1f\x1e\x1d\x1c\x1b\x1a\x19\x18\x17\x16\x15\x14\x13\x12\x11\x10\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08\x07\x06\x05\x04\x03\x02\x01"));
+    assert(converts(115792089237316195423570985008687907853269984665640564039457584007913129639934u256, b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe", b"\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"));
+}
+
+test "a prefix holds the length of its field" {
+    assert(encode_prefixed_be::<8>(b"") == b"\x00" && encode_prefixed_le::<8>(b"") == b"\x00");
+    assert(encode_prefixed_be::<16>(b"abc") == b"\x00\x03abc");
+    assert(encode_prefixed_le::<16>(b"abc") == b"\x03\x00abc");
+    assert(encode_prefixed_be::<32>(b"abc") == b"\x00\x00\x00\x03abc");
+    assert(encode_prefixed_le::<64>(b"abc") == b"\x03\x00\x00\x00\x00\x00\x00\x00abc");
+    let longest = encode_prefixed_be::<8>(from_array([0; 255]));
+    assert(len(longest) == 256 && longest[0] == 255);
+    assert(encode_prefixed_be::<16>(from_array([0; 256]))[0..3] == b"\x01\x00\x00");
+}
+
+test "a prefixed field is read as its place in the buffer" {
+    let b: bytes = b"!\x00\x03abc?";
+    assert(read_prefixed_be::<16>(b, 1) == Result::Ok(Span { start: 3, next: 6 }));
+    assert(b[3..6] == b"abc");
+    assert(read_prefixed_le::<16>(b"\x03\x00abc", 0) == Result::Ok(Span { start: 2, next: 5 }));
+    assert(read_prefixed_be::<8>(b"\x00", 0) == Result::Ok(Span { start: 1, next: 1 }));
+}
+
+test "a prefix beyond the end is refused" {
+    let short: Result<Span, ReadError> = Result::Err(ReadError::TooShort);
+    assert(read_prefixed_be::<8>(b"", 0) == short && read_prefixed_be::<16>(b"\x00", 0) == short);
+    assert(read_prefixed_be::<8>(b"\x03ab", 0) == short);
+    assert(read_prefixed_le::<8>(b"\x03ab", 0) == short);
+    assert(read_prefixed_be::<64>(b"\xff\xff\xff\xff\xff\xff\xff\xffab", 0) == short);
+    assert(read_prefixed_le::<64>(b"\xff\xff\xff\xff\xff\xff\xff\xffab", 0) == short);
+}
+
+test "a value is read at its offset" {
+    let b: bytes = b"!\x01\x02\x01";
+    assert(read::<u16>(b, 1) == Result::Ok(Read { value: 258, next: 3 }));
+    assert(read_le::<16>(b, 1) == Result::Ok(Read { value: 513, next: 3 }));
+    assert(read_array::<2>(b, 1) == Result::Ok(Read { value: [1, 2], next: 3 }));
+    assert(read::<bool>(b, 3) == Result::Ok(Read { value: true, next: 4 }));
+    assert(read_array::<0>(b, 4) == Result::Ok(Read { value: [], next: 4 }));
+}
+
+test "a value is refused with its reason" {
+    let b: bytes = b"\x01\x02\x02";
+    assert(read::<u16>(b, 2) == Result::Err(ReadError::TooShort));
+    assert(read_le::<16>(b, 2) == Result::Err(ReadError::TooShort));
+    assert(read_array::<4>(b, 0) == Result::Err(ReadError::TooShort));
+    assert(read::<u8>(b, 3) == Result::Err(ReadError::TooShort));
+    assert(read_array::<0>(b, 4) == Result::Err(ReadError::TooShort));
+    assert(read::<bool>(b, 2) == Result::Err(ReadError::NotCanonical));
+}
+
+test "an offset beyond the end is refused" {
+    let b: bytes = b"ab";
+    for i in 0..2 {
+        let at = select(i == 0, 3u64, 18446744073709551615);
+        assert(read::<u8>(b, at) == Result::Err(ReadError::TooShort));
+        assert(read_le::<8>(b, at) == Result::Err(ReadError::TooShort));
+        assert(read_array::<0>(b, at) == Result::Err(ReadError::TooShort));
+        assert(read_prefixed_be::<8>(b, at) == Result::Err(ReadError::TooShort));
+        assert(read_prefixed_le::<8>(b, at) == Result::Err(ReadError::TooShort));
+        assert(finish(b, at, 7u8) == Result::Err(ReadError::TooShort));
+    }
+}
+
+test "a reader ends at the end" {
+    let b: bytes = b"ab";
+    assert(finish(b, 2, 7u8) == Result::Ok(7));
+    assert(finish(b, 1, 7u8) == Result::Err(ReadError::TrailingBytes));
+    assert(finish(b, 0, 7u8) == Result::Err(ReadError::TrailingBytes));
+    assert(finish(b"", 0, 7u8) == Result::Ok(7));
+}

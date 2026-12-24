@@ -4,6 +4,7 @@
 std/algebra.mb                    unified/algebra.mb
 std/binary.mb                     unified/binary.mb
 std/bip340.mb                     bip340.mb
+std/bytes.mb                      unified/bytes.mb
 std/chacha20_poly1305.mb          chacha20_poly1305.mb
 std/collections/array.mb          unified/collections/array.mb
 std/collections/count.mb          collections/count.mb
