@@ -559,6 +559,29 @@ impl<'a, N: Size> Checker<'a, N> {
             self.traits.reached.extend(reached);
             return Some(known.name.clone());
         }
+        let is_part = !self.supplying.is_empty();
+        self.supplying.push(key);
+        if is_part {
+            return None;
+        }
+        // Types can nest more levels than the stack holds calls. A function whose parts need
+        // another one is given up, and made again after that one.
+        let first = self.traits.reached.len();
+        let mut name = None;
+        while let Some((ty, purpose)) = self.supplying.last().cloned() {
+            let waiting = self.supplying.len();
+            self.traits.reached.truncate(first);
+            name = self.supply(&ty, purpose, span);
+            if name.is_some() {
+                self.supplying.pop();
+            } else if self.supplying.len() == waiting {
+                self.supplying.clear();
+            }
+        }
+        name
+    }
+
+    fn supply(&mut self, ty: &Type<N>, purpose: Purpose, span: Span) -> Option<Arc<str>> {
         let of = self.interface(purpose.interface())?;
         let name = format!(
             "<{} as {}>::{}",
@@ -594,7 +617,7 @@ impl<'a, N: Size> Checker<'a, N> {
             name: shared.clone(),
             reached,
         };
-        self.supplied.insert(key, supplied);
+        self.supplied.insert((ty.clone(), purpose), supplied);
         self.supplied_functions.push(ir::FuncDef {
             name,
             args_at: None,

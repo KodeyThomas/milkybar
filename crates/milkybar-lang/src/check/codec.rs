@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::Checker;
@@ -150,16 +151,38 @@ impl<N: Size> Checker<'_, N> {
 
     /// Whether `ty` is made of parts that all have an encoding of one length.
     pub(super) fn has_parts_with_codec(&mut self, ty: &Type<N>, codec: usize) -> bool {
-        let parts = self.parts(ty);
-        let mut has_codec = |ty: &Type<N>| {
-            let found = |this: &mut Self| this.implementation(ty, codec, NOWHERE);
-            self.quietly(found).is_some()
-        };
-        match parts {
-            Some(Parts::Elements(elem, _)) => has_codec(&elem),
-            Some(Parts::Fields(fields)) => fields.iter().all(|(_, ty)| has_codec(ty)),
-            None => false,
+        let mut seen = HashSet::new();
+        let mut open = Vec::new();
+        let mut parts = self.parts(ty);
+        loop {
+            match parts {
+                Some(Parts::Elements(elem, _)) => open.push(elem),
+                Some(Parts::Fields(fields)) => {
+                    open.extend(fields.into_iter().rev().map(|(_, ty)| ty));
+                }
+                None => return false,
+            }
+            parts = loop {
+                let Some(ty) = open.pop() else {
+                    return true;
+                };
+                if matches!(ty, Type::Struct(id) if !seen.insert(id)) {
+                    continue;
+                }
+                if !self.has_own_codec(&ty, codec) {
+                    break self.parts(&ty);
+                }
+                let found = |this: &mut Self| this.implementation(&ty, codec, NOWHERE);
+                if self.quietly(found).is_none() {
+                    return false;
+                }
+            };
         }
+    }
+
+    /// Whether the encoding of `ty` is not that of its parts, if it has one.
+    fn has_own_codec(&mut self, ty: &Type<N>, codec: usize) -> bool {
+        matches!(ty, Type::Param(_)) || self.fitting(ty, codec).is_some()
     }
 
     pub(super) fn encoded_size(
@@ -168,20 +191,40 @@ impl<N: Size> Checker<'_, N> {
         codec: usize,
         span: Span,
     ) -> Option<NormalForm> {
-        match self.parts(ty)? {
-            Parts::Elements(elem, count) => {
-                let size = self.associated_constant(&elem, codec, SIZE, span)?;
-                self.within_limits(count.form().multiply(&size), span)
-            }
-            Parts::Fields(fields) => {
-                let mut sum = NormalForm::default();
-                for (_, ty) in &fields {
-                    let size = self.associated_constant(ty, codec, SIZE, span)?;
-                    sum = self.within_limits(sum.add(size), span)?;
-                }
-                Some(sum)
-            }
+        enum Next<N> {
+            Type(Type<N>),
+            /// The end of the element of an array of this length.
+            Elements(N),
         }
+        let mut sum = NormalForm::default();
+        let mut around = Vec::new();
+        let mut open = vec![Next::Type(ty.clone())];
+        while let Some(next) = open.pop() {
+            let size = match next {
+                Next::Elements(count) => {
+                    let elem = std::mem::replace(&mut sum, around.pop()?);
+                    self.within_limits(count.form().multiply(&elem), span)?
+                }
+                Next::Type(ty) if self.has_own_codec(&ty, codec) => {
+                    self.associated_constant(&ty, codec, SIZE, span)?
+                }
+                Next::Type(ty) => {
+                    match self.parts(&ty)? {
+                        Parts::Elements(elem, count) => {
+                            around.push(std::mem::take(&mut sum));
+                            open.extend([Next::Elements(count), Next::Type(elem)]);
+                        }
+                        Parts::Fields(fields) => {
+                            let types = fields.into_iter().rev().map(|(_, ty)| Next::Type(ty));
+                            open.extend(types);
+                        }
+                    }
+                    continue;
+                }
+            };
+            sum = self.within_limits(sum.add(size), span)?;
+        }
+        Some(sum)
     }
 
     fn size_of(&mut self, ty: &Type<N>, codec: usize, span: Span) -> Option<u64> {
