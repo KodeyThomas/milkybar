@@ -81,10 +81,21 @@ const action = either(
 /** `sent` is null if the sender never sent it. `delivered` is null if nothing arrived. */
 const transfer = record({ message: count, action, sent: nullable(value), delivered: nullable(value) });
 
-const operand = record({ span, type: name, value });
+const operand = record({ span, type: name, secret: flag, value });
 
-/** The two sides of an assertion that compares. */
-const sides = record({ operator: one('==', '!=', '<', '<=', '>', '>='), left: operand, right: operand });
+/**
+ * A condition in parts: the whole first, and each before the parts in it, whose indices are in `of`.
+ * `operator` is that of a comparison or the function of a call. `sides` has the two of a comparison
+ * or the arguments of a call, and the value is null of one that the program did not evaluate.
+ */
+const part = record({
+  kind: one('and', 'or', 'not', 'compare', 'call', 'value'),
+  operator: nullable(name),
+  span,
+  result: one('true', 'false', 'not_run', 'stopped', 'left_out'),
+  of: list(count, MANY),
+  sides: list(record({ span, type: name, secret: flag, value: nullable(value) }), MANY),
+});
 
 /**
  * A call of a role's code. `binds` has what this call wrote, never a value that it did not reach.
@@ -126,8 +137,8 @@ const session = record({
   entries: list(entry, MANY),
   outcomes: list(outcome, MANY),
   checks: list(one('holds', 'fails', 'not_run'), MANY),
-  /** Null for an assertion that does not compare, did not run, or whose sides are not known. */
-  sides: list(nullable(sides), MANY),
+  /** By assertion, how often it ran and its parts at the last time. Null if it did not run or they are not known. */
+  sides: list(nullable(record({ times: count, parts: list(part, MANY) })), MANY),
   verify: nullable(record({ result: one('passed', 'rejected', 'trapped', 'exhausted', 'not_run'), span: nullable(span) })),
 });
 
@@ -177,6 +188,7 @@ export type Value = Of<typeof value>;
 export type Binding = Of<typeof binding>;
 export type Message = Of<typeof message>;
 export type Alter = Of<typeof alter>;
+export type Part = Of<typeof part>;
 export type Check = Of<typeof check>;
 export type Goal = Of<typeof goal>;
 export type Action = Of<typeof action>;
@@ -216,6 +228,7 @@ function references(t: Trace) {
     check(s.outcomes.length === t.roles.length, `${at}.outcomes`, 'must have every role');
     check(s.checks.length === t.checks.length && s.sides.length === t.checks.length, `${at}.checks`, 'must have every check');
     place(s.verify?.span ?? null, `${at}.verify`);
+    s.sides.forEach((c, i) => c?.parts.forEach((p, k) => p.of.forEach(n => check(n > k && n < c.parts.length, `${at}.sides[${i}]`, 'must have each part before the parts in it'))));
     for (const o of s.outcomes) { within(o.message, t.messages, `${at}.outcomes`); place(o.span, `${at}.outcomes`); }
     for (const e of [...r.setup, ...s.entries]) {
       within(e.role, t.roles, `${at}.entries`); within(e.phase, t.phases, `${at}.entries`);
