@@ -69,6 +69,31 @@ fn branchy_mulmod_leaks_at_its_secret_branch() {
 }
 
 #[test]
+fn a_profile_too_small_for_the_code_is_refused_without_a_source_line() {
+    let (code, out) = ct(&[
+        "examples/lang/modmul256_ct.mb",
+        "--entry",
+        "mulmod",
+        "--profile",
+        "custom",
+        "--stack",
+        "1",
+        "--secret-arg",
+        "a",
+        "--arg",
+        "b=0x05",
+        "--arg",
+        "m=0x07",
+    ]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("the declared profile cannot verify the lowered artifact"),
+        "{out}"
+    );
+    assert!(!out.contains("line 1, column 1"), "{out}");
+}
+
+#[test]
 fn constant_time_mulmod_shows_no_leak() {
     let (code, out) = ct(&[
         "examples/lang/modmul256_ct.mb",

@@ -151,6 +151,20 @@ No test writes these files. Never write an entry again to remove a difference. A
 
 More tests of the parser that is left cannot replace a second one. The tests of the converter and of the transitional bundles ended too, but what they tested is gone.
 
+### Tests that were removed
+
+Since the baseline `1b6a3ca3`, 321 tests were removed or renamed. Each was compared with the tests that exist now, by reading both.
+
+| Tests | What became of them |
+|---|---|
+| 236 | A current test asserts the same |
+| 30 | They required a refusal of something that is supported now, and tests cover the support |
+| 40 | They tested only a command, a format or a parser that is gone |
+| 13 | Their subject is a [check that ended](#checks-that-ended-with-the-old-code) |
+| 2 | They also asserted the wording of an error that reads differently now: a field error names a structure by its file, and an unknown path gets no suggestion |
+
+None of them asserted a verdict, a secrecy check, safe output or an exit status that no current test asserts.
+
 ### Keep as an independent reference
 
 - **`milkybar-core` `runtime.rs`.** It runs a protocol on separate curve libraries without the lowering or the VM. Feed it the engine input. It is the only independent answer for whole sessions.
