@@ -36,6 +36,22 @@ export function takesOf(ran: Ran, step: number, height: number): number {
   }
 }
 
+/**
+ * What an operand of a cryptographic operation points to: the word that this block last stored there.
+ * Null if the block did not store one, because then it is not known.
+ */
+export function pointedAt(ran: Ran, block: number, step: number, address: number): Named | null {
+  const r = replayFor(ran), { depth } = r.stack(step);
+  for (let k = step - 1, low = Math.max(ran.starts[block]!, step - 512); k >= low; k--) {
+    const { name } = r.operation(k);
+    if (name !== 'MSTORE' && name !== 'MCOPY') continue;
+    const { words, depth: at } = r.stack(k), top = (n: number) => r.word(words[words.length - 1 - n]!);
+    if (at !== depth) continue;
+    if (top(0) === r.word(address)) return name === 'MSTORE' ? wordOf(ran, words[words.length - 2]!) : pointedAt(ran, block, k, words[words.length - 2]!);
+  }
+  return null;
+}
+
 /** Whether the instruction after `step` is in the file and follows it. */
 const follows = (ran: Ran, block: number, step: number) => step + 1 < ran.starts[block + 1]! || (ran.path.blocks[block]!.kept === ran.path.blocks[block]!.ran && step + 1 < ran.starts.at(-1)!);
 export const branched = (ran: Ran, step: number) => { const r = replayFor(ran); return ran.code.pc[r.row(step + 1)] !== ran.code.pc[r.row(step)]! + 5; };
@@ -69,6 +85,7 @@ const DOES: { [name: string]: string } = {
   SHR: 'Shift the second word right by the top word.', SHL: 'Shift the second word left by the top word.', EQ: 'Give 1 if the top two words are equal, else 0.', LT: 'Give 1 if the top word is less than the second, else 0.', GT: 'Give 1 if the top word is greater than the second, else 0.', ISZERO: 'Give 1 if the top word is 0, else 0.', POP: 'Drop the top word.',
   MLOAD: 'Read one word from memory. The top word is the address.', MLOAD8: 'Read one byte from memory. The top word is the address.', MSTORE: 'Write the second word to memory. The top word is the address.', MSTORE8: 'Write one byte to memory. The top word is the address.', MCOPY: 'Copy bytes inside memory.', JUMP: 'Go on at another place.', JUMPI: 'Jump if the top word is not 0.', JUMPDEST: 'A place that a jump can go to.', STOP: 'End the run.', RETURN: 'End the run and give back bytes from memory.', REVERT: 'Stop and reject.', TRAP: 'Stop. This code cannot run.',
 };
+const CRYPTO: [RegExp, string][] = [[/^EC_SMUL/, 'Multiply a point by a scalar.'], [/^EC_ADD/, 'Add two points.'], [/^EC_MSM/, 'Multiply several points by scalars and add them.'], [/^F_ADD/, 'Add in the field.'], [/^F_SUB/, 'Subtract in the field.'], [/^F_MUL/, 'Multiply in the field.'], [/^F_SQR/, 'Square in the field.'], [/^F_NEG/, 'Negate in the field.'], [/^F_INV/, 'Invert in the field.'], [/^F_SQRT/, 'Take a square root in the field.'], [/^F_POW/, 'Raise to a power in the field.'], [/^SHA|^KECCAK/, 'Hash one block.']];
 /** What an operation does, or null for one that has no words here. The page then shows only its name. */
 export function doesOf(op: Operation, argument: number, routine: string, next: string): string | null {
   switch (op.kind) {
@@ -77,7 +94,7 @@ export function doesOf(op: Operation, argument: number, routine: string, next: s
     case 'swap': return `Swap the top word with word ${argument}.`;
     case 'call': return `Call ${routine}.`;
     case 'return': return next ? `Return to ${next}.` : 'Return.';
-    case 'crypto': return 'A cryptographic operation of the machine. It reads its operands from memory and writes its result there.';
+    case 'crypto': return CRYPTO.find(([name]) => name.test(op.name))?.[1] ?? 'A cryptographic operation of the machine.';
     default: return DOES[op.name] ?? null;
   }
 }

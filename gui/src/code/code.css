@@ -1,5 +1,8 @@
-.codes { display: flex; flex-direction: column; height: 100%; min-height: 0; } .codes .sessions { margin: 12px 16px; } .codes .code { flex: 1; min-height: 0; height: auto; grid-template-rows: minmax(0,1fr); }
-.fnh { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .find { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; font-weight: 400; }
+.codes { display: flex; flex-direction: column; height: 100%; min-height: 0; } .codes .sessions { margin: 12px 16px; } @container view (min-width: 501px) { .codes .code { flex: 1; min-height: 0; height: auto; grid-template-rows: minmax(0,1fr); } }
+.fnh { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .phead { flex-shrink: 0; } .find { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; font-weight: 400; }
 .find input { width: 112px; height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: var(--fill-1); box-shadow: inset 0 0 0 1px var(--l1); color: var(--t1); appearance: none; outline: none; } .find input:focus { box-shadow: inset 0 0 0 1px var(--t1); } .find input::placeholder { color: var(--t3); }
 .ir { cursor: default; } .insp .opname { gap: 12px; } .insp .opname + p { margin-top: 4px; } .opname.words { font-family: var(--sans); } .insp .about { margin-top: 10px; font-size: 13px; color: var(--t1); }
 .insp .sub { display: flex; justify-content: space-between; align-items: center; min-height: 26px; margin-top: 18px; font-size: 13px; color: var(--t2); } .sw.wrote { grid-template-columns: 110px minmax(0,1fr); } .insp > .btn, .ending .btn { margin-top: 12px; } .insp .ending { margin-top: 28px; }
+@container view (max-width: 760px) { .find input { width: 72px; } .find kbd { display: none; } }
+@container view (max-width: 500px) { .codes { height: auto; } }
+@media (max-width: 640px) { .codes { height: auto; } .codes .code { height: 600px; } }

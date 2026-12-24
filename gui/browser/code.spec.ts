@@ -47,11 +47,22 @@ test('the stack, its names and its differences show at a point multiplication', 
   await expect(tab.locator('.find [role=status]')).toHaveText('1 of 2');
   await expect(tab.locator('.insp .opname')).toContainText('EC_SMUL');
   await expect(tab.locator('.insp .sw.take')).toHaveCount(4);
+  await expect(tab.locator('.insp .sw.take').nth(1)).toContainText('→ s');
+  await expect(tab.locator('.insp .sw.take').nth(1)).toContainText('≠');
   // The call before it, whose last argument is s.
   await tab.locator('#find').fill('622e');
   await tab.keyboard.press('Enter');
   await expect(tab.locator('.insp .opname')).toContainText('CALL');
   await expect(tab.locator('.insp .sw').filter({ has: tab.locator('.ink-s') })).toContainText('≠');
+});
+
+test('on a phone the panes keep their height, so only visible rows exist', async ({ page: tab }) => {
+  await open(tab, 'phone', fixture());
+  await tab.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => tab.locator('.list').evaluate(el => el.clientHeight)).toBeLessThan(400);
+  expect(await tab.locator('.list .ir').count()).toBeLessThan(60);
+  await expect.poll(() => seen(tab, '.ir.cur', '.list')).toBe(true);
+  await expect.poll(() => tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 
 test('100,000 instructions step, play, search and scroll without a stutter', async ({ page: tab }) => {

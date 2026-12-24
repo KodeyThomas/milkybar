@@ -7,7 +7,7 @@ import { styleOf, wordsOf } from '../timeline/blocks.ts';
 import { Sessions, shown } from '../messages/Messages.tsx';
 import { endStory } from '../explain/story.ts';
 import { inkClass, Prose, Seg, useNow, useWorld } from '../app/parts.tsx';
-import { beside, branched, columnOf, doesOf, find, FOLDED, linesOf, noteOf, partName, replayFor, takesOf, wordOf, type Named, type Note } from './read.ts';
+import { beside, branched, columnOf, doesOf, find, FOLDED, linesOf, noteOf, partName, pointedAt, replayFor, takesOf, wordOf, type Named, type Note } from './read.ts';
 import './code.css';
 
 const nf = (n: number) => n.toLocaleString('en-US');
@@ -104,11 +104,15 @@ export function Instructions({ play, place, pick }: { play: Play; place: Place |
   const parts = ran?.detail.against?.parts ?? null, split = ran && open >= 0 && parts !== null && parts > ran.starts[open]! && parts < ran.starts[open + 1]! ? parts - ran.starts[open]! : -1, rows = ran ? ran.path.blocks.length + inner + cut + (split >= 0 ? 1 : 0) : 0;
   const line = !place || !ran ? -1 : place.block + (place.inside ? 1 + place.step - ran.starts[place.block]! + (split >= 0 && place.step >= parts! ? 1 : 0) : 0);
   useLayoutEffect(() => {
-    const el = box.current!, y = line * ROW;
-    if (line >= 0 && (y < el.scrollTop + ROW * 2 || y > el.scrollTop + el.clientHeight - ROW * 3)) el.scrollTop = y - el.clientHeight * .45;
-    setView({ top: el.scrollTop, height: el.clientHeight });
+    const el = box.current!, show = () => {
+      const y = line * ROW;
+      if (line >= 0 && (y < el.scrollTop + ROW * 2 || y > el.scrollTop + el.clientHeight - ROW * 3)) el.scrollTop = y - el.clientHeight * .45;
+      setView({ top: el.scrollTop, height: el.clientHeight });
+    }, watch = new ResizeObserver(show);
+    show();
+    watch.observe(el);
+    return () => watch.disconnect();
   }, [line, ran]);
-  useEffect(() => { const el = box.current!, watch = new ResizeObserver(() => setView({ top: el.scrollTop, height: el.clientHeight })); watch.observe(el); return () => watch.disconnect(); }, []);
   const depth = useMemo(() => { let known = new Map<number, number>(); return (step: number) => { let d = known.get(step); if (d === undefined) known.set(step, d = replayFor(ran!).stack(step).depth); return d; }; }, [ran]);
   const out: ReactNode[] = [];
   if (place && ran) for (let k = Math.max(0, Math.floor(view.top / ROW) - 6), end = Math.min(rows, Math.ceil((view.top + view.height) / ROW) + 8); k < end; k++) {
@@ -133,9 +137,9 @@ export function Instructions({ play, place, pick }: { play: Play; place: Place |
 
 /* ---------- stack ---------- */
 
-export function StackRow({ index, word, taken, last, only, differs }: { index: number; word: Named; taken: boolean; last: boolean; only: boolean; differs: boolean }) {
-  const { trace, inks } = useWorld(), name = partName(trace, word);
-  return <div className={`sw${taken ? ' take' : ''}${last ? ' lastt' : ''}${only ? ' only' : ''}`} title={`0x${word.hex}${name ? `\nsame as ${name}` : ''}`}><span className="i">{index || 'top'}</span><span className="h">{word.text}</span><span className={`l ${word.binding === null ? '' : inkClass(inks[word.binding])}`}>{name}</span><span className="bad">{differs && <><span aria-hidden="true">≠</span><span className="sr">differs</span></>}</span></div>;
+export function StackRow({ index, word, points = null, taken, last, only, differs }: { index: number; word: Named; points?: Named | null; taken: boolean; last: boolean; only: boolean; differs: boolean }) {
+  const { trace, inks } = useWorld(), shown = points ?? word, own = partName(trace, shown), name = points ? `→ ${own || points.text}` : own;
+  return <div className={`sw${taken ? ' take' : ''}${last ? ' lastt' : ''}${only ? ' only' : ''}`} title={`0x${word.hex}${points ? `\npoints to 0x${points.hex}` : ''}${own ? `\nsame as ${own}` : ''}`}><span className="i">{index || 'top'}</span><span className="h">{word.text}</span><span className={`l ${shown.binding === null ? 't3' : inkClass(inks[shown.binding])}`}>{name}</span><span className="bad">{differs && <><span aria-hidden="true">≠</span><span className="sr">differs</span></>}</span></div>;
 }
 
 const MANY = 8, MOST = 64;
@@ -155,9 +159,11 @@ export function Stack({ play, place, other, after = false }: { play: Play; place
     if (!wide && n >= takes) while (single(n + run)) run++;
     if (run >= MANY) { rows.push(<button key={n} className="sw many" title="Show each byte" onClick={() => setWide(true)}><span className="i">{n || 'top'}</span><span className="t3">{run} single bytes</span><span className="t3">Show</span></button>); n += run - 1; continue; }
     if (!wide && rows.length >= MOST) { rows.push(<button key={n} className="sw many" onClick={() => setWide(true)}><span className="i" /><span className="t3">{nf(stack.length - n)} more words</span><span className="t3">Show</span></button>); break; }
-    const differs = !!theirs && theirs[n] !== stack[n]!.hex;
+    const points = n > 0 && n < takes && r.operation(step).kind === 'crypto' ? pointedAt(ran, place.block, step, words[words.length - 1 - n]!) : null;
+    const target = points && partner ? pointedAt(partner.ran, place.block, partner.step, replayFor(partner.ran).stack(partner.step).words.at(-1 - n)!) : null;
+    const differs = !!theirs && (theirs[n] !== stack[n]!.hex || (!!points && !!target && points.hex !== target.hex));
     if (differs) apart++;
-    rows.push(<StackRow key={n} index={n} word={stack[n]!} taken={n < takes} last={n === takes - 1} only={takes === 1 && n === 0} differs={differs} />);
+    rows.push(<StackRow key={n} index={n} word={stack[n]!} points={points} taken={n < takes} last={n === takes - 1} only={takes === 1 && n === 0} differs={differs} />);
   }
   return <><div className="stk">{rows}</div>{apart > 0 && <p className="small"><span className="bad">≠</span> differs from {honestWords(trace, state.case)}</p>}{wide && <button className="btn quiet" onClick={() => setWide(false)}>Fold single bytes</button>}</>;
 }
