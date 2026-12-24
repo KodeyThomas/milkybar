@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::Checker;
@@ -195,7 +195,10 @@ impl<N: Size> Checker<'_, N> {
             Type(Type<N>),
             /// The end of the element of an array of this length.
             Elements(N),
+            /// The end of the fields of a structure.
+            Fields(usize),
         }
+        let mut known: HashMap<usize, NormalForm> = HashMap::new();
         let mut sum = NormalForm::default();
         let mut around = Vec::new();
         let mut open = vec![Next::Type(ty.clone())];
@@ -205,19 +208,27 @@ impl<N: Size> Checker<'_, N> {
                     let elem = std::mem::replace(&mut sum, around.pop()?);
                     self.within_limits(count.form().multiply(&elem), span)?
                 }
+                Next::Fields(id) => {
+                    let fields = std::mem::replace(&mut sum, around.pop()?);
+                    known.insert(id, fields.clone());
+                    fields
+                }
+                Next::Type(Type::Struct(id)) if known.contains_key(&id) => known[&id].clone(),
                 Next::Type(ty) if self.has_own_codec(&ty, codec) => {
                     self.associated_constant(&ty, codec, SIZE, span)?
                 }
                 Next::Type(ty) => {
-                    match self.parts(&ty)? {
-                        Parts::Elements(elem, count) => {
-                            around.push(std::mem::take(&mut sum));
+                    let parts = self.parts(&ty)?;
+                    around.push(std::mem::take(&mut sum));
+                    match (parts, ty) {
+                        (Parts::Fields(fields), Type::Struct(id)) => {
+                            open.push(Next::Fields(id));
+                            open.extend(fields.into_iter().rev().map(|(_, ty)| Next::Type(ty)));
+                        }
+                        (Parts::Elements(elem, count), _) => {
                             open.extend([Next::Elements(count), Next::Type(elem)]);
                         }
-                        Parts::Fields(fields) => {
-                            let types = fields.into_iter().rev().map(|(_, ty)| Next::Type(ty));
-                            open.extend(types);
-                        }
+                        (Parts::Fields(_), _) => unreachable!("only a structure has fields"),
                     }
                     continue;
                 }
@@ -406,10 +417,12 @@ impl<N: Size> Checker<'_, N> {
     /// Refuses a message that holds an opaque type whose module gives no encoding.
     pub(super) fn check_encodings(&mut self, ty: &Type<N>, span: Span) {
         let codec = self.interface(CODEC);
+        let mut seen = HashSet::new();
         let mut open = vec![ty.clone()];
         while let Some(ty) = open.pop() {
             match &ty {
                 Type::Array(elem, _) => open.push((**elem).clone()),
+                Type::Struct(id) if !seen.insert(*id) => {}
                 Type::Struct(id) if self.is_opaque(*id) => {
                     let errors = self.errors.len();
                     let size = codec.and_then(|codec| {

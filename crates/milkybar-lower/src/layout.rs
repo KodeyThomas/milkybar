@@ -1,6 +1,6 @@
 use milkybar_lang::IntType;
 use milkybar_lang::ir;
-use milkybar_lang::types::{Bits, FieldDef, StructDef, Type};
+use milkybar_lang::types::{Bits, FieldDef, StructDef, Type, inside_out};
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_vm::u256::U256 as VmU256;
 
@@ -39,29 +39,47 @@ pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
 }
 
 /// How the values of a program lie in memory.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Layout<'a> {
     pub structs: &'a [StructDef],
     pub fields: &'a [FieldDef],
+    words: &'a [Option<u64>],
+}
+
+/// The words of a value of each structure, or none for one that has no layout or too many.
+pub(crate) fn struct_words(program: &ir::Program) -> Vec<Option<u64>> {
+    let mut words = vec![None; program.structs.len()];
+    for id in inside_out(&program.structs) {
+        let layout = Layout::of(program, &words);
+        let mut fields = program.structs[id].fields.iter();
+        words[id] = fields.try_fold(0u64, |sum, (_, ty)| sum.checked_add(layout.flat_words(ty)?));
+    }
+    words
+}
+
+/// The number of words in an integer or a field value that takes more than one.
+pub(crate) fn wide_words(fields: &[FieldDef], ty: &Type) -> Option<u64> {
+    match ty {
+        Type::Wide(int) => Some(int.words()),
+        Type::Field(id) => (fields.get(*id))
+            .filter(|field| field.is_wide())
+            .map(FieldDef::words),
+        _ => None,
+    }
 }
 
 impl<'a> Layout<'a> {
-    pub fn of(program: &'a ir::Program) -> Self {
+    /// `words` is what `struct_words` gives for `program`.
+    pub fn of(program: &'a ir::Program, words: &'a [Option<u64>]) -> Self {
         Self {
             structs: &program.structs,
             fields: &program.fields,
+            words,
         }
     }
 
-    /// The number of words in an integer or a field value that takes more than one.
     pub fn wide_words(self, ty: &Type) -> Option<u64> {
-        match ty {
-            Type::Wide(int) => Some(int.words()),
-            Type::Field(id) => (self.fields.get(*id))
-                .filter(|field| field.is_wide())
-                .map(FieldDef::words),
-            _ => None,
-        }
+        wide_words(self.fields, ty)
     }
 
     pub fn is_scalar(self, ty: &Type) -> bool {
@@ -73,38 +91,18 @@ impl<'a> Layout<'a> {
     }
 
     fn flat_words(self, ty: &Type) -> Option<u64> {
-        enum Next<'a> {
-            Type(&'a Type),
-            /// The end of the element of an array of this length.
-            Elements(u64),
+        let mut lens = Vec::new();
+        let mut elem = ty;
+        while let Type::Array(inner, len) = elem {
+            lens.push(*len);
+            elem = inner;
         }
-        if self.is_scalar(ty) {
-            return Some(1);
-        }
-        let mut words = 0u64;
-        let mut around = Vec::new();
-        let mut open = vec![Next::Type(ty)];
-        while let Some(next) = open.pop() {
-            let more = match next {
-                Next::Elements(len) => {
-                    std::mem::replace(&mut words, around.pop()?).checked_mul(len)?
-                }
-                Next::Type(Type::Struct(id)) => {
-                    let fields = self.structs.get(*id)?.fields.iter();
-                    open.extend(fields.map(|(_, field)| Next::Type(field)));
-                    0
-                }
-                Next::Type(Type::Array(elem, len)) => {
-                    around.push(std::mem::take(&mut words));
-                    open.extend([Next::Elements(*len), Next::Type(elem)]);
-                    0
-                }
-                Next::Type(ty) if self.is_scalar(ty) => 1,
-                Next::Type(ty) => self.wide_words(ty)?,
-            };
-            words = words.checked_add(more)?;
-        }
-        Some(words)
+        let words = match elem {
+            Type::Struct(id) => self.words.get(*id).copied().flatten()?,
+            _ if self.is_scalar(elem) => 1,
+            _ => self.wide_words(elem)?,
+        };
+        (lens.iter().rev()).try_fold(words, |words, len| words.checked_mul(*len))
     }
 
     pub fn aggregate_words(self, ty: &Type) -> Option<u64> {
@@ -121,5 +119,35 @@ impl<'a> Layout<'a> {
             .iter()
             .try_fold(0u64, |sum, (_, ty)| sum.checked_add(self.flat_words(ty)?))?;
         Some((offset, &fields.get(field)?.1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+
+    use milkybar_lang::preview;
+
+    use super::*;
+
+    #[test]
+    fn the_words_of_a_wide_structure_are_counted_until_they_do_not_fit() {
+        let mut source = String::from("struct S0 { x: u8 }\n");
+        for level in 1..=64 {
+            let held = level - 1;
+            writeln!(source, "struct S{level} {{ a: S{held}, b: S{held} }}").unwrap();
+        }
+        source +=
+            "fn f(a: S63, b: S64, c: [S63; 1], d: [S63; 2], e: [[S63; 2]; 0], g: [[S63; 0]; 2]) {}";
+        let loaded = preview::check("main.mb", |_| Some(source.clone()));
+        let program = loaded.checked.expect("the source checks").program;
+        let words = struct_words(&program);
+        let layout = Layout::of(&program, &words);
+        let f = program.function("f").expect("the function");
+        let found: Vec<_> = (f.params.iter())
+            .map(|(_, ty)| layout.aggregate_words(ty))
+            .collect();
+        let most = Some(1 << 63);
+        assert_eq!(found, [most, None, most, None, None, Some(0)]);
     }
 }

@@ -10,7 +10,7 @@ use milkybar_lang::types::{Bits, Type};
 use crate::abi::{EntryShape, entry_plan};
 use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind, WITHOUT_PROTOCOL};
-use crate::layout::Layout;
+use crate::layout::{Layout, struct_words};
 use crate::runtime;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,9 +86,10 @@ pub(crate) fn reachable_functions(
     prims: Precompiles,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
     TRAVERSALS.fetch_add(1, Ordering::Relaxed);
+    let words = struct_words(program);
     let cx = &Cx {
         program,
-        layout: Layout::of(program),
+        layout: Layout::of(program, &words),
     };
     if milkybar_lang::module::check_entry(entry).is_err() {
         return Err(vec![LowerError {

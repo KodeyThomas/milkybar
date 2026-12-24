@@ -11,7 +11,7 @@ use milkybar_lang::u256::U256;
 use milkybar_lang::visit::visit_block;
 use milkybar_lang::wide::MAX_INTEGER_BITS;
 
-use crate::layout::Layout;
+use crate::layout::wide_words;
 
 const PREFIX: &str = "std/runtime/";
 const ROOT: &str = "std/runtime/link.mb";
@@ -59,9 +59,8 @@ pub(crate) fn less(signed: bool) -> &'static str {
 
 /// The functions that the code of `e` calls, apart from the code of its operands.
 pub(crate) fn callees(program: &ir::Program, e: &Expr) -> Vec<String> {
-    let layout = Layout::of(program);
     let wide_field = |ty: &Type| match ty {
-        Type::Field(id) if layout.wide_words(ty).is_some() => Some(*id),
+        Type::Field(id) if wide_words(&program.fields, ty).is_some() => Some(*id),
         _ => None,
     };
     let of_field = |id: usize, names: &[&str]| {

@@ -23,7 +23,7 @@ fn internal(what: &'static str, span: Span) -> LowerError {
 
 impl FuncEmitter<'_> {
     fn wide_words(&self, ty: &Type) -> Option<u64> {
-        self.layout().wide_words(ty)
+        self.layout.wide_words(ty)
     }
 
     /// Evaluates an operator that takes or makes a value of several words, and returns the first

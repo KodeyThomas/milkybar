@@ -5,7 +5,7 @@ use crate::integer::Integer;
 use crate::ir::{self, Modulus};
 use crate::nested::{Nested, fold};
 use crate::pretty::bytes_str;
-use crate::types::{Label, StructDef, Type};
+use crate::types::{Label, StructDef, Type, inside_out};
 use crate::u256::U256;
 use crate::value::{Items, Value};
 use crate::wide::Wide;
@@ -308,7 +308,13 @@ impl<'p> Sampler<'p> {
         program: &'p ir::Program,
         params: &'p [(String, Type)],
     ) -> Result<Self, &'p (String, Type)> {
-        let refused = (params.iter()).find(|(_, ty)| sampled_words(ty, program).is_none());
+        let mut words = vec![None; program.structs.len()];
+        for id in inside_out(&program.structs) {
+            words[id] = struct_words(id, program, &words);
+        }
+        let refused = params
+            .iter()
+            .find(|(_, ty)| sampled_words(ty, program, &words).is_none());
         refused.map_or(Ok(Self { program, params }), Err)
     }
 
@@ -405,47 +411,38 @@ impl<'p> Sampler<'p> {
     }
 }
 
-fn sampled_words(ty: &Type, program: &ir::Program) -> Option<u64> {
-    enum Next<'a> {
-        Type(&'a Type),
-        /// The end of the element of an array of this length.
-        Elements(u64),
+/// `structs` are the words of the structures that `ty` holds.
+fn sampled_words(ty: &Type, program: &ir::Program, structs: &[Option<u64>]) -> Option<u64> {
+    let mut lens = Vec::new();
+    let mut elem = ty;
+    while let Type::Array(inner, len) = elem {
+        lens.push(*len);
+        elem = inner;
     }
-    let mut words = 0u64;
-    let mut around = Vec::new();
-    let mut open = vec![Next::Type(ty)];
-    while let Some(next) = open.pop() {
-        let more = match next {
-            Next::Elements(len) => {
-                let elem = std::mem::replace(&mut words, around.pop()?);
-                elem.checked_mul(len)?.max(1)
-            }
-            Next::Type(ty) => match ty {
-                Type::U(_) | Type::I(_) | Type::Bool => 1,
-                Type::Wide(int) => int.words(),
-                Type::Field(id) => program.fields[*id].words(),
-                Type::Array(elem, len) => {
-                    around.push(std::mem::take(&mut words));
-                    open.extend([Next::Elements(*len), Next::Type(elem)]);
-                    0
-                }
-                Type::Struct(_) if alternatives(ty, &program.structs).is_some() => 2,
-                Type::Struct(id)
-                    if !program.structs[*id].is_checked()
-                        && !program.structs[*id].distinct
-                        && !program.structs[*id].opaque
-                        && !program.structs[*id].has_one_label() =>
-                {
-                    let fields = program.structs[*id].fields.iter();
-                    open.extend(fields.map(|(_, ty)| Next::Type(ty)));
-                    1
-                }
-                Type::Struct(_) | Type::Bytes | Type::Unit | Type::Param(_) => return None,
-            },
-        };
-        words = (words.checked_add(more)).filter(|&words| words <= MAX_INPUT_WORDS)?;
+    let words = match elem {
+        Type::U(_) | Type::I(_) | Type::Bool => 1,
+        Type::Wide(int) => int.words(),
+        Type::Field(id) => program.fields[*id].words(),
+        Type::Struct(id) => structs[*id]?,
+        Type::Array(..) | Type::Bytes | Type::Unit | Type::Param(_) => return None,
+    };
+    let fits = |words: &u64| *words <= MAX_INPUT_WORDS;
+    (lens.iter().rev()).try_fold(Some(words).filter(fits)?, |words, len| {
+        Some(words.checked_mul(*len)?.max(1)).filter(fits)
+    })
+}
+
+fn struct_words(id: usize, program: &ir::Program, structs: &[Option<u64>]) -> Option<u64> {
+    let def = &program.structs[id];
+    if alternatives(&Type::Struct(id), &program.structs).is_some() {
+        return Some(2);
     }
-    Some(words)
+    if def.is_checked() || def.distinct || def.opaque || def.has_one_label() {
+        return None;
+    }
+    def.fields.iter().try_fold(1, |sum, (_, ty)| {
+        Some(sum + sampled_words(ty, program, structs)?).filter(|sum| *sum <= MAX_INPUT_WORDS)
+    })
 }
 
 fn draw_index(last: U256, fill: &mut impl FnMut(&mut [u8])) -> U256 {
