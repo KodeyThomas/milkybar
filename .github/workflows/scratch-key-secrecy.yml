@@ -1,0 +1,254 @@
+name: Scratch key secrecy
+
+on:
+  push:
+    branches: [scratch/gap170-key-secrecy]
+
+permissions:
+  contents: read
+
+env:
+  BASE: "08eb26ace8ac960efafda42fc43d226e6b6ec2fa"
+  SEED: "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+
+jobs:
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: shellcheck scripts/*.sh
+
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build both revisions
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          git worktree add --quiet --detach "$RUNNER_TEMP/tree" "$BASE"
+          (cd "$RUNNER_TEMP/tree" && cargo build --release --locked -p milkybar-cli)
+          cp "$RUNNER_TEMP/tree/target/release/milkybar" "$RUNNER_TEMP/bin/base"
+          cargo build --release --locked -p milkybar-cli
+          cp target/release/milkybar "$RUNNER_TEMP/bin/head"
+          cmp "$RUNNER_TEMP/bin/base" "$RUNNER_TEMP/bin/head" && exit 1 || echo "two binaries"
+      - name: Probes on the branch
+        shell: bash -uo pipefail {0}
+        run: |
+          failures=0
+          base="$RUNNER_TEMP/bin/base"; head="$RUNNER_TEMP/bin/head"
+          mkdir "$RUNNER_TEMP/probe"; cd "$RUNNER_TEMP/probe"
+          codes() { "$1" check "$2" 2>&1 | grep -oE '^error\[[A-Z0-9]+\]' | sort | uniq -c | xargs; }
+          expect() { if [ "$2" = "$3" ]; then echo "ok $1: [$2]"; else echo "FAIL $1: [$2], not [$3]"; failures=$((failures + 1)); fi; }
+          cat >names.mb <<'E'
+          import "std/hmac_sha256.mb" as hmac;
+          test "names" { assert(hmac::mac(b"", b"")[0] == 0xb6u8); }
+          E
+          expect "assertion of unified_build_cli.rs:473, base" "$(codes "$base" names.mb)" ""
+          expect "assertion of unified_build_cli.rs:473, head" "$(codes "$head" names.mb)" "1 error[L0408]"
+          cat >server.mb <<'E'
+          import "std/hmac_sha256.mb" as hmac;
+          fn accepts(key: bytes, message: bytes, tag: [u8; 32]) -> bool {
+              if hmac::mac(key, message) == tag { return true; }
+              return false;
+          }
+          E
+          expect "server, base" "$(codes "$base" server.mb)" ""
+          expect "server, head" "$(codes "$head" server.mb)" "1 error[L0401]"
+          sed 's/if hmac::mac(key, message) == tag/if declassify(hmac::mac(key, message) == tag, "the outcome is public")/' server.mb >released.mb
+          expect "released server, head" "$(codes "$head" released.mb)" ""
+          cat >entry.mb <<'E'
+          import "std/hmac_sha256.mb" as hmac;
+          pub fn made(key: [u8; 32]) -> [u8; 32] { return hmac::mac(hmac::bytes32(key), b"m"); }
+          E
+          "$base" build entry.mb --entry made --out entry-base >/dev/null 2>&1; expect "build --entry of a MAC, base" $? 0
+          "$head" build entry.mb --entry made --out entry-head >entry.txt 2>&1; expect "build --entry of a MAC, head" $? 1
+          grep -E '^error' entry.txt
+          cat >channel.mb <<'E'
+          protocol Channel {
+              mac M = hmac_sha256;
+              kdf K = hkdf_sha256;
+              aead E = chacha20_poly1305;
+
+              role A {}
+              role B {}
+
+              step derive {
+                  A {
+                      let prk = K.extract("salt", b"input key");
+                      let key: E.Key = K.expand(prk, "enc");
+                      let nonce_value: E.Nonce = K.expand(prk, "nonce");
+                      let mac_key: M.Key = K.expand(prk, "mac");
+                      let ct = E.enc(key, nonce_value, "data", b"0123456789abcdef0123456789abcdef");
+                      let tag = M.mac(mac_key, nonce_value, ct);
+                      let plain: Bytes<32> = E.dec(key, nonce_value, "data", ct);
+                  }
+                  A -> B: prk; A -> B: key; A -> B: nonce_value; A -> B: mac_key;
+                  A -> B: ct; A -> B: tag; A -> B: plain;
+              }
+              verify B { assert tag == M.mac(mac_key, nonce_value, ct); }
+          }
+          E
+          for bin in base head; do
+              "$RUNNER_TEMP/bin/$bin" run channel.mb --seed "$SEED" >"channel-$bin.txt" 2>&1; expect "Channel runs, $bin" $? 0
+              "$RUNNER_TEMP/bin/$bin" audit channel.mb >"audit-$bin.txt" 2>&1; expect "Channel audits, $bin" $? 0
+          done
+          expect "Channel runs the same" "$(cmp channel-base.txt channel-head.txt && echo same)" same
+          echo "--- audit of Channel, without the tests of the library"
+          diff audit-base.txt audit-head.txt | grep -v 'a test vector is public'
+          echo "tests of the library: $(grep -c 'a test vector is public' audit-head.txt)"
+          cat audit-head.txt | tail -1
+          exit "$failures"
+      - name: Scan, build and run every example with both revisions
+        shell: bash -uo pipefail {0}
+        run: |
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          export out SEED RUNNER_TEMP
+          one() {
+              local side=$1 engine=$2 file=$3 name bin
+              name=${file//\//_}; bin="$RUNNER_TEMP/bin/$side"
+              case $engine in
+                  ast | vm) timeout 1500 "$bin" scan "$file" --engine "$engine" --json --seed "$SEED" ;;
+                  check) "$bin" check "$file" --all ;;
+                  run) timeout 600 "$bin" run "$file" --seed "$SEED" ;;
+                  build) "$bin" build "$file" --out "$out/built-$side/$name" ;;
+              esac >"$out/$name.$engine.$side" 2>"$out/$name.$engine.$side.err"
+              echo "exit $?" >>"$out/$name.$engine.$side"
+          }
+          export -f one
+          git ls-files 'examples/*.mb' >"$out/files"
+          echo "$(wc -l <"$out/files") files"
+          for engine in check build run ast vm; do for side in base head; do sed "s/^/$side $engine /" "$out/files"; done; done >"$out/work"
+          time xargs -P 4 -L 1 bash -c 'one "$@"' _ <"$out/work"
+          failures=0
+          for engine in check run ast vm; do
+              same=0; differ=0
+              while read -r file; do
+                  name=${file//\//_}
+                  if cmp -s "$out/$name.$engine.base" "$out/$name.$engine.head" && cmp -s "$out/$name.$engine.base.err" "$out/$name.$engine.head.err"; then
+                      same=$((same + 1))
+                  else
+                      differ=$((differ + 1)); echo "DIFFERS $engine $file"
+                      diff "$out/$name.$engine.base" "$out/$name.$engine.head" | head -10
+                      diff "$out/$name.$engine.base.err" "$out/$name.$engine.head.err" | head -10
+                  fi
+              done <"$out/files"
+              echo "$engine: $same same, $differ differ; exits: $(cat "$out"/*."$engine".head | grep '^exit ' | sort | uniq -c | xargs)"
+              failures=$((failures + differ))
+          done
+          for engine in ast vm; do
+              echo "$engine verdicts: $(cat "$out"/*."$engine".head | grep -oE '"verdict": ?"[A-Z]+"' | sort | uniq -c | xargs)"
+          done
+          list() { (cd "$out/built-$1" && find . -type f -name "$2" -exec sha256sum {} + | sed -E 's|/builds/[0-9a-f]{64}/|/|' | sort -k2); }
+          for kind in '*.mbvm' '*.mbvm.*.manifest.json' '*.map.json' 'build.json'; do
+              list base "$kind" >"$out/a"; list head "$kind" >"$out/b"
+              echo "$kind: $(wc -l <"$out/a") before, $(wc -l <"$out/b") after, $(comm -12 "$out/a" "$out/b" | wc -l) identical"
+          done
+          list base '*.mbvm' >"$out/a"; list head '*.mbvm' >"$out/b"
+          cmp "$out/a" "$out/b" && echo "bytecode of every role is identical" || failures=$((failures + 1))
+          echo "--- builds made before the change, run by the new binary"
+          ran=0
+          for dir in "$out"/built-base/*/*/; do
+              "$RUNNER_TEMP/bin/base" run "${dir%/}" --seed "$SEED" >"$out/old" 2>&1; a=$?
+              "$RUNNER_TEMP/bin/head" run "${dir%/}" --seed "$SEED" >"$out/new" 2>&1; b=$?
+              if [ "$a" = "$b" ] && cmp -s "$out/old" "$out/new"; then ran=$((ran + 1)); else echo "DIFFERS $dir: $a $b"; diff "$out/old" "$out/new" | head -5; failures=$((failures + 1)); fi
+          done
+          echo "$ran old builds run the same"
+          [ "$ran" -gt 20 ] || failures=$((failures + 1))
+          echo "failures: $failures"
+          [ "$failures" = 0 ]
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compare
+          path: |
+            ${{ runner.temp }}/out/*.*
+            ${{ runner.temp }}/probe
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        packages:
+          - "-p milkybar-lang -p milkybar-lower"
+          - "-p milkybar-proto"
+          - "-p milkybar-cli"
+          - "-p milkybar-record -p milkybar-symvm -p milkybar-cert -p milkybar-core"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --release --locked --no-fail-fast ${{ matrix.packages }}
+      - name: Nothing regenerated
+        run: git diff --exit-code
+
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p milkybar-cli
+      - run: find lib/lang examples/unified -name '*.mb' -exec target/release/milkybar fmt --check {} +
+      - run: time scripts/check-lower-libs.sh --gas-report target/release/milkybar
+      - run: scripts/check-lang-libs.sh --public --negative target/release/milkybar
+      - run: scripts/check-lang-signatures.py --tier-b --negative
+      - run: scripts/check-examples.sh
+      - run: scripts/check-preview.sh
+      - run: scripts/check-conformance.sh
+      - run: git diff --exit-code
+
+  faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Plant one fault at a time
+        shell: bash -uo pipefail {0}
+        run: |
+          flow=crates/milkybar-proto/src/plan/flow.rs
+          kinds=crates/milkybar-lang/src/preview/primitive.rs
+          failures=0
+          suite() {
+              cargo test --locked --no-fail-fast -p milkybar-proto --test secrecy_messages -- e3_ 2>&1
+              cargo test --locked --no-fail-fast -p milkybar-lang --test preview_labels -- library decryption 2>&1
+          }
+          plant() {
+              local label=$1 file=$2 from=$3 to=$4
+              F="$from" T="$to" perl -0pi -e 's/\Q$ENV{F}\E/$ENV{T}/' "$file"
+              if git diff --quiet; then echo "FAIL $label: nothing planted"; failures=$((failures + 1)); return; fi
+              suite >"$RUNNER_TEMP/log"
+              found=$(grep -E '^test .* FAILED$' "$RUNNER_TEMP/log" | awk '{print $2}' | xargs)
+              if grep -q '^error' <(grep -v 'test failed' "$RUNNER_TEMP/log" | grep -v 'target failed\|targets failed'); then grep -A5 '^error' "$RUNNER_TEMP/log" | head -20; fi
+              if [ -n "$found" ]; then echo "ok $label: found by $found"; else echo "FAIL $label: no test fails"; failures=$((failures + 1)); fi
+              git checkout --quiet -- "$file"
+          }
+          suite >"$RUNNER_TEMP/log"; grep -E '^test ' "$RUNNER_TEMP/log"
+          grep -q FAILED "$RUNNER_TEMP/log" && { echo "FAIL without a fault"; tail -60 "$RUNNER_TEMP/log"; failures=$((failures + 1)); }
+          plant "release every operation" "$flow" 'self.note_operands(*span, !secret.contains(&true));' 'self.note_operands(*span, true);'
+          plant "decide on the first reading" "$flow" '*public &= all_public' '*public |= all_public'
+          plant "look at the first operand only" "$flow" 'self.note_operands(*span, !secret.contains(&true));' 'self.note_operands(*span, !secret[0]);'
+          plant "forget the first operand" "$flow" 'self.note_operands(*span, !secret.contains(&true));' 'self.note_operands(*span, !secret[1..].contains(&true));'
+          plant "never release" "$flow" 'self.note_operands(*span, !secret.contains(&true));' 'self.note_operands(*span, false);'
+          plant "release results that have no label" "$kinds" '!self.is_public() && self != Self::Sign' 'true'
+          plant "a MAC without a label" lib/lang/hmac_sha256.mb 'msg: bytes) -> secret [u8; 32]' 'msg: bytes) -> [u8; 32]'
+          plant "a shared secret without a label" lib/lang/ecdh_secp256k1.mb 'b: secret [u8; 32]' 'b: [u8; 32]'
+          plant "a decryption without a label" lib/lang/chacha20_poly1305.mb 'c: bytes) -> secret bytes' 'c: bytes) -> bytes'
+          plant "an unlabelled key parameter" lib/lang/hkdf_sha256.mb 'expand(prk: secret bytes' 'expand(prk: bytes'
+          [ "$failures" = 0 ]
