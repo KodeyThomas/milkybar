@@ -106,6 +106,8 @@ A reader keeps no state. `Read<T>` holds `value` and `next`, the offset of the n
 
 Any offset up to 2^64 - 1 and any length prefix gives a result, never a trap. The length of a buffer and every offset are public. The readers check the form of a record, not who wrote it: a changed digit is another valid number, so authenticate the record if that matters. To split a secret buffer, slice it at public offsets and use `fixed`.
 
+[`examples/unified/parcel.mb`](../../examples/unified/parcel.mb) reads a parcel record with both byte orders and a length prefix, and refuses short, long and damaged ones.
+
 Gas of one call on the VM, for a small and a large size:
 
 | Call | Small | Large |
@@ -133,6 +135,15 @@ for bits in (8, 16, 32, 64, 128, 256):
     size = bits // 8
     for x in (int.from_bytes(bytes(range(1, size + 1)), "big"), 2**bits - 2):
         print(bits, x, x.to_bytes(size, "big").hex(), x.to_bytes(size, "little").hex())'
+```
+
+And this the parcel record:
+
+```sh
+python3 -c '
+import struct
+head = struct.pack(">Q5s?", 1842, b"10115", True)
+print((head + struct.pack("<I", 2350) + struct.pack(">B", 12) + b"Ada Lovelace").hex())'
 ```
 
 **Collections.** `collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`, the number of true flags in an array of any length, 0 for an empty one. It accepts every input, never traps, and has no branch on a flag, so its control flow depends only on N. The cost grows linearly with N, about 250 gas for each flag. The result is secret if a flag is. An array of `bool` has no entry layout, so call it from a role, a function or a test; it cannot be built as an entry. [`examples/unified/quorum.mb`](../../examples/unified/quorum.mb) imports it.

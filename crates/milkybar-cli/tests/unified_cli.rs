@@ -12,6 +12,8 @@ mod goals;
 mod json;
 #[path = "unified/project.rs"]
 mod project;
+#[path = "unified/records.rs"]
+mod records;
 #[path = "common/stream.rs"]
 mod stream;
 

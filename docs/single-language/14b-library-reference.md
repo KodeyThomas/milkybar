@@ -352,7 +352,7 @@ test "a name is read to its end" {
 }
 ```
 
-The conversions accept a secret and have no branch on it. The readers need a public buffer, because their errors depend on its content. For a secret one, slice it at public offsets and use `fixed`. The [library README](../../lib/lang/README.md) has each signature and its cost.
+The conversions accept a secret and have no branch on it. The readers need a public buffer, because their errors depend on its content. For a secret one, slice it at public offsets and use `fixed`. The [library README](../../lib/lang/README.md) has each signature and its cost, and [parcel.mb](../../examples/unified/parcel.mb) reads a complete record.
 
 ## Hashes
 
@@ -446,7 +446,7 @@ Agreement between the interpreter and the VM:
 | `algebra`, `binary`, `curve`, `residue`, both group modules | Each module's tests [agree on both](../../crates/milkybar-proto/tests/curve.rs). |
 | `collections/array`, `collections/vec` | Each module's tests [agree on both](../../crates/milkybar-proto/tests/collections.rs), and the gas of each function is pinned. |
 | `linear`, `polynomial`, `quotient`, `rational`, `encoding` | Each module's tests run on the [interpreter](../../crates/milkybar-lang/tests/preview_library.rs). Separate tests compare both engines: [linear](../../crates/milkybar-proto/tests/linear.rs), [polynomial](../../crates/milkybar-proto/tests/polynomial.rs), [quotient](../../crates/milkybar-proto/tests/quotient.rs), [rational](../../crates/milkybar-proto/tests/rational.rs), [encoding](../../crates/milkybar-proto/tests/collections.rs). |
-| `bytes` | Its tests [agree on both](../../crates/milkybar-proto/tests/library_bytes.rs). |
+| `bytes` | Its tests and those of [parcel.mb](../../examples/unified/parcel.mb) [agree on both](../../crates/milkybar-proto/tests/library_bytes.rs). |
 | All other modules | Each module's tests [run on both](../../scripts/check-lower-libs.sh), with pinned gas. |
 
 Comparison with results produced elsewhere:

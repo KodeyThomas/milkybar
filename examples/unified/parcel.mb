@@ -1,0 +1,128 @@
+import "std/bytes.mb" as wire;
+
+const LINE: usize = 24;
+
+struct Header { parcel: u64, postcode: [u8; 5], fragile: bool }
+struct Label { header: Header, grams: u32, name: [u8; LINE] }
+enum Refusal { Damaged(wire::ReadError), NameTooLong }
+
+fn record_of(header: Header, grams: u32, name: bytes) -> bytes {
+    return wire::encode_be(header.parcel) + wire::from_array(header.postcode)
+        + wire::encode_be(header.fragile as u8) + wire::encode_le(grams)
+        + wire::encode_prefixed_be::<8>(name);
+}
+
+fn line(text: bytes) -> [u8; LINE] {
+    let blank = wire::from_array([32u8; LINE]);
+    return wire::fixed(text + blank[len(text)..LINE]);
+}
+
+fn label_with(record: bytes, header: Header, grams: u32, name: wire::Span) -> Result<Label, Refusal> {
+    let text = record[name.start..name.next];
+    if len(text) > LINE {
+        return Result::Err(Refusal::NameTooLong);
+    }
+    let label = Label { header: header, grams: grams, name: line(text) };
+    return match wire::finish(record, name.next, label) {
+        Result::Ok(whole) => Result::Ok(whole),
+        Result::Err(e) => Result::Err(Refusal::Damaged(e))
+    };
+}
+
+fn read_name(record: bytes, header: Header, grams: wire::Read<u32>) -> Result<Label, Refusal> {
+    return match wire::read_prefixed_be::<8>(record, grams.next) {
+        Result::Ok(name) => label_with(record, header, grams.value, name),
+        Result::Err(e) => Result::Err(Refusal::Damaged(e))
+    };
+}
+
+fn read_weight(record: bytes, header: wire::Read<Header>) -> Result<Label, Refusal> {
+    return match wire::read_le::<32>(record, header.next) {
+        Result::Ok(grams) => read_name(record, header.value, grams),
+        Result::Err(e) => Result::Err(Refusal::Damaged(e))
+    };
+}
+
+fn read_label(record: bytes) -> Result<Label, Refusal> {
+    return match wire::read::<Header>(record, 0) {
+        Result::Ok(header) => read_weight(record, header),
+        Result::Err(e) => Result::Err(Refusal::Damaged(e))
+    };
+}
+
+fn printable(label: Result<Label, Refusal>) -> bool {
+    return match label {
+        Result::Ok(l) => true,
+        Result::Err(e) => false
+    };
+}
+
+fn sample() -> bytes {
+    let header = Header { parcel: 1842, postcode: b"10115", fragile: true };
+    return record_of(header, 2350, b"Ada Lovelace");
+}
+
+protocol Parcel {
+    role Depot { let record: [u8; 31] = wire::fixed(sample()); }
+    role Printer {}
+
+    step scan {
+        Depot -> Printer: record;
+        Printer {
+            let label = read_label(wire::from_array(record));
+            let printed = printable(label);
+        }
+        Printer -> Depot: printed;
+    }
+
+    verify Printer { assert printed; }
+    verify Depot { assert printed; }
+}
+
+fn damaged(record: bytes, why: wire::ReadError) -> bool {
+    return read_label(record) == Result::Err(Refusal::Damaged(why));
+}
+
+test "a record has the bytes of another encoder" {
+    assert sample() == b"\x00\x00\x00\x00\x00\x00\x07\x3210115\x01\x2e\x09\x00\x00\x0cAda Lovelace";
+}
+
+test "a whole record becomes a label" {
+    let label = Label {
+        header: Header { parcel: 1842, postcode: b"10115", fragile: true },
+        grams: 2350,
+        name: b"Ada Lovelace            "
+    };
+    assert read_label(sample()) == Result::Ok(label);
+}
+
+test "a short record is refused wherever it ends" {
+    let record = sample();
+    for end in 0..len(record) {
+        assert damaged(record[0..end], wire::ReadError::TooShort);
+    }
+}
+
+test "a long record is refused" {
+    assert damaged(sample() + b"\x00", wire::ReadError::TrailingBytes);
+    assert damaged(sample() + sample(), wire::ReadError::TrailingBytes);
+}
+
+test "a damaged record is refused with its reason" {
+    let mut flag = sample();
+    flag[13] = 2;
+    assert damaged(flag, wire::ReadError::NotCanonical);
+    let mut name = sample();
+    name[18] = 11;
+    assert damaged(name, wire::ReadError::TrailingBytes);
+    name[18] = 13;
+    assert damaged(name, wire::ReadError::TooShort);
+}
+
+test "a name fits the line or is refused" {
+    let header = Header { parcel: 0, postcode: b"00000", fragile: false };
+    assert printable(read_label(record_of(header, 0, b"")));
+    assert printable(read_label(record_of(header, 0, b"Dorothy Crowfoot Hodgkin")));
+    let long = read_label(record_of(header, 0, b"Dorothy Crowfoot Hodgkins"));
+    assert long == Result::Err(Refusal::NameTooLong);
+}

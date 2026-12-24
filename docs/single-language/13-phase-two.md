@@ -26,7 +26,7 @@ The [standard library](13b-standard-library.md) runs through all four. Its found
 | Split a bill exactly and check that no cent is lost | Yes | Yes | Yes, over finite inputs or samples | Nested `match` for each fallible step | [2K2](13b-standard-library.md#work-items), [2E2](13a-phase-two-work.md#e-language-and-mathematics) |
 | Limit a client to two requests, as [quota.mb](../../examples/unified/quota.mb) does | Yes | One session only | The rule: yes. The limit across sessions: no command. | Test the rule as a function | [2H1](13a-phase-two-work.md#h-execution-and-runtime) |
 | Prove that a release is in a public log (Merkle inclusion) | Yes | Yes | Functions: finite inputs. Protocol goals: `UNSUPPORTED`. | Write the tree by hand | [2K6](13b-standard-library.md#work-items), [2J1](13a-phase-two-work.md#j-reference-implementations) |
-| Turn a received record into numbers and names, and refuse a damaged one | Yes | Yes | Yes, over finite inputs or samples | Write the byte loops by hand | [2K4](13b-standard-library.md#work-items) |
+| Turn a received record into numbers and names, and refuse a damaged one | Yes | Yes | Yes, over finite inputs or samples | None needed since [2K4](13b-standard-library.md#work-items) | — |
 | Send a sensor reading over a channel with a shared key | Yes | Yes | Secrecy `HOLDS` in [psk_channel.mb](../../examples/primitives/psk_channel.mb). Agreement that relies on a MAC or signature is never `HOLDS`. | None for agreement | [2G3](13a-phase-two-work.md#g-verification) |
 | Agree on a key with a signed exchange | Yes | Yes | Both goals of [signed_dh.mb](../../examples/primitives/signed_dh.mb) are `UNKNOWN` | [signed_kem.mb](../../examples/primitives/signed_kem.mb), whose client key `HOLDS` | [2G3](13a-phase-two-work.md#g-verification) |
 | Add a price limit to a protocol that has goals | Yes | Yes | Every goal becomes `UNSUPPORTED` | Remove the integer code from the scanned file | [2G2](13a-phase-two-work.md#g-verification) |
@@ -62,7 +62,7 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | | 2F1 checks across members | S–M | "All members agree" can be written and checked after a run |
 | | 2G7 timing on hardware | S | Which operations keep their timing on a real processor is measured, not assumed |
 | | 2K1 library policy, 2K12 library evidence | S + M | An author knows which modules to use and what supports them |
-| | 2K2 `Option` and `Result`, 2K3 collections, 2K4 bytes | S + M + M | Examples stop defining `is_some`, `filled` and byte loops again |
+| | 2K2 `Option` and `Result`, 2K3 collections, 2K4 bytes (done) | S + M + M | Examples stop defining `is_some`, `filled` and byte loops again |
 | | 2J2 expenses, 2J1 inclusion proof with its part of 2K6 | M each | Two complete programs show the language at its strongest |
 | **2 · One real channel** | 2G1 passive network | S | Honest-network goals are not given up for forged messages |
 | | 2G2 goals beside ordinary code | L | A price limit does not remove every verdict |

@@ -10,6 +10,7 @@
     { "name": "jobs", "root": "jobs.mb" },
     { "name": "packed", "root": "packed.mb" },
     { "name": "pairing", "root": "pairing.mb" },
+    { "name": "parcel", "root": "parcel.mb" },
     { "name": "quorum", "root": "quorum.mb" },
     { "name": "quota", "root": "quota.mb" },
     { "name": "raffle", "root": "raffle.mb" },

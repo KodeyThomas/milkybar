@@ -2,11 +2,14 @@ mod common;
 
 use std::fmt::{Display, Write};
 
-use common::session::{load, program};
+use common::session::{blocked_or_rejected, load, on_both, program};
 use milkybar_lang::module::std_file;
 use milkybar_lang::{InterpOptions, TrapKind, codes, preview, secrecy};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
+use milkybar_proto::AssertKind;
 use milkybar_vm::Profile;
+
+const PARCEL: &str = include_str!("../../../examples/unified/parcel.mb");
 
 const HEAD: &str = "import \"std/bytes.mb\" as wire;
 field Q = 3329u256;
@@ -50,10 +53,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_tests_of_the_module_agree_on_both_engines() {
+fn the_tests_of_the_module_and_of_the_label_printer_agree_on_both_engines() {
     let module = preview::check("std/bytes.mb", std_file).checked.unwrap();
     assert_eq!(secrecy::check(&module.program), []);
     all_pass(&module.program);
+    all_pass(&program(PARCEL).checked().program);
 }
 
 fn integer<const K: usize>(value: impl Display, big: [u8; K], little: [u8; K]) -> String {
@@ -280,5 +284,37 @@ fn a_reader_refuses_a_secret() {
         ),
     ] {
         assert_eq!(findings(function), [code], "{function}");
+    }
+}
+
+#[test]
+fn a_damaged_record_is_not_printed_and_one_of_another_length_is_not_delivered() {
+    let program = program(PARCEL);
+    let run = on_both(&program, &[]);
+    let record = run.sent(0).to_vec();
+    assert_eq!(
+        hex(&record),
+        hex(b"\0\0\0\0\0\0\x07\x3210115\x01\x2e\x09\0\0\x0cAda Lovelace")
+    );
+    assert_eq!(run.sent(1), [1]);
+    assert_eq!(run.session().accepted, [true, true]);
+
+    for (at, byte) in [(13, 2), (18, 11), (18, 13), (18, 255)] {
+        let mut damaged = record.clone();
+        damaged[at] = byte;
+        let run = on_both(&program, &[(0, &damaged)]);
+        assert_eq!(run.sent(1), [0], "byte {at} is {byte}");
+        assert_eq!(
+            run.session().accepted,
+            [false, false],
+            "byte {at} is {byte}"
+        );
+    }
+
+    let long = [&record[..], &[0]].concat();
+    for payload in [&record[..30], &long, &[]] {
+        let run = on_both(&program, &[(0, payload)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(0), "{payload:?}");
     }
 }
