@@ -234,7 +234,7 @@ impl<N: Size> Checker<'_, N> {
                     Some(builtin) => {
                         self.quietly(|this| this.builtin_type(builtin, args, scope, *span))?
                     }
-                    None => self.fn_sigs.get(name)?.ret.clone(),
+                    None => self.fn_sigs.get(name.as_str())?.ret.clone(),
                 }
             }
             Expr::ArrayLit { .. }

@@ -201,9 +201,9 @@ impl Checked {
         };
         let mut program = checker::check_again(
             &program,
+            &self.program,
             &self.instances,
             self.operations.clone(),
-            &self.program.fields,
             self.max_integer_bits,
         )?;
         program.operator_calls.extend(&self.program.operator_calls);
