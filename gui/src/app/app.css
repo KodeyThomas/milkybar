@@ -18,3 +18,4 @@
 .because.bad { color: var(--bad-ink); } .uses.plain .use { grid-template-columns: 96px minmax(0,1fr); }
 @container view (max-width: 600px) { .grid .val.own { grid-column: 1/-1; } }
 @container view (max-width: 500px) { .grid .val.own.right { justify-content: flex-end; } }
+@media (max-width: 640px) { .ctl .where { flex-basis: 100%; } .ctl .pos { margin-left: 0; } }

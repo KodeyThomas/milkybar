@@ -39,7 +39,9 @@ export function stepStory(t: Trace, play: Play, stop: Stop): Story {
 const did = (t: Trace, play: Play) => changed(play.session).map(x => actionWords(t, x.message, x.action).done);
 
 function endings(t: Trace, play: Play): string[] {
-  return play.session.outcomes.flatMap((o, n) => {
+  // Whoever still waits does so because of what happened to the others.
+  const order = play.session.outcomes.map((o, n) => ({ o, n })).sort((a, b) => Number(a.o.result === 'waiting') - Number(b.o.result === 'waiting'));
+  return order.flatMap(({ o, n }) => {
     const role = t.roles[n]!;
     switch (o.result) {
       case 'rejected': return [`${role} rejects at ${lineOf(o.span)}${o.reason ? `: ${o.reason}` : ''}.`];
