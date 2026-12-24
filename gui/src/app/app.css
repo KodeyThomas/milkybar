@@ -13,6 +13,8 @@
 .part + .part { margin-top: 8px; } .insp .part h3 { margin: 22px 0 4px; } .insp .part p { overflow-wrap: anywhere; } .insp .small { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--t3); }
 .pi .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .plist .hint { padding: 22px 10px; text-align: center; }
 .secrets { padding: 7px 14px; border-top: 1px dashed var(--l3); font-size: 12px; color: var(--t3); overflow-wrap: anywhere; } .secrets b { font-weight: 550; color: var(--t1); }
+body:has(> #root > .secrets.top) { grid-template-rows: auto minmax(0,1fr); }
+.secrets.top { margin: 0; padding: 10px 14px; border-top: 0; border-bottom: 1px dashed var(--l3); font-size: 13px; line-height: 18px; color: var(--t2); }
 .broken { padding: 40px; font-size: 14px; color: var(--t1); }
 @container check (max-width: 420px) { .use { grid-template-columns: 40px minmax(0,1fr); gap: 2px 8px; } .use .hx { grid-column: 2; } }
 .because.bad { color: var(--bad-ink); } .uses.plain .use { grid-template-columns: 96px minmax(0,1fr); }
