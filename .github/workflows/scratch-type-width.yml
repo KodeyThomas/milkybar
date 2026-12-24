@@ -1,0 +1,47 @@
+name: Scratch type width
+
+on:
+  push:
+    branches: [scratch/type-width]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-type-width
+  cancel-in-progress: true
+
+jobs:
+  verdicts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: scripts
+      - uses: actions/checkout@v5
+        with:
+          ref: c341bde5ff37d513cafc3bfdef2d6c6f604783cf
+          path: new
+      - uses: actions/checkout@v5
+        with:
+          ref: 87385b05e128080fb2bb49c38c7be8a9b24aa037
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: for d in old new; do (cd $d && cargo build --release --locked -p milkybar-cli -p milkybar-record); done
+      - run: |
+          mkdir bin
+          for d in old new; do cp $d/target/release/milkybar bin/$d; cp $d/target/release/milkybar-record bin/$d-record; done
+          timeout 45m python3 scripts/.scratch-depth/verdicts.py $PWD/bin/old $PWD/bin/new $PWD/old | tee verdicts.txt
+      - if: ${{ !cancelled() }}
+        run: timeout 10m python3 scripts/.scratch-depth/wide.py $PWD/bin/new new | tee wide.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: verdicts
+          path: |
+            verdicts.txt
+            wide.txt
