@@ -1,0 +1,30 @@
+name: Scratch (unchecked goals)
+on:
+  push:
+    branches: [scratch/r8-unchecked-goals]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  goals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          save-if: false
+      - uses: taiki-e/install-action@nextest
+      - run: cargo clippy --locked -p milkybar-cli --all-targets -- -D warnings
+      - if: always()
+        run: >-
+          cargo nextest run --release --locked --no-fail-fast -p milkybar-cli -p milkybar-source
+          -E 'not (binary(conversion) | binary(inline_protocols) | binary(frontend_smoke) | binary(confirm_vm) | binary(fuzz_cli) | binary(lower_ct_cli))'
+      - if: always()
+        run: |
+          cargo build --release --locked -p milkybar-cli
+          scripts/check-preview.sh
