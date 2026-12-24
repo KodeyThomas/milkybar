@@ -1,0 +1,96 @@
+import "std/collections/array.mb" as array;
+import "std/collections/slots.mb" as slots;
+import "std/collections/vec.mb" as vec;
+
+const PLACES: usize = 12;
+const GUESTS: usize = 13;
+
+type Name = distinct [u8; 8];
+type Sheet = Vec<Name, PLACES>;
+
+enum Answer { Place(u64), AlreadyListed, Full }
+struct Entry { sheet: Sheet, answer: Answer }
+
+fn guest_name(guest: u64) -> Name {
+    let mut letters: [u8; 8] = b"guest 00";
+    letters[6] = 48 + (guest / 10) as u8;
+    letters[7] = 48 + (guest % 10) as u8;
+    return Name(letters);
+}
+
+fn enter(sheet: Sheet, name: Name) -> Entry {
+    if vec::contains(sheet, name) {
+        return Entry { sheet: sheet, answer: Answer::AlreadyListed };
+    }
+    return match push(sheet, name) {
+        Result::Ok(longer) => Entry { sheet: longer, answer: Answer::Place(vec::length(longer)) },
+        Result::Err(full) => Entry { sheet: sheet, answer: Answer::Full },
+    };
+}
+
+pub role Visitor(index me, peer desk) {
+    state public answer: Option<Answer> = Option::None;
+
+    on timeout {
+        send guest_name(me) to desk;
+    }
+
+    on receive(given: Answer) from desk {
+        set answer = Option::Some(given);
+    }
+}
+
+pub role Registrar<const N: usize>(peer visitors[N]) {
+    state public sheet: Sheet = Vec::empty();
+    state public answers: [Option<Answer>; N] = [Option::None; N];
+
+    on receive(name: Name) from visitors[*] as visitor {
+        let entry = enter(sheet, name);
+        set sheet = entry.sheet;
+        set answers[visitor] = Option::Some(entry.answer);
+        send entry.answer to visitors[visitor];
+    }
+}
+
+protocol SignUp {
+    role Guest[GUESTS] = Visitor(desk = Desk);
+    role Desk = Registrar<GUESTS>(visitors = Guest);
+
+    verify Desk {
+        assert slots::all_filled(answers);
+        assert vec::length(sheet) == PLACES;
+        assert array::count(answers, Option::Some(Answer::Full)) == 1;
+    }
+}
+
+fn sheet_after(asked: u64) -> Sheet {
+    let mut sheet: Sheet = Vec::empty();
+    for guest in 0..asked {
+        sheet = enter(sheet, guest_name(guest)).sheet;
+    }
+    return sheet;
+}
+
+test "the twelfth name is listed and the thirteenth is refused" {
+    let nearly = sheet_after(11);
+    let twelfth = enter(nearly, guest_name(11));
+    assert twelfth.answer == Answer::Place(12);
+    assert vec::last(twelfth.sheet) == Option::Some(guest_name(11));
+    let thirteenth = enter(twelfth.sheet, guest_name(12));
+    assert thirteenth.answer == Answer::Full;
+    assert thirteenth.sheet == twelfth.sheet;
+}
+
+test "a name is listed once" {
+    let one = enter(Vec::empty(), guest_name(7));
+    assert one.answer == Answer::Place(1);
+    let again = enter(one.sheet, guest_name(7));
+    assert again.answer == Answer::AlreadyListed && again.sheet == one.sheet;
+}
+
+field Asked = 17u256;
+
+property places_are_given_while_there_are_any(asked: Asked) {
+    let names = to_u256(asked) as u64;
+    assert vec::length(sheet_after(names)) == select(names < 12, names, PLACES);
+}

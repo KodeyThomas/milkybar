@@ -262,7 +262,7 @@ The other three modules work for every element type `T` and every length N, incl
 | `std/collections/vec.mb`, for `Vec<T, N>` | `length(xs)`, `is_empty(xs)`, `last(xs) -> Option<T>`, `append(xs, ys) -> Result<Vec<T, N>, CapacityError>`, `from_array(items)`, `contains(xs, x)` | `append` adds every element of `ys` or none. An array longer than N is a compile error in `from_array`. |
 | `std/collections/slots.mb`, for `[Option<T>; N]` | `count_filled(slots)`, `first_free(slots) -> Option<u64>`, `all_filled(slots)` | `first_free` gives `None` if every slot is filled. |
 
-`array::count`, `contains`, `fill`, `reverse` and `copy_part` take secret elements, and `vec::contains` a secret `x`. The three that compare elements refuse a secret that is or contains `bytes`, as `==` does ([E10](SPEC.md#secrecy-labels)). Everything else is a branch on the elements, on the length or on which slots are filled, so a secret there is refused. The [library README](../../lib/lang/README.md) says so for each parameter and gives the gas. A list with twelve places:
+`array::count`, `contains`, `fill`, `reverse` and `copy_part` take secret elements, and `vec::contains` a secret `x`. The three that compare elements refuse a secret that is or contains `bytes`, as `==` does ([E10](SPEC.md#secrecy-labels)). Everything else is a branch on the elements, on the length or on which slots are filled, so a secret there is refused. The [library README](../../lib/lang/README.md) says so for each parameter and gives the gas. [sign_up.mb](../../examples/unified/sign_up.mb) keeps a list with twelve places:
 
 ```milkybar
 import "std/collections/vec.mb" as vec;

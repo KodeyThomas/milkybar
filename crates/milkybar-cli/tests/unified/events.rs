@@ -96,6 +96,68 @@ fn a_supplied_event_list_runs_the_same_from_a_source_and_from_its_build() {
 }
 
 #[test]
+fn a_sign_up_sheet_with_twelve_places_refuses_the_thirteenth_name() {
+    let ws = workspace("events-sign-up");
+    for file in ["sign_up.mb", "sign_up.events.json"] {
+        ws.write(file, &example(file));
+    }
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test sign_up.mb{engine}"));
+        let summary = "summary: 2 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive\n";
+        assert!(tested.ends_with(summary), "{tested}");
+    }
+    ws.passes("build sign_up.mb --out out");
+    let runs = ["sign_up.mb", "out/SignUp"].map(|root| format!("run {root} --policy fifo-v1"));
+    let guests: Vec<_> = (0..13).map(|guest| format!("Guest[{guest}]")).collect();
+    let answered =
+        |guest: usize, answer: &str| format!("  Desk -> Guest[{guest}] Answer: {answer}\n");
+    let listed: String = (0..12u8)
+        .map(|guest| {
+            format!(
+                "677565737420{:02x}{:02x}",
+                b'0' + guest / 10,
+                b'0' + guest % 10
+            )
+        })
+        .collect();
+
+    let once: Vec<_> = guests.iter().map(|guest| timeout(1, guest)).collect();
+    let mut twice = once.clone();
+    twice.insert(1, timeout(1, "Guest[0]"));
+    ws.write("once.json", &list(&once));
+    ws.write("twice.json", &list(&twice));
+    for events in ["sign_up.events.json", "once.json", "twice.json"] {
+        let [source, built] = runs
+            .each_ref()
+            .map(|run| ws.passes(&format!("{run} --events {events}")));
+        let unchecked = "unchecked: property places_are_given_while_there_are_any\n";
+        assert_eq!(source, format!("{unchecked}{built}"), "{events}");
+        for guest in 0..12 {
+            let place = format!("00000000{:016x}", guest + 1);
+            assert!(source.contains(&answered(guest, &place)), "{source}");
+        }
+        assert!(source.contains(&answered(12, "00000002")), "{source}");
+        assert!(
+            source.contains(&format!("  state Desk.sheet: 0000000c{listed}\n")),
+            "{source}"
+        );
+        assert!(
+            source.ends_with("  verify Desk: ACCEPTS\n  run: complete, accepting\n"),
+            "{source}"
+        );
+        let is_repeated = source.contains(&answered(0, "00000001"));
+        assert_eq!(is_repeated, events == "twice.json", "{source}");
+    }
+
+    ws.write("early.json", &list(&once[..12]));
+    for run in &runs {
+        let stream = ws.stream(&format!("{run} --events early.json"));
+        assert_eq!(statuses(&stream).last(), Some(&"failed"));
+        assert_eq!(stream.diagnostics[0].code, "V0002");
+    }
+}
+
+#[test]
 fn a_role_family_runs_the_same_from_a_source_and_from_its_build() {
     let ws = workspace("events-families");
     for file in ["reconstruct.mb", "reconstruct.events.json"] {

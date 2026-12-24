@@ -279,8 +279,8 @@ draw random values and import each other's public ones, `quorum.mb`, whose role 
 test call a function of the standard library, `booking.mb`, which answers with a value
 or a reason, `quota.mb`, whose role keeps a count for
 later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events),
-`packed.mb`, which sends field values in a byte order of its own, and `reconstruct.mb` and
-`commit_reveal.mb`, whose roles are [families](#role-families).
+`packed.mb`, which sends field values in a byte order of its own, and `reconstruct.mb`,
+`commit_reveal.mb` and `sign_up.mb`, whose roles are [families](#role-families).
 Three roots import the mathematics library, with parameters far too small to be secure:
 `schnorr.mb` over a declared group, `ring_lwe.mb` over a quotient ring and `pairing.mb`
 over a declared curve.
@@ -968,6 +968,12 @@ milkybar run examples/unified/reconstruct.mb --events examples/unified/reconstru
 ```
 
 Replace the last share by a forged zero and the run still accepts, with a wrong secret.
+
+In `sign_up.mb` thirteen guests ask for a place on a sheet with twelve, and the desk refuses the last:
+
+```sh
+milkybar run examples/unified/sign_up.mb --events examples/unified/sign_up.events.json --policy fifo-v1
+```
 
 ### What `scan` reads
 

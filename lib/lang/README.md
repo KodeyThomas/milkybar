@@ -134,7 +134,7 @@ Gas for `u64` elements in a full collection, with nothing found by `find` and `v
 | `slots::first_free` | 3,030 | 70,595 |
 | `slots::all_filled` | 3,629 | 86,846 |
 
-The cost grows with N times the size of an element. `length`, and with it `last`, `contains` and `append`, also calls `get` once for each bit of N, and each call copies the collection. `from_array` and `append` copy it once for each element that they add, so theirs grows with the square of N. On the `default` profile one frame has 1,024 stack words, which is room for about 1,000 `u64` elements in an array or a `Vec`, 510 in each argument of `append` and 511 slots of `Option<u64>`. In the default 64 MiB, the interpreter runs `from_array` for up to 372 of them.
+The cost grows with N times the size of an element. `length`, and with it `last`, `contains` and `append`, also calls `get` once for each bit of N, and each call copies the collection. `from_array` and `append` copy it once for each element that they add, so theirs grows with the square of N. On the `default` profile one frame has 1,024 stack words, which is room for about 1,000 `u64` elements in an array or a `Vec`, 510 in each argument of `append` and 511 slots of `Option<u64>`. In the default 64 MiB, the interpreter runs `from_array` for up to 372 of them. [`examples/unified/sign_up.mb`](../../examples/unified/sign_up.mb) uses all three modules for a sign-up sheet with twelve places.
 
 **Options and results.** `option.mb` and `result.mb` work on the built-in `Option<T>` and `Result<T, E>`, for any `T` and `E`. The VM doesn't support an option or a result that holds a `bytes`; the interpreter does. No function rejects an input or traps.
 

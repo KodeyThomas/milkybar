@@ -1,0 +1,18 @@
+{
+  "format": "milkybar-events-1",
+  "events": [
+    { "tick": 1, "to": "Guest[0]", "on": "timeout" },
+    { "tick": 2, "to": "Guest[1]", "on": "timeout" },
+    { "tick": 3, "to": "Guest[2]", "on": "timeout" },
+    { "tick": 4, "to": "Guest[3]", "on": "timeout" },
+    { "tick": 5, "to": "Guest[4]", "on": "timeout" },
+    { "tick": 6, "to": "Guest[5]", "on": "timeout" },
+    { "tick": 7, "to": "Guest[6]", "on": "timeout" },
+    { "tick": 8, "to": "Guest[7]", "on": "timeout" },
+    { "tick": 9, "to": "Guest[8]", "on": "timeout" },
+    { "tick": 10, "to": "Guest[9]", "on": "timeout" },
+    { "tick": 11, "to": "Guest[10]", "on": "timeout" },
+    { "tick": 12, "to": "Guest[11]", "on": "timeout" },
+    { "tick": 13, "to": "Guest[12]", "on": "timeout" }
+  ]
+}

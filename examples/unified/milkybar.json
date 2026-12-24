@@ -17,6 +17,7 @@
     { "name": "ring_lwe", "root": "ring_lwe.mb" },
     { "name": "schnorr", "root": "schnorr.mb" },
     { "name": "shares", "root": "shares.mb" },
+    { "name": "sign_up", "root": "sign_up.mb" },
     { "name": "small_cap", "root": "small_cap.mb", "entry": "cap" },
     { "name": "transfer", "root": "transfer.mb" }
   ]
