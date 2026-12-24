@@ -9,7 +9,7 @@ const misplaced = (tab: Page) => tab.locator('.grid').evaluate(grid => {
   return [...grid.querySelectorAll<HTMLElement>('.val')].flatMap(v => {
     const [role, name] = v.dataset['value']!.split(' '), who = v.querySelector('.who'), hex = v.querySelector('.hex')!;
     const near = lanes.reduce((a, b) => Math.abs(middle(a) - middle(v)) <= Math.abs(middle(b) - middle(v)) ? a : b), at = who ? box(who).width > 0 && who.textContent : grid.classList.contains('columns') ? near.textContent : lanes.find(l => half(middle(l)) === half(middle(v)))!.textContent;
-    return [...at === role ? [] : [`${role} ${name} is with ${at}`], ...hex.scrollWidth > hex.clientWidth || (name!.length < 4 && v.querySelector('b')!.scrollWidth > v.querySelector('b')!.clientWidth + 1) ? [`${role} ${name} is cut`] : []];
+    return [...at === role ? [] : [`${role} ${name} is with ${at}`], ...hex.scrollWidth > hex.clientWidth || box(v).right > right || box(v).left < left || (name!.length < 4 && v.querySelector('b')!.scrollWidth > v.querySelector('b')!.clientWidth + 1) ? [`${role} ${name} is cut`] : []];
   });
 });
 
