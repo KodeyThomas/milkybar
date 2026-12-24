@@ -1,0 +1,37 @@
+name: Scratch build speed
+on:
+  push:
+    branches: [scratch/build-speed]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-build-speed
+  cancel-in-progress: false
+jobs:
+  bench:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: anatomy
+            run: bash .scratch-build/anatomy.sh
+          - name: variants
+            run: |
+              S3="--test direct --test curve --test unified_check_cli --bins --test unified_cli --test wide --test secrecy_messages --test expansion --test events --test group_profile --test typed --test quotient --test keccak_256 --test fmt_cli --test preview_hash --test linear --test semantics --test preview_check --test usage_cli --test secrecy_libs --test precompile --test preview_fields --test diag_cli --test preview_types --test preview_resolution --test preview_vectors --test accept"
+              P=CARGO_PROFILE_RELEASE
+              bash .scratch-build/variants.sh "$S3" "base=" "ltooff=${P}_LTO=off" "opt1=${P}_OPT_LEVEL=1" "opt2=${P}_OPT_LEVEL=2" \
+                "opt1lto=${P}_OPT_LEVEL=1;${P}_LTO=off" "inc=${P}_INCREMENTAL=true" "cgu4=${P}_CODEGEN_UNITS=4" "cgu64=${P}_CODEGEN_UNITS=64" "base2="
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - run: ${{ matrix.run }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/out
