@@ -1,6 +1,6 @@
 # Tutorials
 
-Write [Milkybar](../single-language/SPEC.md) programs, one small step at a time. Start with the first page. After that, take them in any order. The language revision is `milkybar-0.1`, still a draft pending maintainer signoff.
+Write [Milkybar](../single-language/SPEC.md) programs, one small step at a time. Start with the first page. After that, take them in any order. The language revision is `milkybar-0.1`.
 
 | Tutorial | What you do |
 |---|---|

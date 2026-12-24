@@ -4,7 +4,7 @@ Breaking changes to the language, the commands and the file formats are announce
 
 ## milkybar-0.1
 
-**Draft, pending maintainer signoff.** This is the first revision. `unified-0.3` is an older name for it, and the compiler accepts both.
+**Signed off on 24 December 2026.** This is the first revision. `unified-0.3` is an older name for it, and the compiler accepts both.
 
 ### Breaking
 
