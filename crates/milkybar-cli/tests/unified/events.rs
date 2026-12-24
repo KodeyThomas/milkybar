@@ -393,6 +393,12 @@ fn j7_every_goal_of_a_protocol_with_handlers_is_unsupported() {
             goal
         }
     });
+    let help = "`milkybar scan goals.mb` reports these goals as UNSUPPORTED";
+    for command in ["check goals.mb", "run goals.mb --events jobs.events.json"] {
+        let stream = ws.stream(command);
+        assert_eq!(stream.unchecked_goals, named, "{command}");
+        assert_eq!(stream.help.as_deref(), Some(help), "{command}");
+    }
     let lines = || (threat_line + 1..).zip(named);
     let shown: String = lines()
         .map(|(line, goal)| format!("  line {line}: {goal}  UNSUPPORTED\n      {NO_ANALYSIS}\n"))

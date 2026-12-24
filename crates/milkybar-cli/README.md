@@ -730,6 +730,20 @@ does. Goals change no run. The session counts do count for a `nonce` that a role
 declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
 `rom programmable` and `never`, which its manifest cannot hold.
 
+`check`, `build` and `run` name each goal that they leave unchecked, in source order and in the
+words of `scan`:
+
+```text
+unchecked: goal secrecy Prover.x
+unchecked: goal agreement Verifier accepts with Prover on {X, R, c, s}
+note: `milkybar scan login.mb` looks for attacks on these goals
+```
+
+This changes no exit code. If no analysis covers the protocol, the note says that `scan` reports the
+goals as `UNSUPPORTED`. A `run` of a build names the goals that the build recorded and the source that
+`scan` needs, since a build does not hold it. With `--json` the lines go to stderr, and the `summary`
+record has the goals in `unchecked_goals` and the note in `help`. Without goals, nothing is added.
+
 A compromise can also start at a step:
 
 ```text

@@ -42,6 +42,7 @@ use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
+use crate::json::escaped;
 use crate::lower::hex_of;
 use crate::options::{faults, named_profile};
 use crate::timing::{phase, work_counts};
@@ -54,6 +55,7 @@ use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, 
 pub(crate) use bundle::{Invalid, unsupported};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
+use scan::described;
 use session::{Entries, Entry, Faults, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
@@ -572,6 +574,7 @@ fn check(report: &mut Report, root: &str, loaded: Loaded) {
         (Ok(program), findings) => {
             if settle_analysis(report, findings, program.sources()) {
                 phase("analyse", started);
+                leave_goals_unchecked(report, root, &program);
                 leave_unchecked(report, program.checked());
                 leave_contracts_unchecked(report, program.checked());
             }
@@ -677,6 +680,26 @@ fn takes_events(name: &str, has_handlers: bool, supply: Option<&Supply>) -> Resu
     ))
 }
 
+/// Names the goals of the protocol, which only `scan` looks at.
+fn leave_goals_unchecked(report: &mut Report, root: &str, program: &Program) {
+    let Some(protocol) = &program.checked().protocol else {
+        return;
+    };
+    let goals = protocol.goals.iter().map(|goal| described(&goal.claim));
+    let file = if root == crate::root::STDIN_DISPLAY {
+        "-"
+    } else {
+        root
+    };
+    let is_analysed = (program.plan()).is_some_and(|plan| plan.unrepresented.is_empty());
+    let what = if is_analysed {
+        "looks for attacks on these goals"
+    } else {
+        "reports these goals as UNSUPPORTED"
+    };
+    report.leave_goals(goals.collect(), format!("`milkybar scan {file}` {what}"));
+}
+
 fn leave_unchecked(report: &Report, checked: &Checked) {
     for property in &checked.properties {
         report.progress(format!("unchecked: property {}", property.name));
@@ -739,6 +762,7 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         action,
         Action::Check(_) | Action::Build { .. } | Action::Run { .. }
     ) {
+        leave_goals_unchecked(report, root, &program);
         leave_unchecked(report, checked);
     }
     let evaluates = match action {
@@ -1625,10 +1649,11 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
             bundle.entry
         ))),
     });
-    let bundle = match opened {
+    let mut bundle = match opened {
         Ok(bundle) => bundle,
         Err(e) => {
-            let invalid = Finding::unplaced(e.status, codes::INVALID_ARTIFACT, e.message);
+            let message = escaped(&e.message);
+            let invalid = Finding::unplaced(e.status, codes::INVALID_ARTIFACT, message);
             report.settle(Stage::Verify, &[invalid], &nowhere);
             return report.finish();
         }
@@ -1639,6 +1664,11 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
         report.settle(Stage::Execute, &[refused], &nowhere);
         return report.finish();
     }
+    let help = format!(
+        "`milkybar scan` needs the source `{}`, which a build does not hold",
+        bundle.root()
+    );
+    report.leave_goals(std::mem::take(&mut bundle.goals), help);
     let findings = if let Some((runnable, supply)) = bundle.events().zip(supply) {
         let run = runnable.run(&bundle.profile, session.seed, supply);
         report.transcript(&run.transcript, session.full_values);

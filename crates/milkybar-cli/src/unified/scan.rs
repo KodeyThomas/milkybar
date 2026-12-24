@@ -1,6 +1,6 @@
 use milkybar_core::{codes, span};
 use milkybar_lang::codes::is_secrecy;
-use milkybar_lang::preview::{Checked, Claim, HeldValue};
+use milkybar_lang::preview::{Checked, Claim, Compromise, HeldValue};
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{Severity, SourceMap};
 use milkybar_proto::plan::{Plan, Program, as_written};
@@ -79,14 +79,22 @@ fn has_handlers(checked: &Checked) -> bool {
     (checked.protocol.as_ref()).is_some_and(|protocol| protocol.event_driven)
 }
 
-/// A goal of a protocol with handlers, in the words of the engine. It names no step, since such a
-/// protocol has none.
-fn described(claim: &Claim) -> String {
+/// A goal in the words of the engine.
+pub fn described(claim: &Claim) -> String {
     let held = |held: &HeldValue| format!("{}.{}", held.role.text, held.value.text);
     match claim {
         Claim::Secrecy { value, compromise } => {
-            let forward = if compromise.is_some() { " forward" } else { "" };
-            format!("secrecy {}{forward}", held(value))
+            let mode = match compromise {
+                None => String::new(),
+                Some(Compromise::Forward { after_step: None }) => " forward".into(),
+                Some(Compromise::Forward {
+                    after_step: Some(step),
+                }) => format!(" forward after step {}", step.text),
+                Some(Compromise::Healing { after_step }) => {
+                    format!(" healing after step {}", after_step.text)
+                }
+            };
+            format!("secrecy {}{mode}", held(value))
         }
         Claim::Agreement {
             verifier,

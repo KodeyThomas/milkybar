@@ -62,6 +62,23 @@ impl Json {
         Self::read(text, false)
     }
 
+    /// Reads a file of a build. Its strings have every control character `escaped`, because a
+    /// build may come from anybody and its names end up on a terminal.
+    pub(crate) fn parse_escaped(text: &str) -> Result<Self, String> {
+        let mut json = Self::parse(text).map_err(|e| escaped(&e))?;
+        json.escape();
+        Ok(json)
+    }
+
+    fn escape(&mut self) {
+        match self {
+            Self::Str(text) if text.contains(char::is_control) => *text = escaped(text),
+            Self::Arr(items) => items.iter_mut().for_each(Self::escape),
+            Self::Obj(fields) => fields.values_mut().for_each(Self::escape),
+            _ => {}
+        }
+    }
+
     /// Reads any JSON. `parse` takes only what a manifest holds. A number that is not a `u64` is
     /// `Rendered` as it was written, and half a surrogate pair becomes U+FFFD.
     pub(crate) fn parse_any(text: &str) -> Result<Self, String> {
@@ -111,6 +128,19 @@ impl<T: Into<Self>> FromIterator<T> for Json {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         Self::Arr(iter.into_iter().map(Into::into).collect())
     }
+}
+
+/// `text` with an escape in the place of each control character.
+pub(crate) fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 impl fmt::Display for Json {

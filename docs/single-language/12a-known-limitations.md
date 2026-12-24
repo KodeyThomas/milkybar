@@ -53,6 +53,7 @@ None of these is evidence that a protocol is secure, and neither is a successful
 | `test`, every input of a property | Takes `bool`, integers, fields and `enum`s without payloads. Any other input type is unsupported. | [F3](SPEC.md#properties) |
 | `test --samples` | Also takes arrays and structures of those types, up to 65,536 words. It does not take `bytes`, `Checked<T>`, `Vec` or a `distinct` type. | [F6](SPEC.md#reproducible-sampling) |
 | `check`, `test`, `run`, `build` | Contracts are not evaluated without `--contracts`, and are then reported as unchecked | [F2](SPEC.md#properties) |
+| `check`, `run`, `build` | Decide no goal. They name each one as unchecked and point to `scan`. | [S2](SPEC.md#status), [O2](SPEC.md#outcomes) |
 | `fuzz` | Refuses a protocol with handlers or with a construct outside the [engine input](#analysis), and exits 3 | [K2](SPEC.md#values-outside-the-engine-input) |
 | `check --all`, `test`, `build`, `run` | `--profile` takes `default` and `researcher`, but no custom profile | [T8](SPEC.md#wide-integers), [H18](SPEC.md#bounds) |
 | `lsp` | Runs no test, property or session, and shows no verdict | [D8](11c-language-server.md) |

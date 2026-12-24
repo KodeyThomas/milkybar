@@ -197,7 +197,7 @@ fn is_target_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(valid)
 }
 
-fn is_identifier(name: &str) -> bool {
+pub fn is_identifier(name: &str) -> bool {
     let valid = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     !name.starts_with(|c: char| c.is_ascii_digit()) && !name.is_empty() && name.bytes().all(valid)
 }

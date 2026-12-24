@@ -4,11 +4,11 @@ use std::path::Path;
 
 use milkybar_proto::manifest::sha256_hex;
 
-use super::Workspace;
 use super::common::{run_in, text};
 use super::diagnostics::{GUARDED, RATES, Report, expected, on_a_terminal, printed, recorded};
 use super::json::Json;
 use super::stream;
+use super::{Workspace, example};
 
 const SEED: &str = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
@@ -281,7 +281,7 @@ protocol P {
 }
 
 /// Changes one file of a copied build and every digest that depends on it.
-fn alter(
+pub fn alter(
     ws: &Workspace,
     build: &str,
     file: &str,
@@ -591,6 +591,86 @@ fn d5_6_a_map_that_contradicts_its_build_never_runs() {
         assert_eq!(stream.status("verify"), "failed");
         assert_eq!(stream.status("execute"), "skipped");
     }
+}
+
+/// Anybody can make a build whose digests match, and a terminal obeys control characters.
+#[test]
+fn a_run_shows_the_control_characters_of_the_names_in_a_build_escaped() {
+    let ws = Workspace::new("escaped_names");
+    for file in ["jobs.mb", "jobs.events.json"] {
+        ws.write(file, &example(file));
+    }
+    let forged = |name: &str| format!("{name}\u{1b}[2K\n  verify: PASS");
+    let quoted = |name: &str| Json::from(name).to_string();
+    for (root, protocol, names, events) in [
+        (
+            "approval.mb",
+            "Approval",
+            &["submit", "Server", "enabled"][..],
+            "",
+        ),
+        (
+            "jobs.mb",
+            "Jobs",
+            &["u64", "completed"][..],
+            " --events jobs.events.json",
+        ),
+    ] {
+        ws.passes(&format!("build {root} --out o"));
+        let _ = fs::remove_dir_all(ws.0.join("copy"));
+        ws.copy_selected(&format!("o/{protocol}"), "copy");
+        let run = format!("run copy{events}");
+        let manifest = format!("{protocol}.manifest.json");
+        let mut shown = ws.passes(&run);
+        for &name in names {
+            let forged = forged(name);
+            assert!(shown.contains(name), "{name}: {shown}");
+            shown = shown.replace(name, &forged.escape_debug().to_string());
+            ws.change_payload("copy", &manifest, &quoted(name), &quoted(&forged));
+        }
+        assert_eq!(ws.passes(&run), shown);
+    }
+}
+
+#[test]
+fn an_error_shows_the_control_characters_of_a_build_escaped() {
+    let ws = Workspace::new("escaped_errors");
+    ws.passes("build approval.mb --out o");
+    ws.copy_selected("o/Approval", "kind");
+    let forged = r#""kind":"protocol\nverify: passed""#;
+    ws.change("kind/build.json", r#""kind":"protocol""#, forged);
+    assert_eq!(
+        ws.fails("run kind", 1),
+        "error[V0004]: unknown build kind `protocol\\nverify: passed`\nverify failed\n"
+    );
+
+    ws.write("rates.mb", GUARDED);
+    ws.write(
+        "p.mb",
+        r#"import "rates.mb" as rates;
+protocol P {
+    role A { public n: u64 = 0; }
+    role B {}
+    step s { A -> B: n; B { let x = rates::per_head(1, n); } }
+}
+"#,
+    );
+    ws.passes("build p.mb --out o");
+    ws.copy_selected("o/P", "function");
+    ws.change_payload(
+        "function",
+        "B.mbvm.B_step_s_0.manifest.json",
+        r#""rates.mb::per_head""#,
+        r#""rates.mb::per_head\nverify: passed""#,
+    );
+    let shown = r"rates.mb::per_head\nverify: passed";
+    let error = ws.fails("run function", 1);
+    let rejected = format!("rejected: the assertion in `{shown}` is false\n");
+    assert!(error.contains(&rejected), "{error}");
+    let entry = "--entry B_step_s_0 --profile default --arg 0000000000000000";
+    let exec = text(&ws.run(&format!("lower exec function/B.mbvm {entry}")));
+    let rejected = format!("rejection: assert in {shown} at line 2 in rates.mb");
+    assert!(exec.contains(&rejected), "{exec}");
 }
 
 #[test]

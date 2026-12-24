@@ -167,6 +167,8 @@ pub struct Stream {
     pub diagnostics: Vec<Diagnostic>,
     pub properties: Vec<Property>,
     pub ok: bool,
+    pub unchecked_goals: Vec<String>,
+    pub help: Option<String>,
 }
 
 impl Stream {
@@ -271,6 +273,8 @@ pub fn read(text: &str) -> Result<Stream, String> {
     let mut pending: Vec<String> = (begin.get("stages")?.arr()?.iter())
         .map(|s| s.str().unwrap().to_string())
         .collect();
+    let goals = summary.get("unchecked_goals").and_then(Json::arr);
+    let goals = goals.unwrap_or_default().iter().map(Json::str);
     let mut stream = Stream {
         command: string(begin, "command"),
         root: string(begin, "root"),
@@ -278,7 +282,14 @@ pub fn read(text: &str) -> Result<Stream, String> {
         diagnostics: Vec::new(),
         properties: Vec::new(),
         ok: *summary.get("ok")? == Json::Bool(true),
+        unchecked_goals: goals
+            .map(|goal| goal.map(str::to_string))
+            .collect::<Result<_, _>>()?,
+        help: (summary.get("help").ok()).map(|help| help.str().unwrap().to_string()),
     };
+    if stream.help.is_some() == stream.unchecked_goals.is_empty() {
+        return Err("unchecked goals and the help on them come together".into());
+    }
     let (mut errors, mut warnings) = (0, 0);
     for record in results {
         match string(record, "kind").as_str() {

@@ -392,8 +392,8 @@ fn check(dir: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output
     child.wait_with_output().expect("wait for milkybar")
 }
 
-/// The records of a check, which are the same on a terminal. Beside them it only names the
-/// properties and contracts that it does not evaluate.
+/// The records of a check, which are the same on a terminal. Beside them it only names the goals,
+/// properties and contracts that it leaves unchecked.
 fn records(dir: &Path, args: &[&str], stdin: &str) -> (String, Stream) {
     let args = [args, &["--json"]].concat();
     let piped = check(dir, &args, stdin, &[]);
@@ -402,7 +402,9 @@ fn records(dir: &Path, args: &[&str], stdin: &str) -> (String, Stream) {
     let beside = String::from_utf8(piped.stderr).unwrap();
     let is_claim = |line: &str| {
         let claim = line.strip_prefix("unchecked: ").unwrap_or_default();
-        claim.starts_with("property ") || claim.starts_with("contract of ")
+        let kinds = ["goal ", "property ", "contract of "];
+        kinds.iter().any(|kind| claim.starts_with(kind))
+            || line.starts_with("note: `milkybar scan ")
     };
     assert!(beside.lines().all(is_claim), "{args:?}: {beside}");
     let records = String::from_utf8(piped.stdout).unwrap();
@@ -461,6 +463,21 @@ fn text_names_stdin_by_its_display_path() {
         assert_eq!(stream.root, shown);
         let expected = site(shown, source, "@", 2, 1);
         assert_eq!(only(&stream), ("parse", "L0002", &expected));
+    }
+}
+
+#[test]
+fn a_goal_from_stdin_is_scanned_from_where_the_text_came() {
+    let ws = Workspace::new("stdin-goal");
+    let source = "protocol P { role A { secret x = random(Bytes<32>); } goal secrecy A.x; }\n";
+    for (name, file) in [
+        (&[][..], "-"),
+        (&["--stdin-filename", "draft.mb"], "draft.mb"),
+    ] {
+        let stream = ws.stream(&[&["-"], name].concat(), source);
+        assert_eq!(stream.unchecked_goals, ["secrecy A.x"]);
+        let help = format!("`milkybar scan {file}` looks for attacks on these goals");
+        assert_eq!(stream.help, Some(help));
     }
 }
 
