@@ -1,8 +1,8 @@
-# 14 · Audit the draft against the compiler
+# 14 · Audit the specification against the compiler
 
 [Index](README.md) / [Specification](SPEC.md) / [Conformance cases](10a-conformance.md) / [Known limitations](12a-known-limitations.md)
 
-Before you sign off the [draft](SPEC.md), check where it and the compiler disagree. This page lists those places, the behaviour I found no test for, and what no command lets you ask for yet.
+This page lists where the [specification](SPEC.md) and the compiler disagree, the behaviour I found no test for, and what no command lets you ask for yet.
 
 The audit read source, tests and CI scripts, last checked against `main` at `adc0f5507`. It ran no compiler and no tests, so it says nothing new about soundness. It isn't complete either: a rule with no row here hasn't been proved correct. For the test behind each case, use the [conformance page](10a-conformance.md#covered).
 

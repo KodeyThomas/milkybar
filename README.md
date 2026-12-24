@@ -14,7 +14,7 @@ Check it, run it, attack it, test it and build it.
 
 [Try it](#try-it) · [Example](#example) · [Verdicts](#what-a-verdict-means) · [Limits](#model-and-limits) · [Read on](#read-on)
 
-<sub>Status: revision <code>milkybar-0.1</code>. It may still change, and the <a href="docs/single-language/SPEC.md">specification</a> isn't signed off yet.</sub>
+<sub>Status: revision <code>milkybar-0.1</code>. Its <a href="docs/single-language/SPEC.md">specification</a> is signed off. Later 0.x revisions may change the language.</sub>
 
 </div>
 

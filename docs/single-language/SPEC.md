@@ -1,6 +1,6 @@
 # Milkybar unified language specification
 
-**Draft of revision 0.1, `milkybar-0.1` · Pending maintainer signoff · Source files `.mb`**
+**Revision 0.1, `milkybar-0.1` · Signed off on 24 December 2026 · Source files `.mb`**
 
 This page says what a Milkybar program means. Come here when you need the exact rule: why a program is rejected, what survives a failed entry or what a verdict covers. To write your first program, start with the [tutorials](../tutorials/README.md). To look up a spelling, use the [grammar reference](12-grammar-reference.md).
 
@@ -8,7 +8,7 @@ Some valid constructs aren't available yet. [Known limitations](12a-known-limita
 
 ## Language revision
 
-Once signed off, this is revision 0.1, identifier `milkybar-0.1`. It's a named point you can refer to, not a stability promise. Later 0.x revisions may change what a program means, or refuse one that worked. Each such change gets a new identifier. A tool must either read an older file with the meaning it had or refuse it. It must never silently read it differently.
+This is revision 0.1, identifier `milkybar-0.1`. It's a named point you can refer to, not a stability promise. Later 0.x revisions may change what a program means, or refuse one that worked. Each such change gets a new identifier. A tool must either read an older file with the meaning it had or refuse it. It must never silently read it differently.
 
 `unified-0.3` is an older name for this same revision. New build manifests say `milkybar-0.1`, and so should new project files. The compiler accepts both names and never rewrites a file to change one. Compare identifiers for equality only: the lower number doesn't mean older. `milkybar --version` lists the names that the compiler accepts.
 

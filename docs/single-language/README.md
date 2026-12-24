@@ -1,6 +1,6 @@
 # One language for Milkybar
 
-**Language revision `milkybar-0.1` · Draft, pending maintainer signoff**
+**Language revision `milkybar-0.1` · Signed off on 24 December 2026**
 
 You define a function once, call it from a role, test it and use it in a property. All four uses agree on its types, arithmetic, visibility and source location.
 
@@ -20,7 +20,7 @@ To write programs, follow the [tutorials](../tutorials/README.md). The [specific
 |---|---|
 | [12 · Grammar reference](12-grammar-reference.md) | See how to spell something |
 | [12a · Known limitations](12a-known-limitations.md) | Find out whether a construct is available |
-| [14 · Specification audit](14-spec-audit.md) | See where the draft and the compiler disagree |
+| [14 · Specification audit](14-spec-audit.md) | See where the specification and the compiler disagree |
 | [14a · Choose how to check a program](14a-capabilities.md) | Pick between `check`, `run`, `test`, `build` and `scan` |
 | [14b · Library reference](14b-library-reference.md) | Find a standard library module |
 | [14c · Tooling contracts](14c-tooling-contracts.md) | Call Milkybar from a script or CI job |
