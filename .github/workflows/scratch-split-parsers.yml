@@ -1,0 +1,24 @@
+name: Scratch split parsers
+
+on:
+  push:
+    branches: [scratch/r7-split-parsers]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy -p milkybar-source -p milkybar-lang --all-targets --locked -- -D warnings
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb
+      - run: chmod +x .scratch-stack/limited.sh && cargo build --locked -p milkybar-cli
+      - run: python3 .scratch-stack/stack.py
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p milkybar-source -p milkybar-lang --lib --no-fail-fast
