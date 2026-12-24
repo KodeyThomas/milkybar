@@ -300,7 +300,7 @@ The recorder, `milkybar-record`, refuses a source with imports, handlers, secrec
 
 ## Proposed breaking-change policy
 
-**Proposed, not adopted.** Nothing in this section changes a schema or a command. It collects the commitments that exist and suggests answers where there are none.
+**Not in force yet.** The maintainer decided to adopt this policy as numbered rules after the specification is signed off. Nothing in this section changes a schema or a command. It collects the commitments that exist and suggests answers where there are none.
 
 A change is breaking if a consumer that followed the current contract could now fail, or could read a weaker result as a stronger one. Choose the new version before you change the producer.
 
@@ -318,8 +318,7 @@ This covers formats and commands, not the language. The language isn't stable: a
 
 A diagnostic code should never be reused for a different failure. The crate version is not a compatibility signal for any of these.
 
-Three points need a maintainer's decision:
+The maintainer also decided two points that the table leaves open:
 
-- Whether to adopt this table as numbered rules.
-- How `scan --json` would signal a breaking change. It has no version field today.
-- Where breaking changes are announced. The repository has no changelog.
+- Each object of `scan --json` gets a version field, `"v": 1`, after signoff. It has none today.
+- Breaking changes are announced in the [changelog](../../CHANGELOG.md).

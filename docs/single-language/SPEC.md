@@ -126,6 +126,17 @@ The compiler implements Target as well as Preview, apart from the [known limitat
 
 **S3.** For a language change, cite the rule and case IDs in the change description. Add a regression test at the first stage that can observe the behaviour. Changes to meaning must update the rule, the example and the expected observation together. Keep implementation status in the [release checklist](10-release.md).
 
+**S4.** Once a revision is signed off, edit its text only where no observation changes. This table says which changes need a new [language revision](#language-revision).
+
+| Change | New revision? |
+|---|---|
+| A rule change that refuses a valid program or changes what it means: values, bytes, draws, failure sites, secrecy diagnostics or what a verdict claims | Yes |
+| A new built-in or reserved word, which can take a name your program uses ([X8](#built-in-functions)) | Yes |
+| A new construct that leaves every valid program unchanged | Yes, and compilers can keep accepting the previous revision |
+| A compiler fix that brings behaviour back to the rule, including removing a wrong `HOLDS` | No. Name it in the [changelog](../../CHANGELOG.md). |
+| Lifting a known limitation, or deciding a goal that was `UNKNOWN` | No |
+| Gas schedule, ISA, artifact or stream format | No. Each has its own identifier. |
+
 ### How to use a rule
 
 For an `increment` helper, resolve the field under N5, check its type under T1–T4, verify permission under E4–E7, then check commit and rollback under V1. A type-correct helper can still fail the effect check. A permitted call can still roll back. Preserve these as separate observations.
@@ -872,6 +883,8 @@ Literals, constants, tables, `target_isa()` and every length are public. In part
 A parameter of an executed entry or a test input without a label is public. An entry result without a label may still be secret. Record that label with the entry, and reject the entry if the artifact format has no place for it. Returning the value is no release.
 
 **E10. Target.** An operation on a secret operand has a secret result, except as stated in E9 and E11. A call follows the called body, so its result is secret only if a secret argument reaches it or a declared label says so. Track each field of a structure separately. An array, a `bytes` value, a `Vec` with its length and a variant value, including which variant it is, each have one label for the whole. Storing one secret element therefore makes every element secret.
+
+Each scalar and each value with one label for the whole is a part. If the parameters of a function have more than 127 parts, an implementation may give those from the 127th on one shared label. It may then refuse a public part as if it were secret. It must never treat a secret part as public.
 
 A local variable has one label in the whole function. It is secret if any assignment to it stores a secret, before or after the use and in any iteration of a loop. Overwriting it with a public value does not make it public. A `public` annotation holds until the end of the variable's scope, also after an inner block declares another variable with the same name.
 
@@ -1650,7 +1663,7 @@ Unification treats a type parameter as standing for any type and a constant para
 
 The module `std/algebra.mb` comes with implementations for the built-in types. Unsigned integers implement `Semiring`, signed integers implement `Ring`, both with checked operations, and named fields implement `PrimeField`. User code cannot replace them.
 
-For N4 a generic definition counts as a separate definition for each set of concrete arguments. An operation on `Vector<Vector<F, 2>, 2>` may call the same operation on `Vector<F, 2>`. A cycle between identical instances is recursion and is rejected. All profiles allow types nested 64 levels deep and 4,096 distinct instances of types, functions and implementations in a program. Exceeding either is a resource-limit error that names the last instance and its call site.
+For N4 a generic definition counts as a separate definition for each set of concrete arguments. An operation on `Vector<Vector<F, 2>, 2>` may call the same operation on `Vector<F, 2>`. A cycle between identical instances is recursion and is rejected. All profiles allow generic types nested 64 levels deep and 4,096 distinct instances of types, functions and implementations in a program. Exceeding either is a resource-limit error that names the last instance and its call site. Only generic types and the arrays inside them add levels, and an array of scalars adds none. The count starts again inside a structure that isn't generic. Nesting made only of aliases, arrays and such structures has no limit of its own, and it is finite because no type contains itself.
 
 ```milkybar
 trait Depth { fn depth() -> u64; }
@@ -3370,7 +3383,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C64 | Target · M12 | In a function generic over N and M return a `Polynomial<T, N + M - 1>` as `Polynomial<T, M - 1 + N>`, then as `Polynomial<T, 2 * (N + M - 1) / 2>` | First accepted. Second is a type error at the definition, before any use. |
 | C65 | Target · M13 | Delete the `AdditiveGroup` implementation of Element in the Schnorr program | Reject its `Module` implementation, naming the missing `AdditiveGroup` |
 | C66 | Target · M14 | Beside a local trait `Show` implemented for every `Residue<M>`, implement it for `Residue<12>`. Separately write `impl<T: algebra::Ring> Show for T`. | Overlapping implementations at both sites. Then an invalid implementing type. |
-| C67 | Target · M14 | Evaluate `Two::depth()`. Then add `fn deeper<U: Depth>() -> u64 { return U::depth(); }` and make the `Nest<T>` body return `deeper::<Nest<Nest<T>>>()`. | Value 2. Then a resource-limit error at nesting 64, naming the instance. |
+| C67 | Target · M14 | Evaluate `Two::depth()`. Then add `fn deeper<U: Depth>() -> u64 { return U::depth(); }` and make the `Nest<T>` body return `deeper::<Nest<Nest<T>>>()`. Separately nest 20,000 structures that aren't generic. | Value 2. Then a resource-limit error at nesting 64, naming the instance. The structures are accepted. |
 | C68 | Target · M16, M26 | Run the Schnorr program test, then replace `c * key` in `accepts` with `nonce * key` | Key 13, nonce 8, response 5, both sides 9. Then a type error at `*`. |
 | C69 | Target · M16, M17 | Compare two values of an `opaque struct` that has no `Equal` implementation. Separately implement `algebra::Additive` for `u64`. | No equality on an opaque type. Then an implementation the module does not own. |
 | C70 | Target · M18 | Run the extension arithmetic test, then evaluate `NotAField::one() / NotAField::from_coeffs([-4, 1])` | Coefficients [13, 7] and [0, 6], absent inverse. Then a trap at `/`. |

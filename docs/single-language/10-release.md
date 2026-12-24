@@ -10,6 +10,7 @@ The first signed-off revision will be 0.1, identifier `milkybar-0.1`. Signing it
 
 - [x] New builds and project files write `milkybar-0.1`, and `unified-0.3` ones are still accepted.
 - [x] `milkybar --version` lists the accepted revisions.
+- [ ] `check`, `build` and `run` name each goal that they did not check ([2I1](13a-phase-two-work.md#i-diagnostics-and-developer-experience)).
 - [ ] The maintainer has signed off the specification.
 
 ## Preview
@@ -66,7 +67,7 @@ The unified frontend is the only one, and commands do not take `--unified`. Old 
 - [x] All checks in [AGENTS.md](../../AGENTS.md) pass, including the release assembly check on its supported CI target. Confirm the MSRV and certificate dependency guard in [CI](../../.github/workflows/ci.yml).
 - [x] Publish a grammar reference and known limitations. Update the root quickstart only when the proposed commands work.
 - [x] Artifacts made before the switch are handled as [O7](SPEC.md#persistent-artifact-compatibility) says at that point. An artifact that is no longer supported is refused with a clear diagnostic, never misread.
-- [ ] The maintainer has reviewed the exceptions below.
+- [x] The maintainer has reviewed the exceptions below and accepted them.
 
 ### Compatibility exceptions
 
@@ -110,7 +111,7 @@ These have no replacement:
 
 Delete a legacy parser, generator, command or test helper once everything that uses it has moved, in the order of the [deletion list](01c-legacy-retirement.md#what-can-be-deleted). No wrapper, alias or notice period is needed.
 
-Independent checks stay. Keep the protocol runtime, the language interpreter, the certificate checker and the conformance vectors, and move their inputs to the new syntax. Do not delete a reference implementation because it shares an input language with a deleted part. A deletion must not reduce what the tests cover.
+Independent checks stay. Keep the protocol runtime, the language interpreter, the certificate checker and the conformance vectors, and move their inputs to the new syntax. Do not delete a reference implementation because it shares an input language with a deleted part. A deletion must not reduce what the tests cover. The maintainer accepted one exception, for the [checks that needed the old code](01c-legacy-retirement.md#checks-that-ended-with-the-old-code).
 
 ## Longer-term measure of success
 

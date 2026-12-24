@@ -69,6 +69,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
 | scan | [milkybar-cli/tests/scan_cli.rs](../../crates/milkybar-cli/tests/scan_cli.rs), the built command |
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
+| deep | [milkybar-cli/tests/deep_types_cli.rs](../../crates/milkybar-cli/tests/deep_types_cli.rs), the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | builds | [milkybar-cli/tests/unified/builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs), a source and its build through the built command |
 | reports | [milkybar-cli/tests/unified/diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), the built command with JSON, in a pipe and on a terminal |
@@ -148,7 +149,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition`, polynomial `c64_a_generic_product_is_compared_at_its_definition` | |
 | C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls`, curve `c65_a_module_of_the_schnorr_program_needs_its_additive_group` | |
 | C66 | traits `c66_two_implementations_may_not_fit_one_type` | |
-| C67 | traits `c67_growing_instances_stop_at_the_nesting_limit`, dispatch `c67_traits_nest_and_an_opaque_type_compares_through_equal` | |
+| C67 | traits `c67_growing_instances_stop_at_the_nesting_limit`, dispatch `c67_traits_nest_and_an_opaque_type_compares_through_equal`, deep `a_long_chain_of_structures_passes_every_command` | |
 | C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators`, curve `c68_the_schnorr_program_over_a_declared_group_runs` | |
 | C69 | traits `c69_an_opaque_type_has_no_equality_of_its_own` | |
 | C70 | quotient `c70_an_extension_field_divides_and_a_split_modulus_does_not` | |

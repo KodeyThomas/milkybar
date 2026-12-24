@@ -165,6 +165,7 @@ The language revision is `milkybar-0.1`. Its [specification](docs/single-languag
 | CLI, diagnostics, JSON schema, exit codes | [milkybar-cli](crates/milkybar-cli/README.md), [tooling contracts](docs/single-language/14c-tooling-contracts.md) |
 | Debugger | [gui](gui/README.md) |
 | Attack engine and threat model | [attack](crates/milkybar-core/src/attack/README.md) |
+| Breaking changes | [Changelog](CHANGELOG.md) |
 | Standard libraries | [Library reference](docs/single-language/14b-library-reference.md), [lib/lang](lib/lang/README.md) |
 | Lowering and the VM | [milkybar-lower](crates/milkybar-lower/README.md), [milkybar-vm](crates/milkybar-vm/README.md) |
 

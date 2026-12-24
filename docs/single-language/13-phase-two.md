@@ -45,7 +45,7 @@ These belong to R7 or R8. None is a Phase 2 feature.
 
 | Work | Stage |
 |---|---|
-| Review the open boxes and the exceptions of the [default switch](10-release.md#default-switch) | R8 |
+| Close the open boxes of the [release criteria](10-release.md), including the notice about undecided goals (2I1) | R8 |
 
 [#488](https://github.com/KodeyThomas/milkybar/pull/488) has restored the warnings for [unused imports and items](12a-known-limitations.md#unused-imports-and-items).
 
@@ -86,7 +86,7 @@ Stage 1 needs no new analysis, so it cannot create a false `HOLDS`. Stage 2 can,
 
 ## Dependencies
 
-Everything waits for R7, R8 and the decisions below, except 2I1 if it becomes a release fix.
+Everything waits for R7, R8 and the decisions below, except 2I1, which is a release fix.
 
 ```text
 2H1 sessions ────────────────┐
@@ -130,7 +130,7 @@ Everything waits for R7, R8 and the decisions below, except 2I1 if it becomes a 
 
 | # | Question | Recommendation | Affects |
 |---|---|---|---|
-| 1 | Is the missing notice about undecided goals a release fix? [S2](SPEC.md#status) says a goal is never silently discarded, but [O1](SPEC.md#outcomes) lists only properties as unchecked. | Yes, add it before R8. It is small and it can mislead people now. | 2I1 |
+| 1 | Is the missing notice about undecided goals a release fix? [S2](SPEC.md#status) says a goal is never silently discarded, but [O1](SPEC.md#outcomes) lists only properties as unchecked. | **Decided: yes, before signoff.** It is small and it can mislead people now. | 2I1 |
 | 2 | May an event protocol have an unnamed `verify`? [H16](SPEC.md#accepting-runs) forbids it. | Yes, after a complete run only, reading committed fields | 2F1 |
 | 3 | May `scan` decide a goal that an unsupported construct cannot affect? [K2](SPEC.md#values-outside-the-engine-input) makes every goal `UNSUPPORTED`. | Yes, if the independence is computed and every doubt keeps `UNSUPPORTED` | 2G2 |
 | 4 | May a run continue after a rejected entry? [H9](SPEC.md#delivery-policies) stops it. | Only under a new, recorded policy. Today's behaviour stays the default. | 2F3 |
