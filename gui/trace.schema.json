@@ -1179,124 +1179,145 @@
            "type": "null"
           },
           {
-           "type": "array",
-           "items": {
-            "type": "object",
-            "properties": {
-             "span": {
+           "type": "object",
+           "properties": {
+            "total": {
+             "type": "integer",
+             "minimum": 0,
+             "maximum": 9007199254740991
+            },
+            "operations": {
+             "type": "array",
+             "items": {
               "type": "object",
               "properties": {
-               "file": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-               },
-               "line": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-               },
-               "start": {
-                "anyOf": [
-                 {
-                  "type": "null"
-                 },
-                 {
+               "span": {
+                "type": "object",
+                "properties": {
+                 "file": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                 },
+                 "line": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                 },
+                 "start": {
+                  "anyOf": [
+                   {
+                    "type": "null"
+                   },
+                   {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                   }
+                  ]
+                 },
+                 "end": {
+                  "anyOf": [
+                   {
+                    "type": "null"
+                   },
+                   {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                   }
+                  ]
                  }
-                ]
+                },
+                "required": [
+                 "file",
+                 "line",
+                 "start",
+                 "end"
+                ],
+                "additionalProperties": false
                },
-               "end": {
-                "anyOf": [
+               "type": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+               },
+               "secret": {
+                "type": "boolean"
+               },
+               "round": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+               },
+               "value": {
+                "oneOf": [
                  {
-                  "type": "null"
+                  "type": "object",
+                  "properties": {
+                   "hex": {
+                    "type": "string",
+                    "maxLength": 2097152,
+                    "pattern": "^(?:[0-9a-f]{2})*$"
+                   }
+                  },
+                  "required": [
+                   "hex"
+                  ],
+                  "additionalProperties": false
                  },
                  {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
+                  "type": "object",
+                  "properties": {
+                   "left_out": {
+                    "enum": [
+                     "secret",
+                     "not_sent",
+                     "other_run"
+                    ]
+                   }
+                  },
+                  "required": [
+                   "left_out"
+                  ],
+                  "additionalProperties": false
+                 },
+                 {
+                  "type": "object",
+                  "properties": {
+                   "none": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                   }
+                  },
+                  "required": [
+                   "none"
+                  ],
+                  "additionalProperties": false
                  }
                 ]
                }
               },
               "required": [
-               "file",
-               "line",
-               "start",
-               "end"
+               "span",
+               "type",
+               "secret",
+               "round",
+               "value"
               ],
               "additionalProperties": false
              },
-             "type": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096,
-              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
-             },
-             "secret": {
-              "type": "boolean"
-             },
-             "value": {
-              "oneOf": [
-               {
-                "type": "object",
-                "properties": {
-                 "hex": {
-                  "type": "string",
-                  "maxLength": 2097152,
-                  "pattern": "^(?:[0-9a-f]{2})*$"
-                 }
-                },
-                "required": [
-                 "hex"
-                ],
-                "additionalProperties": false
-               },
-               {
-                "type": "object",
-                "properties": {
-                 "left_out": {
-                  "enum": [
-                   "secret",
-                   "not_sent",
-                   "other_run"
-                  ]
-                 }
-                },
-                "required": [
-                 "left_out"
-                ],
-                "additionalProperties": false
-               },
-               {
-                "type": "object",
-                "properties": {
-                 "none": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 4096,
-                  "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
-                 }
-                },
-                "required": [
-                 "none"
-                ],
-                "additionalProperties": false
-               }
-              ]
-             }
-            },
-            "required": [
-             "span",
-             "type",
-             "secret",
-             "value"
-            ],
-            "additionalProperties": false
+             "maxItems": 65536
+            }
            },
-           "maxItems": 65536
+           "required": [
+            "total",
+            "operations"
+           ],
+           "additionalProperties": false
           }
          ]
         },
@@ -1769,124 +1790,145 @@
               "type": "null"
              },
              {
-              "type": "array",
-              "items": {
-               "type": "object",
-               "properties": {
-                "span": {
+              "type": "object",
+              "properties": {
+               "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+               },
+               "operations": {
+                "type": "array",
+                "items": {
                  "type": "object",
                  "properties": {
-                  "file": {
-                   "type": "integer",
-                   "minimum": 0,
-                   "maximum": 9007199254740991
-                  },
-                  "line": {
-                   "type": "integer",
-                   "minimum": 0,
-                   "maximum": 9007199254740991
-                  },
-                  "start": {
-                   "anyOf": [
-                    {
-                     "type": "null"
-                    },
-                    {
+                  "span": {
+                   "type": "object",
+                   "properties": {
+                    "file": {
                      "type": "integer",
                      "minimum": 0,
                      "maximum": 9007199254740991
+                    },
+                    "line": {
+                     "type": "integer",
+                     "minimum": 0,
+                     "maximum": 9007199254740991
+                    },
+                    "start": {
+                     "anyOf": [
+                      {
+                       "type": "null"
+                      },
+                      {
+                       "type": "integer",
+                       "minimum": 0,
+                       "maximum": 9007199254740991
+                      }
+                     ]
+                    },
+                    "end": {
+                     "anyOf": [
+                      {
+                       "type": "null"
+                      },
+                      {
+                       "type": "integer",
+                       "minimum": 0,
+                       "maximum": 9007199254740991
+                      }
+                     ]
                     }
-                   ]
+                   },
+                   "required": [
+                    "file",
+                    "line",
+                    "start",
+                    "end"
+                   ],
+                   "additionalProperties": false
                   },
-                  "end": {
-                   "anyOf": [
+                  "type": {
+                   "type": "string",
+                   "minLength": 1,
+                   "maxLength": 4096,
+                   "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                  },
+                  "secret": {
+                   "type": "boolean"
+                  },
+                  "round": {
+                   "type": "integer",
+                   "minimum": 0,
+                   "maximum": 9007199254740991
+                  },
+                  "value": {
+                   "oneOf": [
                     {
-                     "type": "null"
+                     "type": "object",
+                     "properties": {
+                      "hex": {
+                       "type": "string",
+                       "maxLength": 2097152,
+                       "pattern": "^(?:[0-9a-f]{2})*$"
+                      }
+                     },
+                     "required": [
+                      "hex"
+                     ],
+                     "additionalProperties": false
                     },
                     {
-                     "type": "integer",
-                     "minimum": 0,
-                     "maximum": 9007199254740991
+                     "type": "object",
+                     "properties": {
+                      "left_out": {
+                       "enum": [
+                        "secret",
+                        "not_sent",
+                        "other_run"
+                       ]
+                      }
+                     },
+                     "required": [
+                      "left_out"
+                     ],
+                     "additionalProperties": false
+                    },
+                    {
+                     "type": "object",
+                     "properties": {
+                      "none": {
+                       "type": "string",
+                       "minLength": 1,
+                       "maxLength": 4096,
+                       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                      }
+                     },
+                     "required": [
+                      "none"
+                     ],
+                     "additionalProperties": false
                     }
                    ]
                   }
                  },
                  "required": [
-                  "file",
-                  "line",
-                  "start",
-                  "end"
+                  "span",
+                  "type",
+                  "secret",
+                  "round",
+                  "value"
                  ],
                  "additionalProperties": false
                 },
-                "type": {
-                 "type": "string",
-                 "minLength": 1,
-                 "maxLength": 4096,
-                 "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
-                },
-                "secret": {
-                 "type": "boolean"
-                },
-                "value": {
-                 "oneOf": [
-                  {
-                   "type": "object",
-                   "properties": {
-                    "hex": {
-                     "type": "string",
-                     "maxLength": 2097152,
-                     "pattern": "^(?:[0-9a-f]{2})*$"
-                    }
-                   },
-                   "required": [
-                    "hex"
-                   ],
-                   "additionalProperties": false
-                  },
-                  {
-                   "type": "object",
-                   "properties": {
-                    "left_out": {
-                     "enum": [
-                      "secret",
-                      "not_sent",
-                      "other_run"
-                     ]
-                    }
-                   },
-                   "required": [
-                    "left_out"
-                   ],
-                   "additionalProperties": false
-                  },
-                  {
-                   "type": "object",
-                   "properties": {
-                    "none": {
-                     "type": "string",
-                     "minLength": 1,
-                     "maxLength": 4096,
-                     "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
-                    }
-                   },
-                   "required": [
-                    "none"
-                   ],
-                   "additionalProperties": false
-                  }
-                 ]
-                }
-               },
-               "required": [
-                "span",
-                "type",
-                "secret",
-                "value"
-               ],
-               "additionalProperties": false
+                "maxItems": 65536
+               }
               },
-              "maxItems": 65536
+              "required": [
+               "total",
+               "operations"
+              ],
+              "additionalProperties": false
              }
             ]
            },
@@ -2125,108 +2167,49 @@
            {
             "type": "object",
             "properties": {
-             "times": {
+             "total": {
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
              },
-             "parts": {
+             "evaluations": {
               "type": "array",
               "items": {
                "type": "object",
                "properties": {
-                "kind": {
-                 "enum": [
-                  "and",
-                  "or",
-                  "not",
-                  "compare",
-                  "call",
-                  "value"
-                 ]
+                "round": {
+                 "type": "integer",
+                 "minimum": 0,
+                 "maximum": 9007199254740991
                 },
-                "operator": {
-                 "anyOf": [
-                  {
-                   "type": "null"
-                  },
-                  {
-                   "type": "string",
-                   "minLength": 1,
-                   "maxLength": 4096,
-                   "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
-                  }
-                 ]
-                },
-                "span": {
-                 "type": "object",
-                 "properties": {
-                  "file": {
-                   "type": "integer",
-                   "minimum": 0,
-                   "maximum": 9007199254740991
-                  },
-                  "line": {
-                   "type": "integer",
-                   "minimum": 0,
-                   "maximum": 9007199254740991
-                  },
-                  "start": {
-                   "anyOf": [
-                    {
-                     "type": "null"
-                    },
-                    {
-                     "type": "integer",
-                     "minimum": 0,
-                     "maximum": 9007199254740991
-                    }
-                   ]
-                  },
-                  "end": {
-                   "anyOf": [
-                    {
-                     "type": "null"
-                    },
-                    {
-                     "type": "integer",
-                     "minimum": 0,
-                     "maximum": 9007199254740991
-                    }
-                   ]
-                  }
-                 },
-                 "required": [
-                  "file",
-                  "line",
-                  "start",
-                  "end"
-                 ],
-                 "additionalProperties": false
-                },
-                "result": {
-                 "enum": [
-                  "true",
-                  "false",
-                  "not_run",
-                  "stopped",
-                  "left_out"
-                 ]
-                },
-                "of": {
-                 "type": "array",
-                 "items": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                 },
-                 "maxItems": 65536
-                },
-                "sides": {
+                "parts": {
                  "type": "array",
                  "items": {
                   "type": "object",
                   "properties": {
+                   "kind": {
+                    "enum": [
+                     "and",
+                     "or",
+                     "not",
+                     "compare",
+                     "call",
+                     "value"
+                    ]
+                   },
+                   "operator": {
+                    "anyOf": [
+                     {
+                      "type": "null"
+                     },
+                     {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096,
+                      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                     }
+                    ]
+                   },
                    "span": {
                     "type": "object",
                     "properties": {
@@ -2273,77 +2256,159 @@
                     ],
                     "additionalProperties": false
                    },
-                   "type": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 4096,
-                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
-                   },
-                   "secret": {
-                    "type": "boolean"
-                   },
-                   "value": {
-                    "anyOf": [
-                     {
-                      "type": "null"
-                     },
-                     {
-                      "oneOf": [
-                       {
-                        "type": "object",
-                        "properties": {
-                         "hex": {
-                          "type": "string",
-                          "maxLength": 2097152,
-                          "pattern": "^(?:[0-9a-f]{2})*$"
-                         }
-                        },
-                        "required": [
-                         "hex"
-                        ],
-                        "additionalProperties": false
-                       },
-                       {
-                        "type": "object",
-                        "properties": {
-                         "left_out": {
-                          "enum": [
-                           "secret",
-                           "not_sent",
-                           "other_run"
-                          ]
-                         }
-                        },
-                        "required": [
-                         "left_out"
-                        ],
-                        "additionalProperties": false
-                       },
-                       {
-                        "type": "object",
-                        "properties": {
-                         "none": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 4096,
-                          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
-                         }
-                        },
-                        "required": [
-                         "none"
-                        ],
-                        "additionalProperties": false
-                       }
-                      ]
-                     }
+                   "result": {
+                    "enum": [
+                     "true",
+                     "false",
+                     "not_run",
+                     "stopped",
+                     "left_out"
                     ]
+                   },
+                   "of": {
+                    "type": "array",
+                    "items": {
+                     "type": "integer",
+                     "minimum": 0,
+                     "maximum": 9007199254740991
+                    },
+                    "maxItems": 65536
+                   },
+                   "sides": {
+                    "type": "array",
+                    "items": {
+                     "type": "object",
+                     "properties": {
+                      "span": {
+                       "type": "object",
+                       "properties": {
+                        "file": {
+                         "type": "integer",
+                         "minimum": 0,
+                         "maximum": 9007199254740991
+                        },
+                        "line": {
+                         "type": "integer",
+                         "minimum": 0,
+                         "maximum": 9007199254740991
+                        },
+                        "start": {
+                         "anyOf": [
+                          {
+                           "type": "null"
+                          },
+                          {
+                           "type": "integer",
+                           "minimum": 0,
+                           "maximum": 9007199254740991
+                          }
+                         ]
+                        },
+                        "end": {
+                         "anyOf": [
+                          {
+                           "type": "null"
+                          },
+                          {
+                           "type": "integer",
+                           "minimum": 0,
+                           "maximum": 9007199254740991
+                          }
+                         ]
+                        }
+                       },
+                       "required": [
+                        "file",
+                        "line",
+                        "start",
+                        "end"
+                       ],
+                       "additionalProperties": false
+                      },
+                      "type": {
+                       "type": "string",
+                       "minLength": 1,
+                       "maxLength": 4096,
+                       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                      },
+                      "secret": {
+                       "type": "boolean"
+                      },
+                      "value": {
+                       "anyOf": [
+                        {
+                         "type": "null"
+                        },
+                        {
+                         "oneOf": [
+                          {
+                           "type": "object",
+                           "properties": {
+                            "hex": {
+                             "type": "string",
+                             "maxLength": 2097152,
+                             "pattern": "^(?:[0-9a-f]{2})*$"
+                            }
+                           },
+                           "required": [
+                            "hex"
+                           ],
+                           "additionalProperties": false
+                          },
+                          {
+                           "type": "object",
+                           "properties": {
+                            "left_out": {
+                             "enum": [
+                              "secret",
+                              "not_sent",
+                              "other_run"
+                             ]
+                            }
+                           },
+                           "required": [
+                            "left_out"
+                           ],
+                           "additionalProperties": false
+                          },
+                          {
+                           "type": "object",
+                           "properties": {
+                            "none": {
+                             "type": "string",
+                             "minLength": 1,
+                             "maxLength": 4096,
+                             "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                            }
+                           },
+                           "required": [
+                            "none"
+                           ],
+                           "additionalProperties": false
+                          }
+                         ]
+                        }
+                       ]
+                      }
+                     },
+                     "required": [
+                      "span",
+                      "type",
+                      "secret",
+                      "value"
+                     ],
+                     "additionalProperties": false
+                    },
+                    "maxItems": 65536
                    }
                   },
                   "required": [
+                   "kind",
+                   "operator",
                    "span",
-                   "type",
-                   "secret",
-                   "value"
+                   "result",
+                   "of",
+                   "sides"
                   ],
                   "additionalProperties": false
                  },
@@ -2351,12 +2416,8 @@
                 }
                },
                "required": [
-                "kind",
-                "operator",
-                "span",
-                "result",
-                "of",
-                "sides"
+                "round",
+                "parts"
                ],
                "additionalProperties": false
               },
@@ -2364,8 +2425,8 @@
              }
             },
             "required": [
-             "times",
-             "parts"
+             "total",
+             "evaluations"
             ],
             "additionalProperties": false
            }
