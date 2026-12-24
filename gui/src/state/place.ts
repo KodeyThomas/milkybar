@@ -35,16 +35,19 @@ export const hasCode = (t: Trace) => t.paths.length > 0;
 /** Whether a block does something that the source says, unlike the moving of bytes between places. */
 export const speaks = ({ kind }: Block) => kind === 'draw' || kind === 'encode' || kind === 'decode' || kind === 'compute' || kind === 'check';
 
-/** The instruction that a block is for: its last cryptographic one, or the branch of an assertion. */
+/** The instruction that a block is for: the branch of an assertion, or else its last cryptographic one. */
 function heart({ code, path, starts }: Ran, block: number): number {
-  const runs = path.runs, first = starts[block]!, end = starts[block + 1]!, wanted = path.blocks[block]!.kind === 'check' ? 'branch' : 'crypto';
-  let at = 0, found = first;
+  const runs = path.runs, first = starts[block]!, end = starts[block + 1]!, checks = path.blocks[block]!.kind === 'check';
+  let at = 0, crypto = first, branch = -1;
   for (let n = 0; n < runs.length && at < end; n += 2) {
     const row = runs[n]!, length = runs[n + 1]!;
-    for (let k = Math.max(0, first - at); k < length && at + k < end; k++) if (code.operations[code.op[row + k]!]!.kind === wanted) found = at + k;
+    for (let k = Math.max(0, first - at); k < length && at + k < end; k++) {
+      const { kind } = code.operations[code.op[row + k]!]!;
+      if (kind === 'crypto') crypto = at + k; else if (kind === 'branch' && checks) branch = at + k;
+    }
     at += length;
   }
-  return found;
+  return branch < 0 ? crypto : branch;
 }
 
 export function land(ran: Ran, entry: number, block: number): Place {

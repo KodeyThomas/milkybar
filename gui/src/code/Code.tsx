@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Span } from '../trace/format.ts';
-import { groupOf, sameValue, type Play } from '../state/model.ts';
+import type { Span, Trace } from '../trace/format.ts';
+import { sameValue, type Play } from '../state/model.ts';
 import { comparePlaces, land, placesOf, ranOf, speaks, type Place, type Ran } from '../state/place.ts';
 import { placeNow } from '../state/store.ts';
 import { styleOf, wordsOf } from '../timeline/blocks.ts';
@@ -11,27 +11,33 @@ import { beside, branched, columnOf, doesOf, find, FOLDED, linesOf, noteOf, part
 import './code.css';
 
 const nf = (n: number) => n.toLocaleString('en-US');
+/** The run that differences are marked from. An attack can have values of its own, and then its honest run is not the listed one. */
+export const honestWords = (t: Trace, n: number) => t.cases[n]!.honest === t.cases[0]!.run || t.runs[t.cases[n]!.honest]!.draws === t.runs[t.cases[0]!.run]!.draws ? 'the honest run' : 'the same run without the attacker';
 export const usePlaceNow = () => { const now = useNow(); return { ...now, place: placeNow(now.trace, now.state) }; };
 
 /* ---------- source ---------- */
 
 const KEYWORDS = new Set('protocol group encoding hash role secret public knows step nonce let mut verify assert threat sessions network active passive corrupt goal secrecy soundness agreement accepts with on random reveal fn return if else for in match struct enum import as pub const true false sig kem mac kdf aead psk opaque'.split(' '));
-interface LineProps { n: number; text: string; current: boolean; done: boolean; failed: boolean; range: [number, number] | null; value: { text: string; changed: boolean } | null; pick: (() => void) | null }
+interface LineProps { n: number; text: string; current: boolean; done: boolean; failed: boolean; range: [number, number] | null; value: { text: string; changed: boolean; said: string } | null; pick: (() => void) | null }
 
 /** One line of the source. `range` is the expression that runs, in characters. */
 export function SourceLine({ n, text, current, done, failed, range, value, pick }: LineProps) {
   const { named } = useWorld(), box = useRef<HTMLDivElement>(null), comment = text.indexOf('//');
-  useEffect(() => { if (current) box.current?.scrollIntoView({ block: 'nearest' }); }, [current]);
+  useEffect(() => {
+    const el = box.current!, pane = el.parentElement!;
+    if (!current || !pane.clientHeight) return;
+    if (el.offsetTop < pane.scrollTop + 40 || el.offsetTop > pane.scrollTop + pane.clientHeight - 60) pane.scrollTop = el.offsetTop - pane.clientHeight * .5;
+  });
   const draw = (piece: string, from: number): ReactNode[] => piece.split(/("[^"]*"|[A-Za-z_]\w*)/).map((word, k) => k % 2 === 0 || word.startsWith('"') ? word : <span key={`${from}.${k}`} className={named.has(word) ? inkClass(named.get(word)) : KEYWORDS.has(word) ? 'kw' : undefined}>{word}</span>);
   const code = comment < 0 ? text : text.slice(0, comment), cut = range && [Math.min(range[0], code.length), Math.min(range[1], code.length)] as const;
   return <div ref={box} className={`sl${current ? ' cur' : ''}${done ? ' done' : ''}${failed ? ' err' : ''}${pick ? ' can' : ''}`} data-line={n} onClick={pick ?? undefined} aria-current={current ? 'step' : undefined}>
     <span className="n">{n}</span><pre>{cut && cut[1] > cut[0] ? <>{draw(code.slice(0, cut[0]), 0)}<span className="ex">{draw(code.slice(...cut), cut[0])}</span>{draw(code.slice(cut[1]), cut[1])}</> : draw(code, 0)}{comment >= 0 && <span className="cm">{text.slice(comment)}</span>}{!text && ' '}</pre>
-    {value && <span className={value.changed ? 'iv ch' : 'iv'}>{value.text}</span>}
+    {value && <span className={value.changed ? 'iv ch' : 'iv'}><span aria-hidden="true">{value.text}</span><span className="sr">{value.said}</span></span>}
   </div>;
 }
 
 function Source() {
-  const { trace, state, play, reference, place, send } = usePlaceNow(), ran = place && ranOf(trace, play, place.entry), stop = play.stops[state.at]!;
+  const { trace, state, play, reference, place, send } = usePlaceNow(), honest = honestWords(trace, state.case), ran = place && ranOf(trace, play, place.entry), stop = play.stops[state.at]!;
   const from: Span | null = place && ran ? placeSpan(ran, place) : 'message' in stop ? trace.messages[stop.message]!.span : 'check' in stop ? trace.checks[stop.check]!.span : stop.kind === 'compute' ? trace.bindings[stop.bindings[0]!]!.span : null;
   const file = from?.file ?? 0, lines = linesOf(trace, file);
   const held = (binding: number) => {
@@ -42,18 +48,18 @@ function Source() {
     const made = ran.path.blocks.findIndex(b => b.binding === binding && (b.kind === 'draw' || b.kind === 'compute' || b.kind === 'decode'));
     return made >= 0 && made < place.block && play.entries[place.entry]!.binds.some(b => b.binding === binding) ? h.value : null;
   };
-  const values = new Map<number, { text: string; changed: boolean }>(), received = new Set(trace.messages.map(m => m.receiver));
+  const values = new Map<number, { text: string; changed: boolean; said: string }>(), received = new Set(trace.messages.map(m => m.receiver));
   trace.bindings.forEach((b, n) => {
     const span = received.has(n) ? trace.messages.find(m => m.receiver === n)!.span : b.span, value = held(n);
     if (!span || span.file !== file || !value) return;
     const changed = sameValue(value, reference.held.get(n)?.value) === false;
-    values.set(span.line, { text: `${b.name}${changed ? '′' : ''} = ${shown(value)}`, changed });
+    values.set(span.line, { text: `${b.name}${changed ? '′' : ''} = ${shown(value)}`, changed, said: `${trace.roles[b.role]} has ${b.name}, ${shown(value)}${changed ? `, which differs from ${honest}` : ''}` });
   });
   trace.checks.forEach((c, n) => {
     const at = play.stops.findIndex(s => s.kind === 'check' && s.check === n);
     if (at < 0 || at > state.at || c.span.file !== file) return;
     const holds = play.session.checks[n] === 'holds';
-    values.set(c.span.line, { text: String(holds), changed: !holds || groupOf(trace, state.case) === 'attack' });
+    values.set(c.span.line, { text: String(holds), changed: !holds || trace.cases[state.case]!.goals.length > 0, said: `${c.role === null ? 'The final check' : `The check of ${trace.roles[c.role]}`} is ${holds}` });
   });
   const all = placesOf(trace, play, 'operation'), lineAt = (p: Place) => placeSpan(ranOf(trace, play, p.entry)!, p);
   const spots = new Map<number, Place[]>();
@@ -77,6 +83,8 @@ export function placeSpan(ran: Ran, place: Place): Span | null {
   return fine && spot && fine.file === spot.file && fine.line === spot.line ? fine : spot;
 }
 
+const nothing = (t: Trace) => t.paths.length ? 'The instructions of this session were not recorded.' : 'This file leaves out what ran.';
+
 /* ---------- instructions ---------- */
 
 const ROW = 22;
@@ -91,7 +99,7 @@ export function InstructionRow({ pc, name, kind, depth, note, current, past, top
 
 /** What an entry ran: a row for each block, and the instructions of the open one. Only rows on screen exist. */
 export function Instructions({ play, place, pick }: { play: Play; place: Place | null; pick(place: Place): void }) {
-  const { trace } = useWorld(), box = useRef<HTMLDivElement>(null), [view, setView] = useState({ top: 0, height: 600 });
+  const { trace, state } = useNow(), honest = honestWords(trace, state.case), box = useRef<HTMLDivElement>(null), [view, setView] = useState({ top: 0, height: 600 });
   const ran = place && ranOf(trace, play, place.entry), open = place?.inside ? place.block : -1, inner = ran && open >= 0 ? ran.path.blocks[open]!.kept : 0, cut = ran && open >= 0 && ran.path.blocks[open]!.ran > inner ? 1 : 0;
   const parts = ran?.detail.against?.parts ?? null, split = ran && open >= 0 && parts !== null && parts > ran.starts[open]! && parts < ran.starts[open + 1]! ? parts - ran.starts[open]! : -1, rows = ran ? ran.path.blocks.length + inner + cut + (split >= 0 ? 1 : 0) : 0;
   const line = !place || !ran ? -1 : place.block + (place.inside ? 1 + place.step - ran.starts[place.block]! + (split >= 0 && place.step >= parts! ? 1 : 0) : 0);
@@ -106,7 +114,7 @@ export function Instructions({ play, place, pick }: { play: Play; place: Place |
   if (place && ran) for (let k = Math.max(0, Math.floor(view.top / ROW) - 6), end = Math.min(rows, Math.ceil((view.top + view.height) / ROW) + 8); k < end; k++) {
     const after = open >= 0 ? k - open - 1 : -1, top = k * ROW + 8;
     if (open >= 0 && after >= 0 && after < inner + cut + (split >= 0 ? 1 : 0)) {
-      if (after === split) { out.push(<div key={k} className="ir cutrow" style={{ top }}>From here on the honest run executes other code.</div>); continue; }
+      if (after === split) { out.push(<div key={k} className="ir cutrow" style={{ top }}>From here on, {honest} executes other code.</div>); continue; }
       const nth = after - (split >= 0 && after > split ? 1 : 0), step = ran.starts[open]! + nth;
       if (nth >= inner) { out.push(<div key={k} className="ir t3" style={{ top }}>{nf(ran.path.blocks[open]!.ran - inner)} more ran, and are not in this file</div>); continue; }
       const r = replayFor(ran), op = r.operation(step), b = ran.path.blocks[open]!;
@@ -117,23 +125,23 @@ export function Instructions({ play, place, pick }: { play: Play; place: Place |
     }
     const n = open >= 0 && k > open ? k - inner - cut - (split >= 0 ? 1 : 0) : k, b = ran.path.blocks[n]!, other = ran.detail.against?.differs.find(d => d.block === n);
     out.push(<div key={k} role="listitem" className={`ir h${styleOf(b) === 'math' ? ' m' : ''}${n === place.block && !place.inside ? ' cur' : ''}${n < place.block ? ' past' : ''}`} style={{ top }} onClick={() => pick(n === place.block ? { ...place, step: ran.starts[n]!, inside: !place.inside && b.kept > 0 } : land(ran, place.entry, n))}>
-      <span className={n === open ? 'tri op' : 'tri'} /><span className={styleOf(b) === 'math' ? 'mono' : undefined}><Prose text={wordsOf(trace, ran.code, b)} /></span><span className="cnt num">{nf(b.ran)}</span><span className={other ? 'ne bad' : 'ne'} title={other ? `${nf(other.instructions)} instructions see a different stack than in the honest run` : undefined}>{other ? '≠' : ''}</span></div>);
+      <span className={n === open ? 'tri op' : 'tri'} /><span className={styleOf(b) === 'math' ? 'mono' : undefined}><Prose text={wordsOf(trace, ran.code, b)} /></span><span className="cnt num">{nf(b.ran)}</span><span className={other ? 'ne bad' : 'ne'} title={other ? `${nf(other.instructions)} instructions see a different stack than in ${honest}` : undefined}>{other ? '≠' : ''}</span></div>);
   }
   return <div className="list" ref={box} tabIndex={0} role="list" aria-label="Instructions" onScroll={ev => setView({ top: ev.currentTarget.scrollTop, height: ev.currentTarget.clientHeight })}>
-    {place && !ran ? <div className="empty"><p>This file leaves out what ran.</p></div> : <div className="pad" style={{ height: rows * ROW + 16 }}>{out}</div>}</div>;
+    {!ran && !play.entries.some(e => e.detail) ? <div className="empty"><p>{nothing(trace)}</p></div> : <div className="pad" style={{ height: rows * ROW + 16 }}>{out}</div>}</div>;
 }
 
 /* ---------- stack ---------- */
 
 export function StackRow({ index, word, taken, last, only, differs }: { index: number; word: Named; taken: boolean; last: boolean; only: boolean; differs: boolean }) {
   const { trace, inks } = useWorld(), name = partName(trace, word);
-  return <div className={`sw${taken ? ' take' : ''}${last ? ' lastt' : ''}${only ? ' only' : ''}`} title={`0x${word.hex}${name ? `\nsame as ${name}` : ''}`}><span className="i">{index || 'top'}</span><span className="h">{word.text}</span><span className={`l ${word.binding === null ? '' : inkClass(inks[word.binding])}`}>{name}</span><span className="bad">{differs ? '≠' : ''}</span></div>;
+  return <div className={`sw${taken ? ' take' : ''}${last ? ' lastt' : ''}${only ? ' only' : ''}`} title={`0x${word.hex}${name ? `\nsame as ${name}` : ''}`}><span className="i">{index || 'top'}</span><span className="h">{word.text}</span><span className={`l ${word.binding === null ? '' : inkClass(inks[word.binding])}`}>{name}</span><span className="bad">{differs && <><span aria-hidden="true">≠</span><span className="sr">differs</span></>}</span></div>;
 }
 
 const MANY = 8, MOST = 64;
 /** The stack of the current call at a place, from its top. `other` is the run to mark differences from. */
 export function Stack({ play, place, other, after = false }: { play: Play; place: Place; other: Play | null; after?: boolean }) {
-  const { trace } = useWorld(), [wide, setWide] = useState(false), ran = ranOf(trace, play, place.entry);
+  const { trace, state } = useNow(), [wide, setWide] = useState(false), ran = ranOf(trace, play, place.entry);
   if (!ran) return <p className="small">This file leaves out the stack.</p>;
   const r = replayFor(ran);
   if (place.step >= r.size) return null;
@@ -151,18 +159,18 @@ export function Stack({ play, place, other, after = false }: { play: Play; place
     if (differs) apart++;
     rows.push(<StackRow key={n} index={n} word={stack[n]!} taken={n < takes} last={n === takes - 1} only={takes === 1 && n === 0} differs={differs} />);
   }
-  return <><div className="stk">{rows}</div>{apart > 0 && <p className="small"><span className="bad">≠</span> differs from the honest run</p>}{wide && <button className="btn quiet" onClick={() => setWide(false)}>Fold single bytes</button>}</>;
+  return <><div className="stk">{rows}</div>{apart > 0 && <p className="small"><span className="bad">≠</span> differs from {honestWords(trace, state.case)}</p>}{wide && <button className="btn quiet" onClick={() => setWide(false)}>Fold single bytes</button>}</>;
 }
 
 /* ---------- the pane on the right ---------- */
 
 export function Instruction() {
   const { trace, state, play, reference, place, send } = usePlaceNow(), [after, setAfter] = useState(false), ran = place && ranOf(trace, play, place.entry);
-  if (!place || !ran) return <p>{trace.paths.length ? 'Nothing has run yet. Step forward to begin.' : 'This file leaves out what ran.'}</p>;
+  if (!place || !ran) return <p>{play.entries.some(e => e.detail) ? 'Nothing has run yet. Step forward to begin.' : nothing(trace)}</p>;
   const block = ran.path.blocks[place.block]!, end = !state.place && state.at === play.stops.length - 1 ? endStory(trace, state.case, play) : null, other = play === reference ? null : reference;
   const ending = end && <div className="part ending"><h3><Prose text={end.head} /></h3>{end.parts[0]!.text.map((t, n) => <p key={n}><Prose text={t} /></p>)}<button className="btn" onClick={() => send({ do: 'view', view: 'messages' })}>The whole story <kbd>1</kbd></button></div>;
   if (!place.inside) return <><div className="opname words"><span><Prose text={wordsOf(trace, ran.code, block)} /></span><span className="g num">{nf(block.gas)} gas</span></div><p>{nf(block.ran)} instructions, folded. {FOLDED[block.kind]}</p>
-    {block.kept > 0 && <button className="btn" onClick={() => send({ do: 'goto', place: { ...place, inside: true } })}>Open them <kbd>↓</kbd></button>}<div className="sub"><span>Stack at the start</span></div><Stack play={play} place={place} other={other} />{ending}</>;
+    {block.kept > 0 ? <><button className="btn" onClick={() => send({ do: 'goto', place: { ...place, inside: true } })}>Open them <kbd>↓</kbd></button><div className="sub"><span>Stack at the start</span></div><Stack play={play} place={place} other={other} /></> : <p>They and their stack are not in this file, to keep it small.</p>}{ending}</>;
   const r = replayFor(ran), row = r.row(place.step), op = r.operation(place.step), next = place.step + 1 < ran.starts[place.block + 1]! ? r.row(place.step + 1) : -1, extra = ran.path.extra;
   let gas = op.gas;
   for (let n = 0; n < extra.length; n += 2) if (extra[n] === place.step) gas += extra[n + 1]!;
