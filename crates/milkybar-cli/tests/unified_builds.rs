@@ -237,7 +237,8 @@ fn published(out: &str) -> Result<(PathBuf, String), String> {
     Ok((home.join("builds").join(id.trim_end()), name.into_owned()))
 }
 
-/// A build runs like its source, and records what the legacy manifest did if there is one.
+/// A build runs like its source and names the same goals, but cannot point to the file of the
+/// source. It records what the legacy manifest did if there is one.
 fn check_build(file: &str, out: &str, legacy: Option<&Record>) -> Result<(), String> {
     let (dir, protocol) = published(out)?;
     let path = dir.join("build.json");
@@ -254,7 +255,13 @@ fn check_build(file: &str, out: &str, legacy: Option<&Record>) -> Result<(), Str
             format!("the manifest recorded {legacy} and records {new:?}")
         })?;
     }
-    let seeded = |target: &str| passes(&["run", target, "--seed", SEED]);
+    let seeded = |target: &str| -> Result<String, String> {
+        let shown = passes(&["run", target, "--seed", SEED])?;
+        let lines = shown.split_inclusive('\n');
+        Ok(lines
+            .filter(|line| !line.starts_with("note: `milkybar scan"))
+            .collect())
+    };
     let source = seeded(file)?;
     let header = format!("protocol {protocol}");
     ensure(source.lines().any(|line| line == header), || {

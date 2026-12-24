@@ -8,7 +8,7 @@ use std::process;
 use std::rc::Rc;
 
 use milkybar_lang::module::relative;
-use milkybar_lang::preview::{Curve, MAX_SESSIONS};
+use milkybar_lang::preview::{Claim, Compromise, Curve, HeldValue, MAX_SESSIONS, Name};
 use milkybar_lang::{SourceMap, Span, Type};
 use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
@@ -24,6 +24,7 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 
 use super::events;
 use super::report::Status;
+use super::scan::described;
 use super::session::{Entries, Entry as RunEntry, Runnable};
 use crate::exec::{
     Code, MapFile, MapLink, SharedCode, Sidecar, map_path, sidecar_path, verify_artifact,
@@ -348,6 +349,8 @@ pub struct Bundle {
     pub profile: Profile,
     /// The root and then the other sources, without their text.
     pub sources: SourceMap,
+    /// The recorded goals in the words of `scan`.
+    pub goals: Vec<String>,
     backend: &'static Backend,
     roles: Vec<Role>,
     messages: Vec<Message>,
@@ -418,7 +421,7 @@ impl Bundle {
         self.encodings[message].clone()
     }
 
-    fn root(&self) -> &str {
+    pub fn root(&self) -> &str {
         self.sources.paths().next().unwrap_or_default()
     }
 }
@@ -491,21 +494,20 @@ fn text<'a>(json: &'a Json, key: &str) -> Result<&'a str, String> {
     Ok(value)
 }
 
-fn check_goals(nested: &Json) -> Result<(), Invalid> {
+fn read_goals(nested: &Json) -> Result<Vec<String>, Invalid> {
     let threat = nested.get("threat")?;
     if *threat != Json::Null && !is_known_threat(threat).unwrap_or(false) {
         return Err(unsupported(
             "this `threat` is not supported in a unified build".into(),
         ));
     }
-    for goal in nested.get("goals")?.arr()? {
-        if !is_known_goal(goal).unwrap_or(false) {
-            return Err(unsupported(
-                "one of the `goals` is not supported in a unified build".into(),
-            ));
-        }
-    }
-    Ok(())
+    let goals = nested.get("goals")?.arr()?.iter().map(|goal| {
+        let known = recorded_goal(goal).ok().flatten();
+        known.ok_or_else(|| {
+            unsupported("one of the `goals` is not supported in a unified build".into())
+        })
+    });
+    goals.collect()
 }
 
 fn is_known_threat(threat: &Json) -> Result<bool, String> {
@@ -532,18 +534,43 @@ fn is_known_threat(threat: &Json) -> Result<bool, String> {
     })
 }
 
-fn is_known_goal(goal: &Json) -> Result<bool, String> {
-    let count = |key| Ok::<_, String>(goal.get(key)?.arr()?.len());
-    let (roles, vars) = (count("roles")?, count("vars")?);
-    let kind = goal.get("kind")?.str()?;
-    let is_complete = match kind {
-        "secrecy" | "zero_knowledge" => (roles, vars) == (1, 1),
-        "soundness" => (roles, vars) == (2, 1),
-        "agreement" => roles == 2 && vars > 0,
-        _ => false,
+/// What a recorded goal says, or none if it is of an unknown form.
+fn recorded_goal(goal: &Json) -> Result<Option<String>, String> {
+    let names = |key| -> Result<Vec<Name>, String> {
+        let names = goal.get(key)?.arr()?.iter().map(|name| {
+            Ok(Name {
+                text: name.str()?.to_string(),
+                span: Span::new(0, 0),
+            })
+        });
+        names.collect()
     };
+    let held = |role: &Name, value: &Name| HeldValue {
+        role: role.clone(),
+        value: value.clone(),
+    };
+    let (roles, vars) = (names("roles")?, names("vars")?);
     let forward = flag(goal, "forward")?;
-    Ok(is_complete && (kind == "secrecy" || !forward))
+    let claim: Claim = match (goal.get("kind")?.str()?, &roles[..], &vars[..]) {
+        ("secrecy", [role], [value]) => Claim::Secrecy {
+            value: held(role, value),
+            compromise: forward.then_some(Compromise::Forward { after_step: None }),
+        },
+        _ if forward => return Ok(None),
+        ("zero_knowledge", [role], [value]) => Claim::ZeroKnowledge(held(role, value)),
+        ("soundness", [verifier, role], [value]) => Claim::Soundness {
+            verifier: verifier.clone(),
+            value: held(role, value),
+        },
+        ("agreement", [verifier, peer], [_, ..]) => Claim::Agreement {
+            verifier: verifier.clone(),
+            peer: peer.clone(),
+            values: vars,
+            injective: flag(goal, "injective")?,
+        },
+        _ => return Ok(None),
+    };
+    Ok(Some(described(&claim)))
 }
 
 fn inventory<'a>(
@@ -666,6 +693,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         kind,
         profile,
         sources,
+        goals: Vec::new(),
         backend: &NOGROUP,
         roles: Vec::new(),
         messages: Vec::new(),
@@ -697,7 +725,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
             bundle.check_shared(&nested, &json)?;
             match format {
                 FORMAT_OF_STEPS => {
-                    check_goals(&nested)?;
+                    bundle.goals = read_goals(&nested)?;
                     bundle.add_protocol(&nested, &files)?;
                 }
                 EVENT_FORMAT => bundle.add_events(&nested, &files)?,

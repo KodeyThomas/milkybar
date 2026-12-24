@@ -142,6 +142,8 @@ pub struct Report {
     stopped: Option<(Stage, Status)>,
     errors: u64,
     warnings: u64,
+    /// The goals that the command leaves unchecked, and where to look at them.
+    unchecked: Option<(Vec<String>, String)>,
 }
 
 impl Report {
@@ -166,6 +168,7 @@ impl Report {
             stopped: None,
             errors: 0,
             warnings: 0,
+            unchecked: None,
         }
     }
 
@@ -240,6 +243,18 @@ impl Report {
         } else {
             println!("{text}");
         }
+    }
+
+    /// Names the goals that the command leaves unchecked, here and in the summary record.
+    pub fn leave_goals(&mut self, goals: Vec<String>, help: String) {
+        if goals.is_empty() {
+            return;
+        }
+        for goal in &goals {
+            self.progress(format!("unchecked: goal {goal}"));
+        }
+        self.progress(format!("note: {help}"));
+        self.unchecked = Some((goals, help));
     }
 
     pub fn transcript(&self, text: &str, full_values: bool) {
@@ -355,16 +370,18 @@ impl Report {
         }
         assert_eq!(self.stages.next(), None, "every stage has a result");
         if self.json {
-            println!(
-                "{}",
-                Json::obj([
-                    ("v", 2.into()),
-                    ("kind", "summary".into()),
-                    ("ok", Json::Bool(self.stopped.is_none())),
-                    ("errors", self.errors.into()),
-                    ("warnings", self.warnings.into()),
-                ])
-            );
+            let fields = [
+                ("v", 2.into()),
+                ("kind", "summary".into()),
+                ("ok", Json::Bool(self.stopped.is_none())),
+                ("errors", self.errors.into()),
+                ("warnings", self.warnings.into()),
+            ];
+            let unchecked = (self.unchecked.take().into_iter()).flat_map(|(goals, help)| {
+                let goals: Json = goals.into_iter().collect();
+                [("unchecked_goals", goals), ("help", help.into())]
+            });
+            println!("{}", Json::obj(fields.into_iter().chain(unchecked)));
         }
         match self.stopped {
             None => 0,

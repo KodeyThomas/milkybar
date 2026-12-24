@@ -5,6 +5,8 @@ mod common;
 mod diagnostics;
 #[path = "unified/events.rs"]
 mod events;
+#[path = "unified/goals.rs"]
+mod goals;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
@@ -150,6 +152,12 @@ impl Workspace {
         assert_eq!(stream.diagnostics[0].code, "V0004");
         assert!(stream.diagnostics[0].message.contains(reason), "{stream:?}");
     }
+}
+
+/// What a command prints about goals that it leaves unchecked.
+fn notice(goals: &[&str], help: &str) -> String {
+    let goals = goals.iter().map(|goal| format!("unchecked: goal {goal}\n"));
+    format!("{}note: {help}\n", goals.collect::<String>())
 }
 
 fn statuses(stream: &Stream) -> Vec<&str> {
@@ -2236,10 +2244,17 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
         expected.ends_with("  verify Verifier: PASS\n"),
         "{expected}"
     );
-    assert_eq!(run("goals.mb"), expected);
+    let goals = [
+        "secrecy Prover.x forward",
+        "soundness Verifier accepts => knows Prover.x",
+        "agreement Verifier accepts with Prover on {X, R, c, Bool}",
+    ];
+    let help = "`milkybar scan goals.mb` looks for attacks on these goals";
+    assert_eq!(run("goals.mb"), notice(&goals, help) + &expected);
 
     ws.passes("build goals.mb --out o");
-    assert_eq!(run("o/Schnorr"), expected);
+    let help = "`milkybar scan` needs the source `goals.mb`, which a build does not hold";
+    assert_eq!(run("o/Schnorr"), notice(&goals, help) + &expected);
     let copy = ws.copy_selected("o/Schnorr", "copy");
     let manifest = fs::read_to_string(copy.join("build.json")).unwrap();
     let nested = fs::read_to_string(copy.join("Schnorr.manifest.json")).unwrap();

@@ -20,7 +20,21 @@ fn run(args: &[&str]) -> (i32, String, String) {
         stderr,
     } = run_at_repo_root(args);
     let read = |bytes| String::from_utf8(bytes).unwrap();
-    (status.code().unwrap(), read(stdout), read(stderr))
+    (
+        status.code().unwrap(),
+        without_goals(&read(stdout)),
+        read(stderr),
+    )
+}
+
+/// The output without the goals that a command leaves unchecked, which no old one named.
+fn without_goals(shown: &str) -> String {
+    let is_notice = |line: &&str| {
+        line.starts_with("unchecked: goal ") || line.starts_with("note: `milkybar scan ")
+    };
+    (shown.split_inclusive('\n'))
+        .filter(|line| !is_notice(line))
+        .collect()
 }
 
 /// The deliveries and bindings, and the result of each `verify` block.

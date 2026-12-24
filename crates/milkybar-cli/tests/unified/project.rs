@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::common::{repo_root, run_in, text};
 use super::stream::{self, assert_build_manifest, is_project_file};
-use super::{TRANSCRIPT, Workspace, ZERO_SEED, example, statuses};
+use super::{TRANSCRIPT, Workspace, ZERO_SEED, example, notice, statuses};
 
 const APPROVAL: &str = r#"{ "name": "approval", "root": "src/approval.mb" }"#;
 const CAP: &str = r#"{
@@ -424,6 +424,41 @@ fn d6_5_paths_are_relative_to_the_project_file() {
     ws.write("-", &example("approval.mb"));
     ws.write("milkybar.json", &project(&[&target("dash", "-")]));
     assert_eq!(ws.passes("run --project milkybar.json"), TRANSCRIPT);
+}
+
+#[test]
+fn each_target_names_its_own_goals_and_root() {
+    let roots = [("one", "x"), ("none", ""), ("two", "y")];
+    let targets = roots.map(|(name, _)| target(name, &format!("src/{name}.mb")));
+    let ws = workspace("project-goals", &targets.each_ref().map(String::as_str));
+    for (name, value) in roots {
+        let goal = if value.is_empty() {
+            String::new()
+        } else {
+            format!("goal secrecy A.{value};")
+        };
+        let source = format!(
+            "protocol P {{ role A {{ secret x = random(Bytes<32>); secret y = random(Bytes<32>); }} {goal} }}\n"
+        );
+        ws.write(&format!("src/{name}.mb"), &source);
+    }
+    let named = |name: &str, value: &str| {
+        let help = format!("`milkybar scan src/{name}.mb` looks for attacks on these goals");
+        notice(&[&format!("secrecy A.{value}")], &help)
+    };
+    for command in ["check", "build"] {
+        let shown = ws.passes(&format!("{command} --project milkybar.json"));
+        let (one, rest) = shown.split_once("target none: ").unwrap();
+        let (none, two) = rest.split_once("target two: ").unwrap();
+        assert!(one.contains(&named("one", "x")), "{shown}");
+        assert!(two.contains(&named("two", "y")), "{shown}");
+        assert!(!none.contains("unchecked: "), "{shown}");
+        assert_eq!(shown.matches("unchecked: ").count(), 2, "{shown}");
+    }
+    let shown = ws.passes("run --project milkybar.json two");
+    assert!(shown.contains(&named("two", "y")), "{shown}");
+    let stream = ws.stream("check --project milkybar.json one");
+    assert_eq!(stream.unchecked_goals, ["secrecy A.x"]);
 }
 
 #[test]
