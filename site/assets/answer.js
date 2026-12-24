@@ -1,0 +1,184 @@
+(() => {
+  const SEND = /^\s*\[(.+?)\] (\S+) -> (\S+) send (.+?): (\S+|NOT SENT)(?:\s+\((\w+), sent (\S+)\))?\s*$/;
+  const VERIFY = /^\s*verify (.+?): (PASS|FAIL|NOT RUN)\s*$/;
+  const TESTED = /^(ok:|FAIL) (.+?) \((.*)\)\s*$/;
+  const GOAL = /^ {2}line (\d+): (.*?) {2}(HOLDS|VIOLATED|UNKNOWN|VACUOUS|UNSUPPORTED)\s*$/;
+  const TRACE = /^\s+session (\d+) \[(.+?)\] (\S+) -> (\S+): (\S+)\s+<(.*)>\s*$/;
+  const HEADER = /^ {2}(model|threat|note|engine): (.*)$/;
+  const ERROR = /^(error|warning)(?:\[(\w+)\])?: (.*)$/;
+  const WHERE = /^\s*--> (.*):(\d+):(\d+)\s*$/;
+
+  const linesOf = (text) => text.split('\n');
+
+  /** The names that a step sends, in the order of the file. `tokens` come from the highlighter. */
+  function messagesOf(tokens) {
+    const words = tokens.filter(({ kind }) => kind !== 'space' && kind !== 'comment');
+    const names = [];
+    for (let at = 0; at + 4 < words.length; at += 1) {
+      const [from, arrow, to, colon, name] = words.slice(at, at + 5);
+      const sends = arrow.text === '->' && colon.text === ':' && from.kind !== 'operator' && to.kind !== 'operator';
+      if (sends && /^[A-Za-z_]\w*$/.test(name.text) && !names.includes(name.text)) names.push(name.text);
+    }
+    return names;
+  }
+
+  /** The place in a string of a position that the tool counts in bytes of UTF-8. */
+  function charOffset(source, bytes) {
+    let seen = 0;
+    let at = 0;
+    while (at < source.length && seen < bytes) {
+      const point = source.codePointAt(at);
+      seen += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+      at += point < 0x10000 ? 1 : 2;
+    }
+    return at;
+  }
+
+  function diagnosticsOf(records, printed) {
+    const found = records
+      .filter((record) => record && record.kind === 'diagnostic')
+      .map(({ severity, code, message, site, related }) => ({
+        severity: String(severity),
+        code: code == null ? '' : String(code),
+        message: String(message),
+        line: site ? Number(site.line) : null,
+        column: site ? Number(site.column) : null,
+        start: site ? Number(site.start) : null,
+        end: site ? Number(site.end) : null,
+        related: Array.isArray(related) ? related.map((note) => ({ message: String(note.message), line: Number(note.line) })) : [],
+      }));
+    if (found.length) return found;
+    const lines = linesOf(printed);
+    lines.forEach((line, index) => {
+      const error = line.match(ERROR);
+      if (!error) return;
+      const where = (lines[index + 1] ?? '').match(WHERE);
+      found.push({
+        severity: error[1],
+        code: error[2] ?? '',
+        message: error[3],
+        line: where ? Number(where[2]) : null,
+        column: where ? Number(where[3]) : null,
+        start: null,
+        end: null,
+        related: [],
+      });
+    });
+    return found;
+  }
+
+  function stagesOf(records) {
+    return records
+      .filter((record) => record && record.kind === 'stage')
+      .map(({ stage, status, reason }) => ({ stage: String(stage), status: String(status), reason: reason == null ? '' : String(reason) }));
+  }
+
+  function summaryOf(records) {
+    const summary = records.find((record) => record && record.kind === 'summary');
+    const goals = summary && Array.isArray(summary.unchecked_goals) ? summary.unchecked_goals.map(String) : [];
+    return { ok: summary ? summary.ok === true : null, unchecked: goals };
+  }
+
+  function runOf(printed) {
+    const messages = [];
+    const verifies = [];
+    let protocol = '';
+    for (const line of linesOf(printed)) {
+      const send = line.match(SEND);
+      const verify = line.match(VERIFY);
+      if (line.startsWith('protocol ')) protocol = line.slice(9).trim();
+      if (send) {
+        const [, step, from, to, name, value, fault, sent] = send;
+        const fate = value === 'DROPPED' ? 'dropped' : value === 'NOT SENT' ? 'unsent' : fault ? 'altered' : 'delivered';
+        messages.push({
+          step,
+          from,
+          to,
+          name,
+          fate,
+          label: fate === 'altered' ? fault : fate === 'delivered' ? '' : value,
+          sent: fate === 'altered' ? sent : fate === 'delivered' ? value : '',
+          delivered: fate === 'altered' || fate === 'delivered' ? value : '',
+        });
+      }
+      if (verify) verifies.push({ role: verify[1], word: verify[2] });
+    }
+    return { protocol, messages, verifies };
+  }
+
+  function testsOf(printed) {
+    const tests = [];
+    let summary = '';
+    for (const line of linesOf(printed)) {
+      const tested = line.match(TESTED);
+      if (tested) tests.push({ ok: tested[1] === 'ok:', name: tested[2], detail: tested[3] });
+      if (line.startsWith('summary: ')) summary = line.slice(9).trim();
+    }
+    return { tests, summary };
+  }
+
+  const plain = (value) => {
+    const wrapped = typeof value === 'string' && value.match(/^(\w+)\((.*)\)$/);
+    return wrapped ? { type: wrapped[1], text: wrapped[2] } : { type: '', text: value == null ? '' : String(value) };
+  };
+
+  function replayOf(replay) {
+    if (!replay || typeof replay !== 'object') return null;
+    return {
+      status: String(replay.status),
+      isa: replay.isa == null ? '' : String(replay.isa),
+      gas: replay.gas == null ? '' : String(replay.gas),
+      reason: replay.reason == null ? '' : String(replay.reason),
+    };
+  }
+
+  /** The goals of a scan from its text, with the values that only the records have. */
+  function scanOf(printed, records) {
+    const header = { protocol: '', model: '', threat: '', notes: [] };
+    const goals = [];
+    let goal = null;
+    for (const line of linesOf(printed)) {
+      const started = line.match(GOAL);
+      const noted = line.match(HEADER);
+      const traced = line.match(TRACE);
+      if (line.startsWith('protocol ')) header.protocol = line.slice(9).trim();
+      if (started) {
+        goal = { line: Number(started[1]), goal: started[2], verdict: started[3], reason: '', assumption: '', lines: [], wires: [], derivation: [], replay: null, sessions: 0 };
+        goals.push(goal);
+      } else if (!goal && noted) {
+        if (noted[1] === 'note') header.notes.push(noted[2]);
+        else header[noted[1]] = noted[2];
+      } else if (goal && traced) {
+        goal.wires.push({ session: Number(traced[1]), step: traced[2], from: traced[3], to: traced[4], name: traced[5], label: traced[6], sent: null, delivered: null });
+      } else if (goal && line.startsWith('      ')) {
+        if (!goal.reason) goal.reason = line.trim();
+        else goal.lines.push(line.trim());
+      }
+    }
+    for (const record of records) {
+      const mine = goals.find((entry) => record && entry.line === record.line && entry.verdict === record.verdict);
+      if (!mine) continue;
+      if (typeof record.assumption === 'string') {
+        mine.assumption = record.assumption;
+        const tail = `; ${record.assumption}`;
+        if (mine.reason.endsWith(tail)) mine.reason = mine.reason.slice(0, -tail.length);
+      }
+      if (Array.isArray(record.derivation)) mine.derivation = record.derivation.map(String);
+      mine.replay = replayOf(record.vm_replay);
+      const trace = record.attack_trace;
+      if (!trace || !Array.isArray(trace.wires)) continue;
+      mine.sessions = Number(trace.sessions);
+      mine.draws = Array.isArray(trace.draws) ? trace.draws.map(({ name, value }) => ({ name: String(name), value: plain(value).text })) : [];
+      trace.wires.forEach((wire, index) => {
+        const shown = mine.wires[index];
+        if (!shown || shown.name !== wire.var || shown.session !== wire.session) return;
+        shown.sent = plain(wire.sent).text;
+        shown.delivered = wire.delivered == null ? null : plain(wire.delivered).text;
+        shown.kind = wire.action && String(wire.action.kind);
+      });
+    }
+    return { ...header, goals };
+  }
+
+  globalThis.milkybarAnswer = { messagesOf, charOffset, diagnosticsOf, stagesOf, summaryOf, runOf, testsOf, scanOf };
+})();
