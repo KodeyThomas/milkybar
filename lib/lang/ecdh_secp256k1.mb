@@ -7,7 +7,7 @@ import "secp256k1.mb" as secp;
 
 pub struct EcdhRes {
     ok: bool,
-    b: [u8; 32],
+    b: secret [u8; 32],
 }
 
 struct EcdhTlv {
@@ -175,7 +175,7 @@ test "ecdh: uncompressed SPKI shared secret" {
     let want: bytes = b"\x54\x4d\xfa\xe2\x2a\xf6\xaf\x93\x90\x42\xb1\xd8\x5b\x71\xa1\xe4\x9e\x9a\x56\x14\x12\x3c\x4d\x6a\xd0\xc8\xaf\x65\xba\xf8\x7d\x65";
     let r = ecdh_shared(spki, sk);
     assert(r.ok);
-    assert(ecdh_eq(r, want));
+    assert(declassify(ecdh_eq(r, want), "a test vector is public"));
 }
 
 test "ecdh: compressed SPKI shared secret" {
@@ -185,7 +185,7 @@ test "ecdh: compressed SPKI shared secret" {
     let want: bytes = b"\x54\x4d\xfa\xe2\x2a\xf6\xaf\x93\x90\x42\xb1\xd8\x5b\x71\xa1\xe4\x9e\x9a\x56\x14\x12\x3c\x4d\x6a\xd0\xc8\xaf\x65\xba\xf8\x7d\x65";
     let r = ecdh_shared(spki, sk);
     assert(r.ok);
-    assert(ecdh_eq(r, want));
+    assert(declassify(ecdh_eq(r, want), "a test vector is public"));
 }
 
 test "ecdh: strict SPKI and scalar rejections" {

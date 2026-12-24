@@ -7,7 +7,7 @@ use legacy_trees::legacy_tree;
 use milkybar_core::ast::Protocol;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::{analyzer, span};
-use milkybar_lang::{Diagnostic, Severity, codes, module};
+use milkybar_lang::{Diagnostic, Severity, audit, codes, module, secrecy};
 use milkybar_proto::plan::{Program, compile};
 use rand_core::RngCore;
 
@@ -492,6 +492,177 @@ fn e3_an_operand_with_a_declared_label_is_judged_like_a_secret() {
         found.retain(|(code, _)| *code != "M0502");
         let expected: &[Found] = if is_secret { &[("M0501", "v")] } else { &[] };
         assert_eq!((accepted, &*found), (!is_secret, expected), "{block}");
+    }
+}
+
+const DRAWN: &str = "random(Bytes<32>)";
+
+/// The operations whose result the library labels, each with the initializers of its operands and
+/// whether a secret first operand makes the result public.
+const LABELLED: [(&str, &str, &[&str], bool); 7] = [
+    ("M.mac(a, b, c)", "", &["random(M.Key)", DRAWN, DRAWN], true),
+    ("K.extract(a, b, c)", "", &[DRAWN, DRAWN, DRAWN], false),
+    (
+        "K.expand(a, b)",
+        ": M.Key",
+        &["random(K.Prk)", DRAWN],
+        false,
+    ),
+    (
+        "E.enc(a, b, c, d)",
+        "",
+        &["random(E.Key)", "random(E.Nonce)", DRAWN, DRAWN],
+        true,
+    ),
+    (
+        "E.dec(a, b, c, d)",
+        ": Bytes<32>",
+        &["random(E.Key)", "random(E.Nonce)", DRAWN, "sent"],
+        false,
+    ),
+    ("Q.key(a, b)", "", &["pk", "random(Q.Coins)"], false),
+    ("Q.decaps(a, b)", "", &["random(Q.Sk)", "ct"], false),
+];
+
+/// Binds the operands, of which only the one at `hidden` is secret, and the result as `v`. Then
+/// branches on another result that no binding of the role holds, since the label of a binding
+/// would hide a wrong release.
+fn computing(operation: usize, hidden: Option<usize>, sends: &str) -> String {
+    let (call, ty, operands, _) = LABELLED[operation];
+    let mut block = String::new();
+    for ((at, value), name) in operands.iter().enumerate().zip(["a", "b", "c", "d"]) {
+        let label = if hidden == Some(at) { "secret" } else { "let" };
+        write!(block, "{label} {name} = {value}; ").unwrap();
+    }
+    write!(
+        block,
+        "let v{ty} = {call}; let mut hit = false;
+         {{ let w{ty} = {call}; if w == w {{ hit = true; }} }}"
+    )
+    .unwrap();
+    operating("", &block, sends)
+}
+
+fn operating(items: &str, block: &str, sends: &str) -> String {
+    format!(
+        "{items} protocol P {{ mac M = hmac_sha256; kdf K = hkdf_sha256;
+            aead E = chacha20_poly1305; kem Q = dhkem_x25519_hkdf_sha256; sig S = ed25519;
+            role Alice {{ let sk = random(Q.Sk); let pk = Q.pk(sk); let ssk = random(S.Sk);
+                let r = random(Q.Coins); let ct = Q.encaps(pk, r);
+                let k = random(E.Key); let n = random(E.Nonce); let m = {DRAWN};
+                let sent = E.enc(k, n, \"a\", m); }}
+            role Bob {{}}
+            step s {{ Alice {{ {block} }} {sends} }} }}"
+    )
+}
+
+/// The errors of the program that a protocol lowers to, once the protocol itself is accepted.
+fn sinks(source: &str) -> Vec<&'static str> {
+    let program = load(source).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+    match program.direct() {
+        Ok(_) => Vec::new(),
+        Err(errors) => errors.iter().map(|d| d.code).collect(),
+    }
+}
+
+#[test]
+fn e3_an_operation_on_public_operands_has_a_public_result() {
+    for (operation, (call, ..)) in LABELLED.iter().enumerate() {
+        let source = computing(operation, None, "Alice -> Bob: v;");
+        let program = load(&source).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let direct = program.direct();
+        let direct = direct.unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let direct = direct.unwrap();
+        let report = audit::report(direct.sources(), &[direct.program()], &[]);
+        let name = call.split_once('(').unwrap().0;
+        let reason = format!("\"every operand of `{name}` is public, so its result is (E3)\"");
+        assert!(report.contains(&reason), "{source}: {report}");
+    }
+}
+
+#[test]
+fn e3_one_secret_operand_keeps_the_result_of_an_operation_secret() {
+    for (operation, (_, _, operands, has_key)) in LABELLED.iter().enumerate() {
+        for hidden in 0..operands.len() {
+            let is_public = *has_key && hidden == 0;
+            let source = computing(operation, Some(hidden), "");
+            let expected: &[&str] = if is_public { &[] } else { &["L0401"] };
+            assert_eq!(sinks(&source), expected, "{source}");
+            let source = computing(operation, Some(hidden), "Alice -> Bob: v;");
+            let errors: Vec<_> = (load(&source).err().unwrap_or_default().into_iter())
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            let expected: &[Found] = if is_public { &[] } else { &[("M0501", "v")] };
+            assert_eq!(sites(&source, &errors), expected, "{source}");
+        }
+    }
+}
+
+#[test]
+fn e3_an_operation_is_released_only_where_the_library_labels_its_result() {
+    let others = ["Q.pk(sk)", "Q.encaps(pk, r)", "S.pk(ssk)", "S.sign(ssk, m)"]
+        .map(|call| operating("", &format!("let v = {call};"), "Alice -> Bob: v;"));
+    let labelled = (0..LABELLED.len()).map(|at| computing(at, None, "Alice -> Bob: v;"));
+    for source in labelled.chain(others) {
+        let program = load(&source).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let direct = program.direct();
+        let direct = direct.unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let found = secrecy::check(direct.unwrap().program());
+        assert!(found.is_empty(), "{source}: {found:?}");
+    }
+}
+
+#[test]
+fn e3_a_call_of_a_library_function_in_a_role_keeps_its_label() {
+    let items = "import \"std/hmac_sha256.mb\" as hmac;
+        fn tag() -> [u8; 32] { return hmac::mac(b\"key\", b\"message\"); }";
+    for call in ["hmac::mac(b\"key\", b\"message\")", "tag()"] {
+        let branch =
+            format!("let mut hit = false; {{ let w = {call}; if w == w {{ hit = true; }} }}");
+        assert_eq!(sinks(&operating(items, &branch, "")), ["L0401"], "{call}");
+        let sending = |sends: &str| operating(items, &format!("let v = {call};"), sends);
+        only_unified(&sending("Alice -> Bob: v;"), false, &[("M0501", "v")]);
+        only_unified(&sending("reveal Alice -> Bob: v;"), true, &[]);
+    }
+}
+
+#[test]
+fn e3_an_operand_that_a_later_round_makes_secret_is_secret_in_every_round() {
+    // The role holds a variable of the step. One of an inner block belongs to its statement.
+    for (open, close) in [("", ""), ("{", "}")] {
+        let source = |label: &str| {
+            let block = format!(
+                "let key = random(M.Key); {label} x = random(Bytes<4>); let mut hit = false;
+                 {open} let mut b = Cell {{ value: b\"abcd\" }};
+                 for i in 0..2 {{
+                     let t = M.mac(key, b.value); if t == t {{ hit = true; }}
+                     b = Cell {{ value: x }};
+                 }} {close}"
+            );
+            operating("struct Cell { value: Bytes<4> }", &block, "")
+        };
+        assert_eq!(sinks(&source("let")), [""; 0], "{open}");
+        assert_eq!(sinks(&source("secret")), ["L0401"], "{open}");
+    }
+}
+
+#[test]
+fn e3_an_operand_from_a_structure_has_the_label_of_its_field() {
+    let source = |operands: &str| {
+        let received = format!(
+            "reveal Alice -> Bob: v;
+             Bob {{ let key = random(M.Key); let mut hit = false;
+                 {{ let t = M.mac(key, {operands}); if t == t {{ hit = true; }} }} }}"
+        );
+        operating(
+            "struct Record { hidden: secret Bytes<2>, id: Bytes<2> }",
+            "let v = Record { hidden: b\"ab\", id: b\"cd\" };",
+            &received,
+        )
+    };
+    assert_eq!(sinks(&source("v.id")), [""; 0]);
+    for operands in ["v.hidden", "v.id, v.hidden", "v.hidden, v.id"] {
+        assert_eq!(sinks(&source(operands)), ["L0401"], "{operands}");
     }
 }
 
