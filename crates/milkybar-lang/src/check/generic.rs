@@ -793,17 +793,21 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// How many generic structures, `Checked` and arrays nest in `ty`. An array of scalars adds none.
     fn depth(&self, ty: &Type<N>) -> usize {
-        match ty {
-            Type::Array(elem, _) => match **elem {
-                Type::Array(..) | Type::Struct(_) => 1 + self.depth(elem),
-                _ => 0,
-            },
-            Type::Struct(id) => match self.struct_instances.get(id) {
-                Some(instance) => instance.depth,
-                None => (self.checked.iter().find(|(_, checked)| checked == id))
-                    .map_or(0, |(inner, _)| 1 + self.depth(inner)),
-            },
-            _ => 0,
+        let mut around = 0;
+        let mut ty = ty;
+        loop {
+            ty = match ty {
+                Type::Array(elem, _) if matches!(**elem, Type::Array(..) | Type::Struct(_)) => elem,
+                Type::Struct(id) => match self.struct_instances.get(id) {
+                    Some(instance) => return around + instance.depth,
+                    None => match self.checked.iter().find(|(_, checked)| checked == id) {
+                        Some((inner, _)) => inner,
+                        None => return around,
+                    },
+                },
+                _ => return around,
+            };
+            around += 1;
         }
     }
 
@@ -1085,9 +1089,8 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// Whether the bounds of a definition may decide what a part of `ty` is.
     fn is_open(&self, ty: &Type<N>) -> bool {
-        match ty {
+        match ty.innermost() {
             Type::Param(_) => true,
-            Type::Array(elem, _) => self.is_open(elem),
             Type::Struct(id) => match self.struct_instances.get(id) {
                 Some(instance) => instance.args.iter().any(|arg| match arg {
                     Argument::Type(ty) => self.is_open(ty),

@@ -90,7 +90,7 @@ impl<N: Size> Checker<'_, N> {
             crate::BYTES
         };
         let id = self.structs.len();
-        let bytes = Type::Array(Box::new(BYTE.into()), width.clone());
+        let bytes = Type::array(BYTE.into(), width.clone());
         self.structs.push(ir::StructDef {
             name: format!("{item}<{width}>"),
             distinct: false,

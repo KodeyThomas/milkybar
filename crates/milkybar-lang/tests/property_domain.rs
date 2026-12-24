@@ -199,12 +199,13 @@ fn f(ring: Ring) -> bool { return true; }",
     )
     .unwrap();
     let int = |x| Value::Int(U256::from_u64(x));
-    let key = |k, id| Value::Struct(vec![int(k), int(id)]);
-    let ring = Value::Struct(vec![
-        Value::Array(vec![key(91, 1), key(92, 2)]),
-        Value::Array(vec![int(93), int(94)]),
+    let key = |k, id| Value::Struct(vec![int(k), int(id)].into());
+    let ring = vec![
+        Value::Array(vec![key(91, 1), key(92, 2)].into()),
+        Value::Array(vec![int(93), int(94)].into()),
         int(3),
-    ]);
+    ];
+    let ring = Value::Struct(ring.into());
     let shown = |label: Option<Label>| {
         let params = &program.funcs[0].params;
         describe(
@@ -224,7 +225,7 @@ fn f(ring: Ring) -> bool { return true; }",
 #[test]
 fn a_type_without_an_enumeration_is_refused() {
     let program = compile(FIELDS).unwrap();
-    for ty in [Type::Bytes, Type::Array(Box::new(SMALL), 2)] {
+    for ty in [Type::Bytes, Type::array(SMALL, 2)] {
         let params = params(&[SMALL, ty]);
         assert_eq!(Domain::new(&program, &params).unwrap_err(), &params[1]);
     }
@@ -279,7 +280,7 @@ fn a_type_without_a_uniform_choice_is_refused() {
     let declared = &program.funcs[0].params;
     assert_eq!(Sampler::new(&program, declared).unwrap_err(), &declared[4]);
     assert!(Sampler::new(&program, &declared[5..]).is_ok());
-    let huge = Type::Array(Box::new(Type::bytes(u64::MAX)), u64::MAX);
+    let huge = Type::array(Type::bytes(u64::MAX), u64::MAX);
     for ty in [Type::Bytes, Type::Unit, huge] {
         let params = params(&[Type::Bool, ty]);
         assert_eq!(Sampler::new(&program, &params).unwrap_err(), &params[1]);

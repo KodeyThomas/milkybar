@@ -317,10 +317,7 @@ fn parse_type(raw: &str) -> Result<Type, String> {
         "()" => Some(Type::Unit),
         _ => Type::integer(raw).or_else(|| {
             let (elem, len) = raw.strip_prefix('[')?.strip_suffix(']')?.split_once("; ")?;
-            Some(Type::Array(
-                Box::new(parse_type(elem).ok()?),
-                len.parse().ok()?,
-            ))
+            Some(Type::array(parse_type(elem).ok()?, len.parse().ok()?))
         }),
     };
     ty.ok_or_else(|| format!("unsupported entry type `{raw}`"))

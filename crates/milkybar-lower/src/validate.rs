@@ -355,7 +355,7 @@ fn check_place(
         }
         Place::Index { base, index } => {
             let dest = match check_place(cx, scopes, base, fallback, calls, errors) {
-                Some(Type::Array(elem, _)) => Some(*elem),
+                Some(Type::Array(elem, _)) => Some((*elem).clone()),
                 Some(Type::Bytes) => Some(Type::U(Bits::B8)),
                 Some(ty) => {
                     let elem = vector_elem(cx, &ty).cloned();

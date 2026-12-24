@@ -110,7 +110,7 @@ impl ResultSpec {
     pub fn wire_type(&self) -> Type {
         match self.layout {
             ResultLayout::ByteStruct { len, .. } => {
-                Type::Array(Box::new(Type::U(milkybar_lang::Bits::B8)), len)
+                Type::array(Type::U(milkybar_lang::Bits::B8), len)
             }
             _ => self.ty.clone(),
         }
@@ -345,7 +345,7 @@ fn fixed_bytes_from_value(
         return Err(EncodeError::ArgumentType {
             index,
             name: name.to_string(),
-            expected: Type::Array(Box::new(Type::U(milkybar_lang::Bits::B8)), len),
+            expected: Type::array(Type::U(milkybar_lang::Bits::B8), len),
             found: value_kind(value),
         });
     };

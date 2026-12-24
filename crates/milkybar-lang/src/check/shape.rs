@@ -24,7 +24,7 @@ struct Operand<N> {
 impl<N> Shape<N> {
     fn array(elem: Self, len: N) -> Self {
         match elem {
-            Self::Known(elem) => Self::Known(Type::Array(Box::new(elem), len)),
+            Self::Known(elem) => Self::Known(Type::array(elem, len)),
             elem => Self::Array(Box::new(elem), len),
         }
     }

@@ -1,5 +1,8 @@
-use std::fmt;
-use std::ops::Range;
+use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::fmt::{self, Write as _};
+use std::ops::{Deref, Range};
+use std::sync::Arc;
 
 use crate::int::IntType;
 use crate::integer::Integer;
@@ -102,11 +105,101 @@ pub enum Type<N = u64> {
     Bool,
     Bytes,
     Unit,
-    Array(Box<Self>, N),
+    Array(Elem<N>, N),
     Struct(usize),
     Field(usize),
     /// A type parameter, which only a definition has. A checked program has its arguments.
     Param(String),
+}
+
+/// The type of the elements of an array. Copies share it, so each `type` alias for an array of the
+/// one before adds one level and not a copy of them all. They can nest more levels than the stack
+/// holds calls, so nothing here calls itself for each level.
+#[derive(Clone)]
+pub struct Elem<N>(Option<Arc<Type<N>>>);
+
+impl<N> Elem<N> {
+    fn is(&self, other: &Self) -> bool {
+        (self.0.as_ref().zip(other.0.as_ref())).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
+}
+
+impl<N> Deref for Elem<N> {
+    type Target = Type<N>;
+
+    fn deref(&self) -> &Type<N> {
+        self.0.as_deref().expect("only `drop` takes the type")
+    }
+}
+
+impl<N> Drop for Elem<N> {
+    fn drop(&mut self) {
+        let mut last = self.0.take().and_then(Arc::into_inner);
+        while let Some(Type::Array(mut elem, _)) = last {
+            last = elem.0.take().and_then(Arc::into_inner);
+        }
+    }
+}
+
+impl<N: fmt::Debug> fmt::Debug for Elem<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut lens = Vec::new();
+        let mut ty: &Type<N> = self;
+        while let Type::Array(elem, len) = ty {
+            write!(f, "Array(")?;
+            lens.push(len);
+            ty = elem;
+        }
+        write!(f, "{ty:?}")?;
+        (lens.iter().rev()).try_for_each(|len| write!(f, ", {len:?})"))
+    }
+}
+
+impl<N: PartialEq> PartialEq for Elem<N> {
+    fn eq(&self, other: &Self) -> bool {
+        let (mut a, mut b) = (self, other);
+        while !a.is(b) {
+            let (Type::Array(x, n), Type::Array(y, m)) = (&**a, &**b) else {
+                return **a == **b;
+            };
+            if n != m {
+                return false;
+            }
+            (a, b) = (x, y);
+        }
+        true
+    }
+}
+
+impl<N: Eq> Eq for Elem<N> {}
+
+impl<N: PartialOrd> PartialOrd for Elem<N> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let (mut a, mut b) = (self, other);
+        let mut lens = Vec::new();
+        let mut order = loop {
+            if a.is(b) {
+                break Some(Ordering::Equal);
+            }
+            let (Type::Array(x, n), Type::Array(y, m)) = (&**a, &**b) else {
+                break (**a).partial_cmp(&**b);
+            };
+            lens.push((n, m));
+            (a, b) = (x, y);
+        };
+        while order == Some(Ordering::Equal)
+            && let Some((n, m)) = lens.pop()
+        {
+            order = n.partial_cmp(m);
+        }
+        order
+    }
+}
+
+impl<N: Ord> Ord for Elem<N> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.partial_cmp(other).expect("lengths have an order")
+    }
 }
 
 impl<N> From<IntType> for Type<N> {
@@ -129,12 +222,43 @@ impl Type {
 }
 
 impl<N> Type<N> {
+    pub fn array(elem: Self, len: N) -> Self {
+        Self::Array(Elem(Some(Arc::new(elem))), len)
+    }
+
     /// A fixed array of `len` bytes.
     pub fn bytes(len: u64) -> Self
     where
         N: From<u64>,
     {
-        Self::Array(Box::new(Self::U(Bits::B8)), len.into())
+        Self::array(Self::U(Bits::B8), len.into())
+    }
+
+    /// The type below all arrays that nest in this one, or this type if it is none.
+    pub fn innermost(&self) -> &Self {
+        let mut ty = self;
+        while let Self::Array(elem, _) = ty {
+            ty = elem;
+        }
+        ty
+    }
+
+    /// The text of this type, with `name` for the type below the arrays.
+    pub(crate) fn text(&self, name: impl FnOnce(&Self) -> String) -> String
+    where
+        N: fmt::Display,
+    {
+        let mut lens = Vec::new();
+        let mut ty = self;
+        while let Self::Array(elem, len) = ty {
+            lens.push(len);
+            ty = elem;
+        }
+        let mut text = "[".repeat(lens.len()) + &name(ty);
+        for len in lens.iter().rev() {
+            let _ = write!(text, "; {len}]");
+        }
+        text
     }
 
     /// The integer type, if a value takes at most 256 bits.
@@ -198,26 +322,21 @@ impl<N> Type<N> {
     }
 
     pub(crate) fn holds(&self, structs: &[StructDef<N>], wanted: &dyn Fn(&Self) -> bool) -> bool {
-        fn reaches<N>(
-            ty: &Type<N>,
-            structs: &[StructDef<N>],
-            wanted: &dyn Fn(&Type<N>) -> bool,
-            seen: &mut Vec<usize>,
-        ) -> bool {
+        let mut seen = HashSet::new();
+        let mut open = vec![self];
+        while let Some(ty) = open.pop() {
             if wanted(ty) {
                 return true;
             }
             match ty {
-                Type::Array(elem, _) => reaches(elem, structs, wanted, seen),
-                Type::Struct(id) if !seen.contains(id) => {
-                    seen.push(*id);
-                    let mut fields = structs[*id].fields.iter();
-                    fields.any(|(_, field)| reaches(field, structs, wanted, seen))
+                Self::Array(elem, _) => open.push(elem),
+                Self::Struct(id) if seen.insert(*id) => {
+                    open.extend(structs[*id].fields.iter().map(|(_, field)| field));
                 }
-                _ => false,
+                _ => {}
             }
         }
-        reaches(self, structs, wanted, &mut Vec::new())
+        false
     }
 }
 
@@ -230,7 +349,7 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
             Self::Bool => write!(f, "bool"),
             Self::Bytes => write!(f, "bytes"),
             Self::Unit => write!(f, "()"),
-            Self::Array(elem, n) => write!(f, "[{elem}; {n}]"),
+            Self::Array(..) => f.write_str(&self.text(Self::to_string)),
             Self::Struct(id) => write!(f, "struct#{id}"),
             Self::Field(id) => write!(f, "field#{id}"),
             Self::Param(name) => f.write_str(name),

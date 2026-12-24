@@ -130,7 +130,7 @@ fn content(value: &Value) -> Vec<u8> {
 
 fn fields(value: Value) -> Vec<Value> {
     match value {
-        Value::Struct(fields) => fields,
+        Value::Struct(fields) => fields.into_vec(),
         other => panic!("{other:?} is no structure"),
     }
 }

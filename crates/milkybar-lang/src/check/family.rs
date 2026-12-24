@@ -552,7 +552,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let held = scopes[from.id].lookup(&value.0)?.ty.clone();
         let held = match (members, origins[from.id].size) {
-            (Members::Every, Some(size)) => Type::Array(Box::new(held), size.into()),
+            (Members::Every, Some(size)) => Type::array(held, size.into()),
             _ => held,
         };
         let (ty, _) = self.resolve_declared(ty, *ty_span)?;

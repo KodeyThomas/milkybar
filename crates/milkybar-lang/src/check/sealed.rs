@@ -34,7 +34,7 @@ impl<N: Size> Checker<'_, N> {
             return id;
         }
         let id = self.structs.len();
-        let bytes = Type::Array(Box::new(Type::U(Bits::B8)), width.into());
+        let bytes = Type::array(Type::U(Bits::B8), width.into());
         self.structs.push(StructDef {
             name: name.clone(),
             distinct: false,

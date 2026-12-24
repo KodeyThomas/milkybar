@@ -3,10 +3,11 @@ use std::fmt::Write;
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, Modulus};
+use crate::nested::{Nested, fold};
 use crate::pretty::bytes_str;
 use crate::types::{Label, StructDef, Type};
 use crate::u256::U256;
-use crate::value::Value;
+use crate::value::{Items, Value};
 use crate::wide::Wide;
 
 /// The input tuples of a property, ordered with the last input varying fastest.
@@ -27,7 +28,7 @@ fn alternatives(ty: &Type, structs: &[StructDef]) -> Option<usize> {
 }
 
 fn alternative(index: U256) -> Value {
-    Value::Struct(vec![Value::Int(index)])
+    Value::Struct(vec![Value::Int(index)].into())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,11 +195,34 @@ pub fn describe(
     out
 }
 
+enum Shown<'a> {
+    Text(&'a str),
+    Value(Option<Label>, &'a Type, &'a Value),
+}
+
 fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef], value: &Value) {
-    if label == Some(Label::Secret) {
-        out.push_str("<secret>");
-        return;
+    let mut open = vec![Shown::Value(label, ty, value)];
+    while let Some(next) = open.pop() {
+        match next {
+            Shown::Text(text) => out.push_str(text),
+            Shown::Value(Some(Label::Secret), ..) => out.push_str("<secret>"),
+            Shown::Value(_, ty, value) => {
+                let mut parts = show_whole(out, ty, structs, value);
+                parts.reverse();
+                open.append(&mut parts);
+            }
+        }
     }
+}
+
+/// Writes the start of a value and gives the rest.
+fn show_whole<'a>(
+    out: &mut String,
+    ty: &'a Type,
+    structs: &'a [StructDef],
+    value: &'a Value,
+) -> Vec<Shown<'a>> {
+    let mut parts = Vec::new();
     let _ = match (value, ty) {
         (Value::Int(x), _) => {
             let number = ty
@@ -209,27 +233,31 @@ fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef]
         (Value::Wide(x), _) => write!(out, "{}", x.value),
         (Value::Bool(b), _) => write!(out, "{b}"),
         (Value::Array(items), Type::Array(elem, _)) => {
-            out.push('[');
             for (at, item) in items.iter().enumerate() {
-                out.push_str(if at > 0 { ", " } else { "" });
-                show(out, None, elem, structs, item);
+                parts.push(Shown::Text(if at > 0 { ", " } else { "" }));
+                parts.push(Shown::Value(None, elem, item));
             }
-            write!(out, "]")
+            parts.push(Shown::Text("]"));
+            write!(out, "[")
         }
         (Value::Struct(values), Type::Struct(id)) if structs[*id].is_enum() => {
             let def = &structs[*id];
             let Some(Value::Int(tag)) = values.first() else {
-                return;
+                return parts;
             };
             let Some(variant) = def.variants.get(tag.as_u64() as usize) else {
-                return;
+                return parts;
             };
-            let _ = write!(out, "{}::{}", def.name, variant.name);
             for (at, field) in variant.fields.clone().enumerate() {
-                out.push_str(if at > 0 { ", " } else { "(" });
-                show(out, None, &def.fields[field].1, structs, &values[field]);
+                parts.push(Shown::Text(if at > 0 { ", " } else { "(" }));
+                parts.push(Shown::Value(None, &def.fields[field].1, &values[field]));
             }
-            write!(out, "{}", if variant.fields.is_empty() { "" } else { ")" })
+            parts.push(Shown::Text(if variant.fields.is_empty() {
+                ""
+            } else {
+                ")"
+            }));
+            write!(out, "{}::{}", def.name, variant.name)
         }
         (Value::Struct(values), Type::Struct(id)) if structs[*id].fixed_bytes().is_some() => {
             let content = match values.first() {
@@ -247,16 +275,19 @@ fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef]
         }
         (Value::Struct(values), Type::Struct(id)) => {
             let def = &structs[*id];
-            let _ = write!(out, "{} {{", def.name);
-            let fields = def.fields.iter().zip(&def.labels).zip(values);
+            let fields = def.fields.iter().zip(&def.labels).zip(values.iter());
             for (at, (((name, ty), label), value)) in fields.enumerate() {
-                let _ = write!(out, "{} {name}: ", if at > 0 { "," } else { "" });
-                show(out, *label, ty, structs, value);
+                parts.push(Shown::Text(if at > 0 { ", " } else { " " }));
+                parts.push(Shown::Text(name));
+                parts.push(Shown::Text(": "));
+                parts.push(Shown::Value(*label, ty, value));
             }
-            write!(out, " }}")
+            parts.push(Shown::Text(" }"));
+            write!(out, "{} {{", def.name)
         }
         (other, _) => write!(out, "{other:?}"),
     };
+    parts
 }
 
 /// The identifier of the choice of inputs that `Sampler` makes from a byte stream.
@@ -316,7 +347,19 @@ impl<'p> Sampler<'p> {
     }
 
     fn draw(&self, ty: &Type, fill: &mut impl FnMut(&mut [u8])) -> Value {
-        match ty {
+        fold(
+            ty,
+            |ty| self.draw_whole(ty, fill),
+            |whole, items| whole(items.into()),
+        )
+    }
+
+    fn draw_whole<'t>(
+        &'t self,
+        ty: &'t Type,
+        fill: &mut impl FnMut(&mut [u8]),
+    ) -> Nested<&'t Type, fn(Items) -> Value, Value> {
+        Nested::Leaf(match ty {
             Type::U(bits) | Type::I(bits) => {
                 let int = ty.int().expect("an integer type");
                 let index = draw_index(U256::mask(bits.width()), fill);
@@ -343,44 +386,66 @@ impl<'p> Sampler<'p> {
                 }
             }
             Type::Array(elem, len) => {
-                Value::Array((0..*len).map(|_| self.draw(elem, fill)).collect())
+                return Nested::Node(Value::Array, (0..*len).map(|_| &**elem).collect());
             }
             Type::Struct(id) => {
                 let structs = &self.program.structs;
-                if let Some(count) = alternatives(ty, structs) {
-                    return alternative(draw_index(U256::from_u64(count as u64 - 1), fill));
+                match alternatives(ty, structs) {
+                    Some(count) => alternative(draw_index(U256::from_u64(count as u64 - 1), fill)),
+                    None => {
+                        let fields = structs[*id].fields.iter().map(|(_, ty)| ty);
+                        return Nested::Node(Value::Struct, fields.collect());
+                    }
                 }
-                let fields = &structs[*id].fields;
-                Value::Struct(fields.iter().map(|(_, ty)| self.draw(ty, fill)).collect())
             }
             Type::Bytes | Type::Unit | Type::Param(_) => {
                 unreachable!("`Sampler::new` refuses `{ty}`")
             }
-        }
+        })
     }
 }
 
 fn sampled_words(ty: &Type, program: &ir::Program) -> Option<u64> {
-    let words = match ty {
-        Type::U(_) | Type::I(_) | Type::Bool => 1,
-        Type::Wide(int) => int.words(),
-        Type::Field(id) => program.fields[*id].words(),
-        Type::Array(elem, len) => (sampled_words(elem, program)?.checked_mul(*len)?).max(1),
-        Type::Struct(_) if alternatives(ty, &program.structs).is_some() => 2,
-        Type::Struct(id)
-            if !program.structs[*id].is_checked()
-                && !program.structs[*id].distinct
-                && !program.structs[*id].opaque
-                && !program.structs[*id].has_one_label() =>
-        {
-            (program.structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
-                let sum = sum + sampled_words(ty, program)?;
-                (sum <= MAX_INPUT_WORDS).then_some(sum)
-            })?
-        }
-        Type::Struct(_) | Type::Bytes | Type::Unit | Type::Param(_) => return None,
-    };
-    (words <= MAX_INPUT_WORDS).then_some(words)
+    enum Next<'a> {
+        Type(&'a Type),
+        /// The end of the element of an array of this length.
+        Elements(u64),
+    }
+    let mut words = 0u64;
+    let mut around = Vec::new();
+    let mut open = vec![Next::Type(ty)];
+    while let Some(next) = open.pop() {
+        let more = match next {
+            Next::Elements(len) => {
+                let elem = std::mem::replace(&mut words, around.pop()?);
+                elem.checked_mul(len)?.max(1)
+            }
+            Next::Type(ty) => match ty {
+                Type::U(_) | Type::I(_) | Type::Bool => 1,
+                Type::Wide(int) => int.words(),
+                Type::Field(id) => program.fields[*id].words(),
+                Type::Array(elem, len) => {
+                    around.push(std::mem::take(&mut words));
+                    open.extend([Next::Elements(*len), Next::Type(elem)]);
+                    0
+                }
+                Type::Struct(_) if alternatives(ty, &program.structs).is_some() => 2,
+                Type::Struct(id)
+                    if !program.structs[*id].is_checked()
+                        && !program.structs[*id].distinct
+                        && !program.structs[*id].opaque
+                        && !program.structs[*id].has_one_label() =>
+                {
+                    let fields = program.structs[*id].fields.iter();
+                    open.extend(fields.map(|(_, ty)| Next::Type(ty)));
+                    1
+                }
+                Type::Struct(_) | Type::Bytes | Type::Unit | Type::Param(_) => return None,
+            },
+        };
+        words = (words.checked_add(more)).filter(|&words| words <= MAX_INPUT_WORDS)?;
+    }
+    Some(words)
 }
 
 fn draw_index(last: U256, fill: &mut impl FnMut(&mut [u8])) -> U256 {

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use super::generic::{Argument, Binding, Found, MAX_NESTING, bindings, symbolic};
@@ -525,7 +525,7 @@ impl<'a, N: Size> Checker<'a, N> {
         fits.then_some(found)
     }
 
-    fn fitting(&mut self, ty: &Type<N>, of: usize) -> Option<(usize, Found<N>)> {
+    pub(super) fn fitting(&mut self, ty: &Type<N>, of: usize) -> Option<(usize, Found<N>)> {
         let impls = self.traits.impls.get(of)?.clone();
         (impls.into_iter()).find_map(|at| self.fit(at, ty).map(|found| (at, found)))
     }
@@ -543,28 +543,30 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// Whether every part of `ty` has an equality, which may be an implementation of `Equal`.
     fn has_equality(&mut self, ty: &Type<N>, equal: usize) -> bool {
-        self.parts_have_equality(ty, equal, &mut Vec::new())
-    }
-
-    fn parts_have_equality(&mut self, ty: &Type<N>, equal: usize, seen: &mut Vec<usize>) -> bool {
-        if self.is_equatable(ty) {
-            return true;
-        }
-        match ty {
-            _ if self.is_point(ty) => false,
-            Type::Param(_) => self.assumed(ty, equal).is_some(),
-            Type::Array(elem, _) => self.parts_have_equality(elem, equal, seen),
-            Type::Struct(id) if seen.contains(id) => true,
-            Type::Struct(id) if self.is_opaque(*id) => self
-                .quietly(|this| this.implementation(ty, equal, Span::new(0, 0)))
-                .is_some(),
-            Type::Struct(id) => {
-                seen.push(*id);
-                let fields = self.structs[*id].fields.clone();
-                (fields.iter()).all(|(_, ty)| self.parts_have_equality(ty, equal, seen))
+        let mut seen = HashSet::new();
+        let mut open = vec![ty.clone()];
+        while let Some(part) = open.pop() {
+            let ty = part.innermost();
+            let is_equatable = match ty {
+                _ if self.is_point(ty) => false,
+                Type::Param(_) => self.assumed(ty, equal).is_some(),
+                Type::Struct(id) if self.is_opaque(*id) => self
+                    .quietly(|this| this.implementation(ty, equal, Span::new(0, 0)))
+                    .is_some(),
+                Type::Struct(id) => {
+                    if seen.insert(*id) {
+                        let fields = self.structs[*id].fields.iter().rev();
+                        open.extend(fields.map(|(_, ty)| ty.clone()));
+                    }
+                    true
+                }
+                _ => true,
+            };
+            if !is_equatable {
+                return false;
             }
-            _ => false,
         }
+        true
     }
 
     pub(super) fn require_equality(&mut self, ty: &Type<N>, span: Span) -> Option<()> {
