@@ -43,7 +43,6 @@ fn snapshots() {
         let (code, out) = attack(file, &["--no-confirm-vm"], &[]);
         assert_eq!(code, exit, "{file}: {out}");
         out.lines().for_each(|line| goal(line, "disabled"));
-        let out = out.replace("\"v\":1,", "");
         let stem = Path::new(file).file_stem().unwrap().to_str().unwrap();
         let snapshot = dir.join(format!("{stem}.jsonl"));
         if bless {

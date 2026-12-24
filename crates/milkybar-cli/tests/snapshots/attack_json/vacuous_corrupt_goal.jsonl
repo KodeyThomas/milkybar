@@ -1,2 +1,2 @@
-{"goal":"secrecy Prover.x","line":37,"reason":"Prover is corrupted by the threat model","verdict":"VACUOUS"}
-{"goal":"agreement Verifier accepts with Prover on {R, s}","line":38,"reason":"a corrupted role takes part in the goal","verdict":"VACUOUS"}
+{"goal":"secrecy Prover.x","line":37,"reason":"Prover is corrupted by the threat model","v":1,"verdict":"VACUOUS"}
+{"goal":"agreement Verifier accepts with Prover on {R, s}","line":38,"reason":"a corrupted role takes part in the goal","v":1,"verdict":"VACUOUS"}
