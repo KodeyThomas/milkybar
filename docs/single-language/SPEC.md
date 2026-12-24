@@ -3231,7 +3231,7 @@ These distinctions explain why the fixture includes a unit test, a property and 
 
 ## Outcomes
 
-**O1.** A request reports the strongest result actually established for each selected stage. Aggregate success requires every required stage to complete successfully. A failure preventing later stages marks them skipped with a reason. Preserve diagnostic codes and source sites. See the [command contract](09d-cli.md) for selection and output.
+**O1.** A request reports the strongest result actually established for each selected stage. Aggregate success requires every required stage to complete successfully. A failure preventing later stages marks them skipped with a reason. Preserve diagnostic codes and source sites. `check`, `build` and `run` decide no goal, so after a successful analysis each of them also names the protocol's goals as unchecked. See the [command contract](09d-cli.md) for selection and output.
 
 | Observation | Required distinction |
 |---|---|
@@ -3264,7 +3264,7 @@ Preserve secrecy labels in reports. Redact secret values in ordinary diagnostic 
 
 ### Unified diagnostic stream
 
-**O4.** Unified `check`, `build`, `run` and `test` with `--json` use UTF-8 JSON Lines v2. The [record schema](schemas/unified-jsonl-v2.schema.json) determines object shapes. O4–O6 determine stream validity. `scan --json` is not part of this stream and keeps its [documented output](../../crates/milkybar-cli/README.md#milkybar-scan---json). Check JSON v1 is retired, and no command writes it. Human progress belongs on stderr. A usage error before a valid invocation produces no stream and exits nonzero.
+**O4.** Unified `check`, `build`, `run` and `test` with `--json` use UTF-8 JSON Lines v2. The [record schema](schemas/unified-jsonl-v2.schema.json) determines object shapes. O4–O6 determine stream validity. `scan --json` is not part of this stream and keeps its [documented output](../../crates/milkybar-cli/README.md#milkybar-scan---json). Check JSON v1 is retired, and no command writes it. Human progress belongs on stderr. A usage error before a valid invocation produces no stream and exits nonzero. If `check`, `build` or `run` left goals unchecked, the `summary` record may name them in source order in `unchecked_goals` and say how to check them in `help`.
 
 | Record | Number and order | Required interpretation |
 |---|---|---|

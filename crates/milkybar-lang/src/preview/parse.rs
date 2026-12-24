@@ -1,5 +1,6 @@
 mod builtin;
 mod event;
+mod expr;
 mod family;
 mod field;
 mod goal;
@@ -18,12 +19,12 @@ mod types;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
+use milkybar_source::scan::{self, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{
     AliasDef, Arm, BinOp, Block, Clause, ConstDef, ConstKind, Contract, Expr, FieldDecl, FuncDef,
-    GenericParam, Generics, Import, Length, Param, ParamKind, Predicate, Stmt, StructDef, TestDef,
-    TraitDef, Type, TypeArg, UnOp,
+    GenericParam, Generics, Import, Param, ParamKind, Predicate, Stmt, StructDef, TestDef,
+    TraitDef, Type, TypeArg,
 };
 use crate::int::IntType;
 use crate::integer::Integer;
@@ -523,166 +524,6 @@ impl Parser<'_> {
 
     fn literal(&self, at: Span) -> &Token<'_> {
         &self.tokens[self.first(at)]
-    }
-
-    fn expression(&mut self, e: scan::Expr) -> Result<Expr, Diagnostic> {
-        let at = span(e.span);
-        self.mark_expression(&e);
-        if self.in_protocol
-            && let ExprKind::Call {
-                name,
-                type_args,
-                args,
-            } = &e.kind
-            && name == "random"
-            && type_args.is_empty()
-            && let [ty] = &args[..]
-            && !self.declares("fn", "random")
-        {
-            return self.misplaced_draw(ty.span.start, at);
-        }
-        if Self::is_tagged(&e)
-            && let ExprKind::Call { name, args, .. } = e.kind
-        {
-            return self.tagged_hash(&name, args, at);
-        }
-        let is_dotted = matches!(&e.kind, ExprKind::Call { name, .. } if name.contains('.'));
-        let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
-        Ok(match e.kind {
-            ExprKind::Bool(value) => Expr::Bool { value, span: at },
-            ExprKind::Int { .. } | ExprKind::Hex { .. } => {
-                let (value, suffix) = integer(self.literal(at))?;
-                Expr::Int {
-                    value,
-                    ty: suffix,
-                    span: at,
-                }
-            }
-            ExprKind::Name(name) => Expr::Local { name, span: at },
-            ExprKind::Unary { op, operand } => Expr::Unary {
-                op: match op {
-                    scan::UnOp::Not => UnOp::Not,
-                    scan::UnOp::BitNot => UnOp::BitNot,
-                    scan::UnOp::Neg => UnOp::Neg,
-                },
-                operand: boxed(operand)?,
-                span: at,
-            },
-            ExprKind::Binary { op, left, right } => match binary_operator(op) {
-                Some(op) => Expr::Binary {
-                    op,
-                    lhs: boxed(left)?,
-                    rhs: boxed(right)?,
-                    span: at,
-                },
-                None => Expr::Call {
-                    name: crate::JOIN.to_string(),
-                    type_args: Vec::new(),
-                    args: vec![self.expression(*left)?, self.expression(*right)?],
-                    span: at,
-                },
-            },
-            ExprKind::Cast { value, .. } => {
-                let word = (self.tokens).partition_point(|t| t.span.start < value.span.end);
-                let value = Box::new(self.expression(*value)?);
-                let (ty, _) = self.type_at(word + 1)?;
-                Expr::Cast {
-                    value,
-                    ty,
-                    span: at,
-                }
-            }
-            ExprKind::Call {
-                name,
-                type_args,
-                args,
-            } if name == crate::DECLASSIFY && type_args.is_empty() => {
-                return self.release(args, at);
-            }
-            ExprKind::Call {
-                name,
-                type_args,
-                args,
-            } => Expr::Call {
-                name,
-                type_args: (type_args.into_iter())
-                    .map(|arg| self.type_arg(arg))
-                    .collect::<Result<_, _>>()?,
-                args: (args.into_iter())
-                    .map(|arg| match arg.kind {
-                        ExprKind::Str(text) if is_dotted => self.text_operand(text, arg.span),
-                        _ => self.expression(arg),
-                    })
-                    .collect::<Result<_, _>>()?,
-                span: at,
-            },
-            ExprKind::Field { base, field } => Expr::Field {
-                base: boxed(base)?,
-                field,
-                span: at,
-            },
-            ExprKind::Index { base, index } => Expr::Index {
-                base: boxed(base)?,
-                index: boxed(index)?,
-                span: at,
-            },
-            ExprKind::ArrayLit { elements } => Expr::ArrayLit {
-                elements: (elements.into_iter())
-                    .map(|e| self.expression(e))
-                    .collect::<Result<_, _>>()?,
-                span: at,
-            },
-            ExprKind::ArrayRepeat { element, count } => Expr::ArrayRepeat {
-                element: boxed(element)?,
-                count: {
-                    let count = self.expression(*count)?;
-                    let literal = match &count {
-                        Expr::Int { value, .. } => value.to_u64(),
-                        _ => None,
-                    };
-                    literal.map_or_else(|| Length::Expr(Box::new(count)), Length::from)
-                },
-                span: at,
-            },
-            ExprKind::StructLit { name, fields } => Expr::StructLit {
-                name,
-                fields: (fields.into_iter())
-                    .map(|(field, value)| Ok((field, self.expression(value)?)))
-                    .collect::<Result<_, _>>()?,
-                span: at,
-            },
-            ExprKind::Match { subject, arms } => Expr::Match {
-                subject: boxed(subject)?,
-                arms: (arms.into_iter())
-                    .map(|arm| self.arm(arm))
-                    .collect::<Result<_, _>>()?,
-                span: at,
-            },
-            ExprKind::Slice {
-                base,
-                lo: Some(lo),
-                hi: Some(hi),
-            } => Expr::Slice {
-                target: boxed(base)?,
-                lo: boxed(lo)?,
-                hi: boxed(hi)?,
-                span: at,
-            },
-            ExprKind::Slice { .. } => {
-                return Err(Diagnostic::error(
-                    codes::SYNTAX,
-                    "expected both bounds of the slice",
-                    at,
-                )
-                .with_help("write `b[0..n]` for a prefix or `b[n..len(b)]` for the rest"));
-            }
-            ExprKind::Bytes(value) => {
-                unescaped(self.literal(at))?;
-                Expr::Bytes { value, span: at }
-            }
-            ExprKind::Str(_) => return Err(unsupported("a string value", at)),
-            ExprKind::Unit => return Err(unsupported("the value `()`", at)),
-        })
     }
 
     fn arm(&mut self, arm: scan::Arm) -> Result<Arm, Diagnostic> {

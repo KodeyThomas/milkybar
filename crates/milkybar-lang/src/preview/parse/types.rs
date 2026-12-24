@@ -278,22 +278,15 @@ impl<'t> TypeParser<'t> {
         self.nested(Self::ty_inner)
     }
 
+    /// Each level of a type needs the stack of this function and of one that it calls. A debug
+    /// build reserves room for every value that a function names, so this one names few.
     fn ty_inner(&mut self) -> Result<Tall<Type>, Diagnostic> {
         let at = self.span();
         if self.eat(&TokenKind::LBracket) {
-            let (elem, elem_height) = self.ty()?;
-            self.expect(&TokenKind::Semicolon, "`;`")?;
-            let (len, len_height) = self.length()?;
-            self.expect(&TokenKind::RBracket, "`]`")?;
-            let height = 1 + elem_height.max(len_height);
-            return Ok((Type::Array(Box::new(elem), len), height));
+            return self.array_type();
         }
         if self.eat(&TokenKind::LParen) {
-            if self.eat(&TokenKind::RParen) {
-                return Ok((Type::Unit, 0));
-            }
-            let message = "expected `)` in unit type `()`";
-            return Err(Diagnostic::error(codes::SYNTAX, message, at));
+            return self.unit(at);
         }
         let Some(name) = self.name(0) else {
             return Err(self.syntax("expected a type"));
@@ -304,13 +297,10 @@ impl<'t> TypeParser<'t> {
                 || self.at(&TokenKind::LParen)
                 || self.at(&TokenKind::LBracket))
         {
-            let (inner, height) = self.ty()?;
-            return Ok((Type::Qualified(label, Box::new(inner)), 1 + height));
+            return self.labelled(label);
         }
         if name == crate::CHECKED && self.eat(&TokenKind::Lt) {
-            let (inner, height) = self.ty()?;
-            self.close_angle()?;
-            return Ok((Type::Checked(Box::new(inner)), 1 + height));
+            return self.checked();
         }
         if !self.at(&TokenKind::ColonColon)
             && let Some(scalar) = Type::scalar(name)
@@ -318,10 +308,46 @@ impl<'t> TypeParser<'t> {
             return Ok((scalar, 0));
         }
         if self.at(&TokenKind::Lt) && (name == crate::UINT || name == crate::INT) {
-            let (bits, height) = self.width(name)?;
-            let signed = name == crate::INT;
-            return Ok((Type::Sized { signed, bits }, 1 + height));
+            return self.sized(name);
         }
+        self.declared(name)
+    }
+
+    fn array_type(&mut self) -> Result<Tall<Type>, Diagnostic> {
+        let (elem, elem_height) = self.ty()?;
+        self.expect(&TokenKind::Semicolon, "`;`")?;
+        let (len, len_height) = self.length()?;
+        self.expect(&TokenKind::RBracket, "`]`")?;
+        let height = 1 + elem_height.max(len_height);
+        Ok((Type::Array(Box::new(elem), len), height))
+    }
+
+    fn unit(&mut self, at: Span) -> Result<Tall<Type>, Diagnostic> {
+        if self.eat(&TokenKind::RParen) {
+            return Ok((Type::Unit, 0));
+        }
+        let message = "expected `)` in unit type `()`";
+        Err(Diagnostic::error(codes::SYNTAX, message, at))
+    }
+
+    fn labelled(&mut self, label: Label) -> Result<Tall<Type>, Diagnostic> {
+        let (inner, height) = self.ty()?;
+        Ok((Type::Qualified(label, Box::new(inner)), 1 + height))
+    }
+
+    fn checked(&mut self) -> Result<Tall<Type>, Diagnostic> {
+        let (inner, height) = self.ty()?;
+        self.close_angle()?;
+        Ok((Type::Checked(Box::new(inner)), 1 + height))
+    }
+
+    fn sized(&mut self, name: &str) -> Result<Tall<Type>, Diagnostic> {
+        let (bits, height) = self.width(name)?;
+        let signed = name == crate::INT;
+        Ok((Type::Sized { signed, bits }, 1 + height))
+    }
+
+    fn declared(&mut self, name: &str) -> Result<Tall<Type>, Diagnostic> {
         let name = self.path(name)?;
         if !self.at(&TokenKind::Lt) {
             return Ok((Type::Named(name), 0));
@@ -361,18 +387,27 @@ impl<'t> TypeParser<'t> {
 
     fn type_arg(&mut self) -> Result<Tall<TypeArg>, Diagnostic> {
         if self.at_type() {
-            let start = self.span().start;
-            let (ty, height) = self.ty()?;
-            let end = if self.is_split() {
-                self.span().start + 1
-            } else {
-                self.previous().end
-            };
-            return Ok((TypeArg::Type(ty, Span::new(start, end)), height));
+            self.type_argument()
+        } else {
+            self.const_argument()
         }
+    }
+
+    fn const_argument(&mut self) -> Result<Tall<TypeArg>, Diagnostic> {
         let (value, height) = self.binary(SUM_LEVEL)?;
         constant::check_grammar(&value)?;
         Ok((TypeArg::Const(value), height))
+    }
+
+    fn type_argument(&mut self) -> Result<Tall<TypeArg>, Diagnostic> {
+        let start = self.span().start;
+        let (ty, height) = self.ty()?;
+        let end = if self.is_split() {
+            self.span().start + 1
+        } else {
+            self.previous().end
+        };
+        Ok((TypeArg::Type(ty, Span::new(start, end)), height))
     }
 
     fn at_type(&self) -> bool {
@@ -429,38 +464,51 @@ impl<'t> TypeParser<'t> {
     }
 
     fn binary(&mut self, min_level: usize) -> Result<Tall<Expr>, Diagnostic> {
-        let (mut lhs, mut height) = self.cast()?;
+        let mut lhs = self.cast()?;
         while let Some((level, op)) =
             (self.symbol(0).and_then(operator)).filter(|&(level, _)| level >= min_level)
         {
-            self.pos += 1;
-            let (rhs, rhs_height) = self.binary(level + 1)?;
-            let span = lhs.span().merge(rhs.span());
-            let binary = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-            (lhs, height) = self.fits(binary, 1 + height.max(rhs_height))?;
+            lhs = self.operation(lhs, op, level)?;
         }
-        Ok((lhs, height))
+        Ok(lhs)
+    }
+
+    fn operation(
+        &mut self,
+        (lhs, height): Tall<Expr>,
+        op: BinOp,
+        level: usize,
+    ) -> Result<Tall<Expr>, Diagnostic> {
+        self.pos += 1;
+        let (rhs, rhs_height) = self.binary(level + 1)?;
+        let span = lhs.span().merge(rhs.span());
+        let binary = Expr::Binary {
+            op,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+            span,
+        };
+        self.fits(binary, 1 + height.max(rhs_height))
     }
 
     fn cast(&mut self) -> Result<Tall<Expr>, Diagnostic> {
-        let (mut value, mut height) = self.unary()?;
+        let mut value = self.unary()?;
         while matches!(self.kind(), Kind::As) {
-            self.pos += 1;
-            let (ty, ty_height) = self.ty()?;
-            let span = value.span().merge(self.previous());
-            let cast = Expr::Cast {
-                value: Box::new(value),
-                ty,
-                span,
-            };
-            (value, height) = self.fits(cast, 1 + height.max(ty_height))?;
+            value = self.cast_of(value)?;
         }
-        Ok((value, height))
+        Ok(value)
+    }
+
+    fn cast_of(&mut self, (value, height): Tall<Expr>) -> Result<Tall<Expr>, Diagnostic> {
+        self.pos += 1;
+        let (ty, ty_height) = self.ty()?;
+        let span = value.span().merge(self.previous());
+        let cast = Expr::Cast {
+            value: Box::new(value),
+            ty,
+            span,
+        };
+        self.fits(cast, 1 + height.max(ty_height))
     }
 
     fn unary(&mut self) -> Result<Tall<Expr>, Diagnostic> {
@@ -468,11 +516,14 @@ impl<'t> TypeParser<'t> {
     }
 
     fn unary_inner(&mut self) -> Result<Tall<Expr>, Diagnostic> {
-        let op = match self.symbol(0) {
-            Some(TokenKind::Not) => UnOp::BitNot,
-            Some(TokenKind::Minus) => UnOp::Neg,
-            _ => return self.postfix(),
-        };
+        match self.symbol(0) {
+            Some(TokenKind::Not) => self.operand_of(UnOp::BitNot),
+            Some(TokenKind::Minus) => self.operand_of(UnOp::Neg),
+            _ => self.postfix(),
+        }
+    }
+
+    fn operand_of(&mut self, op: UnOp) -> Result<Tall<Expr>, Diagnostic> {
         let start = self.span();
         self.pos += 1;
         let (operand, height) = self.unary()?;
@@ -486,19 +537,23 @@ impl<'t> TypeParser<'t> {
     }
 
     fn postfix(&mut self) -> Result<Tall<Expr>, Diagnostic> {
-        let (mut base, mut height) = self.primary()?;
+        let mut base = self.primary()?;
         while self.eat(&TokenKind::LBracket) {
-            let (index, index_height) = self.binary(0)?;
-            self.expect(&TokenKind::RBracket, "`]`")?;
-            let span = base.span().merge(self.previous());
-            let element = Expr::Index {
-                base: Box::new(base),
-                index: Box::new(index),
-                span,
-            };
-            (base, height) = self.fits(element, 1 + height.max(index_height))?;
+            base = self.element(base)?;
         }
-        Ok((base, height))
+        Ok(base)
+    }
+
+    fn element(&mut self, (base, height): Tall<Expr>) -> Result<Tall<Expr>, Diagnostic> {
+        let (index, index_height) = self.binary(0)?;
+        self.expect(&TokenKind::RBracket, "`]`")?;
+        let span = base.span().merge(self.previous());
+        let element = Expr::Index {
+            base: Box::new(base),
+            index: Box::new(index),
+            span,
+        };
+        self.fits(element, 1 + height.max(index_height))
     }
 
     fn primary(&mut self) -> Result<Tall<Expr>, Diagnostic> {
@@ -517,44 +572,52 @@ impl<'t> TypeParser<'t> {
                 self.pos += 1;
                 self.named(name, start)
             }
-            _ if self.eat(&TokenKind::LParen) => {
-                if self.eat(&TokenKind::RParen) {
-                    let span = self.previous();
-                    return Ok((Expr::Unit { span }, 1));
-                }
-                let inner = self.binary(0)?;
-                self.expect(&TokenKind::RParen, "`)`")?;
-                Ok(inner)
-            }
+            _ if self.eat(&TokenKind::LParen) => self.group(),
             _ if self.eat(&TokenKind::LBracket) => self.array(start),
             _ => Err(self.expected("an expression")),
         }
+    }
+
+    fn group(&mut self) -> Result<Tall<Expr>, Diagnostic> {
+        if self.eat(&TokenKind::RParen) {
+            let span = self.previous();
+            return Ok((Expr::Unit { span }, 1));
+        }
+        let inner = self.binary(0)?;
+        self.expect(&TokenKind::RParen, "`)`")?;
+        Ok(inner)
     }
 
     fn named(&mut self, name: &str, start: Span) -> Result<Tall<Expr>, Diagnostic> {
         let name = self.path(name)?;
         let span = start.merge(self.previous());
         if self.eat(&TokenKind::ColonColon) {
-            let type_args = self.type_args()?;
-            self.expect(&TokenKind::LParen, "`(`")?;
-            return self.call(name, type_args, span);
+            return self.generic_call(name, span);
         }
         if !self.eat(&TokenKind::LParen) {
             return Ok((Expr::Local { name, span }, 1));
         }
         match name.as_str() {
             crate::DECLASSIFY => self.refused_declassify(),
-            crate::LEN => {
-                let (target, height) = self.binary(0)?;
-                self.expect(&TokenKind::RParen, "`)`")?;
-                let len = Expr::Len {
-                    target: Box::new(target),
-                    span: span.merge(self.previous()),
-                };
-                Ok((len, 1 + height))
-            }
+            crate::LEN => self.len(span),
             _ => self.call(name, (Vec::new(), 0), span),
         }
+    }
+
+    fn generic_call(&mut self, name: String, start: Span) -> Result<Tall<Expr>, Diagnostic> {
+        let type_args = self.type_args()?;
+        self.expect(&TokenKind::LParen, "`(`")?;
+        self.call(name, type_args, start)
+    }
+
+    fn len(&mut self, start: Span) -> Result<Tall<Expr>, Diagnostic> {
+        let (target, height) = self.binary(0)?;
+        self.expect(&TokenKind::RParen, "`)`")?;
+        let len = Expr::Len {
+            target: Box::new(target),
+            span: start.merge(self.previous()),
+        };
+        Ok((len, 1 + height))
     }
 
     fn call(

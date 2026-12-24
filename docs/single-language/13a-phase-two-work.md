@@ -81,6 +81,7 @@ There are two kinds of evidence, and they stay separate. Properties check functi
 | **2G4** Bounded event orders | No analysis exists for handlers. One run shows one order. | Source, [limitations](12a-known-limitations.md#protocols-with-handlers) | Run a small event list in every order that a stated rule allows, and evaluate the checks of `verify`. Goals about an attacker come later, with a design of their own. | 2F1, decision 5 |
 | **2G5** Persistent state | Every goal of a protocol with a `state` field is `UNKNOWN` | Golden, [state examples](../../examples/state/expected.txt) | Implement the approved [state analysis](../../crates/milkybar-core/README.md#4-attack-engine) | Decision 9 |
 | **2G6** Wider properties | An exhaustive property cannot take an array or a structure | Source, [limitations](12a-known-limitations.md#commands) | List small ones, and count the cases before starting | — |
+| **2G7** Timing on hardware | Nothing establishes that running time is independent of secrets on a processor. The probe on shared CI runners fails its own control. | [Workflow](../../.github/workflows/tier-h.yml) | Run the probe on a dedicated machine until its controls behave as designed, then report each operation | — |
 
 **Example for 2G2.** A shop protocol authenticates an order and also checks `total <= limit`. Today that comparison removes the verdict on the order's key, even if the total has nothing to do with the key.
 
@@ -92,6 +93,7 @@ There are two kinds of evidence, and they stay separate. Properties check functi
 - 2G4: a planted fault that only one order shows is found, and the report is an event list that `run --events` replays. The number of orders and the bounds are printed. A search that was cut short is never reported as complete.
 - 2G5: the verdicts of [sequence.mb](../../examples/state/sequence.mb) and [sequence_unchecked.mb](../../examples/state/sequence_unchecked.mb) agree with the ground truth in those files, and the second one shows the repeated message.
 - 2G6: `[bool; 4]` has 16 cases, each run once in an order that extends [F3](SPEC.md#choose-the-scope-of-a-claim). A type with too many cases is reported as incomplete, never sampled instead.
+- 2G7: on the dedicated machine the control that must leak does, and the controls that must not stay quiet, in repeated runs. Each operation is reported with its samples and the machine. A quiet result isn't a proof.
 
 `zero_knowledge` and `never` stay `UNSUPPORTED` unless a reference program needs one of them.
 
@@ -131,21 +133,12 @@ Call chains, build sites, the formatter, projects and the language server are [d
 
 | Item | Gap today | Evidence | Proposal | Needs |
 |---|---|---|---|---|
-| **2I1** Undecided goals | `check`, `build` and `run` print `unchecked:` for properties and contracts but nothing for goals | Source, [unified.rs](../../crates/milkybar-cli/src/unified.rs) | The same notice for each goal, on the terminal and in the JSON stream, with a pointer to `scan` | Decision 1 |
+| **2I1** Undecided goals | Done in [#564](https://github.com/KodeyThomas/milkybar/pull/564): `check`, `build` and `run` name each goal that they leave unchecked and point to `scan` | [CLI reference](../../crates/milkybar-cli/README.md#programs), [goals.rs](../../crates/milkybar-cli/tests/unified/goals.rs) | None, it's done | — |
 | **2I2** Explain a failure | A secrecy error does not show where the secret came from, or where a nonce was first used. A failing sample is not made smaller. | Audit | Relate those places. After a sampled failure, try smaller inputs within a fixed budget and report both. | — |
 | **2I3** Editing | No hover, completion or rename ([11c](11c-language-server.md#first-version)) | Source | Record every resolved use first. Then hover and completion, and rename last. | — |
 
-**Example for 2I1.** *Proposed output* of `milkybar check login.mb`, after the five stages:
-
-```text
-unchecked: goal secrecy Prover.x
-unchecked: goal soundness Verifier accepts => knows Prover.x
-note: `milkybar scan login.mb` looks for attacks on these goals
-```
-
 **Accept when**
 
-- 2I1: a protocol that reveals the value of its own secrecy goal shows the notice in all three commands. Exit codes stay the same, and a protocol without goals prints nothing new. If the JSON stream needs a new record, its version follows [O4–O6](SPEC.md#unified-diagnostic-stream).
 - 2I2: an error for `y = x + 1` relates the declaration of `x` and shows no value. A smaller failing input is run again and fails at the same site.
 - 2I3: rename changes every use across modules and projects or refuses. A test compares it with the checker's own list of uses.
 
