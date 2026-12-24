@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process;
 use std::rc::Rc;
 
 use milkybar_lang::module::relative;
@@ -103,7 +102,8 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 #[cfg(not(unix))]
 fn same_file(a: &Path, b: &Path) -> bool {
-    fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
+    let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    canonical(a) == canonical(b)
 }
 
 fn staging_directory(parent: &Path, purpose: &str) -> Result<PathBuf, String> {
@@ -111,7 +111,7 @@ fn staging_directory(parent: &Path, purpose: &str) -> Result<PathBuf, String> {
         .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     let mut attempt = 0;
     loop {
-        let candidate = parent.join(format!(".milkybar-{purpose}-{}-{attempt}", process::id()));
+        let candidate = parent.join(format!(".milkybar-{purpose}-{attempt}"));
         match fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
