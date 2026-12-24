@@ -439,7 +439,7 @@ def suite_ecdh_secp256k1(pins):
                 "let want: bytes = %s;" % bytes_lit(row["shared"]),
                 "let r = ecdh::ecdh_shared(peer, sk);",
                 "assert(r.ok);",
-                "assert(ecdh::ecdh_eq(r, want));",
+                'assert(declassify(ecdh::ecdh_eq(r, want), "a test vector is public"));',
             ]
         else:
             rejected += 1

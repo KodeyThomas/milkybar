@@ -1,2 +1,3 @@
 audit: sha256.mb
-0 declassification(s), 0 secrecy error(s), 0 warning(s)
+declassify sha256.mb:295:24 in test "sha256: HMAC-SHA-256 32-byte key": "a test vector is public"
+1 declassification(s), 0 secrecy error(s), 0 warning(s)
