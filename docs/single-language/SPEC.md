@@ -873,6 +873,8 @@ A parameter of an executed entry or a test input without a label is public. An e
 
 **E10. Target.** An operation on a secret operand has a secret result, except as stated in E9 and E11. A call follows the called body, so its result is secret only if a secret argument reaches it or a declared label says so. Track each field of a structure separately. An array, a `bytes` value, a `Vec` with its length and a variant value, including which variant it is, each have one label for the whole. Storing one secret element therefore makes every element secret.
 
+Each scalar and each value with one label for the whole is a part. If the parameters of a function have more than 127 parts, an implementation may give those from the 127th on one shared label. It may then refuse a public part as if it were secret. It must never treat a secret part as public.
+
 A local variable has one label in the whole function. It is secret if any assignment to it stores a secret, before or after the use and in any iteration of a loop. Overwriting it with a public value does not make it public. A `public` annotation holds until the end of the variable's scope, also after an inner block declares another variable with the same name.
 
 A secret must not influence control flow, an address, a trap or running time. Reject it at each of these sinks.
