@@ -1,5 +1,6 @@
 import type { Trace } from '../trace/format.ts';
 import type { Block, Code, Detail } from '../trace/path.ts';
+import type { Place, Ran } from '../state/place.ts';
 import { marked, nameOf, sourceOf } from '../state/model.ts';
 
 /** The 24 parts of a block in which the format gives the share of stacks that differ. */
@@ -49,4 +50,10 @@ export function wordsOf(t: Trace, code: Code, block: Block): string {
       return text.split(/("[^"]*"|[A-Za-z_]\w*)/).map((word, n) => n % 2 && names.has(word) ? marked(word) : word).join('').replaceAll(' * ', '·');
     }
   }
+}
+
+/** How far into its entry a place is, from 0 to 1. */
+export function shareOf({ path, starts }: Ran, { block, step }: Place): number {
+  const all = startsOf(path.blocks);
+  return (all[block]! + step - starts[block]!) / Math.max(1, all.at(-1)!);
 }

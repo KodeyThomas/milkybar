@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { groupOf, lineOf, listed, markedTitle, nameOf, sameValue, sourceOf, type Stop } from '../state/model.ts';
+import { useEffect, useRef, useState } from 'react';
+import { changed, groupOf, lineOf, listed, markedTitle, nameOf, sameValue, sourceOf, type Stop } from '../state/model.ts';
 import type { Trace, Value } from '../trace/format.ts';
 import { doing } from '../explain/story.ts';
 import { Expression, Sessions, shown } from '../messages/Messages.tsx';
@@ -34,7 +34,7 @@ function Both({ line }: { line: ValueLine | PartLine }) {
 
 function ValueRow({ line }: { line: ValueLine }) {
   const { trace, inks } = useNow(), role = trace.roles[trace.bindings[line.binding]!.role]!, name = nameOf(trace, line.binding);
-  return <tr><th scope="row" title={`${role}, ${name}`}><span className={inkClass(inks[line.binding])}>{name}{parted(line) && line.here ? '′' : ''}</span> <span className="who">{role}</span></th><Both line={line} /></tr>;
+  return <tr className={parted(line) ? 'apart-row' : undefined}><th scope="row" title={`${role}, ${name}`}><span className={inkClass(inks[line.binding])}>{name}{parted(line) && line.here ? '′' : ''}</span> <span className="who">{role}</span></th><Both line={line} /></tr>;
 }
 
 function PartRow({ line }: { line: PartLine }) {
@@ -62,19 +62,23 @@ function Nothing() {
 }
 
 export function Compare() {
-  const { trace, state, play, reference, send } = useNow(), [all, setAll] = useState(false), scenario = trace.cases[state.case]!;
+  const { trace, state, play, reference, send } = useNow(), [all, setAll] = useState(false), box = useRef<HTMLDivElement>(null), scenario = trace.cases[state.case]!;
+  useEffect(() => { box.current?.querySelector('tr.cur, tr.apart-row')?.scrollIntoView({ block: 'nearest' }); }, [state.at, state.case, state.session, all]);
   if (scenario.run === scenario.honest) return <Nothing />;
-  const apart = differences(trace, play, reference), first = apart[0], count = apart.reduce((sum, s) => sum + s.lines.length, 0), step = stepAt(trace, play, reference, state.at);
+  const apart = differences(trace, play, reference), altered = play.stops.findIndex(s => 'message' in s && play.session.transfers[s.message]!.action.kind !== 'deliver'), count = apart.reduce((sum, s) => sum + s.lines.length, 0), step = stepAt(trace, play, reference, state.at);
+  // Without the values, the message that was changed is still known.
+  const first = altered >= 0 && (apart[0]?.at == null || apart[0].at > altered) ? stepAt(trace, play, reference, altered) : apart[0];
+  const { sessions } = trace.runs[scenario.run]!, elsewhere = sessions.findIndex(s => changed(s).length > 0), alone = scenario.honest !== trace.cases[0]!.run, name = alone ? 'Without the attacker' : 'Honest run';
   const hidden = [...play.held.values()].some(h => 'left_out' in h.value);
   const heading = (s: Step) => <>{placeOf(trace, s.stop)}<Prose text={doing(trace, s.at === null ? reference : play, s.stop)} /></>;
-  return <div className="cmp"><div className="lad" tabIndex={0} role="region" aria-label="Values in both runs">
+  return <div className="cmp"><div className="lad" ref={box} tabIndex={0} role="region" aria-label="Values in both runs">
     <Sessions />
     <div className="apart">
-      <p>{first ? <><b>The runs part at </b>{heading(first)}</> : hidden ? 'This file leaves out values, so they cannot be compared.' : 'Nothing differs in this session.'}</p>
+      <p>{first ? <><b>The runs part at </b>{heading(first)}</> : hidden ? 'This file leaves out values, so they cannot be compared.' : elsewhere >= 0 && elsewhere !== state.session ? `Nothing was changed in this session. The attacker acts in session ${elsewhere}.` : 'Nothing differs in this session.'}{alone && ' This attack drew random values of its own, and is compared with a run that has the same ones.'}{first && hidden && ' Values that this file leaves out are not compared.'}</p>
       {first && first.at !== null && first.at !== state.at && <button className="btn" onClick={() => { setAll(false); send({ do: 'go', at: first.at! }); }}>Go there</button>}
       {count > 0 && <Seg small label="Rows"><button aria-pressed={!all} onClick={() => setAll(false)}>This step</button><button aria-pressed={all} onClick={() => setAll(true)}>All that differ <span className="num">{count}</span></button></Seg>}
     </div>
-    <table><thead><tr><th scope="col">{all && count ? 'All that differ' : <Prose text={doing(trace, play, step.stop)} />}</th><th scope="col">Honest run</th><th><span className="sr">Differs</span></th><th scope="col"><Prose text={markedTitle(trace, state.case)} /></th></tr></thead>
+    <table><thead><tr><th scope="col">{all && count ? 'All that differ' : <Prose text={doing(trace, play, step.stop)} />}</th><th scope="col">{name}</th><th><span className="sr">Differs</span></th><th scope="col"><Prose text={markedTitle(trace, state.case)} /></th></tr></thead>
       {all && count ? apart.map((s, n) => <tbody key={n}><tr className="at"><th scope="rowgroup" colSpan={4}>{s.at === null ? <>{heading(s)}<span className="who"> in the honest run only</span></> : <button onClick={() => { setAll(false); send({ do: 'go', at: s.at! }); }}>{heading(s)}</button>}</th></tr><Lines step={s} /></tbody>)
         : <tbody>{step.lines.length ? <Lines step={step} /> : <tr><td colSpan={4}>No values here.</td></tr>}</tbody>}
     </table>
