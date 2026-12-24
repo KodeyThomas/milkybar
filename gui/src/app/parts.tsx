@@ -1,4 +1,4 @@
-import { createContext, use, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { Children, createContext, use, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { Trace } from '../trace/format.ts';
 import { inksOf, keysOf, playOf, rowsOf, type Ink } from '../state/model.ts';
 import type { Store } from '../state/store.ts';
@@ -36,6 +36,12 @@ export function Prose({ text }: { text: string }) {
 export function Seg({ children, small, label }: { children: ReactNode; small?: boolean; label: string }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (box.current) glide(box.current); });
+  // The font and the width of the window change the buttons without a render.
+  useEffect(() => {
+    const seg = box.current!, watch = new ResizeObserver(() => glide(seg));
+    for (const button of seg.children) watch.observe(button, { box: 'border-box' });
+    return () => watch.disconnect();
+  }, [Children.count(children)]);
   return <div className={small ? 'seg sm' : 'seg'} ref={box} role="group" aria-label={label}>{children}</div>;
 }
 

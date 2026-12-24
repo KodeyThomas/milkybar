@@ -41,6 +41,23 @@ for (const name of names) {
     expect(wrong).toEqual([]);
   });
 
+  test(`${name}: the plate of each switch fits its button`, async ({ page: tab }) => {
+    await open(tab, name);
+    const misfits = () => tab.locator('.seg').evaluateAll(all => all.flatMap(seg => {
+      const button = seg.querySelector<HTMLElement>('[aria-pressed=true]')!, plate = getComputedStyle(seg, '::before');
+      const off = [parseFloat(plate.width) - button.offsetWidth, new DOMMatrix(plate.transform).m41 - button.offsetLeft];
+      return off.some(by => Math.abs(by) > 1) ? [`${button.textContent}: ${off.join(', ')}`] : [];
+    }));
+    await tab.evaluate(() => document.fonts.ready);
+    await expect.poll(misfits, 'when the page opens').toEqual([]);
+    for (let n = 0; n < await tab.locator('.side .row').count(); n++) {
+      await tab.locator('.side .row').nth(n).click();
+      await expect.poll(misfits, `case ${n}`).toEqual([]);
+    }
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(misfits, 'on a phone').toEqual([]);
+  });
+
   for (const theme of ['dark', 'light']) test(`${name}: fits every width, ${theme}`, async ({ page: tab }) => {
     await open(tab, name);
     if (theme === 'light') await tab.keyboard.press('t');
