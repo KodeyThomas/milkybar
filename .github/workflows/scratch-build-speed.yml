@@ -11,25 +11,20 @@ jobs:
   bench:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         include:
-          - name: shard3
+          - name: confirm
             run: |
-              S3="--test direct --test curve --test unified_check_cli --bins --test unified_cli --test wide --test secrecy_messages --test expansion --test events --test group_profile --test typed --test quotient --test keccak_256 --test fmt_cli --test preview_hash --test linear --test semantics --test preview_check --test usage_cli --test secrecy_libs --test precompile --test preview_fields --test diag_cli --test preview_types --test preview_resolution --test preview_vectors --test accept"
-              bash .scratch-build/round.sh "$S3" "all()" 1 base:: ltooff::ltooff deps1::"ltooff deps1" vm1::"ltooff deps1 one-milkybar-vm" \
-                libs1::"ltooff deps1 one-milkybar-vm one-milkybar-lang one-milkybar-core" opt1hot::"opt1 deps3 o3-milkybar-vm o3-milkybar-core" \
-                dynload:dynload: merged:merge: both:"merge dynload": all:"merge dynload":"ltooff deps1 one-milkybar-vm"
-          - name: sweepsA
-            run: |
-              T="-p milkybar-fuzz -p milkybar-host -p milkybar-lower -p milkybar-proto --test differential --test prims --test secp256k1"
-              F="(binary_id(milkybar-proto::differential) & test(=unified_roles_match_the_runtime)) | binary_id(milkybar-host::differential) | binary_id(milkybar-fuzz::secp256k1) | binary_id(milkybar-lower::prims)"
-              sed -i 's/--workspace --release/--release/' .scratch-build/round.sh
-              NEXTEST_ARGS="--profile sweeps" bash .scratch-build/round.sh "$T" "$F" 1 base:: ltooff::ltooff vm1::"ltooff deps1 one-milkybar-vm" \
-                libs1::"ltooff deps1 one-milkybar-vm one-milkybar-lang one-milkybar-core" base2::
+              T="--lib --test scan_cli --test false_holds_vm --test setup --test deep_types --test nesting --test check_time --test frontend_smoke --test preview_goals --test generics --test modules --test preview_resolution --test saved_trees --test plan --test field"
+              bash .scratch-build/round.sh "$T" "all()" 3 base:: ltooff::ltooff dynload:dynload: dynlto:dynload:ltooff
+          - name: full
+            run: bash .scratch-build/round.sh "--tests" none 1 base:: dynload:dynload: merged:merge: both:"merge dynload" bothlto:"merge dynload":ltooff
+          - name: dev
+            run: bash .scratch-build/dev.sh
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
