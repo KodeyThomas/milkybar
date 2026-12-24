@@ -132,7 +132,7 @@ A protocol can check, run and still not be analysed. The tables separate the two
 | Byte strings built with a literal, `++` or a slice, in a protocol that declares a primitive or a `psk` | Every goal is `UNKNOWN`, and nothing is searched | J7 |
 | Byte strings built without a primitive | A goal with no attack found can be `HOLDS` only for secrecy, or for agreement under `network passive`. Secrecy under an active attacker is also `UNKNOWN` if a role that receives a byte string builds one. | J7 |
 | A declared `sig`, `mac`, `kdf`, `aead` or `kem`, or a `psk` | Agreement and soundness are never `HOLDS`. A `VIOLATED` that the VM replay doesn't confirm, including under `--no-confirm-vm`, is `UNKNOWN`. | [Y5](SPEC.md#declared-primitives), J7 |
-| Signing responses that concurrent sessions might forge, such as aggregated nonces or blind signatures | Agreement and soundness are `UNKNOWN` unless the [concurrency guard](../../README.md#model-and-limits) lifts | J7 |
+| Signing responses that concurrent sessions might forge, such as aggregated nonces or blind signatures | Agreement and soundness are `UNKNOWN` unless the [concurrency guard](../../crates/milkybar-core/src/attack/README.md#47-when-the-ws138-guard-lifts) lifts | J7 |
 | `interleave` together with any `after step` | A `healing` goal is `UNKNOWN`, and no secrecy goal is `HOLDS` | [J10](SPEC.md#compromise-after-a-step), C129 |
 | A goal that depends on ECDSA or on a decapsulation failure of ML-KEM | Never `HOLDS` | [Y11](SPEC.md#declared-primitives), C143 |
 | An attack that cannot be replayed on the VM because a scheme has no implementation | `UNKNOWN` | Y11 |

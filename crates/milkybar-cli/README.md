@@ -210,6 +210,9 @@ corrupts a role the goal depends on, so the goal claims nothing and there is
 nothing left to decide; the verdict is still printed. A protocol with no goals
 exits 3, because nothing was verified.
 
+`--budget N` sets the number of attacker configurations to search, 20,000 by default. On a terminal,
+`--gas-detail` shows the gas of each entry of a replay instead of each session.
+
 ## `milkybar lower ct` exit codes
 
 | Code | Meaning |
@@ -223,6 +226,15 @@ A leak has its own code, as `VIOLATED` does, so a script can tell a leak from a
 file that does not compile.
 
 `lower ct` samples any function of the root, `pub` or not, after every check of `check`.
+
+## `milkybar fuzz`
+
+`milkybar fuzz FILE --role R` delivers altered messages to one lowered role, 500 times unless
+`--iterations N` says otherwise. `--seed HEX` (up to 64 bits) repeats a run, `--replay SCRIPT` runs a
+saved finding, which names its role, and `--unchecked` fuzzes despite errors in the secrecy check.
+`--profile` and `--gas` are as for `run`. It exits 0 with no finding, 1 on an error, 2 on a finding
+and 3 if the protocol cannot be fuzzed. The [fuzzer](../milkybar-fuzz/README.md) describes what it
+changes.
 
 ## Programs
 

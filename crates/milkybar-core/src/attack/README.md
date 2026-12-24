@@ -5,6 +5,17 @@ theory half of WS20 20.a–20.g). No code changes in this PR. **The owner approv
 this design, and all 11 recommendations in §10, on 2026-12-19**; the milestones
 below can start.
 
+## What the search covers today
+
+- **Bounds.** Without a `threat` block, `scan` searches one session. Declare `threat { sessions A = N, B = N; }` for more.
+- **Sessions.** Sequential by default. `interleave;` lets deliveries copy values across sessions; arbitrary concurrent schedules are not searched. Where sequential execution could hide ROS-style attacks, agreement and soundness `HOLDS` fall back to `UNKNOWN` unless the [concurrency guard](#47-when-the-ws138-guard-lifts) lifts.
+- **Cryptography.** One group per protocol (`Ristretto255` or `Secp256k1 encoding sec1_compressed hash sha256`) and a random-oracle hash; `hash` and `inv` are opaque atoms. Every delivery uses the group wire codec.
+- **Algebra.** Scalar knowledge covers linear spans, one round of pairwise products, inverses of derivable `inv(..)` values, and up to 16 exact quotients. Non-rational steps, unmodelled products of deliveries, and most hashed targets report `UNKNOWN`.
+- **Soundness.** `HOLDS` is granted only by special soundness; multiple generators assume no known discrete-log relation.
+- **Randomness.** Every `HOLDS` assumes independent random draws of at least 128 bits are uniform and unguessable. Goals that depend on narrower or unknown-width entropy report `UNKNOWN` because an attacker may enumerate the value. Independent draws add their entropy; reuse of one draw does not.
+
+The rest of this page is the design record of the engine.
+
 **Where this lives.** `crates/milkybar-core/README.md` documents the protocol
 language for users; this is a design note about one module, so it sits next to
 the module it describes and the crate README links to it. Nothing here is a new

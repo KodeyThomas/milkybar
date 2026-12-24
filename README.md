@@ -4,184 +4,143 @@
 
 **Write a cryptographic protocol. Find out how it breaks.**
 
-A protocol checker, attack finder, and 256-bit language<br>
-that compile to one deterministic, gas-metered stack VM.
+Roles, messages, goals and the cryptography, in one `.mb` file.<br>
+Check it, run it, attack it, test it and build it.
 
 [![CI](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml/badge.svg)](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](rust-toolchain.toml)
 [![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](Cargo.toml)
 
-[Quickstart](#quickstart) · [Example](#example) · [Commands](#commands) · [Model and limits](#model-and-limits) · [Docs](#documentation)
+[Try it](#try-it) · [Example](#example) · [Verdicts](#what-a-verdict-means) · [Limits](#model-and-limits) · [Read on](#read-on)
+
+<sub>Status: revision <code>milkybar-0.1</code>. It may still change, and the <a href="docs/single-language/SPEC.md">specification</a> isn't signed off yet.</sub>
 
 </div>
 
 ---
 
-<p align="center"><img src="docs/scan.png" alt="milkybar scan finding and replaying a forgery against a Schnorr proof of knowledge" width="900"></p>
+<p align="center"><img src="docs/scan.svg" alt="milkybar scan reports a goal VIOLATED: a forger makes the Verifier accept without knowing the secret. The attack is replayed on the VM and drawn as a message chart." width="900"></p>
 
-<p align="center"><sub>Real output of <code>milkybar scan examples/goals/schnorr.mb</code>: two goals hold, one is broken, and the forgery is replayed on the VM.</sub></p>
+<p align="center"><sub>Real output of <code>milkybar scan</code> on a proof of knowledge that forgot its challenge. Anyone can pass it.</sub></p>
 
 <table>
 <tr>
-<td width="50%"><img src="docs/run.png" alt="milkybar run showing a tampered message and a failed verification"></td>
-<td width="50%"><img src="docs/lang-test.png" alt="milkybar test showing passing tests with gas costs"></td>
+<td width="50%"><img src="docs/run.svg" alt="milkybar run with a tampered message: the verification fails"></td>
+<td width="50%"><img src="docs/test.svg" alt="milkybar test: the four SHA-256 tests pass, each with the gas it used"></td>
 </tr>
 <tr>
 <td align="center"><sub><code>milkybar run --tamper s</code></sub></td>
-<td align="center"><sub><code>milkybar test</code></sub></td>
+<td align="center"><sub><code>milkybar test lib/lang/sha256.mb</code></sub></td>
 </tr>
 </table>
 
 ## Why Milkybar
 
-- **Attacks you can replay.** Every `VIOLATED` goal comes with concrete values and is re-executed on the VM before it is reported.
-- **Honest verdicts.** `HOLDS` always prints the bounds or proof rule behind it. Anything else is `UNKNOWN`, never a silent pass.
-- **One language.** A file can state roles, messages, and goals, and write the crypto itself as functions with tests, properties, and secret-flow auditing.
-- **A real standard library.** SHA-256, SHA-512, Keccak, HKDF, HMAC, X25519, Ed25519, secp256k1 ECDSA and ECDH, BIP-340, ChaCha20-Poly1305, all written in Milkybar and checked against NIST, Wycheproof, and XKCP vectors.
-- **Deterministic by construction.** Seeded runs, gas metering, no secret-dependent branch in the x86-64 `ADDMOD`/`MULMOD` ([timing on hardware isn't established](docs/single-language/12a-known-limitations.md#timing-on-hardware)), and `unsafe` forbidden across the workspace.
-- **Cross-checked.** Verdicts are compared against ProVerif and Tamarin.
+- **Attacks you can check.** A `VIOLATED` goal comes with its messages and values, and `scan` replays it on the VM. On the example folders, [CI fails if a replay doesn't confirm it](scripts/check-examples.sh).
+- **Verdicts that say what they cover.** `HOLDS` prints its bounds or its rule. What `scan` can't decide is `UNKNOWN` or `UNSUPPORTED`. [CI fails on a false `HOLDS`](scripts/check-corpus.sh) in a set of protocols with known answers.
+- **One file.** The protocol and the functions behind it, with their tests and properties. [CI runs every tutorial](crates/milkybar-cli/tests/tutorials.rs).
+- **A standard library in Milkybar.** SHA-2, Keccak, HMAC, HKDF, ChaCha20-Poly1305, X25519, Ed25519 and secp256k1, [checked in CI](.github/workflows/ci.yml) against [published vectors](lib/lang/README.md).
+- **A second opinion.** A nightly job compares verdicts with [ProVerif](.github/workflows/crosscheck.yml), another with [Tamarin](.github/workflows/crosscheck-tamarin.yml).
 
-## Quickstart
+## Try it
+
+You need Rust 1.88 or newer.
 
 ```sh
 git clone https://github.com/KodeyThomas/milkybar && cd milkybar
 cargo build --release --locked -p milkybar-cli
+export PATH="$PWD/target/release:$PATH"
 
-target/release/milkybar check  examples/goals/schnorr.mb   # static checks
-target/release/milkybar run    examples/goals/schnorr.mb   # one honest session on the VM
-target/release/milkybar scan   examples/goals/schnorr.mb   # exit 2: one goal is attacked
-target/release/milkybar debug  examples/goals/schnorr.mb   # one session, step by step, in your browser
-```
-
-Test functions, and build a program that runs without its source:
-
-```sh
-target/release/milkybar test  lib/lang/sha256.mb
-target/release/milkybar build examples/goals/schnorr.mb --out out
-target/release/milkybar run   out/Schnorr
+milkybar check examples/goals/unsound_no_challenge.mb   # names, types, effects, secrecy
+milkybar run   examples/goals/unsound_no_challenge.mb   # one honest session
+milkybar scan  examples/goals/unsound_no_challenge.mb   # exits 2: it found an attack
+milkybar test  lib/lang/sha256.mb                       # the SHA-256 tests
+milkybar build examples/goals/unsound_no_challenge.mb --out out
+milkybar run   out/NoChallenge                          # the build, without its source
 ```
 
 ## Example
 
+A prover wants to show that it knows `x`. A real proof waits for a random challenge from the verifier. This one uses the number 7:
+
 ```
-protocol Schnorr {
+protocol NoChallenge {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover   { secret x = random(Scalar); public X = x * G; }
     role Verifier { knows Prover.X; }
 
-    step commit    { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
-    step challenge { Verifier { let c = random(Scalar); }               Verifier -> Prover: c; }
-    step respond   { Prover { let s = k + c * x; }                      Prover -> Verifier: s; }
+    step prove {
+        Prover { nonce k = random(Scalar); let R = k * G; let s = k + 7 * x; }
+        Prover -> Verifier: R; Prover -> Verifier: s;
+    }
 
-    verify Verifier { assert s * G == R + c * X; }
+    verify Verifier { assert s * G == R + 7 * X; }
 
-    threat { sessions Prover = 2, Verifier = 2; network active; }
-
-    goal secrecy Prover.x;
     goal soundness Verifier accepts => knows Prover.x;
-    goal agreement Verifier accepts with Prover on { X, R, c, s };
 }
 ```
 
-A `.mb` file holds at most one protocol, next to any number of functions, `test` blocks, properties, and `import "path" as alias;` lines. Only the tests and properties of the file you name run. The [tutorials](docs/tutorials/README.md) introduce the language one step at a time.
+`scan` answers `VIOLATED`: a forger sends `R' = -7*X` and `s' = 0`, and the check still passes. The file is [unsound_no_challenge.mb](examples/goals/unsound_no_challenge.mb), one of the examples CI scans. The [tutorials](docs/tutorials/README.md) teach the language a step at a time.
 
-## Verdicts
-
-Read every verdict together with its printed model, bounds, and reason.
+## What a verdict means
 
 | Verdict | Meaning |
 |---|---|
-| `VIOLATED` | A breaking run was found and confirmed on concrete values (replayed on the VM by default). |
-| `HOLDS` | No attack within the printed bounds, or a proof rule such as special soundness applied. Not a general proof. |
-| `UNKNOWN` | The goal was not decided. The search stopped early, does not cover it, or [did not run](crates/milkybar-cli/README.md#what-scan-reads), as for a protocol with persistent state. No assurance. |
-| `VACUOUS` | The threat model corrupts the owner of a secret, either party to an agreement, or the verifier of a soundness goal. No assurance. |
-| `UNSUPPORTED` | No analysis exists: for a `zero_knowledge` or `never` goal, or for every goal of a protocol with handlers or with a construct the engine cannot read. No assurance. |
+| `VIOLATED` | `scan` found a run that breaks the goal. Read the replay line: it says whether the VM confirmed it. |
+| `HOLDS` | No attack within the printed bounds, or the named proof rule applies. |
+| `UNKNOWN` | Not decided. No assurance. |
+| `VACUOUS` | Your threat model already corrupts someone the goal relies on. No assurance. |
+| `UNSUPPORTED` | No analysis exists for this goal or protocol. No assurance. |
 
 ## Commands
 
-| Task | Command |
+| Command | What it's for |
 |---|---|
-| Check types, effects, and secrecy (`--all` also lowers every entry) | `milkybar check <file.mb\|-> [--all] [--stdin-filename PATH] [--json]` |
-| Execute one protocol session on the VM | `milkybar run <file.mb\|build> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values] [--events FILE]` |
-| Open one session in the [debugger](gui/README.md) or export JSON | `milkybar debug <file.mb> [--out TRACE.json]` |
-| Search for protocol attacks | `milkybar scan <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values] [--gas-detail]` |
-| Run tests and properties | `milkybar test <file.mb> [--profile P [--gas N]] [--interpreter [--fuel N]] [--samples N]` |
-| Build a protocol or a `pub fn` | `milkybar build <file.mb> --out DIR [--entry NAME] [--profile P [--gas N]]` |
-| Fuzz a lowered protocol role | `milkybar fuzz <file.mb> --role R [--profile <default\|researcher>] [--iterations N] [--seed HEX]` |
-| Explain a diagnostic code | `milkybar explain <CODE>` |
-| Audit secret flow and `declassify` sites | `milkybar audit <file.mb>` |
-| Print the typed program and protocol plan | `milkybar inspect <file.mb> --ir` |
-| Format source, or serve an editor | `milkybar fmt <file.mb>... [--check]`, `milkybar lsp` |
-| Execute a built entry, or time-check a function | `milkybar lower <exec\|ct> ...` |
+| `milkybar check` | Find mistakes without running anything |
+| `milkybar run` | Play one session, honest or with a changed message |
+| `milkybar scan` | Search for attacks on your goals |
+| `milkybar test` | Run tests and check properties |
+| `milkybar build` | Compile a program that runs without its source |
+| `milkybar debug` | List the VM instructions of one session in your browser |
+| `milkybar fuzz` | Throw altered messages at one role |
+| `milkybar audit` | List where secrets flow and where you release them |
+| `milkybar inspect` | Print the typed program and protocol plan |
+| `milkybar fmt` | Format source files |
+| `milkybar lsp` | Show diagnostics in your editor |
+| `milkybar lower exec` | Run one compiled entry |
+| `milkybar lower ct` | Sample a function for secret-dependent branches, addresses and gas |
+| `milkybar explain` | Explain a diagnostic code |
 
-On a terminal, output is coloured and laid out for reading; piped output and `--json` stay plain and stable for scripts. `--color <auto|always|never>` and `NO_COLOR` control colour, and `--full-values` prints points and scalars in full.
-
-`milkybar <command> --help` lists every flag. Exit codes and the `--json` schema are in the [CLI reference](crates/milkybar-cli/README.md).
-
-## Architecture
-
-```
- .mb ──► lang ──┬──► proto ──┬──► core attack search ──► verdicts
-                │            │
-                └────────────┴──► lower ──► vm-isa-2 ──► host / fuzz / symvm
-```
-
-| Crate | Role |
-|---|---|
-| [`milkybar-lang`](crates/milkybar-lang/README.md) | The language: parser, checks, secrecy analysis, interpreter |
-| [`milkybar-core`](crates/milkybar-core/README.md) | Protocol analyzer, attack engine, and a runtime that tests compare against |
-| [`milkybar-lower`](crates/milkybar-lower/README.md) | Lowering to `vm-isa-2` |
-| [`milkybar-vm`](crates/milkybar-vm/README.md) | Deterministic, gas-metered 256-bit stack VM |
-| [`milkybar-proto`](crates/milkybar-proto/README.md) | Protocol plans and their lowering to one artifact per role |
-| [`milkybar-symvm`](crates/milkybar-symvm/README.md) | Symbolic VM for attacks on lowered artifacts |
-| [`milkybar-host`](crates/milkybar-host/README.md), [`milkybar-fuzz`](crates/milkybar-fuzz/README.md) | Host runner and fuzzer |
-| [`milkybar-cli`](crates/milkybar-cli/README.md) | The `milkybar` binary |
+`milkybar <command> --help` lists the flags. The [CLI reference](crates/milkybar-cli/README.md) has them too, with exit codes and JSON output.
 
 ## Model and limits
 
-Milkybar is a bounded search tool, not a prover.
+- **It searches. It doesn't prove.** This is a bounded search, not a prover. `HOLDS` holds within the printed bounds, or by the named rule, and no further.
+- **Few sessions.** Without a `threat` block, `scan` searches one session. It doesn't try every way that sessions can overlap.
+- **Ideal cryptography.** Hashes act as random oracles. `scan` reasons about symbols, so a weakness inside a real primitive is out of its sight.
+- **Not every program.** Handlers, saved state, integers, arrays and more get `UNKNOWN` or `UNSUPPORTED`. See [known limitations](docs/single-language/12a-known-limitations.md#analysis).
+- **Good randomness is assumed.** Every `HOLDS` assumes that random draws of at least 128 bits can't be guessed.
+- **Timing on hardware isn't established.** Use test keys, not live ones. [What has been checked](docs/single-language/12a-known-limitations.md#timing-on-hardware).
 
-- **Bounds.** Without a `threat` block, `scan` searches one session. Declare `threat { sessions A = N, B = N; }` for more.
-- **Sessions.** Sequential by default. `interleave;` lets deliveries copy values across sessions; arbitrary concurrent schedules are not searched. Where sequential execution could hide ROS-style attacks, agreement and soundness `HOLDS` fall back to `UNKNOWN` unless the concurrency guard lifts.
-- **Cryptography.** One group per protocol (`Ristretto255` or `Secp256k1 encoding sec1_compressed hash sha256`) and a random-oracle hash; `hash` and `inv` are opaque atoms. Every delivery uses the group wire codec.
-- **Algebra.** Scalar knowledge covers linear spans, one round of pairwise products, inverses of derivable `inv(..)` values, and up to 16 exact quotients. Non-rational steps, unmodelled products of deliveries, and most hashed targets report `UNKNOWN`.
-- **Soundness.** `HOLDS` is granted only by special soundness; multiple generators assume no known discrete-log relation.
-- **Randomness.** Every `HOLDS` assumes independent random draws of at least 128 bits are uniform and unguessable. Goals that depend on narrower or unknown-width entropy report `UNKNOWN` because an attacker may enumerate the value. Independent draws add their entropy; reuse of one draw does not.
+The [attack engine reference](crates/milkybar-core/src/attack/README.md#what-the-search-covers-today) has the finer points.
 
-The full model is in the [attack engine reference](crates/milkybar-core/src/attack/README.md).
+## Read on
 
-## Documentation
-
-The language revision is `milkybar-0.1`. Its [specification](docs/single-language/SPEC.md) is a draft, pending maintainer signoff. `milkybar --version` lists the revision names your compiler accepts.
-
-| Area | Reference |
+| You want to | Read |
 |---|---|
-| Tutorials | [docs/tutorials](docs/tutorials/README.md) |
-| Which command to use | [Choose how to check a program](docs/single-language/14a-capabilities.md) |
-| Syntax and what is not available | [Grammar reference](docs/single-language/12-grammar-reference.md), [known limitations](docs/single-language/12a-known-limitations.md) |
-| Meaning and conformance cases | [Specification](docs/single-language/SPEC.md) |
-| CLI, diagnostics, JSON schema, exit codes | [milkybar-cli](crates/milkybar-cli/README.md), [tooling contracts](docs/single-language/14c-tooling-contracts.md) |
-| Debugger | [gui](gui/README.md) |
-| Attack engine and threat model | [attack](crates/milkybar-core/src/attack/README.md) |
-| Breaking changes | [Changelog](CHANGELOG.md) |
-| Standard libraries | [Library reference](docs/single-language/14b-library-reference.md), [lib/lang](lib/lang/README.md) |
-| Lowering and the VM | [milkybar-lower](crates/milkybar-lower/README.md), [milkybar-vm](crates/milkybar-vm/README.md) |
+| Learn the language | [Tutorials](docs/tutorials/README.md) |
+| Pick a command | [Choose how to check a program](docs/single-language/14a-capabilities.md) |
+| Look up a spelling or a gap | [Grammar](docs/single-language/12-grammar-reference.md), [known limitations](docs/single-language/12a-known-limitations.md) |
+| Know exactly what a program means | [Specification](docs/single-language/SPEC.md) |
+| Use the libraries | [Library reference](docs/single-language/14b-library-reference.md) |
+| Script it | [Tooling contracts](docs/single-language/14c-tooling-contracts.md) |
+| See what broke between revisions | [Changelog](CHANGELOG.md) |
 
 ## Development
 
-The [design documents](docs/single-language/README.md) cover how the language was built and the [release criteria](docs/single-language/10-release.md).
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --release --locked
-scripts/check-examples.sh && scripts/check-heldout.sh && scripts/check-corpus.sh --soundness-only
-scripts/check-lang-libs.sh && scripts/check-conformance.sh
-```
-
-`scripts/crosscheck.sh` compares verdicts against ProVerif 2.05. Contributor conventions are in [AGENTS.md](AGENTS.md).
+Each crate under [crates](crates) has a README. Start with [milkybar-lang](crates/milkybar-lang/README.md), the language, and [milkybar-core](crates/milkybar-core/README.md), the attack engine. The checks to run before you push are in [AGENTS.md](AGENTS.md), and [CI](.github/workflows/ci.yml) runs the rest.
 
 ## License
 

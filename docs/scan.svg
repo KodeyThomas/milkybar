@@ -1,0 +1,354 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1227.2" height="806" viewBox="0 0 1227.2 806" role="img" aria-labelledby="title desc">
+<title id="title">Terminal: milkybar scan examples/goals/unsound_no_challenge.mb</title>
+<desc id="desc">$ milkybar scan examples/goals/unsound_no_challenge.mb
+seed: 0x8d9470202d3c82bcb34c49d6edd215e516929472359fd667ff60b2998c6653ea
+protocol NoChallenge
+  model     sessions run one after another, never interleaved; role-level values are long-term,
+            drawn once and shared by every session; `knows` is an authenticated channel the
+            attacker cannot tamper with
+  sessions  1 (default: a HOLDS from the search covers 1 session; declare `threat { sessions
+            &lt;Role&gt; = N; }` for more)
+  network   active (default)
+  corrupt   none (default)
+  leaks     none (default)
+
+   VIOLATED     soundness Verifier accepts =&gt; knows Prover.x  examples/goals/unsound_no_challenge.mb:27
+      │ the challenge is known before the commitment, so a forger makes Verifier accept without
+      │ knowing Prover.x (confirmed against concrete values)
+      replay
+        confirmed on vm-isa-2 · artifact f603f456…5e67 · gas 1,592,129
+        setup ▕████████████████████████▏ 1592129
+      attacker derives
+        s' = 0
+        R' = -7*X
+      trace
+          Prover    Verifier   attacker
+             │          │          │  session 0 [prove]
+             │──────────┼─────────▶│  R, intercepted
+             │          │          ◆  R' = -7*X
+             │          │◀─────────│  R'
+             │──────────┼─────────▶│  s, intercepted
+             │          │          ◆  s' = zero/identity
+             │          │◀─────────│  s'
+             │          ★          │  Verifier accepts in session 0, with no one knowing the witness
+
+  0 holds · 1 violated · 0 unknown  in 0.1s
+  legend    ──▶ attacker action · ◆ attacker computes · ✕ dropped · ★ wrongly accepted
+  rerun     milkybar scan examples/goals/unsound_no_challenge.mb --seed 0x8d9470202d3c82bcb34c49d6edd215e516929472359fd667ff60b2998c6653ea</desc>
+<rect x="0" y="0" width="1227.2" height="806" fill="#0d1117"/>
+<rect x="16" y="16" width="1195.2" height="774" fill="#161b22" rx="10" stroke="#30363d"/>
+<path d="M16 54V26q0-10 10-10h1175.2q10 0 10 10v28z" fill="#21262d"/>
+<circle cx="34" cy="35" r="6" fill="#ff5f57"/>
+<circle cx="54" cy="35" r="6" fill="#febc2e"/>
+<circle cx="74" cy="35" r="6" fill="#28c840"/>
+<text x="98" y="39.5" fill="#8b949e" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13">milkybar scan examples/goals/unsound_no_challenge.mb</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace" font-size="14" aria-hidden="true">
+<text x="34" y="86.5" fill="#3fb950" textLength="8.4" lengthAdjust="spacingAndGlyphs">$</text>
+<text x="50.8" y="86.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">milkybar</text>
+<text x="126.4" y="86.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">scan</text>
+<text x="168.4" y="86.5" fill="#e6edf3" textLength="319.2" lengthAdjust="spacingAndGlyphs">examples/goals/unsound_no_challenge.mb</text>
+<text x="34" y="106.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">seed:</text>
+<text x="84.4" y="106.5" fill="#e6edf3" textLength="554.4" lengthAdjust="spacingAndGlyphs">0x8d9470202d3c82bcb34c49d6edd215e516929472359fd667ff60b2998c6653ea</text>
+<text x="34" y="126.5" fill="#8b949e" textLength="67.2" lengthAdjust="spacingAndGlyphs">protocol</text>
+<text x="109.6" y="126.5" fill="#e6edf3" font-weight="700" textLength="92.4" lengthAdjust="spacingAndGlyphs">NoChallenge</text>
+<text x="50.8" y="146.5" fill="#56d4dd" textLength="42" lengthAdjust="spacingAndGlyphs">model</text>
+<text x="134.8" y="146.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">sessions</text>
+<text x="210.4" y="146.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">run</text>
+<text x="244" y="146.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">one</text>
+<text x="277.6" y="146.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">after</text>
+<text x="328" y="146.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">another,</text>
+<text x="403.6" y="146.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">never</text>
+<text x="454" y="146.5" fill="#e6edf3" textLength="100.8" lengthAdjust="spacingAndGlyphs">interleaved;</text>
+<text x="563.2" y="146.5" fill="#e6edf3" textLength="84" lengthAdjust="spacingAndGlyphs">role-level</text>
+<text x="655.6" y="146.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">values</text>
+<text x="714.4" y="146.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">are</text>
+<text x="748" y="146.5" fill="#e6edf3" textLength="84" lengthAdjust="spacingAndGlyphs">long-term,</text>
+<text x="134.8" y="166.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">drawn</text>
+<text x="185.2" y="166.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">once</text>
+<text x="227.2" y="166.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">and</text>
+<text x="260.8" y="166.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">shared</text>
+<text x="319.6" y="166.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">by</text>
+<text x="344.8" y="166.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">every</text>
+<text x="395.2" y="166.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">session;</text>
+<text x="470.8" y="166.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">`knows`</text>
+<text x="538" y="166.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">is</text>
+<text x="563.2" y="166.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">an</text>
+<text x="588.4" y="166.5" fill="#e6edf3" textLength="109.2" lengthAdjust="spacingAndGlyphs">authenticated</text>
+<text x="706" y="166.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">channel</text>
+<text x="773.2" y="166.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="134.8" y="186.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">attacker</text>
+<text x="210.4" y="186.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">cannot</text>
+<text x="269.2" y="186.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">tamper</text>
+<text x="328" y="186.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">with</text>
+<text x="50.8" y="206.5" fill="#56d4dd" textLength="67.2" lengthAdjust="spacingAndGlyphs">sessions</text>
+<text x="134.8" y="206.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="151.6" y="206.5" fill="#8b949e" textLength="75.6" lengthAdjust="spacingAndGlyphs">(default:</text>
+<text x="235.6" y="206.5" fill="#8b949e" textLength="8.4" lengthAdjust="spacingAndGlyphs">a</text>
+<text x="252.4" y="206.5" fill="#8b949e" textLength="42" lengthAdjust="spacingAndGlyphs">HOLDS</text>
+<text x="302.8" y="206.5" fill="#8b949e" textLength="33.6" lengthAdjust="spacingAndGlyphs">from</text>
+<text x="344.8" y="206.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="378.4" y="206.5" fill="#8b949e" textLength="50.4" lengthAdjust="spacingAndGlyphs">search</text>
+<text x="437.2" y="206.5" fill="#8b949e" textLength="50.4" lengthAdjust="spacingAndGlyphs">covers</text>
+<text x="496" y="206.5" fill="#8b949e" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="512.8" y="206.5" fill="#8b949e" textLength="67.2" lengthAdjust="spacingAndGlyphs">session;</text>
+<text x="588.4" y="206.5" fill="#8b949e" textLength="58.8" lengthAdjust="spacingAndGlyphs">declare</text>
+<text x="655.6" y="206.5" fill="#8b949e" textLength="58.8" lengthAdjust="spacingAndGlyphs">`threat</text>
+<text x="722.8" y="206.5" fill="#8b949e" textLength="8.4" lengthAdjust="spacingAndGlyphs">{</text>
+<text x="739.6" y="206.5" fill="#8b949e" textLength="67.2" lengthAdjust="spacingAndGlyphs">sessions</text>
+<text x="134.8" y="226.5" fill="#8b949e" textLength="50.4" lengthAdjust="spacingAndGlyphs">&lt;Role&gt;</text>
+<text x="193.6" y="226.5" fill="#8b949e" textLength="8.4" lengthAdjust="spacingAndGlyphs">=</text>
+<text x="210.4" y="226.5" fill="#8b949e" textLength="16.8" lengthAdjust="spacingAndGlyphs">N;</text>
+<text x="235.6" y="226.5" fill="#8b949e" textLength="16.8" lengthAdjust="spacingAndGlyphs">}`</text>
+<text x="260.8" y="226.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">for</text>
+<text x="294.4" y="226.5" fill="#8b949e" textLength="42" lengthAdjust="spacingAndGlyphs">more)</text>
+<text x="50.8" y="246.5" fill="#56d4dd" textLength="58.8" lengthAdjust="spacingAndGlyphs">network</text>
+<text x="134.8" y="246.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">active</text>
+<text x="193.6" y="246.5" fill="#8b949e" textLength="75.6" lengthAdjust="spacingAndGlyphs">(default)</text>
+<text x="50.8" y="266.5" fill="#56d4dd" textLength="58.8" lengthAdjust="spacingAndGlyphs">corrupt</text>
+<text x="134.8" y="266.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">none</text>
+<text x="176.8" y="266.5" fill="#8b949e" textLength="75.6" lengthAdjust="spacingAndGlyphs">(default)</text>
+<text x="50.8" y="286.5" fill="#56d4dd" textLength="42" lengthAdjust="spacingAndGlyphs">leaks</text>
+<text x="134.8" y="286.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">none</text>
+<text x="176.8" y="286.5" fill="#8b949e" textLength="75.6" lengthAdjust="spacingAndGlyphs">(default)</text>
+<rect x="50.8" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="59.2" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="67.6" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="76" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="84.4" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="92.8" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="101.2" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="109.6" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="118" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="126.4" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="134.8" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="143.2" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<rect x="151.6" y="313" width="8.7" height="18" fill="#ff7b72"/>
+<text x="59.2" y="326.5" fill="#0d1117" font-weight="700" textLength="67.2" lengthAdjust="spacingAndGlyphs">VIOLATED</text>
+<text x="168.4" y="326.5" fill="#e6edf3" textLength="75.6" lengthAdjust="spacingAndGlyphs">soundness</text>
+<text x="252.4" y="326.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">Verifier</text>
+<text x="328" y="326.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">accepts</text>
+<text x="395.2" y="326.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">=&gt;</text>
+<text x="420.4" y="326.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">knows</text>
+<text x="470.8" y="326.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">Prover.x</text>
+<text x="554.8" y="326.5" fill="#8b949e" textLength="344.4" lengthAdjust="spacingAndGlyphs">examples/goals/unsound_no_challenge.mb:27</text>
+<rect x="88" y="332" width="1.2" height="20" fill="#ff7b72"/>
+<text x="101.2" y="346.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="134.8" y="346.5" fill="#e6edf3" textLength="75.6" lengthAdjust="spacingAndGlyphs">challenge</text>
+<text x="218.8" y="346.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">is</text>
+<text x="244" y="346.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">known</text>
+<text x="294.4" y="346.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">before</text>
+<text x="353.2" y="346.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="386.8" y="346.5" fill="#e6edf3" textLength="92.4" lengthAdjust="spacingAndGlyphs">commitment,</text>
+<text x="487.6" y="346.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">so</text>
+<text x="512.8" y="346.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">a</text>
+<text x="529.6" y="346.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">forger</text>
+<text x="588.4" y="346.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">makes</text>
+<text x="638.8" y="346.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">Verifier</text>
+<text x="714.4" y="346.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">accept</text>
+<text x="773.2" y="346.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">without</text>
+<rect x="88" y="352" width="1.2" height="20" fill="#ff7b72"/>
+<text x="101.2" y="366.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">knowing</text>
+<text x="168.4" y="366.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">Prover.x</text>
+<text x="244" y="366.5" fill="#e6edf3" textLength="84" lengthAdjust="spacingAndGlyphs">(confirmed</text>
+<text x="336.4" y="366.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">against</text>
+<text x="403.6" y="366.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">concrete</text>
+<text x="479.2" y="366.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">values)</text>
+<text x="84.4" y="386.5" fill="#8b949e" textLength="50.4" lengthAdjust="spacingAndGlyphs">replay</text>
+<text x="101.2" y="406.5" fill="#3fb950" textLength="75.6" lengthAdjust="spacingAndGlyphs">confirmed</text>
+<text x="185.2" y="406.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">on</text>
+<text x="210.4" y="406.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">vm-isa-2</text>
+<text x="290.2" y="406.5" fill="#8b949e" text-anchor="middle">·</text>
+<text x="302.8" y="406.5" fill="#8b949e" textLength="67.2" lengthAdjust="spacingAndGlyphs">artifact</text>
+<text x="378.4" y="406.5" fill="#8b949e" textLength="67.2" lengthAdjust="spacingAndGlyphs">f603f456</text>
+<text x="449.8" y="406.5" fill="#8b949e" text-anchor="middle">…</text>
+<text x="454" y="406.5" fill="#8b949e" textLength="33.6" lengthAdjust="spacingAndGlyphs">5e67</text>
+<text x="500.2" y="406.5" fill="#8b949e" text-anchor="middle">·</text>
+<text x="512.8" y="406.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">gas</text>
+<text x="546.4" y="406.5" fill="#8b949e" textLength="75.6" lengthAdjust="spacingAndGlyphs">1,592,129</text>
+<rect x="159" y="416" width="1.1" height="12" fill="#e6edf3"/>
+<rect x="160" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="168.4" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="176.8" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="185.2" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="193.6" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="202" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="210.4" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="218.8" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="227.2" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="235.6" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="244" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="252.4" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="260.8" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="269.2" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="277.6" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="286" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="294.4" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="302.8" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="311.2" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="319.6" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="328" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="336.4" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="344.8" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="353.2" y="416" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="361.6" y="416" width="1.4" height="12" fill="#e6edf3"/>
+<text x="101.2" y="426.5" fill="#e6edf3" textLength="42" lengthAdjust="spacingAndGlyphs">setup</text>
+<text x="378.4" y="426.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">1592129</text>
+<text x="84.4" y="446.5" fill="#8b949e" textLength="67.2" lengthAdjust="spacingAndGlyphs">attacker</text>
+<text x="160" y="446.5" fill="#8b949e" textLength="58.8" lengthAdjust="spacingAndGlyphs">derives</text>
+<text x="101.2" y="466.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">s'</text>
+<text x="126.4" y="466.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">=</text>
+<text x="143.2" y="466.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="101.2" y="486.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">R'</text>
+<text x="126.4" y="486.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">=</text>
+<text x="143.2" y="486.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">-7*X</text>
+<text x="84.4" y="506.5" fill="#8b949e" textLength="42" lengthAdjust="spacingAndGlyphs">trace</text>
+<text x="118" y="526.5" fill="#e6edf3" font-weight="700" textLength="50.4" lengthAdjust="spacingAndGlyphs">Prover</text>
+<text x="202" y="526.5" fill="#e6edf3" font-weight="700" textLength="67.2" lengthAdjust="spacingAndGlyphs">Verifier</text>
+<text x="294.4" y="526.5" fill="#e6edf3" font-weight="700" textLength="67.2" lengthAdjust="spacingAndGlyphs">attacker</text>
+<rect x="146.8" y="532" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="239.2" y="532" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="331.6" y="532" width="1.2" height="20" fill="#e6edf3"/>
+<text x="353.2" y="546.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">session</text>
+<text x="420.4" y="546.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="437.2" y="546.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">[prove]</text>
+<rect x="146.8" y="552" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="151.6" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="160" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="168.4" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="176.8" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="185.2" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="193.6" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="202" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="210.4" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="218.8" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="227.2" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="239.2" y="552" width="1.2" height="20" fill="#ff7b72"/>
+<rect x="235.6" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="244" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="252.4" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="260.8" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="269.2" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="277.6" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="286" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="294.4" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="302.8" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="311.2" y="561.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="331.6" y="552" width="1.2" height="20" fill="#e6edf3"/>
+<text x="323.8" y="566.5" fill="#ff7b72" text-anchor="middle">▶</text>
+<text x="353.2" y="566.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">R,</text>
+<text x="378.4" y="566.5" fill="#e6edf3" textLength="92.4" lengthAdjust="spacingAndGlyphs">intercepted</text>
+<rect x="146.8" y="572" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="239.2" y="572" width="1.2" height="20" fill="#e6edf3"/>
+<text x="332.2" y="586.5" fill="#ff7b72" text-anchor="middle">◆</text>
+<text x="353.2" y="586.5" fill="#ff7b72" textLength="16.8" lengthAdjust="spacingAndGlyphs">R'</text>
+<text x="378.4" y="586.5" fill="#ff7b72" textLength="8.4" lengthAdjust="spacingAndGlyphs">=</text>
+<text x="395.2" y="586.5" fill="#ff7b72" textLength="33.6" lengthAdjust="spacingAndGlyphs">-7*X</text>
+<rect x="146.8" y="592" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="239.2" y="592" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="252.4" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="260.8" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="269.2" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="277.6" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="286" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="294.4" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="302.8" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="311.2" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="319.6" y="601.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="331.6" y="592" width="1.2" height="20" fill="#e6edf3"/>
+<text x="248.2" y="606.5" fill="#ff7b72" text-anchor="middle">◀</text>
+<text x="353.2" y="606.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">R'</text>
+<rect x="146.8" y="612" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="151.6" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="160" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="168.4" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="176.8" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="185.2" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="193.6" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="202" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="210.4" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="218.8" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="227.2" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="239.2" y="612" width="1.2" height="20" fill="#ff7b72"/>
+<rect x="235.6" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="244" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="252.4" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="260.8" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="269.2" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="277.6" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="286" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="294.4" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="302.8" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="311.2" y="621.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="331.6" y="612" width="1.2" height="20" fill="#e6edf3"/>
+<text x="323.8" y="626.5" fill="#ff7b72" text-anchor="middle">▶</text>
+<text x="353.2" y="626.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">s,</text>
+<text x="378.4" y="626.5" fill="#e6edf3" textLength="92.4" lengthAdjust="spacingAndGlyphs">intercepted</text>
+<rect x="146.8" y="632" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="239.2" y="632" width="1.2" height="20" fill="#e6edf3"/>
+<text x="332.2" y="646.5" fill="#ff7b72" text-anchor="middle">◆</text>
+<text x="353.2" y="646.5" fill="#ff7b72" textLength="16.8" lengthAdjust="spacingAndGlyphs">s'</text>
+<text x="378.4" y="646.5" fill="#ff7b72" textLength="8.4" lengthAdjust="spacingAndGlyphs">=</text>
+<text x="395.2" y="646.5" fill="#ff7b72" textLength="109.2" lengthAdjust="spacingAndGlyphs">zero/identity</text>
+<rect x="146.8" y="652" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="239.2" y="652" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="252.4" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="260.8" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="269.2" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="277.6" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="286" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="294.4" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="302.8" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="311.2" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="319.6" y="661.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="331.6" y="652" width="1.2" height="20" fill="#e6edf3"/>
+<text x="248.2" y="666.5" fill="#ff7b72" text-anchor="middle">◀</text>
+<text x="353.2" y="666.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">s'</text>
+<rect x="146.8" y="672" width="1.2" height="20" fill="#e6edf3"/>
+<rect x="331.6" y="672" width="1.2" height="20" fill="#e6edf3"/>
+<text x="239.8" y="686.5" fill="#ff7b72" font-weight="700" text-anchor="middle">★</text>
+<text x="353.2" y="686.5" fill="#ff7b72" font-weight="700" textLength="67.2" lengthAdjust="spacingAndGlyphs">Verifier</text>
+<text x="428.8" y="686.5" fill="#ff7b72" font-weight="700" textLength="58.8" lengthAdjust="spacingAndGlyphs">accepts</text>
+<text x="496" y="686.5" fill="#ff7b72" font-weight="700" textLength="16.8" lengthAdjust="spacingAndGlyphs">in</text>
+<text x="521.2" y="686.5" fill="#ff7b72" font-weight="700" textLength="58.8" lengthAdjust="spacingAndGlyphs">session</text>
+<text x="588.4" y="686.5" fill="#ff7b72" font-weight="700" textLength="16.8" lengthAdjust="spacingAndGlyphs">0,</text>
+<text x="613.6" y="686.5" fill="#ff7b72" font-weight="700" textLength="33.6" lengthAdjust="spacingAndGlyphs">with</text>
+<text x="655.6" y="686.5" fill="#ff7b72" font-weight="700" textLength="16.8" lengthAdjust="spacingAndGlyphs">no</text>
+<text x="680.8" y="686.5" fill="#ff7b72" font-weight="700" textLength="25.2" lengthAdjust="spacingAndGlyphs">one</text>
+<text x="714.4" y="686.5" fill="#ff7b72" font-weight="700" textLength="58.8" lengthAdjust="spacingAndGlyphs">knowing</text>
+<text x="781.6" y="686.5" fill="#ff7b72" font-weight="700" textLength="25.2" lengthAdjust="spacingAndGlyphs">the</text>
+<text x="815.2" y="686.5" fill="#ff7b72" font-weight="700" textLength="58.8" lengthAdjust="spacingAndGlyphs">witness</text>
+<text x="50.8" y="726.5" fill="#8b949e" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="67.6" y="726.5" fill="#8b949e" textLength="42" lengthAdjust="spacingAndGlyphs">holds</text>
+<text x="122.2" y="726.5" fill="#8b949e" text-anchor="middle">·</text>
+<text x="134.8" y="726.5" fill="#ff7b72" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="151.6" y="726.5" fill="#ff7b72" textLength="67.2" lengthAdjust="spacingAndGlyphs">violated</text>
+<text x="231.4" y="726.5" fill="#8b949e" text-anchor="middle">·</text>
+<text x="244" y="726.5" fill="#8b949e" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="260.8" y="726.5" fill="#8b949e" textLength="58.8" lengthAdjust="spacingAndGlyphs">unknown</text>
+<text x="336.4" y="726.5" fill="#8b949e" textLength="16.8" lengthAdjust="spacingAndGlyphs">in</text>
+<text x="361.6" y="726.5" fill="#8b949e" textLength="33.6" lengthAdjust="spacingAndGlyphs">0.1s</text>
+<rect x="134.8" y="741.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<rect x="143.2" y="741.4" width="8.7" height="1.2" fill="#ff7b72"/>
+<text x="50.8" y="746.5" fill="#8b949e" textLength="50.4" lengthAdjust="spacingAndGlyphs">legend</text>
+<text x="155.8" y="746.5" fill="#ff7b72" text-anchor="middle">▶</text>
+<text x="168.4" y="746.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">attacker</text>
+<text x="244" y="746.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">action</text>
+<text x="307" y="746.5" fill="#e6edf3" text-anchor="middle">·</text>
+<text x="323.8" y="746.5" fill="#ff7b72" text-anchor="middle">◆</text>
+<text x="336.4" y="746.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">attacker</text>
+<text x="412" y="746.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">computes</text>
+<text x="491.8" y="746.5" fill="#e6edf3" text-anchor="middle">·</text>
+<text x="508.6" y="746.5" fill="#ff7b72" text-anchor="middle">✕</text>
+<text x="521.2" y="746.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">dropped</text>
+<text x="592.6" y="746.5" fill="#e6edf3" text-anchor="middle">·</text>
+<text x="609.4" y="746.5" fill="#ff7b72" font-weight="700" text-anchor="middle">★</text>
+<text x="622" y="746.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">wrongly</text>
+<text x="689.2" y="746.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">accepted</text>
+<text x="50.8" y="766.5" fill="#8b949e" textLength="42" lengthAdjust="spacingAndGlyphs">rerun</text>
+<text x="134.8" y="766.5" fill="#8b949e" textLength="67.2" lengthAdjust="spacingAndGlyphs">milkybar</text>
+<text x="210.4" y="766.5" fill="#8b949e" textLength="33.6" lengthAdjust="spacingAndGlyphs">scan</text>
+<text x="252.4" y="766.5" fill="#8b949e" textLength="319.2" lengthAdjust="spacingAndGlyphs">examples/goals/unsound_no_challenge.mb</text>
+<text x="580" y="766.5" fill="#8b949e" textLength="50.4" lengthAdjust="spacingAndGlyphs">--seed</text>
+<text x="638.8" y="766.5" fill="#8b949e" textLength="554.4" lengthAdjust="spacingAndGlyphs">0x8d9470202d3c82bcb34c49d6edd215e516929472359fd667ff60b2998c6653ea</text>
+</g>
+</svg>
