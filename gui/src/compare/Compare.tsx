@@ -45,7 +45,9 @@ function PartRow({ line }: { line: PartLine }) {
   })}</th><Both line={line} /></tr>;
 }
 
-const Lines = ({ step }: { step: Step }) => step.lines.map((line, n) => line.kind === 'check' ? <CheckRow key={n} line={line} /> : line.kind === 'part' ? <PartRow key={n} line={line} /> : <ValueRow key={n} line={line} />);
+/** A loop can give thousands of lines. The answer of an assertion is the last, so it always stays. */
+const MOST = 120;
+const Lines = ({ step: { lines } }: { step: Step }) => lines.map((line, n) => n >= MOST && n < lines.length - 1 ? n === MOST && <tr key={n}><td colSpan={4}>{(lines.length - 1 - MOST).toLocaleString('en-US')} more lines are not shown.</td></tr> : line.kind === 'check' ? <CheckRow key={n} line={line} /> : line.kind === 'part' ? <PartRow key={n} line={line} /> : <ValueRow key={n} line={line} />);
 
 /** The line of the source at which a stop happens, if there is one. */
 function placeOf(t: Trace, stop: Stop): string {

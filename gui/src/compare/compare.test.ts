@@ -39,7 +39,7 @@ test('a long value starts near its first difference', () => {
 test('the expressions of an assertion stand between its values and its answer', () => {
   const t = structuredClone(schnorr), c = t.cases.find(c => c.moves?.length === 1 && c.moves[0]!.name === 's' && c.moves[0]!.move === 'alter')!;
   const at = (text: string) => { const start = t.files[0]!.text!.indexOf(text); return { file: 0, line: 37, start, end: start + text.length }; };
-  for (const [run, hex] of [[c.run, 'aa'], [c.honest, 'bb']] as const) t.runs[run]!.sessions[0]!.entries.at(-1)!.computed = [{ span: at('s * G'), type: 'Point', secret: false, value: { hex } }, { span: at('c * X'), type: 'Point', secret: false, value: { hex: 'cc' } }];
+  for (const [run, hex] of [[c.run, 'aa'], [c.honest, 'bb']] as const) t.runs[run]!.sessions[0]!.entries.at(-1)!.computed = { total: 2, operations: [{ span: at('s * G'), type: 'Point', secret: false, round: 0, value: { hex } }, { span: at('c * X'), type: 'Point', secret: false, round: 0, value: { hex: 'cc' } }] };
   const { lines } = stepAt(t, playOf(t, c.run, 0), playOf(t, c.honest, 0), 5);
   assert.deepEqual(lines.slice(4).map(l => [l.kind === 'part' ? sourceOf(t, l.span) : l.kind, l.same]), [['s * G', false], ['c * X', true], ['check', false]]);
 });

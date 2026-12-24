@@ -1,2 +1,3 @@
 .tseg .lb { right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track:focus-visible { outline-offset: 5px; border-radius: 6px; }
+.zoom .who { overflow: hidden; text-overflow: ellipsis; } .zoom .blocks { height: 30px; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; } .blk { flex-shrink: 0; } .blk .nm { display: block; overflow: hidden; text-overflow: ellipsis; } .blk.tight .nm { visibility: hidden; }

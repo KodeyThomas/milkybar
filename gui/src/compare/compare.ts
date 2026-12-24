@@ -30,18 +30,15 @@ const checkLine = (check: number, reference: Play, play: Play): CheckLine => {
   return { kind: 'check', check, honest, here, same: honest === here };
 };
 
-/** What the expressions of some entries gave, by place. One that ran several times has a line for each. */
+/** What the expressions of some entries gave, by place and round. */
 function given(entries: Entry[], sides: Session['sides'][number] | undefined) {
-  const out = new Map<string, { role: number | null; span: Span; value: Value }>();
-  const all = entries.flatMap(e => (e.computed ?? []).map(c => ({ ...c, role: e.role })));
-  const seen = new Set(all.map(c => `${c.span.file}:${c.span.start}:${c.span.end}`)), role = entries[0]?.role ?? null;
-  const more = (sides?.parts ?? []).flatMap(p => p.sides.flatMap(s => s.value && !seen.has(`${s.span.file}:${s.span.start}:${s.span.end}`) ? [{ span: s.span, value: s.value, role }] : []));
-  for (const { span, value, role } of [...all, ...more]) {
-    if (span.start === null) continue;
-    let nth = 0, key = '';
-    do key = `${span.file}:${span.start}:${span.end}#${nth++}`; while (out.has(key));
-    out.set(key, { role, span, value });
-  }
+  const out = new Map<string, { role: number | null; span: Span; value: Value }>(), role = entries[0]?.role ?? null;
+  const add = (role: number | null, span: Span, round: number, value: Value | null) => {
+    const key = `${role}:${span.file}:${span.start}:${span.end}#${round}`;
+    if (value && span.start !== null && !out.has(key)) out.set(key, { role, span, value });
+  };
+  for (const e of entries) for (const c of e.computed?.operations ?? []) add(e.role, c.span, c.round, c.value);
+  for (const { round, parts } of sides?.evaluations ?? []) for (const p of parts) for (const s of p.sides) add(role, s.span, round, s.value);
   return out;
 }
 
