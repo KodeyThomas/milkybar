@@ -22,7 +22,8 @@ jobs:
               T="--lib --test scan_cli --test false_holds_vm --test setup --test deep_types --test nesting --test check_time --test frontend_smoke --test preview_goals --test generics --test modules --test preview_resolution --test saved_trees --test plan --test field"
               bash .scratch-build/round.sh "$T" "all()" 3 base:: ltooff::ltooff dynload:dynload: dynlto:dynload:ltooff
           - name: full
-            run: bash .scratch-build/round.sh "--tests" none 1 base:: dynload:dynload: merged:merge: both:"merge dynload" bothlto:"merge dynload":ltooff
+            run: |
+              bash .scratch-build/round.sh "--tests" none 1 base:: dynload:dynload: merged:merge: both:"merge dynload" bothlto:"merge dynload":ltooff
           - name: dev
             run: bash .scratch-build/dev.sh
     steps:
