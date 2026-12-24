@@ -1,0 +1,36 @@
+name: Scratch type lint
+
+on:
+  push:
+    branches: [scratch/type-lint]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-type-lint
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: width
+            ref: f65292e36b65e5488cb8539a9034d97fe5c5ba06
+          - name: helpers
+            ref: 400553d6e00cef15a6bb24d0354614afd046115d
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked -p milkybar-lang --test wide_types --test deep_types
+      - run: cargo test --release --locked -p milkybar-cli --test wide_types_cli --test deep_types_cli
