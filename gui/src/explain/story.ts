@@ -1,5 +1,5 @@
 import type { Trace } from '../trace/format.ts';
-import { actionWords, capital, changed, goalKind, groupOf, lineOf, marked, nameOf, receiverRole, rejecters, senderRole, sentName, type Play, type Stop } from '../state/model.ts';
+import { actionWords, capital, changed, goalKind, groupOf, lineOf, marked, nameOf, receiverRole, rejecters, senderRole, sentName, untouched, type Play, type Stop } from '../state/model.ts';
 
 export interface Part { title?: string; text: string[] }
 export interface Story { head: string; parts: Part[] }
@@ -36,6 +36,10 @@ export function stepStory(t: Trace, play: Play, stop: Stop): Story {
   }
 }
 
+/** What the word `forward` in a goal means. */
+const LATER = 'This goal asks whether the value stays secret when everything that the roles declare leaks later. It does not.';
+const later = ({ text }: { text: string }) => goalKind(text) === 'forward secrecy';
+
 const did = (t: Trace, play: Play) => changed(play.session).map(x => actionWords(t, x.message, x.action).done);
 
 function endings(t: Trace, play: Play): string[] {
@@ -59,15 +63,17 @@ export function endStory(t: Trace, n: number, play: Play): Story {
   const { goals, moves } = t.cases[n]!, attacker = did(t, play), ends = endings(t, play), first = attacker.length ? [`The attacker ${list(attacker)}.`] : [];
   switch (groupOf(t, n)) {
     case 'attack': {
-      const parts: Part[] = [{ title: 'What the attacker did', text: first.length ? first : ['Nothing in this session.'] }];
+      const still = untouched(t, n);
+      const parts: Part[] = [{ title: 'What the attacker did', text: first.length ? first : [still ? 'It changed no message. It only read what the roles sent.' : 'Nothing in this session.'] }];
       if (ends.length) parts.push({ text: ends });
       for (const g of goals) {
         const goal = t.goals[g]!;
-        parts.push({ title: `The goal on ${lineOf(goal.span)}`, text: [`${goal.text}.`] });
+        parts.push({ title: `The goal on ${lineOf(goal.span)}`, text: [`${goal.text}.`, ...later(goal) ? [LATER] : []] });
         parts.push({ title: 'What scan found', text: [goal.reason ? capital(`${goal.reason}.`) : 'This file leaves out the reason that scan gives.'] });
         if (goal.replay) parts.push({ title: 'On the VM', text: [goal.replay.status === 'confirmed' ? 'The attack was replayed on the VM and confirmed.' : `The replay is ${goal.replay.status.replace('_', ' ')}${goal.replay.detail ? `: ${goal.replay.detail}` : ''}.`] });
       }
-      return { head: `This run breaks ${list(goals.map(g => goalKind(t.goals[g]!.text)))}`, parts };
+      const broken = t.goals[goals[0]!]!;
+      return { head: still && later(broken) ? `${broken.text.split(' ')[1]} does not survive a later leak` : `This run breaks ${list(goals.map(g => goalKind(t.goals[g]!.text)))}`, parts };
     }
     case 'rejected': return { head: `${list(rejecters(t, play.session)) || 'A role'} ${moves ? 'caught the change' : 'rejects'}`, parts: [{ text: [...first, ...ends] }] };
     case 'waiting': return { head: `${list(play.session.outcomes.flatMap((o, r) => o.result === 'waiting' ? [t.roles[r]!] : []))} never finished`, parts: [{ text: [...first, ...ends] }] };

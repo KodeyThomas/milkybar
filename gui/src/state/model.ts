@@ -140,7 +140,12 @@ export function rejecters(t: Trace, session: Session) {
 export const marked = (name: string) => `\u0001${name}\u0001`;
 export const plain = (text: string) => text.replaceAll('\u0001', '');
 
-export const goalKind = (text: string) => (text.split(' ', 1)[0] ?? '').replace('_', ' ');
+/** What a goal is about, in a word or two. A `forward` goal lets the secrets of the roles leak afterwards. */
+export function goalKind(text: string): string {
+  const [kind = '', , when] = text.split(' ');
+  return kind === 'secrecy' && when === 'forward' ? 'forward secrecy' : kind === 'secrecy' && when === 'healing' ? 'secrecy after healing' : kind.replace('_', ' ');
+}
+export const untouched = (t: Trace, n: number) => t.runs[t.cases[n]!.run]!.sessions.every(s => !changed(s).length);
 export const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
 export function verdictOf(t: Trace, n: number): { text: string; tone: Tone; short: string } {
@@ -193,7 +198,7 @@ export function markedTitle(t: Trace, n: number): string {
     const words = actionWords(t, x.message, x.action), key = words.verb + words.object;
     if (!seen.has(key)) { seen.add(key); said.push(words); }
   }
-  if (!said.length) return t.cases[n]!.goals.length ? 'Listen only' : 'Honest run';
+  if (!said.length) return t.cases[n]!.goals.length ? 'No message changed' : 'Honest run';
   return capital(said.map((w, i) => i && said[i - 1]!.verb === w.verb ? w.object : `${w.verb} ${w.object}`).join(', '));
 }
 

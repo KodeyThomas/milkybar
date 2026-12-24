@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from '../trace/format.ts';
+import { endStory } from '../explain/story.ts';
 import { inksOf, keptSecret, keysOf, listed, playOf, rowsOf, sentName, titleOf, verdictOf } from './model.ts';
 import { initial, reduce, type Act, type State } from './store.ts';
 
@@ -41,6 +42,15 @@ test('the switches lead to the attack, and to the case without its last change',
   const without = after(schnorr, { do: 'move', name: 's', to: 'deliver' });
   assert.equal(titleOf(schnorr, without.case), 'Add G to R');
   assert.equal(reduce(schnorr, without, { do: 'move', name: 's', to: 'alter' }).case, start.case);
+});
+
+test('an attack that changes nothing does not look like listening alone', () => {
+  const t = read('diffie_hellman'), n = t.cases.findIndex(c => c.moves === null && t.goals[c.goals[0]!]!.text.endsWith(' forward'));
+  assert.deepEqual([titleOf(t, n), verdictOf(t, n).text], ['No message changed', 'Forward secrecy violated']);
+  const { head, parts } = endStory(t, n, playOf(t, t.cases[n]!.run, 0)), said = parts.flatMap(p => p.text).join(' ');
+  assert.equal(head, 'Alice.shared_a does not survive a later leak');
+  assert.match(said, /changed no message.*leaks later/s);
+  assert.doesNotMatch(said, /Nothing in this session/);
 });
 
 test('dropping a message lets go of a change to one that is then never sent', () => {
