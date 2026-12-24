@@ -190,14 +190,24 @@ fn nested((_, before, open, core, close, after): Nest, count: usize) -> String {
     format!("{before}{open}{core}{close}{after}")
 }
 
+/// Runs `test` on the 2 MiB that the thread of a test usually has. A debug build needs more at the
+/// limit of nesting, and gets the 8 MiB that the main thread of a command has.
+fn on_test_stack(test: fn()) {
+    let mebibytes = if cfg!(debug_assertions) { 8 } else { 2 };
+    let thread = std::thread::Builder::new().stack_size(mebibytes << 20);
+    thread.spawn(test).unwrap().join().expect("the test passes");
+}
+
 #[test]
 fn nesting_has_a_limit_in_every_part_of_a_type() {
-    for nest in NESTS {
-        let read = |count: usize| scanned(&nested(nest, count)).type_prefix(0);
-        let (shallow, deep) = counts(nest).into_inner();
-        assert!(read(shallow).is_ok(), "{nest:?}: {:?}", read(shallow));
-        assert_eq!(read(deep).unwrap_err().code, codes::TOO_DEEP, "{nest:?}");
-    }
+    on_test_stack(|| {
+        for nest in NESTS {
+            let read = |count: usize| scanned(&nested(nest, count)).type_prefix(0);
+            let (shallow, deep) = counts(nest).into_inner();
+            assert!(read(shallow).is_ok(), "{nest:?}: {:?}", read(shallow));
+            assert_eq!(read(deep).unwrap_err().code, codes::TOO_DEEP, "{nest:?}");
+        }
+    });
 }
 
 #[test]
