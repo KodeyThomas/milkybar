@@ -112,10 +112,14 @@ test('100,000 instructions step, play, search and scroll without a stutter', asy
     console.log(`${browserName}, ${name}: 95% of ${all.length} frames within ${usual.toFixed(0)} ms, the slowest ${worst.toFixed(0)} ms`);
     return { usual, worst };
   };
-  // The machine of a CI run can draw slowly by itself. The size of the code must not add to that.
+  // Size must not cost anything in any browser. How fast the page is by itself, Chromium tells: WebKit draws in software on CI.
   const small = await frames('small', fixture(), 'of'), large = await frames('large', trace, 'of 25,000');
   expect(large.usual).toBeLessThan(Math.max(34, small.usual * 1.5));
   expect(large.worst).toBeLessThan(Math.max(200, small.worst * 2));
+  if (browserName === 'chromium') {
+    expect(large.usual).toBeLessThan(34);
+    expect(large.worst).toBeLessThan(200);
+  }
 });
 
 test('an export without paths says so in the code view', async ({ page: tab }) => {
