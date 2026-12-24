@@ -1,30 +1,7 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
-
-/** Pages that `milkybar debug` wrote, if PAGES names their directory, or else pages with the fixtures. */
-const given = process.env['PAGES'], pages = resolve(given ?? `../target/gui/test-${process.env['TEST_WORKER_INDEX'] ?? 'list'}`);
-const page = (name: string) => join(pages, `${name}.html`);
-const make = (name: string, trace: string) => {
-  mkdirSync(pages, { recursive: true });
-  const json = join(pages, `${name}.json`);
-  writeFileSync(json, trace);
-  execFileSync(process.execPath, ['build.mjs', json, page(name)]);
-};
-if (!given) for (const name of ['schnorr', 'signed_dh']) make(name, readFileSync(`fixtures/${name}.json`, 'utf8'));
-const names = readdirSync(pages).flatMap(f => f.endsWith('.html') && !f.startsWith('hostile') ? [f.slice(0, -5)] : []);
-
-async function open(tab: Page, name: string) {
-  const wrong: string[] = [], file = pathToFileURL(page(name)).href;
-  tab.on('request', r => { if (r.url() !== file && !r.url().startsWith('data:')) wrong.push(r.url()); });
-  tab.on('pageerror', e => wrong.push(e.message));
-  tab.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') wrong.push(m.text()); });
-  await tab.goto(file);
-  await expect(tab.locator('.msgs')).toBeVisible();
-  return wrong;
-}
+import { expect, test } from '@playwright/test';
+import { given, make, names, open, page } from './pages.ts';
 
 for (const name of names) {
   test(`${name}: every case and step shows without an error or a request`, async ({ page: tab }) => {
