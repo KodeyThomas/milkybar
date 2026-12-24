@@ -42,7 +42,7 @@ The [manifest](../../lib/lang/manifest.txt) lists 42 modules. About half of thei
 - **Errors take five forms:** `Option`, `Result`, `Checked`, structures with an `ok` field, and an empty buffer.
 - **One form is ambiguous.** `dec` of `chacha20_poly1305` returns an empty buffer for a failed check and also for a valid empty message. The declared `aead` is not affected, since its plaintext always starts with a type byte ([Y8](SPEC.md#declared-primitives)).
 - **Small helpers are copied.** Conversion from `[u8; 32]` to `bytes` exists in `hmac_sha256` and in `mb_wire`. `eq32` exists in `ed25519` and in `keccak`.
-- **Evidence is uneven.** See [below](#what-is-known-about-a-module).
+- **Evidence is uneven.** See the [table](14b-library-reference.md#what-the-tests-show) and its [gaps](#gaps-in-the-evidence).
 
 ## Possible layout
 
@@ -75,7 +75,7 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | **2K9** Testing | P1 | No shared laws or fixtures | Functions that state the laws of each trait, and fixed test inputs | 2K1. 2G6 for wider inputs. |
 | **2K10** Iterators | P2 | Loops use an index | Perhaps a bounded iterator trait, if it beats `for` in two real programs | 2K3, [blockers](#language-blockers) |
 | **2K11** API reference | P1 | [Signatures](14d-library-api.md) are generated. Limits are still prose in one long file. | A description and an example that CI runs for each item of that page | 2K1 |
-| **2K12** Conformance suite | P0 | Modules are checked by different scripts and tests, or by their own tests only | One table and one run for every public module | 2K1 |
+| **2K12** Conformance suite | P0 | The [table](14b-library-reference.md#what-the-tests-show) is done. Different scripts and tests still check the modules, some only by their own tests. | One run for every public module, and the [gaps](#gaps-in-the-evidence) closed | 2K1 |
 
 ### Examples and acceptance
 
@@ -94,27 +94,15 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | 2K11 | A reader finds the errors of `Rational::div` without opening the source | The page is regenerated in CI and differs in nothing. Every public item has a description and an example. |
 | 2K12 | A maintainer sees which evidence supports `hkdf_sha256` | Each public module has a filled row. A missing result reads "none" and is never left out. |
 
-## What is known about a module
+## Gaps in the evidence
 
-These are separate facts. None of them follows from another, and no library module is formally verified.
+The [library policy](14b-library-reference.md#library-policy) and the [evidence for each module](14b-library-reference.md#what-the-tests-show) are in the library reference. These gaps are left for 2K12:
 
-| Status | Means | Does not mean |
-|---|---|---|
-| **Executable** | It runs on the interpreter, on the VM or on both, within a stated budget | Its results are right |
-| **Engines agree** | Both give the same results, errors and traps on the tested inputs ([V3](SPEC.md#execution)) | Both are right |
-| **Checked against a reference** | It matches published vectors or an independent implementation | Every input was tried |
-| **Exhaustive** | A property ran on every input of the named finite domain | It holds for larger domains |
-| **Secret-safe** | No secret reaches a branch or an address, as the checker reports or as traces show | The hardware leaks nothing |
-| **Known to `scan`** | The engine has a model of it | A protocol that uses it is secure |
-
-Evidence today, read from the repository:
-
-| Modules | Reference | Gap for 2K12 |
-|---|---|---|
-| `keccak`, `ristretto255`, `ed25519`, `secp256k1`, the protocol adapters | [Pinned vectors](../../conformance/README.md) from NIST, XKCP and RFC 9496, and generated ones from independent crates | — |
-| `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | RFC 8032, BIP 340 and Wycheproof files | — |
-| `sha256`, `sha512`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Published examples inside each module's own tests | No pinned external file. Add larger sets with invalid inputs. |
-| `linear`, `polynomial`, `quotient`, `binary`, `rational`, `residue`, `curve`, `encoding` | [Rust tests](../../crates/milkybar-proto/tests) on both engines, many against separately computed results | [check-lower-libs.sh](../../scripts/check-lower-libs.sh) leaves out `unified/`, so they have no pinned gas |
+| Modules | Gap |
+|---|---|
+| `sha256`, `sha512`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | No pinned external file. Add larger sets with invalid inputs. |
+| `algebra`, `linear`, `encoding`, `collections/count` | Expected values written by hand, not by an independent implementation |
+| Everything in `unified/` | [check-lower-libs.sh](../../scripts/check-lower-libs.sh) leaves it out, so it has no pinned gas |
 
 Two limits belong next to any example:
 
