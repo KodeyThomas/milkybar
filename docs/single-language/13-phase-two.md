@@ -45,9 +45,9 @@ These belong to R7 or R8. None is a Phase 2 feature.
 
 | Work | Stage |
 |---|---|
-| Close the open boxes of the [release criteria](10-release.md), including the notice about undecided goals (2I1) | R8 |
+| Close the open boxes of the [release criteria](10-release.md) | R8 |
 
-[#488](https://github.com/KodeyThomas/milkybar/pull/488) has restored the warnings for [unused imports and items](12a-known-limitations.md#unused-imports-and-items).
+[#488](https://github.com/KodeyThomas/milkybar/pull/488) has restored the warnings for [unused imports and items](12a-known-limitations.md#unused-imports-and-items). [#564](https://github.com/KodeyThomas/milkybar/pull/564) has added the notice about undecided goals (2I1).
 
 A regression found on the way is a Phase 1 fix, even if a Phase 2 item would hide it.
 
@@ -57,9 +57,10 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 
 | Stage | Items | Size | Result for a user |
 |---|---|---|---|
-| **1 · Honest and visible** | 2I1 undecided goals | S | A clean `check` no longer looks like a security result |
+| **1 · Honest and visible** | 2I1 undecided goals (done) | S | A clean `check` no longer looks like a security result |
 | | 2H1 several sessions | S | `quota.mb` shows its third request being refused |
 | | 2F1 checks across members | S–M | "All members agree" can be written and checked after a run |
+| | 2G7 timing on hardware | S | Which operations keep their timing on a real processor is measured, not assumed |
 | | 2K1 library policy, 2K12 library evidence | S + M | An author knows which modules to use and what supports them |
 | | 2K2 `Option` and `Result`, 2K3 collections, 2K4 bytes | S + M + M | Examples stop defining `is_some`, `filled` and byte loops again |
 | | 2J2 expenses, 2J1 inclusion proof with its part of 2K6 | M each | Two complete programs show the language at its strongest |
@@ -86,7 +87,7 @@ Stage 1 needs no new analysis, so it cannot create a false `HOLDS`. Stage 2 can,
 
 ## Dependencies
 
-Everything waits for R7, R8 and the decisions below, except 2I1, which is a release fix.
+Everything waits for R7, R8 and the decisions below. 2I1 was a release fix and is done.
 
 ```text
 2H1 sessions ────────────────┐
@@ -109,7 +110,7 @@ Everything waits for R7, R8 and the decisions below, except 2I1, which is a rele
             └─► 2K9 testing, 2K11 API reference
 ```
 
-- **No predecessor:** 2I1, 2H1, 2E3, 2G1, 2G6, 2H4, 2K1 and 2J2.
+- **No predecessor:** 2H1, 2E3, 2G1, 2G6, 2G7, 2H4, 2K1 and 2J2.
 - **2K1 before other library work.** Names and errors are hard to change once people import them.
 - **2F2 before templates that sign or encrypt** in 2K7. The rest of 2K7 can go first.
 - **2G2 before 2G3.** Both change what the engine reads, and a real channel has ordinary code in it.
@@ -130,7 +131,7 @@ Everything waits for R7, R8 and the decisions below, except 2I1, which is a rele
 
 | # | Question | Recommendation | Affects |
 |---|---|---|---|
-| 1 | Is the missing notice about undecided goals a release fix? [S2](SPEC.md#status) says a goal is never silently discarded, but [O1](SPEC.md#outcomes) lists only properties as unchecked. | **Decided: yes, before signoff.** It is small and it can mislead people now. | 2I1 |
+| 1 | Is the missing notice about undecided goals a release fix? [S2](SPEC.md#status) says a goal is never silently discarded, but [O1](SPEC.md#outcomes) listed only properties as unchecked. | **Decided: yes, before signoff.** Done in [#564](https://github.com/KodeyThomas/milkybar/pull/564). | 2I1 |
 | 2 | May an event protocol have an unnamed `verify`? [H16](SPEC.md#accepting-runs) forbids it. | Yes, after a complete run only, reading committed fields | 2F1 |
 | 3 | May `scan` decide a goal that an unsupported construct cannot affect? [K2](SPEC.md#values-outside-the-engine-input) makes every goal `UNSUPPORTED`. | Yes, if the independence is computed and every doubt keeps `UNSUPPORTED` | 2G2 |
 | 4 | May a run continue after a rejected entry? [H9](SPEC.md#delivery-policies) stops it. | Only under a new, recorded policy. Today's behaviour stays the default. | 2F3 |
