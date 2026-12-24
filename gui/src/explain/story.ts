@@ -1,5 +1,5 @@
 import type { Trace } from '../trace/format.ts';
-import { actionWords, capital, changed, goalKind, groupOf, lineOf, marked, nameOf, receiverRole, rejecters, senderRole, sentName, untouched, type Play, type Stop } from '../state/model.ts';
+import { actionWords, busySession, capital, changed, goalKind, groupOf, lineOf, marked, nameOf, receiverRole, rejecters, senderRole, sentName, untouched, type Play, type Stop } from '../state/model.ts';
 
 export interface Part { title?: string; text: string[] }
 export interface Story { head: string; parts: Part[] }
@@ -64,7 +64,8 @@ export function endStory(t: Trace, n: number, play: Play): Story {
   switch (groupOf(t, n)) {
     case 'attack': {
       const still = untouched(t, n);
-      const parts: Part[] = [{ title: 'What the attacker did', text: first.length ? first : [still ? 'It changed no message. It only read what the roles sent.' : 'Nothing in this session.'] }];
+      const parts: Part[] = [{ title: 'What the attacker did', text: first.length ? first : [still ? 'It changed no message. It only read what the roles sent.' : `Nothing in this session. The attack is in session ${busySession(t, n)}.`] }];
+      if (t.runs[t.cases[n]!.run]!.draws !== t.runs[t.cases[0]!.run]!.draws) parts.push({ text: ['Scan recorded this attack with random values of its own, so its values are not those of the honest run in the list.'] });
       if (ends.length) parts.push({ text: ends });
       for (const g of goals) {
         const goal = t.goals[g]!;

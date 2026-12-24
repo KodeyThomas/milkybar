@@ -145,6 +145,11 @@ export function goalKind(text: string): string {
   const [kind = '', , when] = text.split(' ');
   return kind === 'secrecy' && when === 'forward' ? 'forward secrecy' : kind === 'secrecy' && when === 'healing' ? 'secrecy after healing' : kind.replace('_', ' ');
 }
+/** The first session in which the attacker did something, or null. */
+export function busySession(t: Trace, n: number): number | null {
+  const at = t.runs[t.cases[n]!.run]!.sessions.findIndex(s => changed(s).length);
+  return at < 0 ? null : at;
+}
 export const untouched = (t: Trace, n: number) => t.runs[t.cases[n]!.run]!.sessions.every(s => !changed(s).length);
 export const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
