@@ -499,8 +499,9 @@ A `Counter` is eight big-endian bytes in a state, in a buffer and on the wire, w
 A `state` binding has `Lifetime::Persistent`, and `Var::persistent` in the layout. An entry returns
 its whole new state only when it succeeds, so a rejected one changes no field. `Schedule::run_sessions`
 runs the setup once and copies the persistent fields from the end of each session into the start of
-the next one, as `milkybar-host` does for a record. `plan/updates.rs` refuses an entry
-that can `set` a field twice on one path.
+the next one, as `milkybar-host` does for a record. `Schedule::each_session` does the same and hands
+over each session when it ends. `plan/updates.rs` refuses an entry that can `set` a field twice on
+one path.
 
 In the engine input a `set` is a `LocalStmt::Set`. Inside a conditional or a loop its value is an
 opaque one that also depends on the conditions and on the old value. A field whose type the engine

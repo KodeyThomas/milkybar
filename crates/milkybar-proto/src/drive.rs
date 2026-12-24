@@ -193,11 +193,14 @@ pub fn run(
 
 pub type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
 
-struct Host<'h, 'e, 'd, S, B> {
-    exec: &'h mut Invoke<'e, S>,
-    malformed: &'h dyn Fn(usize) -> Stop<S>,
-    wanted: &'h dyn Fn(&S) -> Option<usize>,
-    draws: &'h mut Draws<'d, B>,
+/// What runs the entries of a schedule and tells what their stops mean.
+pub struct Host<'h, 'e, 'd, S, B> {
+    pub exec: &'h mut Invoke<'e, S>,
+    /// The stop of an entry that cannot read a message.
+    pub malformed: &'h dyn Fn(usize) -> Stop<S>,
+    /// The draw that an entry stopped to ask for.
+    pub wanted: &'h dyn Fn(&S) -> Option<usize>,
+    pub draws: &'h mut Draws<'d, B>,
 }
 
 pub struct Schedule<'a> {
@@ -235,8 +238,6 @@ impl Schedule<'_> {
         Ok(ran.pop().unwrap_or_default())
     }
 
-    /// Runs the setup once and then the steps and the verification of each session. A session
-    /// starts from the setup, with the persistent fields that the entries before it left.
     pub fn run_sessions<S: Clone, B: AsRef<[u8]>>(
         &self,
         sessions: usize,
@@ -246,6 +247,29 @@ impl Schedule<'_> {
         draws: &mut Draws<B>,
         network: &mut SessionNetwork,
     ) -> Result<Vec<Session<S>>, String> {
+        let mut host = Host {
+            exec,
+            malformed,
+            wanted,
+            draws,
+        };
+        let mut ran = Vec::with_capacity(sessions);
+        self.each_session(sessions, &mut host, network, &mut |session| {
+            ran.push(session);
+        })?;
+        Ok(ran)
+    }
+
+    /// Runs the setup once and then the steps and the verification of each session, which `ended`
+    /// takes before the next one starts. A session starts from the setup, with the persistent
+    /// fields that the entries before it left.
+    pub fn each_session<S: Clone, B: AsRef<[u8]>>(
+        &self,
+        sessions: usize,
+        host: &mut Host<S, B>,
+        network: &mut SessionNetwork,
+        ended: &mut dyn FnMut(Session<S>),
+    ) -> Result<(), String> {
         let n = self.roles.len();
         let mut setup = Session {
             states: vec![None; n],
@@ -266,30 +290,22 @@ impl Schedule<'_> {
         let (before, steps) = self.calls.split_at(steps);
         let mut drawn = Vec::new();
         let mut known = |message, sent: &[u8]| network(0, message, sent);
-        let mut host = Host {
-            exec,
-            malformed,
-            wanted,
-            draws,
-        };
-        self.play(before, &mut setup, &mut drawn, &mut host, &mut known)?;
+        self.play(before, &mut setup, &mut drawn, host, &mut known)?;
         let after_setup = drawn.len();
-        let mut ran: Vec<Session<S>> = Vec::with_capacity(sessions);
         for id in 0..sessions {
             let mut session = setup.clone();
-            if let Some(last) = ran.last() {
-                self.carry(last, &mut session);
-            }
             drawn.truncate(after_setup);
             let mut deliver = |message, sent: &[u8]| network(id, message, sent);
-            self.play(steps, &mut session, &mut drawn, &mut host, &mut deliver)?;
+            self.play(steps, &mut session, &mut drawn, host, &mut deliver)?;
             self.verify_all(&mut session, host.exec)?;
-            ran.push(session);
+            self.carry(&session, &mut setup);
+            ended(session);
         }
-        Ok(ran)
+        Ok(())
     }
 
-    /// Copies the persistent fields of every role from the end of one session to the next one.
+    /// Copies the persistent fields of every role from the end of a session to the setup, from
+    /// which the next one starts.
     fn carry<S>(&self, from: &Session<S>, to: &mut Session<S>) {
         let states = from.states.iter().zip(&mut to.states);
         for (role, states) in self.roles.iter().zip(states) {
