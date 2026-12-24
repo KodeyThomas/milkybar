@@ -1,0 +1,13 @@
+protocol Exchange {
+    group G = Ristretto255;
+    role Alice { secret a = random(Scalar); public A = a * G; }
+    role Bob { secret b = random(Scalar); public B = b * G; }
+    step one { Alice -> Bob: A; }
+    step two { Bob -> Alice: B; }
+    step three {
+        Alice { let k = hash("key", a * B); }
+        Bob { let k = hash("key", b * A); }
+    }
+    verify Bob { assert B == b * G; }
+    goal agreement Bob accepts with Alice on {k};
+}

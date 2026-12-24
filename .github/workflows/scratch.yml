@@ -1,0 +1,60 @@
+name: Scratch (hide secrets)
+on:
+  push:
+    branches: [scratch/r8-hide-secrets]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          save-if: false
+      - uses: taiki-e/install-action@nextest
+      - run: cargo clippy --locked -p milkybar-cli -p milkybar-lang --all-targets -- -D warnings
+      - if: always()
+        run: >-
+          cargo nextest run --release --locked --no-fail-fast -p milkybar-cli
+          -E 'not (binary(inline_protocols) | binary(frontend_smoke) | binary(confirm_vm) | binary(fuzz_cli))'
+      - if: always()
+        run: |
+          cargo build --release --locked -p milkybar-cli
+          scripts/check-preview.sh
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          save-if: false
+      - run: |
+          cargo build --release --locked -p milkybar-cli
+          cp target/release/milkybar /tmp/new
+          git checkout -q f1b7650d6e8d3ae6522847babdf829a8cecac455
+          cargo build --release --locked -p milkybar-cli
+          cp target/release/milkybar /tmp/old
+          git checkout -q "$GITHUB_SHA"
+          python3 scratch_sweep.py /tmp/old /tmp/new
+      - if: always()
+        run: |
+          s=0x$(printf '11%.0s' $(seq 32))
+          for b in /tmp/old /tmp/new; do
+            echo "=== $b"
+            $b scan scratch_exchange.mb --seed $s
+            $b scan scratch_exchange.mb --seed $s --json
+            $b scan examples/goals/bad_nonce_reuse.mb --seed $s --json --no-confirm-vm
+            $b run examples/schnorr.mb --seed $s --trace
+          done 2>&1 || true
+          /tmp/new run --help; /tmp/new scan --help
