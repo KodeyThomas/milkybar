@@ -39,7 +39,7 @@ that compile to one deterministic, gas-metered stack VM.
 - **Honest verdicts.** `HOLDS` always prints the bounds or proof rule behind it. Anything else is `UNKNOWN`, never a silent pass.
 - **One language.** A file can state roles, messages, and goals, and write the crypto itself as functions with tests, properties, and secret-flow auditing.
 - **A real standard library.** SHA-256, SHA-512, Keccak, HKDF, HMAC, X25519, Ed25519, secp256k1 ECDSA and ECDH, BIP-340, ChaCha20-Poly1305, all written in Milkybar and checked against NIST, Wycheproof, and XKCP vectors.
-- **Deterministic by construction.** Seeded runs, gas metering, constant-time `ADDMOD`/`MULMOD`, and `unsafe` forbidden across the workspace.
+- **Deterministic by construction.** Seeded runs, gas metering, no secret-dependent branch in the x86-64 `ADDMOD`/`MULMOD` ([timing on hardware isn't established](docs/single-language/12a-known-limitations.md#timing-on-hardware)), and `unsafe` forbidden across the workspace.
 - **Cross-checked.** Verdicts are compared against ProVerif and Tamarin.
 
 ## Quickstart

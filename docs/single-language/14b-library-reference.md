@@ -265,7 +265,7 @@ Treat the state structures as opaque: their fields are readable, but only the fu
 
 | Module | Signature | Notes |
 |---|---|---|
-| `std/hmac_sha256.mb` | `mac(key: bytes, msg: bytes) -> [u8; 32]` | Compare tags as `[u8; 32]`; that `==` is constant-time. |
+| `std/hmac_sha256.mb` | `mac(key: bytes, msg: bytes) -> [u8; 32]` | Compare tags as `[u8; 32]`; that `==` is constant-time, [as the specification means it](SPEC.md#secrecy-labels). |
 | `std/hmac_sha256.mb` | `bytes32(a: [u8; 32]) -> bytes` | Converts an array to `bytes`. |
 | `std/hkdf_sha256.mb` | `extract(salt: bytes, ikm: bytes) -> [u8; 32]` | RFC 5869 |
 | `std/hkdf_sha256.mb` | `expand(prk: bytes, info: bytes, l: u64) -> bytes` | Traps if `l` > 8,160. |
