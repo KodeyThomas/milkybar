@@ -1,3 +1,4 @@
+#![allow(dead_code, clippy::all)]
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
@@ -1399,19 +1400,6 @@ pub fn returns_secret(prog: &Program, func: &str) -> bool {
         let cx = analysis.run(func);
         cx.sum.ret.flat() & cx.hot != 0
     })
-}
-
-pub fn check<N: Clone>(prog: &Program<N>) -> Vec<Diagnostic> {
-    audit(prog).diagnostics
-}
-
-pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
-    let mut audit = audit_only(prog, |_| true);
-    (audit.diagnostics).extend_from_slice(&prog.generic.diagnostics);
-    (audit.declassified).extend_from_slice(&prog.generic.declassified);
-    (audit.diagnostics).sort_by_key(|d| (d.span.start, d.span.end));
-    (audit.declassified).sort_by_key(|d| (d.span.start, d.span.end));
-    audit
 }
 
 /// Audits the functions that `wanted` accepts, and the tests if it accepts `None`.
