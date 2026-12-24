@@ -88,7 +88,7 @@ fn backward_copies_schedule_sequentially() {
         schedule::interleaved(&proto, 3, |_| None),
         Some(seq.clone())
     );
-    let back = |k: usize| (k >= 4).then_some(k - 4);
+    let back = |k: usize| k.checked_sub(4);
     assert_eq!(schedule::interleaved(&proto, 3, back), Some(seq));
 }
 
