@@ -5,6 +5,7 @@ use rand_core::{OsRng, RngCore};
 
 use super::algebra::Sym;
 use super::budget::WorkBudget;
+use super::driver::pick;
 use super::know::{KnowledgeSpec, build_knowledge_until};
 use super::sim::{Opt, RunData, options_for, send_slots, simulate};
 use super::tests::{is_attack, is_holds, run_file, run_src, verdict};
@@ -90,7 +91,7 @@ fn knowledge_is_monotone_in_time() {
                     let opts = options_for(0, false);
                     match round {
                         0 => Opt::Honest,
-                        _ => opts[(rng.next_u64() as usize) % opts.len()].clone(),
+                        _ => pick(&opts, rng.next_u64()).clone(),
                     }
                 })
                 .collect();

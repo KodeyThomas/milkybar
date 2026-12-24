@@ -31,8 +31,8 @@ pub fn fuzz_main(args: &crate::flags::Args) {
     });
     let iterations = args.value("--iterations").map_or(500, |value| {
         value
-            .parse::<u64>()
-            .unwrap_or_else(|_| usage(&format!("bad --iterations `{value}`"))) as usize
+            .parse()
+            .unwrap_or_else(|_| usage(&format!("bad --iterations `{value}`")))
     });
     if replay.is_some() && role.is_some() {
         usage("--replay takes its role from the script");

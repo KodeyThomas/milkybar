@@ -517,10 +517,8 @@ impl<'a, F: Field> Know<'a, F> {
                 if *vb == F::ZERO || b.degree() == 0 || a.degree() <= b.degree() {
                     continue;
                 }
-                if !self
-                    .budget
-                    .charge(a.0.len() * b.0.len() * MAX_QUOTIENT_STEPS)
-                {
+                let cost = a.0.len().saturating_mul(b.0.len());
+                if !self.budget.charge(cost.saturating_mul(MAX_QUOTIENT_STEPS)) {
                     self.truncated = true;
                     return added;
                 }

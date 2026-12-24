@@ -79,6 +79,10 @@ fn after_step(proto: &Protocol, step: &Ident) -> Result<usize, Diagnostic> {
     })
 }
 
+pub(super) fn pick<T>(options: &[T], draw: u64) -> &T {
+    &options[(draw % options.len() as u64) as usize]
+}
+
 pub fn attack<R: RngCore + CryptoRng>(
     proto: &Protocol,
     options: &AttackOptions,
@@ -503,7 +507,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             } else {
                 for (k, slot) in config.iter_mut().enumerate() {
                     let opts = menu(k);
-                    *slot = opts[(rng.next_u64() as usize) % opts.len()].clone();
+                    *slot = pick(&opts, rng.next_u64()).clone();
                 }
             }
         }

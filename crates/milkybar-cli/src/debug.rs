@@ -30,15 +30,22 @@ pub fn main(args: &Args) -> ! {
     process::exit(0)
 }
 
+#[cfg(unix)]
+fn for_the_owner_only() -> fs::DirBuilder {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder
+}
+
+#[cfg(not(unix))]
+fn for_the_owner_only() -> fs::DirBuilder {
+    fs::DirBuilder::new()
+}
+
 fn launch(trace: &[u8]) -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("milkybar-{:016x}", OsRng.next_u64()));
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder
+    for_the_owner_only()
         .create(&dir)
         .map_err(|e| format!("cannot create debugger directory {}: {e}", dir.display()))?;
     let page = dir.join("debugger.html");

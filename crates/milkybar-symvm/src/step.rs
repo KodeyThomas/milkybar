@@ -191,9 +191,10 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
     }
 
     fn grow(&mut self, size: u64) {
+        let size = usize::try_from(size).expect("the memory fits the address space");
         let mem = &mut self.frame().mem;
-        if size as usize > mem.len() {
-            mem.resize(size as usize, 0);
+        if size > mem.len() {
+            mem.resize(size, 0);
         }
     }
 

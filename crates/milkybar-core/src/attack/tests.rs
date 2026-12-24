@@ -7,6 +7,7 @@ use super::algebra::Poly;
 use super::attack;
 use super::budget::MAX_PRODUCT_SINGLES;
 use super::budget::WorkBudget;
+use super::driver::pick;
 use super::know::push_products;
 use super::{AttackOptions, AttackReport, Verdict};
 
@@ -22,6 +23,12 @@ pub(super) fn run_file(path: &str) -> AttackReport {
 pub(super) fn run_src(src: &str) -> AttackReport {
     let proto = crate::inputs::saved_tree(src).expect("parse");
     attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack")
+}
+
+#[test]
+fn every_bit_of_a_draw_counts_in_the_choice_of_an_option() {
+    assert_eq!(pick(&[0, 1, 2], 1), &1);
+    assert_eq!(pick(&[0, 1, 2], (1 << 32) + 1), &2);
 }
 
 pub(super) fn verdict<'a>(r: &'a AttackReport, prefix: &str) -> &'a Verdict {

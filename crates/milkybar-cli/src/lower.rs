@@ -106,7 +106,12 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
             "--bytes-result" => parsed.bytes_result = Some(parse_u64(action, flag, value)),
             "--arg" => parsed.values.push(value.to_string()),
             "--secret-arg" => parsed.secret_args.push(value.to_string()),
-            "--samples" => parsed.samples = Some(parse_positive_u64(action, flag, value) as usize),
+            "--samples" => {
+                let samples = usize::try_from(parse_positive_u64(action, flag, value));
+                parsed.samples = Some(samples.unwrap_or_else(|_| {
+                    fail_usage(action, &format!("{flag} is too large, got `{value}`"))
+                }));
+            }
             "--seed" => parsed.seed = Some(parse_u64(action, flag, value)),
             _ => unreachable!("`flags` enforces per-action `lower` flags"),
         }

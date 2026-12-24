@@ -251,8 +251,9 @@ impl<O: Observer> Machine<'_, O> {
     }
 
     fn commit_mem(&mut self, new_size: u64) {
-        if new_size as usize > self.cur.mem.len() {
-            self.cur.mem.resize(new_size as usize, 0);
+        let new_size = usize::try_from(new_size).expect("the memory fits the address space");
+        if new_size > self.cur.mem.len() {
+            self.cur.mem.resize(new_size, 0);
         }
     }
 
