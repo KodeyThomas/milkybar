@@ -12,7 +12,7 @@ use milkybar_proto::artifact::{Artifacts, Vm};
 use milkybar_proto::debug::{Call, Calls, Failure};
 use milkybar_proto::drive::Stop;
 use milkybar_proto::events::Halt;
-use milkybar_proto::plan::{Compared, Comparisons, Direct, Judged, Program, Side};
+use milkybar_proto::plan::{Compared, Comparisons, Direct, Ended, Judged, Program, Side};
 use milkybar_proto::slots_len;
 use milkybar_vm::opcode::{EQ, GT, LT, SLT};
 use milkybar_vm::{Event, Observer, Outcome, Profile};
@@ -408,6 +408,40 @@ fn the_vm_did_not_take_another_value() {
     assert_eq!(taken(&part(3, 4), &log, 0), Some(Ok(0)));
     assert!(taken(&part(3, 5), &log, 0).unwrap().is_err());
     assert!(taken(&part(3, 4), &log, 1).unwrap().is_err());
+}
+
+#[test]
+fn many_calls_at_once_show_what_each_shows_alone() {
+    let source = "protocol P { role A { state public n: u64 = 3; }
+        step s { A { assert n < 5; } } }";
+    let program = program(source);
+    let direct = program.direct().unwrap().unwrap();
+    let code = direct.program().clone();
+    let comparisons = program.comparisons(code).unwrap().unwrap();
+    let symbol = &direct.roles[0].entries.last().unwrap().symbol;
+    let at = program.plan().unwrap().assertions()[0].span;
+    let states: Vec<[Vec<u8>; 1]> = [3u64, 9, 4, 3].map(|n| [n.to_be_bytes().to_vec()]).into();
+    let outcome = |n: usize| match n {
+        1 => Err((Failure::Rejected, at)),
+        _ => Ok(states[n][0].clone()),
+    };
+    let outcomes: Vec<_> = (0..4).map(outcome).collect();
+    let calls: Vec<Ended> = (states.iter().zip(&outcomes))
+        .map(|(args, outcome)| Ended {
+            symbol,
+            args,
+            outcome,
+            reached: &[0],
+        })
+        .collect();
+    let all = comparisons.all(&calls);
+    let left = |compared: &Option<Vec<Compared>>| {
+        let compared = compared.as_ref().unwrap();
+        value(&compared[0].evaluations[0].parts[0].sides[0]).to_vec()
+    };
+    let expected: Vec<_> = states.iter().map(|[state]| state.clone()).collect();
+    assert_eq!(all.iter().map(left).collect::<Vec<_>>(), expected);
+    assert!(comparisons.all(&[]).is_empty());
 }
 
 /// An attack of `scan` runs on code of its own.

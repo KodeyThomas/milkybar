@@ -1,3 +1,7 @@
+use std::num::NonZero;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::{self, ScopedJoinHandle};
+
 use milkybar_lang::ast::{Block, Contract, FuncDef, Generics, Stmt};
 use milkybar_lang::pretty::binop_str;
 use milkybar_lang::value::Value;
@@ -64,6 +68,18 @@ pub struct Compared {
     /// In their order. The last one is here even if others were left out.
     pub evaluations: Vec<Round>,
 }
+
+/// A call of an entry that the VM ran, with the assertions that it came to by their index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended<'a> {
+    pub symbol: &'a str,
+    pub args: &'a [Vec<u8>],
+    pub outcome: &'a Result<Vec<u8>, (Failure, Span)>,
+    pub reached: &'a [usize],
+}
+
+/// The stack of the main thread of a command.
+const STACK: usize = 8 << 20;
 
 /// Runs entries on the interpreter to tell what their assertions compared. The VM keeps the
 /// authority: a call on which the two do not agree tells nothing.
@@ -164,8 +180,50 @@ fn encoder(id: usize, repr: &Repr) -> FuncDef {
 }
 
 impl Comparisons<'_> {
-    /// What the assertions compared in a call that the VM ran with this `outcome` and that
-    /// `reached` these of them, or none if the interpreter does not come to the same.
+    /// As `of` for each of `calls`, on all cores. Equal calls run once, since this takes much longer
+    /// than the VM.
+    pub fn all(&self, calls: &[Ended]) -> Vec<Option<Vec<Compared>>> {
+        let mut distinct = Vec::new();
+        let mut places = Vec::with_capacity(calls.len());
+        for call in calls {
+            let known = distinct.iter().position(|known| known == call);
+            places.push(known.unwrap_or(distinct.len()));
+            if known.is_none() {
+                distinct.push(*call);
+            }
+        }
+        let next = AtomicUsize::new(0);
+        let work = || {
+            let mut found = Vec::new();
+            while let Some(call) = distinct.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let args: Vec<&[u8]> = call.args.iter().map(Vec::as_slice).collect();
+                let compared = self.of(call.symbol, &args, call.outcome, call.reached);
+                found.push((*call, compared));
+            }
+            found
+        };
+        let cores = thread::available_parallelism().map_or(1, NonZero::get);
+        let found: Vec<_> = thread::scope(|scope| {
+            let workers: Vec<_> = (0..cores.min(distinct.len()))
+                .map(|_| {
+                    let builder = thread::Builder::new().stack_size(STACK);
+                    builder.spawn_scoped(scope, work).expect("a thread starts")
+                })
+                .collect();
+            let found = workers.into_iter().map(ScopedJoinHandle::join);
+            found
+                .flat_map(|found| found.expect("no call panics"))
+                .collect()
+        });
+        let compared = |place: usize| {
+            let own = found.iter().find(|(call, _)| *call == distinct[place]);
+            own.and_then(|(_, compared)| compared.clone())
+        };
+        places.into_iter().map(compared).collect()
+    }
+
+    /// What the assertions compared in a call that the VM ran with this `outcome` and that came to
+    /// the `reached` ones, or none if the interpreter does not come to the same.
     pub fn of(
         &self,
         symbol: &str,
@@ -173,6 +231,9 @@ impl Comparisons<'_> {
         outcome: &Result<Vec<u8>, (Failure, Span)>,
         reached: &[usize],
     ) -> Option<Vec<Compared>> {
+        if reached.is_empty() {
+            return Some(Vec::new());
+        }
         let (result, evaluated) = call_function_watched(
             &self.code,
             symbol,

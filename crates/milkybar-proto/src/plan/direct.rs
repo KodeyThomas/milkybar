@@ -42,7 +42,7 @@ use expr::on_state;
 use recorded::Recorded;
 pub use repr::Repr;
 use repr::{Offset, Source, Target};
-pub use sides::{Compared, Comparisons, Judged, MAX_ROUNDS, Round, Shown, Side};
+pub use sides::{Compared, Comparisons, Ended, Judged, MAX_ROUNDS, Round, Shown, Side};
 pub use size::Oversized;
 use stmt::Lowering;
 

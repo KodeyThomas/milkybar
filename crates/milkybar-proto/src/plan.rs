@@ -23,8 +23,8 @@ use crate::encoding::MAX_LEN;
 use crate::{DRAW_LEN, EntryKind, Origin, Ty, slots_len};
 use algebra::Algebra;
 pub use direct::{
-    Compared, Comparisons, Direct, Events, Judged, MAX_ROUNDS, Malformed, Oversized, Repr, Round,
-    Shown, Side, Site,
+    Compared, Comparisons, Direct, Ended, Events, Judged, MAX_ROUNDS, Malformed, Oversized, Repr,
+    Round, Shown, Side, Site,
 };
 pub use engine::as_written;
 pub use flow::Flow;
