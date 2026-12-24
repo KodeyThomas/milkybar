@@ -3,7 +3,8 @@
 .goal .why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setn { flex: 1; } .setv { padding-right: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 18px 10px; font-size: 12px; }
-.val b { white-space: nowrap; } .val .hex { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.val b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .val .hex { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container view (max-width: 800px) { .val .hex { font-size: 12px; } }
 .check .top { flex-wrap: wrap; } .check .eq { min-width: 0; overflow-wrap: anywhere; } .verdict { white-space: nowrap; }
 .uses { display: grid; gap: 6px; margin-top: 18px; } .use { display: grid; grid-template-columns: 96px minmax(0,1fr) auto; align-items: center; gap: 14px; min-height: 28px; font-size: 14px; } .use .hx { color: var(--t2); font-size: 13px; }
 .chip { justify-self: start; height: 26px; padding: 0 10px; border-radius: 5px; background: var(--fill-2); color: var(--t2); font-size: 12px; font-weight: 500; line-height: 26px; white-space: nowrap; }
@@ -15,7 +16,19 @@
 .broken { padding: 40px; font-size: 14px; color: var(--t1); }
 @container check (max-width: 420px) { .use { grid-template-columns: 40px minmax(0,1fr); gap: 2px 8px; } .use .hx { grid-column: 2; } }
 .because.bad { color: var(--bad-ink); } .uses.plain .use { grid-template-columns: 96px minmax(0,1fr); }
-@container view (max-width: 600px) { .grid .val:is(.own.left, :has(+ .wire)) { grid-column: 1; } .grid .val.own.right { grid-column: 3; } }
+/* Nothing stands beside a role's own value, so a long name has room. */
+@container view (min-width: 501px) { .sides .val.own { width: max-content; min-width: 100%; max-width: calc(100% + 60px); } }
+@container view (min-width: 501px) and (max-width: 600px) { .grid .val:is(.own.left, :has(+ .wire)) { grid-column: 1; } .grid .val.own.right { grid-column: 3; } }
 @container view (max-width: 500px) { .grid .val.own { grid-column: 1/-1; } .grid .val:has(+ .wire) { grid-column: 1/3; } .grid .val.own.right { grid-column: 1/-1; justify-content: flex-end; } }
 @media (max-width: 640px) { .ctl .where { flex-basis: 100%; } .ctl .pos { margin-left: 0; } }
 .verdict.warn::before { background: var(--warn); mask-image: var(--m-warn); }
+.msgs :is([data-now], .sessions, .lane) { scroll-margin: 60px 0; } .msgs .check[data-now] { scroll-margin: 14px 0; }
+.columns { position: relative; } .msgs .grid.columns { grid-template-columns: 82px repeat(3,minmax(0,1fr)); } .columns .lane { padding: 0 0 10px; text-align: center; }
+.columns .line { display: grid; grid-column: 1/-1; grid-template-columns: subgrid; align-items: center; row-gap: 2px; padding-bottom: 6px; } .columns .step { grid-area: 1/1; }
+.columns .val { position: relative; grid-column: var(--role); justify-self: center; width: auto; max-width: 100%; height: 30px; background: var(--rail); box-shadow: 0 0 0 1px var(--l1); } .columns .val:hover { background: var(--raised); } .columns .line:not(.own) .val { grid-row: 2; }
+.columns .wire { grid-row: 1; grid-column: var(--from)/var(--to); margin: 0 calc(50%/var(--span)); }
+.rails { position: absolute; inset: 26px 0 0; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); grid-column: 2/-1; pointer-events: none; } .rails i { justify-self: center; width: 1px; background: var(--l2); }
+.msgs .grid.rows { grid-template-columns: 82px minmax(0,1fr) minmax(220px,1fr) minmax(0,1fr); } .val .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13px/16px var(--sans); color: var(--t1); } .val.off .who { color: var(--t4); }
+@container view (max-width: 800px) { .msgs .grid.columns { grid-template-columns: 64px repeat(3,minmax(0,1fr)); } .msgs .grid.rows { grid-template-columns: 64px minmax(0,1fr) minmax(214px,1.4fr) minmax(0,1fr); } .rows .val { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 6px; height: 40px; align-content: center; } .rows .who { grid-column: 1/-1; font-size: 12px; } }
+@container view (max-width: 600px) { .msgs .grid.rows { grid-template-columns: minmax(0,1fr) minmax(208px,1.4fr) minmax(0,1fr); } }
+@container view (max-width: 500px) { .msgs .grid.rows { grid-template-columns: repeat(4,minmax(0,1fr)); } .grid.rows .val { height: 40px; } .grid.rows .wire + .val { grid-template-columns: minmax(0,1fr) auto; text-align: right; } }
