@@ -11,7 +11,7 @@ npm run build    # or node build.js --out DIR
 npm test
 ```
 
-It needs Node 20 or newer and `git`. Equal sources give equal bytes. `build.js` replaces the output
+It needs Node 20.19 or newer and `git`. Equal sources give equal bytes. `build.js` replaces the output
 of an earlier build and refuses any other directory that isn't empty.
 
 ## Choose the pages
