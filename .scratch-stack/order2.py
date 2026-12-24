@@ -36,7 +36,20 @@ ROLE = PRE + """protocol Z {
     } }
 }
 """
-HANDLER = ROLE.replace("    step one { A {\n", "").replace("    role B {}\n", "").replace("        KEYS\n    }\n", "        KEYS\n        on timeout {\n").replace("\n    } }\n}\n", "\n        }\n    }\n    role B {}\n}\n")
+HANDLER = PRE + """protocol Z {
+    hash H = sha256; group G = Ristretto255; SIG
+    role A {
+        fn tw(v: Scalar) -> Scalar { let u = v + v; return u; }
+        fn tp(v: Point) -> Point { let u = v + v; return u; }
+        KEYS state public x: u64 = 3; state public w: u64 = 5; state public s: Scalar = 2; state public z: Scalar = 3; state public k: Bytes<1> = b"a"; secret h = random(u64);
+        on timeout {
+        let t = x == w; let a = [x, w]; let p = s * G; let c = C::P; let m = E::A(x);
+@
+        }
+    }
+    role B {}
+}
+"""
 SIG, KEYS = "sig Q = ecdsa_secp256k1;", 'secret sk = random(Q.Sk); public vk = Q.pk(sk);'
 
 # What a place holds: a good value, one whose error ends the check of the form, and those after which the check goes on.

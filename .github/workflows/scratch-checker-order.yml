@@ -32,8 +32,11 @@ jobs:
           build old /tmp/target-old old-t
           build . /tmp/target-new new-t
           rm -rf old && sha256sum /tmp/old* /tmp/new*
-      - run: python3 .scratch-stack/order2.py --smoke
+      - run: |
+          python3 .scratch-stack/order2.py --smoke | tee /tmp/smoke.txt
+          [ $(grep -c '^NEVER ACCEPTED handled' /tmp/smoke.txt) -lt 30 ]
       - run: |
           python3 .scratch-stack/order2.py | tee /tmp/order.txt
+          grep -q '^NOT RUN: 0$' /tmp/order.txt
           grep -q '^programs with a difference: 0$' /tmp/order.txt
           grep -q '^tracked programs with a difference: 0 ' /tmp/order.txt

@@ -1,21 +1,15 @@
 //! Prints what the plan of a protocol gives the engine.
-use milkybar_lang::{module, preview};
+use milkybar_lang::{ir, module, preview};
 use milkybar_proto::plan::Program;
 
-/// The length and a hash of `text`, with the only set in it in order.
-fn digest(text: &str) -> (usize, u64) {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    let mut parts = text.split("operator_calls: {");
-    parts.next().hash(&mut hasher);
-    for part in parts {
-        let (set, rest) = part.split_once("encodings").expect("the next field");
-        let mut calls: Vec<&str> = set.split("Span").collect();
-        calls.iter_mut().for_each(|c| *c = c.trim_end_matches([',', ' ', '}']));
-        calls.sort_unstable();
-        (calls, rest).hash(&mut hasher);
+/// The functions of the lowered program that come from the root file, and the names of all.
+fn print_lowered(root: &str, program: &Program, lowered: &ir::Program) {
+    for function in &lowered.funcs {
+        println!("lowered {}", function.name);
+        if program.sources().file(function.span.start).1 == root {
+            println!("{function:?}");
+        }
     }
-    (text.len(), hasher.finish())
 }
 
 fn main() {
@@ -34,11 +28,19 @@ fn main() {
         Ok(program) => {
             println!("{program}");
             match program.direct() {
-                Ok(direct) => println!("lowered: {:?}", direct.map(|direct| digest(&format!("{direct:?}")))),
+                Ok(direct) => {
+                    if let Some(direct) = direct {
+                        print_lowered(&root, &program, direct.program());
+                    }
+                }
                 Err(errors) => println!("not lowered: {errors:#?}"),
             }
             match program.events() {
-                Ok(events) => println!("handlers: {}", events.is_some()),
+                Ok(events) => {
+                    if let Some(events) = events {
+                        print_lowered(&root, &program, events.program());
+                    }
+                }
                 Err(errors) => println!("no handlers: {errors:#?}"),
             }
             let Some(plan) = program.plan() else {
