@@ -1,0 +1,140 @@
+//! Programs that no check could finish if one level of nesting doubled the work.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use milkybar_lang::{InterpOptions, Outcome, codes, ir, module, preview, run_tests};
+
+/// Each program takes less than a second, so this only ends a check that would run for years.
+const LIMIT: Duration = Duration::from_secs(120);
+
+const ITEMS: &str = "
+    enum C { P, Q }
+    struct Box<T> { v: T }
+    fn pick<T>(x: T) -> T { return x; }
+";
+const COUNTER: &str = "protocol P { role A { state public n: Counter = 0; } }";
+const GROUP: &str = "protocol P { group G = Ristretto255; role A {} }";
+const BOTH: &str = "protocol P { group G = Ristretto255; role A { state public n: Counter = 0; } }";
+
+/// What each level writes before and after the one inside it, and how many levels fit.
+const FORMS: [(&str, &str, usize); 10] = [
+    ("", " + x", 240),
+    ("pick(", " + x)", 110),
+    ("declassify(", " + x, \"r\")", 110),
+    ("select(true, ", " + x, x)", 110),
+    ("saturating_add(", " + x, 0)", 110),
+    ("checked_add(", " + x, 0).v", 75),
+    ("[", " + x][0]", 75),
+    ("(Box { v: ", " + x }).v", 75),
+    ("match c { C::P => ", " + x, C::Q => x }", 110),
+    (
+        "match Option::Some(",
+        " + x) { Option::Some(v) => v, Option::None => x }",
+        75,
+    ),
+];
+
+type Errors = Vec<(&'static str, String)>;
+
+/// The result of `run`, which has to come within `LIMIT`. The stack is large enough for a debug build.
+fn in_time<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+    let (send, receive) = mpsc::channel();
+    let thread = thread::Builder::new().stack_size(64 << 20);
+    thread.spawn(move || send.send(run())).unwrap();
+    receive.recv_timeout(LIMIT).expect("the check finishes")
+}
+
+/// The program, or the code of each error with the text at its place.
+fn checked(source: &str) -> Result<ir::Program, Errors> {
+    let loaded = preview::check("main.mb", |path| match path {
+        "main.mb" => Some(source.to_string()),
+        _ => module::std_file(path),
+    });
+    let text = |d: &milkybar_lang::Diagnostic| source[d.span.start..d.span.end].to_string();
+    (loaded.checked.map(|checked| checked.program))
+        .map_err(|errors| errors.iter().map(|d| (d.code, text(d))).collect())
+}
+
+fn passes(source: &str) {
+    let program = checked(source).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+    let tests = run_tests(&program, &InterpOptions::default());
+    assert!(!tests.is_empty(), "{source}");
+    for test in tests {
+        assert!(
+            matches!(test.outcome, Outcome::Ok { .. }),
+            "{source}: {test:?}"
+        );
+    }
+}
+
+fn nested(open: &str, core: &str, close: &str, levels: usize) -> String {
+    format!("{}{core}{}", open.repeat(levels), close.repeat(levels))
+}
+
+/// A function for each form, with `core` at most `levels` deep.
+fn functions(core: &str, levels: usize, body: impl Fn(&str) -> String) -> String {
+    let function = |(at, (open, close, most)): (usize, (&str, &str, usize))| {
+        let body = body(&nested(open, core, close, levels.min(most)));
+        format!("fn f{at}(x: u64, c: C) -> u64 {{ {body} }}\n")
+    };
+    FORMS.into_iter().enumerate().map(function).collect()
+}
+
+#[test]
+fn an_operand_is_looked_at_once_beside_a_group_or_a_counter() {
+    in_time(|| {
+        let body = |value: &str| format!("let y = {value}; assert {value} == y; return y;");
+        let functions = functions("x", usize::MAX, body);
+        let calls = (FORMS.iter().enumerate())
+            .map(|(at, (_, _, most))| format!("assert f{at}(1, C::P) == {};", most + 1));
+        let calls: String = calls.collect();
+        for protocol in [COUNTER, GROUP, BOTH] {
+            passes(&format!(
+                "{ITEMS} {protocol} {functions} test \"totals\" {{ {calls} }}"
+            ));
+        }
+    });
+}
+
+#[test]
+fn a_mistake_in_a_nested_operand_is_reported_once_at_its_place() {
+    in_time(|| {
+        let body = |value: &str| format!("return {value};");
+        for protocol in ["", COUNTER, GROUP, BOTH] {
+            for levels in [1, 2, usize::MAX] {
+                let functions = functions("x + true", levels, body);
+                let mistake = (codes::TYPE_MISMATCH, "x + true".to_string());
+                let expected = vec![mistake; FORMS.len()];
+                let source = format!("{ITEMS} {protocol} {functions}");
+                assert_eq!(checked(&source).unwrap_err(), expected, "{source}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_nested_operand_keeps_the_type_of_a_point_and_of_a_counter() {
+    in_time(|| {
+        let next = nested("", "n", " + 1", 240);
+        let point = nested("pick(", "G", " + G)", 110);
+        for (value, ty) in [(next, "Counter"), (point, "Point")] {
+            let source = |ty: &str| {
+                format!(
+                    "{ITEMS} protocol P {{
+                        group G = Ristretto255;
+                        role A {{
+                            state public n: Counter = 0;
+                            let y = {value};
+                            let z: {ty} = y;
+                        }}
+                    }}"
+                )
+            };
+            assert_eq!(checked(&source(ty)).err(), None, "{ty}");
+            let mismatch = (codes::TYPE_MISMATCH, "y".to_string());
+            assert_eq!(checked(&source("u64")).unwrap_err(), [mismatch], "{ty}");
+        }
+    });
+}

@@ -228,13 +228,12 @@ impl<'a, N: Size> Checker<'a, N> {
     pub(super) fn choose(
         &mut self,
         op: BinOp,
-        (lhs, rhs): (&Expr, &Expr),
+        (lhs, left): (&Expr, Option<Type<N>>),
+        (rhs, right): (&Expr, Option<Type<N>>),
         expected: Option<&Type<N>>,
         scope: &Scope<N>,
         span: Span,
     ) -> Choice<N> {
-        let left = self.known_type(lhs, scope);
-        let right = self.known_type(rhs, scope);
         let Some(operation) = Operation::of(op) else {
             return Choice::BuiltIn(left, right);
         };
@@ -327,7 +326,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if Operation::of(op).is_none() || !self.has_interfaces() {
             return None;
         }
-        match self.choose(op, (lhs, rhs), expected, flow.scope, span) {
+        let left = (lhs, self.known_type(lhs, flow.scope));
+        let right = (rhs, self.known_type(rhs, flow.scope));
+        match self.choose(op, left, right, expected, flow.scope, span) {
             Choice::BuiltIn(..) => None,
             Choice::Interface(operation, ty) => {
                 Some(self.operator_call(operation, ty, (lhs, rhs), span, flow))
