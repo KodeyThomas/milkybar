@@ -295,7 +295,8 @@ fn the_audit_lists_a_release_in_a_contract() {
     let loaded = load(&[("main.mb", source)]);
     let program = loaded.checked.unwrap();
     assert_eq!(secrecy::check(&program.audited()).len(), 0);
-    let report = audit::report(&loaded.sources, &[&*program.audited()], &[]);
+    let imported = program.imported_releases();
+    let report = audit::report(&loaded.sources, &[&*program.audited()], &imported, &[]);
     let line = "declassify main.mb:2:14 in `f`: \"a zero key is refused\"";
     assert!(report.lines().any(|l| l == line), "{report}");
 }

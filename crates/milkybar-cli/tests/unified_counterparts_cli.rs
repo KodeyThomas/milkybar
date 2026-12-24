@@ -433,19 +433,14 @@ fn an_audit_follows_a_labelled_argument_into_an_import() {
     let out = files.run(&["audit", "sealed.mb"]);
     assert_exit(&out, 0);
     let shown = stdout(&out);
-    let releases = (shown.lines()).filter_map(|line| line.strip_prefix("declassify "));
-    let (tests, functions): (Vec<_>, Vec<_>) = releases.partition(|release| {
-        let (_, place) = release.split_once(' ').unwrap();
-        place.starts_with("in test \"")
-    });
-    let refusal = "chacha20_poly1305.mb:175:8 in `chacha20_poly1305.mb::dec`: \
-        \"the receiver's abort is observable\"";
-    assert_eq!(functions, [refusal]);
-    let of_library = |release: &&str| release.starts_with("chacha20_poly1305.mb:");
-    assert_eq!(tests.len(), 20, "{shown}");
-    assert!(tests.iter().all(of_library), "{shown}");
-    let count = "\n21 declassification(s), 0 secrecy error(s), 0 warning(s)\n";
-    assert_has(&shown, &[count]);
+    assert_eq!(
+        shown,
+        "audit: sealed.mb chacha20_poly1305.mb
+declassify chacha20_poly1305.mb:175:8 in `chacha20_poly1305.mb::dec`: \"the receiver's abort is observable\"
+1 declassification(s), 0 secrecy error(s), 0 warning(s)
+20 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module
+"
+    );
 
     let out = files.run(&["audit", "judged.mb"]);
     assert_exit(&out, 1);

@@ -5472,10 +5472,105 @@ fn labels_pass_through_all_commands() {
         "audit: opens.mb vault.mb
 declassify vault.mb:8:12 in `vault.mb::same`: \"the comparison is reported\"
 declassify vault.mb:10:40 in `vault.mb::unused`: \"never called\"
-declassify vault.mb:12:23 in test \"vault\": \"a known answer\"
-3 declassification(s), 0 secrecy error(s), 0 warning(s)
+2 declassification(s), 0 secrecy error(s), 0 warning(s)
+1 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module
 "
     );
+}
+
+const DEEP: &str = "pub fn deep(x: secret u8) -> u8 { return declassify(x, \"transitive\"); }
+test \"deep\" { let x: secret u8 = 1; assert declassify(x == 1, \"transitive test\"); }
+";
+
+const MIDDLE: &str = "import \"deep.mb\" as deep;
+pub fn called(x: secret u8) -> u8 { return declassify(deep::deep(x) ^ x, \"called\"); }
+fn unused(x: secret u8) -> u8 { return declassify(x, \"never called\"); }
+test \"lib\" { let x: secret u8 = 1; assert declassify(x == 1, \"a test\"); }
+property p(x: u8) where declassify(x < 9, \"a filter\") { assert declassify(x == x, \"a property\"); }
+";
+
+const ROOT: &str = "import \"lib.mb\" as lib;
+import \"deep.mb\" as deep;
+fn f(k: secret u8) -> u8 { return lib::called(k) ^ deep::deep(k); }
+test \"root\" { let x: secret u8 = 1; assert declassify(x == 1, \"root test\"); }
+property q(x: u8) where declassify(x < 9, \"root filter\") { assert declassify(x == x, \"root property\"); }
+";
+
+#[test]
+fn e11_an_audit_counts_the_releases_in_tests_and_properties_of_imported_modules() {
+    let ws = Workspace::new("audit-imported");
+    ws.write("deep.mb", DEEP);
+    ws.write("lib.mb", MIDDLE);
+    ws.write("main.mb", ROOT);
+    assert_eq!(
+        ws.passes("audit main.mb"),
+        "audit: main.mb lib.mb deep.mb
+declassify main.mb:4:44 in test \"root\": \"root test\"
+declassify main.mb:5:25 in `q`: \"root filter\"
+declassify main.mb:5:67 in `q`: \"root property\"
+declassify lib.mb:2:44 in `lib.mb::called`: \"called\"
+declassify lib.mb:3:40 in `lib.mb::unused`: \"never called\"
+declassify deep.mb:1:42 in `deep.mb::deep`: \"transitive\"
+6 declassification(s), 0 secrecy error(s), 0 warning(s)
+4 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module
+"
+    );
+    assert_eq!(
+        ws.passes("audit lib.mb"),
+        "audit: lib.mb deep.mb
+declassify lib.mb:2:44 in `called`: \"called\"
+declassify lib.mb:3:40 in `unused`: \"never called\"
+declassify lib.mb:4:43 in test \"lib\": \"a test\"
+declassify lib.mb:5:25 in `p`: \"a filter\"
+declassify lib.mb:5:64 in `p`: \"a property\"
+declassify deep.mb:1:42 in `deep.mb::deep`: \"transitive\"
+6 declassification(s), 0 secrecy error(s), 0 warning(s)
+1 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module
+"
+    );
+    assert_eq!(
+        ws.passes("audit deep.mb"),
+        "audit: deep.mb
+declassify deep.mb:1:42 in `deep`: \"transitive\"
+declassify deep.mb:2:44 in test \"deep\": \"transitive test\"
+2 declassification(s), 0 secrecy error(s), 0 warning(s)
+"
+    );
+}
+
+#[test]
+fn e11_an_audit_shows_the_errors_and_warnings_in_tests_of_imported_modules() {
+    let ws = Workspace::new("audit-imported-errors");
+    ws.write("deep.mb", DEEP);
+    ws.write("lib.mb", MIDDLE);
+    ws.write("main.mb", ROOT);
+    ws.change(
+        "lib.mb",
+        "test \"lib\" {",
+        "test \"lib\" { let y: secret u8 = 1; if y == 1 { } let z = declassify(1u8, \"needless\");",
+    );
+    let checked = ws.stream("check main.mb");
+    let sites = checked.sites();
+    let out = ws.run("audit main.mb");
+    assert_eq!(out.status.code(), Some(1));
+    let audit = String::from_utf8(out.stdout).unwrap();
+    for (code, line) in [
+        (
+            "L0401",
+            "error[L0401] lib.mb:4:39 in test \"lib\": the `if` condition depends on a secret",
+        ),
+        (
+            "L0412",
+            "warning[L0412] lib.mb:4:58 in test \"lib\": `declassify` of a value that is already public",
+        ),
+    ] {
+        assert!(sites.iter().any(|site| site.1 == code), "{code}: {sites:?}");
+        assert!(audit.lines().any(|l| l == line), "{line}\n{audit}");
+    }
+    let end = "6 declassification(s), 1 secrecy error(s), 1 warning(s)
+5 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module
+";
+    assert!(audit.ends_with(end), "{audit}");
 }
 
 #[test]
@@ -5509,7 +5604,8 @@ fn a_leak_stops_every_command_at_the_secrecy_stage() {
     let audit = String::from_utf8(out.stdout).unwrap();
     for line in [
         "error[L0402] opens.mb:5:44 in `raw`: a secret argument reaches the `if` condition in `vault.mb::branch`",
-        "3 declassification(s), 1 secrecy error(s), 0 warning(s)",
+        "2 declassification(s), 1 secrecy error(s), 0 warning(s)",
+        "1 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module",
     ] {
         assert!(audit.lines().any(|l| l == line), "{line}\n{audit}");
     }

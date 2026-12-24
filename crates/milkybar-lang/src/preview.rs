@@ -33,6 +33,7 @@ use crate::ir::{BinOp, Builtin, FieldFn, UnOp};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::types::Bits;
+use crate::visit::visit_block;
 use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, events, ir};
 
@@ -180,6 +181,22 @@ impl Checked {
             all.tests.extend_from_slice(&self.imported_tests);
         }
         program
+    }
+
+    /// The releases in the tests and properties of imported modules. Nothing in the root can run
+    /// or call them.
+    pub fn imported_releases(&self) -> HashSet<Span> {
+        let tests = self.imported_tests.iter().map(|test| &test.body);
+        let properties = (self.imported_properties.iter()).map(|property| &property.body);
+        let mut releases = HashSet::new();
+        for body in tests.chain(properties) {
+            visit_block(body, &mut |e| {
+                if let ir::Expr::Declassify { span, .. } = e {
+                    releases.insert(*span);
+                }
+            });
+        }
+        releases
     }
 
     /// Type-checks `structs` and `funcs` as if the module declared them after its own items.

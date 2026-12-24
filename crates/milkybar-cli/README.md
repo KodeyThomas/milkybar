@@ -815,7 +815,7 @@ If a role has stopped, the draws of its later entries are skipped and consume no
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
-| `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` other than `M0501` to `M0509` |
+| `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, but only counts the releases in tests and properties of imported modules, also after an error in `secrecy` other than `M0501` to `M0509` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |
 
 `secrecy` covers the messages and the code generated for role entries. If that code cannot be

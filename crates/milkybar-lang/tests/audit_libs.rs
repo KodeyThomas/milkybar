@@ -18,8 +18,9 @@ test \"t\" { let y = declassify(1u256, \"why\"); assert(y == 1u256); }";
         _ => None,
     });
     let checked = loaded.checked.unwrap();
+    let imported = checked.imported_releases();
     assert_eq!(
-        audit::report(&loaded.sources, &[&*checked.audited()], &[]),
+        audit::report(&loaded.sources, &[&*checked.audited()], &imported, &[]),
         "audit: a.mb b.mb\n\
          declassify a.mb:3:8 in `f`: \"zero is rejected\"\n\
          declassify a.mb:6:20 in test \"t\": \"why\"\n\
@@ -53,11 +54,11 @@ fn lib_audits_match_the_golden_lists() {
     let bless = std::env::var_os("MILKYBAR_BLESS").is_some_and(|v| v != "0");
     let mut stale = Vec::new();
     for (files, seeds) in BUNDLES {
-        let (sources, program) = unified(files, seeds);
+        let (sources, program, imported) = unified(files, seeds);
         let secrets: Vec<(String, String)> = (seeds.iter())
             .flat_map(|(f, params)| params.iter().map(|p| (f.to_string(), p.to_string())))
             .collect();
-        let report = audit::report(&sources, &[&program], &secrets);
+        let report = audit::report(&sources, &[&program], &imported, &secrets);
         let name = files.last().unwrap();
         let path = format!("{}/tests/audit/{name}.txt", env!("CARGO_MANIFEST_DIR"));
         let golden = std::fs::read_to_string(&path).unwrap_or_default();

@@ -4,5 +4,5 @@ declassify bip340.mb:78:8 in `bip340_prepare`: "an invalid key is rejected once,
 declassify bip340.mb:83:28 in `bip340_prepare`: "the x-only public key is published"
 declassify bip340.mb:142:8 in `bip340_sign`: "k' = 0 has probability < 2^-128"
 declassify bip340.mb:147:31 in `bip340_sign`: "R.x is published in the signature"
-declassify sha256.mb:295:24 in test "sha256: HMAC-SHA-256 32-byte key": "a test vector is public"
-6 declassification(s), 0 secrecy error(s), 0 warning(s)
+5 declassification(s), 0 secrecy error(s), 0 warning(s)
+1 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module

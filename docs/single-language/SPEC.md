@@ -939,7 +939,7 @@ fn same(a: secret [u8; 32], b: [u8; 32]) -> public bool {
 - It is invalid in a constant and as a statement of its own.
 - It warns with L0412 if e depends on no secret and on no parameter.
 
-`audit` lists every site in the program with its file, position, function and reason. This includes sites in imported modules and in functions that are never called. It also lists each secret that reaches a sink. A new release therefore shows up as a changed list.
+`audit` lists every site in the program with its file, position, function and reason. This includes sites in imported modules and in functions that are never called. The report only counts the sites in tests and properties of imported modules, which importing never runs (F1), though the analysis still finds them and reports their errors and warnings. It also lists each secret that reaches a sink. A new release therefore shows up as a changed list.
 
 ### Labels across boundaries
 
