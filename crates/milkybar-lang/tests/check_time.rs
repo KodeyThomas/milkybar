@@ -138,3 +138,31 @@ fn a_nested_operand_keeps_the_type_of_a_point_and_of_a_counter() {
         }
     });
 }
+
+#[test]
+fn the_element_of_a_repeat_is_checked_once() {
+    in_time(|| {
+        let value = nested("[", "x", "; 1][0]", 120);
+        passes(&format!(
+            "fn f(x: u8) -> u8 {{ let y = {value}; return y; }}
+            test \"deep\" {{ assert f(7) == 7; }}
+            test \"types\" {{
+                let plain = [1; 3];
+                let wide: u64 = plain[2];
+                let narrow: [[u8; 2]; 2] = [[7; 2]; 2];
+                assert wide == 1 && narrow[1][1] == 7;
+            }}"
+        ));
+    });
+    for (value, code, site) in [
+        ("[a[5]; 3]", codes::OUT_OF_RANGE, "5"),
+        ("[[a[5]; 3]; 2]", codes::OUT_OF_RANGE, "5"),
+        ("[[a[5]; 1][0]; 2]", codes::OUT_OF_RANGE, "5"),
+        ("[!1u8; 2]", codes::TYPE_MISMATCH, "!1u8"),
+        ("[a[0] + true; 2]", codes::TYPE_MISMATCH, "a[0] + true"),
+    ] {
+        let source = format!("fn f(a: [u8; 2]) -> u8 {{ let b = {value}; return 1; }}");
+        let expected = (code, site.to_string());
+        assert_eq!(checked(&source).unwrap_err(), [expected], "{source}");
+    }
+}

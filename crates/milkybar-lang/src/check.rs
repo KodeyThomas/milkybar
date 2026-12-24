@@ -3363,7 +3363,7 @@ impl<'a, N: Size> Checker<'a, N> {
             } => {
                 self.constant_lengths(length::names_in(count), scope)?;
                 let count = self.length(count)?;
-                let elem_ty = if let Some(Type::Array(elem, n)) = &expected {
+                let expected = if let Some(Type::Array(elem, n)) = &expected {
                     if *n != count {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
@@ -3371,12 +3371,12 @@ impl<'a, N: Size> Checker<'a, N> {
                             *span,
                         ));
                     }
-                    (**elem).clone()
+                    Some((**elem).clone())
                 } else {
-                    let e = self.check_expr(element, None, scope, edges)?;
-                    ir::expr_type(&e)
+                    None
                 };
-                let element = self.check_expr(element, Some(elem_ty.clone()), scope, edges)?;
+                let element = self.check_expr(element, expected.clone(), scope, edges)?;
+                let elem_ty = expected.unwrap_or_else(|| ir::expr_type(&element));
                 ir::Expr::ArrayRepeat {
                     element: Box::new(element),
                     count,
