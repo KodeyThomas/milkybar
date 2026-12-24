@@ -51,6 +51,7 @@ jobs:
           cache: npm
           cache-dependency-path: gui/package-lock.json
       - run: cargo build --release --locked -p milkybar-cli
+      - run: cargo test --release --locked -p milkybar-cli --test debug_cli
       - run: gui/browser/record.sh target/release/milkybar target/pages examples/goals/schnorr.mb examples/primitives/signed_dh.mb examples/docs/dh_mac_hash.mb examples/goals/musig_2of2.mb examples/goals/diffie_hellman.mb
       - uses: actions/upload-artifact@v7
         with:
