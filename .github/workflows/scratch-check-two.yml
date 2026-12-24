@@ -1,0 +1,48 @@
+name: Scratch check two builds
+
+on:
+  push:
+    branches: [scratch/r7-check-two]
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: 1623faef8b02a16b4ed872ed437ac0a11a33a283
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo build --release --locked -p milkybar-cli --target-dir /tmp/target-new
+          (cd old && cargo build --release --locked -p milkybar-cli --target-dir /tmp/target-old)
+          cp /tmp/target-new/release/milkybar /tmp/new && cp /tmp/target-old/release/milkybar /tmp/old
+          sha256sum /tmp/old /tmp/new && rm -rf old
+      - run: python3 .scratch-time/differential.py /tmp/old /tmp/new ${{ matrix.shard }} 2 30
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: 1623faef8b02a16b4ed872ed437ac0a11a33a283
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          for p in dev:debug release:release; do
+            cargo build --profile ${p%:*} --locked -p milkybar-cli --target-dir /tmp/target-new
+            (cd old && cargo build --profile ${p%:*} --locked -p milkybar-cli --target-dir /tmp/target-old)
+            cp /tmp/target-new/${p#*:}/milkybar /tmp/new-${p#*:} && cp /tmp/target-old/${p#*:}/milkybar /tmp/old-${p#*:}
+          done
+          sha256sum /tmp/old-* /tmp/new-*
+      - run: python3 .scratch-time/stack.py

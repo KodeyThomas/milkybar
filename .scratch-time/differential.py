@@ -11,7 +11,7 @@ WORDS = {"fn", "let", "mut", "return", "if", "else", "for", "in", "as", "assert"
 OPERATORS = ["+", "-", "*", "/", "%", "==", "!=", "<", "<=", "<<", ">>", "&", "|", "^", "&&", "||", "++", "+%", "*%"]
 KEEP = ["({0})", "[{0}][0]", "[{0}; 1][0]", "[{0}; 2][1]", "select(true, {0}, {0})", "({0} + 0)", "(0 + {0})", "({0} * 1)", "(1 * {0})", "[{0}, {0}][1]"]
 OTHER = ["-{0}", "!{0}", "~{0}", "{0} + {0}", "{0} * 2", "2 * {0}", "1 + {0}", "{0} + true", "{0} == {0}", "{0} + b\"a\"", "({0} as u64)", "[{0}; 3]",
-         "len({0})", "checked_add({0}, 1).v", "saturating_add({0}, {0})", "declassify({0}, \"r\")", "hash(\"t\", {0})", "{0} + 1 + 1", "[{0} + 1; 2][0] + {0}", "{0} - G", "{0} * G", "G + {0}"]
+         "len({0})", "checked_add({0}, 1).v", "saturating_add({0}, {0})", "declassify({0}, \"r\")", "hash(\"t\", {0})", "{0} + 1 + 1", "[{0} + 1; 2][0] + {0}", "{0} - G", "{0} * G", "G + {0}", "[[{0}, {0}][7]; 3][0]", "[[[{0}][3]; 2]; 2][0][0]", "[-{0}; 2][0]", "[!{0}; 2][0]"]
 
 def mutate(rng, text):
     tokens = TOKEN.findall(text)
@@ -22,9 +22,9 @@ def mutate(rng, text):
         values = [i for i in solid if i in before and re.fullmatch(r"\w+", tokens[i]) and tokens[i] not in WORDS
                   and tokens[before[i]] in ("(", ",", "=", "+", "-", "*", "/", "<", ">", "[", "return", "assert", "&", "|", ":")]
         choice = rng.random()
-        if choice < 0.35 and values:
+        if choice < 0.45 and values:
             i = rng.choice(values); tokens[i] = rng.choice(KEEP).format(tokens[i])
-        elif choice < 0.6 and values:
+        elif choice < 0.63 and values:
             i = rng.choice(values); tokens[i] = rng.choice(OTHER).format(tokens[i])
         elif choice < 0.72:
             ops = [i for i in solid if tokens[i] in OPERATORS]
@@ -87,6 +87,13 @@ ALL = [["check", "--json", "FILE"], ["check", "FILE"], ["inspect", "--ir", "FILE
        ["run", "--seed", "0x" + "07" * 32, "FILE"], ["scan", "--budget", "200", "--seed", "0x" + "07" * 32, "FILE"]]
 FEW = [["check", "--json", "FILE"], ["inspect", "--ir", "FILE"], ["audit", "FILE"]]
 started = time.time()
+if open(OLD, "rb").read() == open(NEW, "rb").read(): sys.exit("the two binaries are the same")
+CONTROL = "test \"t\" { let a = [1u64, 2]; let b = [a[5]; 3]; assert b[0] == 1; }\n"
+with tempfile.TemporaryDirectory() as d:
+    open(d + "/control.mb", "w").write(CONTROL)
+    old, new = (run(b, ["check", "FILE"], d + "/control.mb", d + "/out") for b in (OLD, NEW))
+    print("control, old:", old[2], "control, new:", new[2], sep="\n", flush=True)
+    if old == new: sys.exit("the control shows no difference")
 
 def mutant(i):
     if time.time() - started > MINUTES * 60: return
