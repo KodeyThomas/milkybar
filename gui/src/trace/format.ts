@@ -5,8 +5,11 @@ export const VERSION = 'milkybar-debug-2';
 const MANY = 65_536;
 const name = text(4_096), prose = text(65_536);
 
-/** `line` counts from 1. `start` and `end` are UTF-8 byte offsets, half open. */
-const span = record({ file: count, line: count, start: count, end: count });
+/**
+ * `line` counts from 1. `start` and `end` are UTF-8 byte offsets, half open. Both are null if the file
+ * leaves values out, since the distance between two offsets gives the length of a literal secret.
+ */
+const span = record({ file: count, line: count, start: nullable(count), end: nullable(count) });
 
 /**
  * `hex` has the bytes that a message would have. `left_out` tells why a value is not in this file:
@@ -180,7 +183,7 @@ function references(t: Trace) {
   const check = (fine: boolean, at: string, rule: string) => { if (!fine) throw new Error(`${at} ${rule}.`); };
   const within = (index: number | null, of: unknown[], at: string) => check(index === null || index < of.length, at, 'must refer to something in the trace');
   const names = new Set(t.messages.filter(m => m.alter).map(m => t.bindings[m.sender]?.name));
-  const place = (s: Span | null, at: string) => { if (s) { within(s.file, t.files, `${at}.file`); check(s.start <= s.end && s.line > 0, at, 'must have a line and a start before its end'); } };
+  const place = (s: Span | null, at: string) => { if (s) { within(s.file, t.files, `${at}.file`); check(s.line > 0 && (s.start === null ? s.end === null : s.end !== null && s.start <= s.end), at, 'must have a line, and both a start and an end after it or neither'); } };
 
   check(t.files.length > 0 && t.roles.length > 0 && t.cases.length > 0, 'trace', 'must have a file, a role and a case');
   t.phases.forEach((p, n) => place(p.span, `trace.phases[${n}].span`));

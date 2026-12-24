@@ -1,4 +1,4 @@
-import type { Action, Alter, Entry, Session, Trace, Value } from '../trace/format.ts';
+import type { Action, Alter, Entry, Session, Span, Trace, Value } from '../trace/format.ts';
 
 /** A value's colour: one of the six in the design, or none once they are used up. */
 export type Ink = 'R' | 'c' | 's' | 'X' | 'x' | 'k' | null;
@@ -41,6 +41,9 @@ export function inksOf(t: Trace): Ink[] {
   return inks;
 }
 
+/** Orders places in one file. A file without offsets has only lines. */
+const place = (span: Span | null) => span?.start ?? span?.line ?? 0;
+
 /** The rows of the message view: what each role has of its own, and what goes between them. */
 export function rowsOf(t: Trace): Row[] {
   const rows: Row[] = [];
@@ -49,8 +52,8 @@ export function rowsOf(t: Trace): Row[] {
     const messages = t.messages.flatMap((m, n) => m.phase === phase ? [n] : []);
     const shown = new Set(messages.map(n => t.messages[n]!.sender));
     const items = [
-      ...t.bindings.flatMap((b, n) => b.phase === phase && !received.has(n) && !shown.has(n) ? [{ at: b.span?.start ?? 0, message: false, n }] : []),
-      ...messages.map(n => ({ at: t.messages[n]!.alter ? t.messages[n]!.span?.start ?? 0 : t.bindings[t.messages[n]!.sender]!.span?.start ?? 0, message: true, n })),
+      ...t.bindings.flatMap((b, n) => b.phase === phase && !received.has(n) && !shown.has(n) ? [{ at: place(b.span), message: false, n }] : []),
+      ...messages.map(n => ({ at: t.messages[n]!.alter ? place(t.messages[n]!.span) : place(t.bindings[t.messages[n]!.sender]!.span), message: true, n })),
     ].sort((a, b) => a.at - b.at);
     for (const { message, n } of items) {
       if (message) { rows.push({ kind: 'message', phase, message: n, left: Math.min(...ends(t, n)), right: Math.max(...ends(t, n)) }); continue; }
@@ -226,9 +229,9 @@ export function keysOf(t: Trace): Map<string, string> {
 export const lineOf = (span: { line: number } | null) => span ? `line ${span.line}` : 'an unknown line';
 
 /** The text of a span, or null if the trace has no source. Offsets count UTF-8 bytes. */
-export function sourceOf(t: Trace, span: { file: number; start: number; end: number }): string | null {
+export function sourceOf(t: Trace, span: Pick<Span, 'file' | 'start' | 'end'>): string | null {
   const text = t.files[span.file]!.text;
-  return text === null ? null : new TextDecoder().decode(new TextEncoder().encode(text).subarray(span.start, span.end));
+  return text === null || span.start === null || span.end === null ? null : new TextDecoder().decode(new TextEncoder().encode(text).subarray(span.start, span.end));
 }
 
 export function sessionsOf(t: Trace) {

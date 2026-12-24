@@ -1,0 +1,68 @@
+name: Scratch debug recorder
+on:
+  push:
+    branches: [scratch/debug-recorder]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-debug-recorder
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy -p milkybar-proto -p milkybar-host -p milkybar-cli --all-targets --locked -- -D warnings
+      - if: always()
+        run: cargo test --release --locked --no-fail-fast -p milkybar-cli --bins --test debug_cli --test usage_cli --test attack_cli
+      - name: fixtures
+        if: always()
+        run: |
+          mkdir -p /tmp/fx/in; cp examples/goals/schnorr.mb examples/primitives/signed_dh.mb /tmp/fx/in; cd /tmp/fx/in
+          for n in schnorr signed_dh; do $GITHUB_WORKSPACE/target/release/milkybar debug $n.mb --out ../$n.json --seed 0x$(printf '11%.0s' $(seq 32)) --dangerously-allow-secrets; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: traces, path: /tmp/fx/*.json }
+      - name: exports parse
+        run: |
+          mkdir /tmp/t; for f in goals/schnorr primitives/signed_dh corpus/dh_mac_hash; do target/release/milkybar debug examples/$f.mb --out /tmp/t/$(basename $f).json; done
+          cat > gui/src/trace/zz.test.ts <<'T'
+          import { readFileSync, readdirSync } from 'node:fs'; import { test } from 'node:test'; import { parse } from './format.ts';
+          for (const f of readdirSync('/tmp/t')) test(f, () => { parse(readFileSync('/tmp/t/' + f, 'utf8')); });
+          T
+          cd gui && node --test src/trace/zz.test.ts
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: new }
+      - uses: actions/checkout@v5
+        with: { path: old, ref: cd65b4ad882b107429f10fb8bc9e3660547d78e3 }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          for v in old new; do (cd $v && cargo build --release --locked -p milkybar-cli) && cp $v/target/release/milkybar /tmp/$v; done
+          sha256sum /tmp/old /tmp/new
+      - run: |
+          cd old; find examples -name '*.mb' | sort > /tmp/files; wc -l < /tmp/files; diff -r examples ../new/examples && echo same examples
+          cat > /tmp/one.sh <<'S'
+          f=$1; e=$2; s=$3; o=$4; n=$(echo "$f $e $s $o" | tr '/ ' '__'); H=0x$(printf "$s%.0s" $(seq 32))
+          for v in old new; do
+            case $o in tty) export MILKYBAR_TEST_FORCE_TTY=1; F= ;; text) F= ;; *) F="$o" ;; esac
+            timeout 900 /tmp/$v scan $f --engine $e --seed $H $F > /tmp/r/$v/$n.out 2> /tmp/r/$v/$n.err; echo $? > /tmp/r/$v/$n.code
+          done
+          S
+          mkdir -p /tmp/r/old /tmp/r/new
+          for f in $(cat /tmp/files); do for e in ast vm both; do for s in 11 a7; do for o in text --json; do echo "$f $e $s $o"; done; done; done; echo "$f ast 11 tty"; echo "$f ast 11 --no-confirm-vm"; done > /tmp/jobs
+          wc -l < /tmp/jobs
+          time xargs -P 4 -L 1 bash /tmp/one.sh < /tmp/jobs
+          echo "exit codes:"; cat /tmp/r/old/*.code | sort | uniq -c
+          echo "runs: $(ls /tmp/r/old/*.code | wc -l) $(ls /tmp/r/new/*.code | wc -l)"
+          diff -rq /tmp/r/old /tmp/r/new > /tmp/raw || true; echo "files that differ: $(wc -l < /tmp/raw)"; sed 's/.*new.//' /tmp/raw | sed 's/.*_\(tty\|--no-confirm-vm\|text\|--json\)\./\1 /; s/ differ//' | sort | uniq -c
+          head -3 /tmp/raw | while read _ a _ b _; do diff $a $b | head -12; done

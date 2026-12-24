@@ -161,11 +161,13 @@ impl<'a> Trace<'a> {
             files.push(at.file);
             files.len() - 1
         });
+        // The distance between two offsets is the length of what the source has there.
+        let offset = |at| or_null(self.secrets.then(|| num(at)));
         Json::obj([
             ("file", num(file)),
             ("line", num(self.sources.line_col(span.start).0)),
-            ("start", num(at.start)),
-            ("end", num(at.end)),
+            ("start", offset(at.start)),
+            ("end", offset(at.end)),
         ])
     }
 
