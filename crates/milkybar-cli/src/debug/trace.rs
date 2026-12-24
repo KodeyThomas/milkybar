@@ -14,6 +14,7 @@ use milkybar_proto::{Channel, EntryKind};
 use milkybar_source::SourceId;
 
 use super::cases::{Action, Case, End, Entry, Run, SessionRun, Shown, Subject, Verify, changed};
+use super::paths::{Missing, Named, Paths, named};
 use crate::confirm_vm::Replay;
 use crate::engine;
 use crate::json::Json;
@@ -101,18 +102,58 @@ impl<'a> Trace<'a> {
         }
     }
 
-    pub fn json(&self) -> Result<String, String> {
+    /// Leaves out as much of the paths as it must for `most` bytes.
+    pub fn json(&self, most: usize) -> Result<String, String> {
+        let names = |run: &Run, entry: &Entry| self.held(run, entry);
+        let paths = Paths::new(self.runs, self.cases, names);
+        let mut json = String::new();
+        for missing in Missing::LEVELS {
+            json = self.with(&paths, missing)?;
+            if json.len() <= most {
+                break;
+            }
+        }
+        Ok(json)
+    }
+
+    /// The words of what the role of an entry holds after it.
+    fn held(&self, run: &Run, entry: &Entry) -> Vec<Named> {
+        let transitions = &self.subject.plan.sequence.transitions;
+        let role = |entry: &Entry| entry.transition.map(|id| transitions[id].role);
+        let session = (run.sessions.iter())
+            .find(|session| session.entries.iter().any(|own| std::ptr::eq(own, entry)));
+        let own = session.map_or(&[][..], |session| &session.entries);
+        let mut names = Vec::new();
+        for other in run.setup.iter().chain(own) {
+            if role(other) == role(entry) {
+                for (binding, shown) in other.outcome.iter().flatten() {
+                    if let Ok(bytes) = shown {
+                        names.extend(named(*binding, bytes));
+                    }
+                }
+            }
+            if std::ptr::eq(other, entry) {
+                break;
+            }
+        }
+        names
+    }
+
+    fn with(&self, paths: &Paths, missing: Missing) -> Result<String, String> {
+        let span = |span| self.span(span);
+        let codes = paths.codes(&span);
+        let written = paths.paths(missing, &span);
         let s = &self.subject.plan.sequence;
         let roles = s.roles.iter().map(|role| name(role));
         let bindings = (0..s.bindings.len()).map(|id| self.binding(id));
         let messages = (0..s.messages.len()).map(|id| self.message(id));
         let runs = self.runs.iter().enumerate();
-        let runs = runs.map(|(id, run)| self.run(run, id == 0));
+        let runs = runs.map(|(id, run)| self.run(run, id == 0, (paths, missing)));
         let mut fields = vec![
             ("version", VERSION.into()),
-            ("codes", Json::Arr(Vec::new())),
-            ("paths", Json::Arr(Vec::new())),
-            ("missing", "nothing".into()),
+            ("codes", codes),
+            ("paths", written.into_iter().map(Json::Str).collect()),
+            ("missing", missing.name().into()),
             ("secrets", Json::Bool(self.secrets)),
             ("protocol", name(&self.subject.direct.protocol)?),
             ("roles", roles.collect::<Result<_, _>>()?),
@@ -452,7 +493,12 @@ impl<'a> Trace<'a> {
         }
     }
 
-    fn run(&self, run: &Run, honest: bool) -> Result<Json, String> {
+    fn run(
+        &self,
+        run: &Run,
+        honest: bool,
+        (paths, missing): (&Paths, Missing),
+    ) -> Result<Json, String> {
         let mut sent = vec![false; self.subject.plan.sequence.bindings.len()];
         if let Some(session) = run.sessions.first().filter(|_| honest) {
             let s = &self.subject.plan.sequence;
@@ -464,7 +510,10 @@ impl<'a> Trace<'a> {
                 }
             }
         }
-        let entry = |entry| self.entry(entry, run, honest, &sent);
+        let entry = |entry| {
+            let detail = paths.detail(entry, missing);
+            self.entry(entry, run, (honest, &sent), detail)
+        };
         let sessions = run.sessions.iter().map(|session| {
             let entries = session.entries.iter().map(entry);
             Ok(Json::obj([
@@ -538,7 +587,13 @@ impl<'a> Trace<'a> {
             .collect()
     }
 
-    fn entry(&self, entry: &Entry, run: &Run, honest: bool, sent: &[bool]) -> Result<Json, String> {
+    fn entry(
+        &self,
+        entry: &Entry,
+        run: &Run,
+        (honest, sent): (bool, &[bool]),
+        detail: Json,
+    ) -> Result<Json, String> {
         let s = &self.subject.plan.sequence;
         let transition = entry.transition.map(|id| &s.transitions[id]);
         let sends: Vec<_> = (transition.iter().flat_map(|t| &t.body))
@@ -590,7 +645,7 @@ impl<'a> Trace<'a> {
             ("sends", nums(&sends)),
             ("binds", binds),
             ("computed", Json::Null),
-            ("detail", Json::Null),
+            ("detail", detail),
         ]))
     }
 

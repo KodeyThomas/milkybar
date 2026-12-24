@@ -27,7 +27,7 @@ use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
 use milkybar_vm::verifier::ISA_VERSION;
 
-use super::{Action, Drawn, Global, Lifetime, Plan, Transition, Types, engine, invalid};
+use super::{Action, Drawn, Global, Lifetime, Plan, Transition, Types, edge, engine, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop, interpret};
 use crate::encoding::{Defect, Encoding};
@@ -619,6 +619,7 @@ impl Layout {
             .asserts
             .first()
             .map_or(Span::new(0, 0), ir::Stmt::span));
+        let state_at = At(edge(at.0));
         let mut params = Vec::with_capacity(verify.roles.len());
         let mut stmts = Vec::new();
         for &id in &verify.roles {
@@ -626,12 +627,12 @@ impl Layout {
             let array = format!("{ROLE_STATE}{}", role.name);
             params.push(at.param(&array, labeled(Label::Secret, role.state_len)));
             let held = held_state(Some(&role.name));
-            stmts.push(at.declare(&held, unset(at, role, reprs)));
+            stmts.push(state_at.declare(&held, unset(state_at, role, reprs)));
             let read: Vec<_> = (global.reads.iter().copied())
                 .filter(|&binding| bindings[binding].role == id)
                 .collect();
             let fields = fields(plan, role, reprs, &read, false);
-            load(at, &array, &held, fields, &mut stmts);
+            load(state_at, &array, &held, fields, &mut stmts);
         }
         let lowering = Lowering {
             types,
@@ -854,6 +855,7 @@ impl EntryItem<'_> {
     fn build(&self, items: &mut Items) -> Result<(), Diagnostic> {
         let entry = self.entry;
         let at = At(self.transition.span);
+        let state_at = At(edge(self.transition.span));
         let len = self.role.state_len;
         let returns = entry.kind != EntryKind::Verify && len > 0;
         let initial = || {
@@ -879,12 +881,12 @@ impl EntryItem<'_> {
         if entry.on_demand.is_some() {
             params.push(at.param(GIVEN, bytes(GIVEN_LEN)));
         }
-        let mut stmts = self.load(at);
+        let mut stmts = self.load(state_at);
         let out_name = format!("{}_Out", entry.symbol);
         let (ret, state): (_, &[&str]) = if !returns {
             (Type::Unit, &[])
         } else if entry.outbox_len == 0 {
-            stmts.push(at.declare("out", initial()));
+            stmts.push(state_at.declare("out", initial()));
             (secret(len), &["out"])
         } else {
             let outbox = labeled(Label::Public, entry.outbox_len);
@@ -909,7 +911,7 @@ impl EntryItem<'_> {
                 ],
                 span: at.0,
             };
-            stmts.push(at.declare("out", value));
+            stmts.push(state_at.declare("out", value));
             (Type::Named(out_name), &["out", "state"])
         };
         self.receive(&mut stmts);
@@ -929,12 +931,12 @@ impl EntryItem<'_> {
         if returns {
             let written = &self.transition.writes;
             for (v, repr, _) in self.fields(written, !entry.takes_state) {
-                let (value, to) = (at.var(&v.name), Target::State(state));
-                repr.encode(at, value, to, &v.offset.into(), &mut stmts);
+                let (value, to) = (state_at.var(&v.name), Target::State(state));
+                repr.encode(state_at, value, to, &v.offset.into(), &mut stmts);
             }
             stmts.push(Stmt::Return {
-                value: Some(at.path(&["out"])),
-                span: at.0,
+                value: Some(state_at.path(&["out"])),
+                span: state_at.0,
             });
         }
         items.funcs.push(FuncDef {

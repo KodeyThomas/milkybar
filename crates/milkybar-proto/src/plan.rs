@@ -25,6 +25,7 @@ use algebra::Algebra;
 pub use direct::{Direct, Events, Malformed, Oversized, Repr, Site};
 pub use engine::as_written;
 pub use flow::Flow;
+pub(crate) use sequence::edge;
 pub use sequence::{Action, Binding, Drawn, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
 use walk::{Local, Part, local, root, walk_stmt};

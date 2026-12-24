@@ -1,0 +1,43 @@
+name: Scratch debug open
+on:
+  push:
+    branches: [scratch/debug-open]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-debug-open
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with: { node-version-file: gui/.nvmrc }
+      - working-directory: gui
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run check && npm test && npm run build
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy -p milkybar-cli --all-targets --locked -- -D warnings
+      - if: always()
+        run: cargo build --release --locked -p milkybar-cli && cargo test --release --locked --no-fail-fast -p milkybar-cli --bin milkybar --test debug_open_cli --test debug_cli --test usage_cli --test json_cli
+      - if: always()
+        run: |
+          gui/browser/record.sh target/release/milkybar target/pages examples/goals/schnorr.mb
+          target/release/milkybar debug examples/goals/schnorr.mb --out target/schnorr_left_out.json
+          target/release/milkybar debug examples/goals/schnorr.mb --out target/schnorr_secrets.json --dangerously-allow-secrets
+          gui/browser/record.sh target/release/milkybar target/pages target/schnorr_left_out.json target/schnorr_secrets.json
+          cd gui && npx playwright install --with-deps chromium webkit >/dev/null
+          PAGES=../target/pages npm run browser
+      - name: real paths, opened again
+        if: always()
+        run: |
+          mkdir -p /tmp/fx
+          for f in goals/schnorr primitives/signed_dh corpus/dh_mac_hash goals/musig_2of2; do n=$(basename $f)
+            for k in safe full; do flag=; [ $k = full ] && flag=--dangerously-allow-secrets
+              target/release/milkybar debug examples/$f.mb --out /tmp/fx/$n.$k.json $flag 2>/dev/null
+              python3 -c "import json,sys; t=json.load(open(sys.argv[1])); print('FACTS', sys.argv[1], 'paths', len(t['paths']), 'codes', len(t['codes']), 'missing', t['missing'], 'instructions', sum(sum(json.loads(p)['runs'][1::2]) for p in t['paths']))" /tmp/fx/$n.$k.json
+              /usr/bin/time -f "FACTS open %es %MKB" gui/browser/record.sh target/release/milkybar /tmp/fx/pages /tmp/fx/$n.$k.json || echo "FACTS FAILED $n $k"
+            done; done; ls -l /tmp/fx | awk '{print "FACTS", $5, $9}'

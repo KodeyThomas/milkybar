@@ -3,6 +3,7 @@ mod common;
 use common::session::{Script, program, text};
 use milkybar_lang::Span;
 use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::debug::path::{Effect, Part, codes, sites};
 use milkybar_proto::debug::{Entry, Failure, Recording, record};
 use milkybar_proto::drive::Abort;
 use milkybar_proto::plan::{Direct, Program};
@@ -32,11 +33,12 @@ fn recorded(program: &Program, gas_limit: u64, script: Script) -> Recording {
         Some(changed.map_or(sent, |(_, bytes)| bytes).to_vec())
     };
     let spans = spans(program);
+    let sites = sites(program.plan().unwrap(), Some("verify_global"));
     record(
         &direct,
         &artifacts,
         profile,
-        &spans,
+        (&spans, &codes(&artifacts, &sites)),
         &mut draws,
         &mut network,
     )
@@ -184,8 +186,83 @@ fn an_entry_that_draws_on_demand_is_recorded_once() {
     };
     let mut network = |_: usize, sent: &[u8]| Some(sent.to_vec());
     let profile = Profile::default_profile();
-    let run = record(&direct, &artifacts, profile, &[], &mut draws, &mut network).unwrap();
+    let run = record(
+        &direct,
+        &artifacts,
+        profile,
+        (&[], &[]),
+        &mut draws,
+        &mut network,
+    )
+    .unwrap();
     assert_eq!(drawn, 2);
     assert_eq!(symbols(&run.entries), ["A_step_s_0", "B_step_s_0"]);
     assert!(run.entries[1].outcome.is_ok());
+}
+
+#[test]
+fn a_path_repeats_the_stack_and_its_blocks_cover_it() {
+    let program = program(
+        "protocol P {
+            role A { public n: u64 = 7; }
+            role B { knows A.n; }
+            step ask {
+                B { let q = 3u16; } B -> A: q;
+                A { let mut r = n; for i in 0..3 { r = r + i; } } A -> B: r;
+            }
+            verify B { assert r == n + 3; }
+            verify { assert A.n == B.n; }
+        }",
+    );
+    let run = recorded(&program, gas(), &[]);
+    let (direct, _) = direct(&program);
+    let asked = direct.messages.iter().position(|m| m.var == "r").unwrap();
+    let changed = recorded(&program, gas(), &[(asked, &[0, 0, 0, 0, 0, 0, 0, 10])]);
+    for entry in &run.entries {
+        let path = entry.call.path.as_ref().unwrap();
+        assert_eq!(path.steps as u64, entry.call.instructions);
+        let mut gives = 0;
+        path.walk(|_, index, used, frames| {
+            assert_eq!(used, gives);
+            assert!(!frames.is_empty());
+            let effect = path.code.instructions[index].effect;
+            gives += usize::from(matches!(effect, Effect::Other { gives: 1.., .. }));
+        });
+        assert_eq!(path.results.len(), gives);
+        let blocks = path.blocks();
+        let mut next = 0;
+        for block in &blocks {
+            assert_eq!(block.start, next);
+            next += block.steps;
+        }
+        assert_eq!(next, path.steps);
+        assert_eq!(blocks.iter().map(|b| b.gas).sum::<u64>(), entry.gas);
+        assert_eq!(blocks[0].site.part, Part::Enter);
+        assert!(path.difference(path).unwrap().ranges.is_empty());
+    }
+    let parts = |symbol: &str| -> Vec<Part> {
+        let entry = run.entries.iter().find(|e| e.call.symbol == symbol);
+        let path = entry.unwrap().call.path.as_ref().unwrap();
+        path.blocks().iter().map(|b| b.site.part).collect()
+    };
+    assert!(parts("B_verify").contains(&Part::Check));
+    let asked = &run.entries.last().unwrap().call.symbol;
+    assert!(parts(asked).contains(&Part::Check));
+    let all: Vec<_> = (run.entries.iter())
+        .flat_map(|entry| parts(&entry.call.symbol))
+        .collect();
+    for part in [
+        Part::Load,
+        Part::Save,
+        Part::Encode,
+        Part::Decode,
+        Part::Compute,
+    ] {
+        assert!(all.contains(&part), "{part:?} in {all:?}");
+    }
+    let differ = run.entries.iter().zip(&changed.entries).any(|(a, b)| {
+        let (a, b) = (a.call.path.as_ref().unwrap(), b.call.path.as_ref().unwrap());
+        !b.difference(a).unwrap().ranges.is_empty()
+    });
+    assert!(differ, "a changed message changes a stack");
 }

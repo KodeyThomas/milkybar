@@ -1,13 +1,17 @@
+pub mod path;
+
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use milkybar_lang::Span;
 use milkybar_lower::LoweredSet;
-use milkybar_vm::{Event, Observer, Profile};
+use milkybar_vm::{Event, Observer, Profile, U256};
 
 use crate::artifact::{Artifacts, Vm};
 use crate::drive::{Draws, Network, Session, Stop};
 use crate::events::Halt;
 use crate::plan::{Direct, Site};
+use path::{Code, Path, Recorder};
 
 pub const MAX_ENTRIES: usize = 4_096;
 
@@ -28,6 +32,8 @@ pub struct Call {
     pub reached: Vec<usize>,
     /// The assertion that it was evaluating last, if the entry itself was at one.
     pub last: Option<usize>,
+    /// How it ran, if the code was given.
+    pub path: Option<Path>,
 }
 
 /// Whether the source of an instruction is an assertion, another statement or unknown.
@@ -47,12 +53,14 @@ pub struct Calls {
     places: Vec<Vec<Place>>,
     current: usize,
     pc: u32,
+    codes: Vec<Arc<Code>>,
+    recorder: Option<Recorder>,
     pub calls: Vec<Call>,
 }
 
 impl Calls {
-    /// Watches for the assertions at these spans.
-    pub fn new(artifacts: &Artifacts, assertions: &[Span]) -> Self {
+    /// Watches for the assertions at these spans. With the `codes` of the artifacts it records paths.
+    pub fn new(artifacts: &Artifacts, assertions: &[Span], codes: &[Arc<Code>]) -> Self {
         let mut entries = HashMap::new();
         let places = (artifacts.all().enumerate())
             .map(|(id, set)| {
@@ -65,19 +73,34 @@ impl Calls {
             places,
             current: 0,
             pc: 0,
+            codes: codes.to_vec(),
+            recorder: None,
             calls: Vec::new(),
         }
     }
 
     pub fn begin(&mut self, symbol: &str, args: &[&[u8]]) {
         self.current = self.entries[symbol];
+        let code = self.codes.get(self.current);
+        self.recorder = code.map(|code| Recorder::new(code.clone()));
         self.calls.push(Call {
             symbol: symbol.to_string(),
             args: args.iter().map(|arg| arg.to_vec()).collect(),
             instructions: 0,
             reached: Vec::new(),
             last: None,
+            path: None,
         });
+    }
+
+    /// Ends the execution that `begin` began.
+    pub fn end(&mut self, gas_used: u64) {
+        if let Some(call) = self.calls.last_mut() {
+            call.path = self
+                .recorder
+                .take()
+                .map(|recorder| recorder.finish(gas_used));
+        }
     }
 
     fn ran(&self) -> bool {
@@ -91,7 +114,10 @@ fn places(set: &LoweredSet, assertions: &[Span]) -> Vec<Place> {
         .map(|f| !f.is_wrapper && set.entries.iter().any(|m| m.symbol == f.name))
         .collect();
     for at in set.source_map.iter().filter(|at| is_entry[at.function]) {
-        let inside = |outer: &Span| outer.start <= at.span.start && at.span.end <= outer.end;
+        // Code that loads the state has an empty span where the first statement starts.
+        let is_state = at.span.start == at.span.end;
+        let inside =
+            |outer: &Span| !is_state && outer.start <= at.span.start && at.span.end <= outer.end;
         let place = assertions.iter().position(inside);
         places[at.pc as usize] = place.map_or(Place::Other, Place::Assertion);
     }
@@ -103,6 +129,9 @@ impl Observer for Calls {
         let Event::Step { pc, .. } = event else {
             return;
         };
+        if let Some(recorder) = &mut self.recorder {
+            recorder.event(event);
+        }
         let call = self.calls.last_mut().expect("`begin` comes first");
         call.instructions += 1;
         self.pc = pc;
@@ -115,6 +144,12 @@ impl Observer for Calls {
                     call.reached.push(assertion);
                 }
             }
+        }
+    }
+
+    fn state(&mut self, stack: &[U256], memory: &[u8]) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.state(stack, memory);
         }
     }
 }
@@ -144,17 +179,17 @@ pub struct Recording {
 }
 
 /// Runs one session on the VM and records the entries that run, in their order. An entry that draws
-/// on demand is recorded once, as its last run.
+/// on demand is recorded once, as its last run. With the `codes` of the artifacts, entries have paths.
 pub fn record<B: AsRef<[u8]>>(
     direct: &Direct,
     artifacts: &Artifacts,
     profile: Profile,
-    assertions: &[Span],
+    (assertions, codes): (&[Span], &[Arc<Code>]),
     draws: &mut Draws<B>,
     network: &mut Network,
 ) -> Result<Recording, String> {
     let mut vm = Vm::new(artifacts, profile);
-    let mut calls = Calls::new(artifacts, assertions);
+    let mut calls = Calls::new(artifacts, assertions, codes);
     let mut entries: Vec<Entry> = Vec::new();
     let mut messages = vec![Carried::default(); direct.messages.len()];
     let execute = |symbol: &str, args: &[&[u8]]| {
@@ -170,6 +205,8 @@ pub fn record<B: AsRef<[u8]>>(
         }
         calls.begin(symbol, args);
         let result = vm.attempt_observed(symbol, args, &mut calls);
+        let gas = vm.gas.last().map_or(0, |(_, gas)| *gas);
+        calls.end(gas);
         let (result, outcome) = match result {
             Ok(out) => (Ok(out.clone()), Ok(out)),
             Err(Halt::Rejected(at)) => (Err(Stop::Reject(at)), Err((Failure::Rejected, at))),
@@ -183,7 +220,7 @@ pub fn record<B: AsRef<[u8]>>(
         };
         entries.push(Entry {
             call: calls.calls.pop().expect("begun above"),
-            gas: vm.gas.last().map_or(0, |(_, gas)| *gas),
+            gas,
             outcome,
         });
         result
