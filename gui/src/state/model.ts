@@ -123,14 +123,14 @@ export function groupOf(t: Trace, n: number): Group {
   if (goals.length) return 'attack';
   if (moves?.length === 0) return 'honest';
   if (results.some(r => r === 'trapped' || r === 'exhausted') || verify.some(r => r === 'trapped' || r === 'exhausted')) return 'stopped';
-  if (results.includes('rejected') || verify.includes('rejected')) return 'rejected';
+  // The check across roles exists only here. If it alone fails, no role of a real run noticed.
+  if (results.includes('rejected')) return 'rejected';
   return results.includes('waiting') ? 'waiting' : 'unnoticed';
 }
 
-/** Who said no: the roles that rejected, or the check across roles. */
+/** The roles that rejected. */
 export function rejecters(t: Trace, session: Session) {
-  const roles = session.outcomes.flatMap((o, n) => o.result === 'rejected' ? [t.roles[n]!] : []);
-  return roles.length ? roles : session.verify?.result === 'rejected' ? ['The final check'] : [];
+  return session.outcomes.flatMap((o, n) => o.result === 'rejected' ? [t.roles[n]!] : []);
 }
 
 /** Marks a name in a sentence, so that it is drawn in its colour. No text of a trace has this character. */
@@ -206,7 +206,7 @@ export function listed(t: Trace): { group: Group; title: string; cases: number[]
   const order = [...new Set(wires(t).map(m => sentName(t, m)))], place = (n: number) => order.indexOf(t.cases[n]!.moves?.[0]?.name ?? '');
   for (const cases of by.values()) cases.sort((a, b) => place(a) - place(b));
   const who = new Set((by.get('rejected') ?? []).flatMap(n => t.runs[t.cases[n]!.run]!.sessions.flatMap(s => rejecters(t, s))));
-  const titles: { [K in Group]: string } = { attack: 'Found by scan', unnoticed: 'Nobody notices', rejected: who.size === 1 ? `${[...who][0]} rejects` : 'Rejected', waiting: 'Never finishes', stopped: 'Stopped by the machine', honest: 'Unchanged' };
+  const titles: { [K in Group]: string } = { attack: 'Found by scan', unnoticed: 'No role notices', rejected: who.size === 1 ? `${[...who][0]} rejects` : 'Rejected', waiting: 'Never finishes', stopped: 'Stopped by the machine', honest: 'Unchanged' };
   return (['attack', 'unnoticed', 'rejected', 'waiting', 'stopped', 'honest'] as const).flatMap(group => by.has(group) ? [{ group, title: titles[group], cases: by.get(group)! }] : []);
 }
 

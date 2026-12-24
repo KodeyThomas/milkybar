@@ -87,13 +87,13 @@ function Check({ check }: { check: number }) {
   const { trace, state, play, inks } = useNow(), differs = useDiffers();
   const { role, phase, span, uses } = trace.checks[check]!, result = play.session.checks[check]!, stop = play.stops.findIndex(s => s.kind === 'check' && s.check === check);
   const done = stop >= 0 && stop <= state.at, group = groupOf(trace, state.case), who = role === null ? 'the final check' : trace.roles[role]!, breaks = trace.cases[state.case]!.goals.map(g => trace.goals[g]!);
-  const holds = result === 'holds', tone = !done ? 't3' : holds ? group === 'attack' ? 'bad' : 'ok' : group === 'honest' ? 'bad' : 'ok';
+  const holds = result === 'holds', tone = !done ? 't3' : holds ? group === 'attack' ? 'bad' : 'ok' : group === 'honest' ? 'bad' : role === null ? 'warn' : 'ok';
   const verdict = result === 'not_run' ? 'Never runs' : !done ? 'Not checked yet' : holds ? trace.phases[phase]!.kind === 'verify' ? `True, so ${who} ${role === null ? 'passes' : 'accepts'}` : `True, so ${who} goes on` : `False, so ${who} ${role === null ? 'fails' : 'rejects'}`;
   const altered = [...new Set(play.session.transfers.flatMap(x => x.action.kind === 'deliver' || x.action.kind === 'drop' ? [] : [x.message]))], unused = altered.filter(m => !uses.some(differs) && !uses.includes(trace.messages[m]!.receiver));
   const because = result === 'not_run' && state.at === play.stops.length - 1 ? `${capitalWho(who)} never got as far as this line.` : !done ? '' : group === 'honest' ? 'Nothing was changed on the way.'
     : holds && breaks.length ? `Scan found that this run breaks the ${goalKind(breaks[0]!.text)} goal on ${lineOf(breaks[0]!.span)}.`
     : holds && unused.length ? `${unused.map(m => marked(sentName(trace, m))).join(' and ')} was changed, but this line does not use it.`
-    : holds ? '' : `${capitalWho(who)} holds a value that differs from the honest run.`;
+    : holds ? '' : role === null ? 'The roles hold different values, and none of them noticed.' : `${capitalWho(who)} holds a value that differs from the honest run.`;
   return <section className="check" data-check={span.line}>
     <div className="top"><span className={play.stops[state.at] === play.stops[stop] ? 'step now' : 'step'}>line {span.line}</span><Expression check={check} /><span className={`verdict ${tone}`}>{verdict}</span></div>
     <div className={group === 'honest' ? 'uses plain' : 'uses'}>{uses.map(b => {

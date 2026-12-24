@@ -72,7 +72,7 @@ export function endStory(t: Trace, n: number, play: Play): Story {
     case 'rejected': return { head: `${list(rejecters(t, play.session)) || 'A role'} ${moves ? 'caught the change' : 'rejects'}`, parts: [{ text: [...first, ...ends] }] };
     case 'waiting': return { head: `${list(play.session.outcomes.flatMap((o, r) => o.result === 'waiting' ? [t.roles[r]!] : []))} never finished`, parts: [{ text: [...first, ...ends] }] };
     case 'stopped': return { head: 'The machine stopped this run', parts: [{ text: [...first, ...ends] }] };
-    case 'unnoticed': return { head: 'Nobody noticed the change', parts: [{ text: [...first, 'Every role ran to its end, and every check that ran was true.'] }, { title: 'Is that an attack?', text: [t.goals.length ? 'This run alone does not say. The goals on the left have the verdicts of scan.' : 'This run alone does not say, and the protocol declares no goal for scan to check.'] }] };
+    case 'unnoticed': return { head: 'No role noticed the change', parts: [{ text: [...first, ...ends, ends.length ? 'Every role ran to its end.' : 'Every role ran to its end, and every check that ran was true.'] }, { title: 'Is that an attack?', text: [t.goals.length ? 'This run alone does not say. The goals on the left have the verdicts of scan.' : 'This run alone does not say, and the protocol declares no goal for scan to check.'] }] };
     case 'honest': return ends.length ? { head: 'This fails without an attacker', parts: [{ text: ['Every message arrived as it was sent.', ...ends] }] } : { head: 'Every role ran to its end', parts: [{ text: ['Every message arrived as it was sent, and every check was true.'] }] };
   }
 }

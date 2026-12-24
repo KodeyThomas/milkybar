@@ -22,7 +22,7 @@ test('Schnorr keeps the colours, the keys and the cases of the design', () => {
 });
 
 test('a change that nobody notices is told apart from one that is rejected', () => {
-  assert.deepEqual(titles(dh).slice(0, 2), [['Nobody notices', 'Add G to c'], ['Client rejects', 'Add G to e', 'Flip a bit of t']]);
+  assert.deepEqual(titles(dh).slice(0, 2), [['No role notices', 'Add G to c'], ['Client rejects', 'Add G to e', 'Flip a bit of t']]);
 });
 
 test('a role holds a value only from the stop at which it has it', () => {
@@ -79,4 +79,10 @@ test('a sent value is public although its own copy has a secret label', () => {
   const { session, held } = playOf(t, 0, 0);
   assert.deepEqual(held.get(s)?.value, session.transfers[3]!.sent);
   assert.deepEqual([keptSecret(t, session, s), keptSecret(t, session, x)], [false, true]);
+});
+
+test('a change that only the check across roles catches is not called rejected', () => {
+  const t = structuredClone(dh), n = t.cases.findIndex(c => c.moves?.length === 1 && c.moves[0]!.name === 'c' && c.moves[0]!.move === 'alter');
+  t.runs[t.cases[n]!.run]!.sessions[0]!.verify = { result: 'rejected', span: null };
+  assert.equal(verdictOf(t, n).text, 'Change not noticed');
 });
