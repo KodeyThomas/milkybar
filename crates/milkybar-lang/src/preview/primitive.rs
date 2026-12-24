@@ -132,6 +132,11 @@ impl Operation {
         matches!(self, Self::Pk | Self::Encaps | Self::Verify)
     }
 
+    /// Whether the library labels the result `secret` whatever the operands are.
+    pub fn has_labelled_result(self) -> bool {
+        !self.is_public() && self != Self::Sign
+    }
+
     /// Whether a call is the complete initializer of a binding.
     fn is_initializer(self) -> bool {
         matches!(self, Self::Expand | Self::Dec | Self::Key | Self::Decaps)
