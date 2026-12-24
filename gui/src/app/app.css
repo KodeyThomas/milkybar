@@ -34,3 +34,7 @@ body:has(> #root > .secrets.top) { grid-template-rows: auto minmax(0,1fr); }
 @container view (max-width: 800px) { .msgs .grid.columns { grid-template-columns: 64px repeat(3,minmax(0,1fr)); } .msgs .grid.rows { grid-template-columns: 64px minmax(0,1fr) minmax(214px,1.4fr) minmax(0,1fr); } .rows .val { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 6px; height: 40px; align-content: center; } .rows .who { grid-column: 1/-1; font-size: 12px; } }
 @container view (max-width: 600px) { .msgs .grid.rows { grid-template-columns: minmax(0,1fr) minmax(208px,1.4fr) minmax(0,1fr); } }
 @container view (max-width: 500px) { .msgs .grid.rows { grid-template-columns: repeat(4,minmax(0,1fr)); } .grid.rows .val { height: 40px; } .grid.rows .wire + .val { grid-template-columns: minmax(0,1fr) auto; text-align: right; } }
+/* A step that the user makes shows its result in the next frame. Only Play takes its time. */
+:root:not([data-play]) :is(.lane, .step, .val, .bk, .half, .blk, .head2) { transition: none; animation: none; }
+:root:not([data-play]) .view .seg::before { transition: none; }
+.speed { padding: 0 6px; min-width: 38px; justify-content: center; color: var(--t2); }

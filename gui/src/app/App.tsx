@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../trace/format.ts';
 import { capital, fileWord, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
-import { commandNow, type Act, type Store, type View } from '../state/store.ts';
+import { commandNow, isSlow, type Act, type Store, type View } from '../state/store.ts';
 import { Explain } from '../explain/Explain.tsx';
 import { CodeView, Instruction } from '../code/Code.tsx';
 import { Compare } from '../compare/Compare.tsx';
@@ -35,12 +35,18 @@ function Side() {
   </nav>;
 }
 
-const PACE = { message: 1300, line: 1000, operation: 750, instruction: 90 };
+/** How long Play stays at a step, in milliseconds. */
+const PACE = { message: 650, line: 500, operation: 375, instruction: 45 };
+/** How many steps a held arrow makes in a second at first, and how often that doubles at most. */
+const HOLD = { message: [10, 1], line: [15, 3], operation: [15, 3], instruction: [60, 9] } as const;
+const DOUBLE = 500;
 
 function Window({ opened }: { opened: boolean }) {
   const { trace, state, keys, send, store, tell } = useNow(), back = useRef<Element | null>(null);
   useEffect(() => { document.documentElement.dataset['theme'] = state.theme; }, [state.theme]);
-  useEffect(() => { if (!state.playing) return; const timer = setInterval(() => send({ do: 'tick' }), PACE[state.unit]); return () => clearInterval(timer); }, [state.playing, state.unit, send]);
+  useEffect(() => { if (!state.playing) return; const timer = setInterval(() => send({ do: 'tick' }), PACE[state.unit] / state.speed); return () => clearInterval(timer); }, [state.playing, state.unit, state.speed, send]);
+  const slow = isSlow(state);
+  useLayoutEffect(() => { document.documentElement.toggleAttribute('data-play', slow); }, [slow]);
   useEffect(() => {
     if (state.over) { back.current ??= document.activeElement; return; }
     if (back.current instanceof HTMLElement) back.current.focus();
@@ -48,6 +54,23 @@ function Window({ opened }: { opened: boolean }) {
   }, [state.over]);
   useEffect(() => {
     const named = new Map([...keys].map(([name, key]) => [key, name]));
+    // A held arrow steps once a frame, to the newest place. Key repeats never pile up.
+    let held: { key: string; frame: number } | null = null;
+    const release = () => { if (held) cancelAnimationFrame(held.frame); held = null; };
+    const hold = (key: string, by: 1 | -1) => {
+      const start = performance.now();
+      let last = start, due = 0;
+      const frame = (time: number) => {
+        const [rate, doubles] = HOLD[store.get().unit];
+        due += Math.max(0, time - last) / 1000 * rate * 2 ** Math.min(doubles, (time - start) / DOUBLE);
+        last = Math.max(last, time);
+        const times = Math.floor(due);
+        due -= times;
+        if (held) held.frame = requestAnimationFrame(frame);
+        if (times) send({ do: 'step', by, times });
+      };
+      held = { key, frame: requestAnimationFrame(frame) };
+    };
     const onKey = (ev: KeyboardEvent) => {
       const now = store.get(), search = (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k';
       if (search) { ev.preventDefault(); hit('⌘k'); send(now.over ? { do: 'close' } : { do: 'over', what: 'palette' }); return; }
@@ -59,16 +82,20 @@ function Window({ opened }: { opened: boolean }) {
       if (target.matches('input')) return;
       if (ev.key === 'g' && now.view === 'code') { ev.preventDefault(); document.getElementById('find')?.focus(); return; }
       if (ev.key === 'y') { ev.preventDefault(); void copy(commandNow(trace, now).text, 'Command copied', tell); hit('y'); return; }
-      const acts: { [key: string]: Act } = { 1: { do: 'view', view: 'messages' }, 2: { do: 'view', view: 'code' }, 3: { do: 'view', view: 'compare' }, ArrowDown: { do: 'resize', by: 1 }, ArrowUp: { do: 'resize', by: -1 }, ArrowRight: { do: 'step', by: 1 }, ArrowLeft: { do: 'step', by: -1 }, ' ': { do: now.playing ? 'pause' : 'play' }, f: { do: 'last' }, End: { do: 'last' }, Home: { do: 'first' }, j: { do: 'neighbour', by: 1 }, k: { do: 'neighbour', by: -1 }, i: { do: 'explain' }, b: { do: 'side', narrow: narrow() }, t: { do: 'theme' }, '?': { do: 'over', what: 'help' }, '/': { do: 'over', what: 'palette' } };
+      const acts: { [key: string]: Act } = { 1: { do: 'view', view: 'messages' }, 2: { do: 'view', view: 'code' }, 3: { do: 'view', view: 'compare' }, ArrowDown: { do: 'resize', by: 1 }, ArrowUp: { do: 'resize', by: -1 }, ArrowRight: { do: 'step', by: 1 }, ArrowLeft: { do: 'step', by: -1 }, ' ': { do: now.playing ? 'pause' : 'play' }, f: { do: 'last' }, End: { do: 'last' }, Home: { do: 'first' }, j: { do: 'neighbour', by: 1 }, k: { do: 'neighbour', by: -1 }, i: { do: 'explain' }, b: { do: 'side', narrow: narrow() }, t: { do: 'theme' }, x: { do: 'speed' }, '?': { do: 'over', what: 'help' }, '/': { do: 'over', what: 'palette' } };
       const name = named.get(ev.key), act = name === undefined ? Object.hasOwn(acts, ev.key) ? acts[ev.key] : undefined : { do: 'cycle' as const, name };
       if (!act) return;
       ev.preventDefault();
-      if (ev.key === ' ' && ev.repeat) return;
+      if (ev.repeat && (ev.key === ' ' || held?.key === ev.key)) return;
+      release();
+      if (ev.repeat && act.do === 'step') { hold(ev.key, act.by); return; }
       send(act);
       hit(ev.key);
     };
     addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
+    addEventListener('keyup', release);
+    addEventListener('blur', release);
+    return () => { release(); removeEventListener('keydown', onKey); removeEventListener('keyup', release); removeEventListener('blur', release); };
   }, [keys, send, store, trace, tell]);
   const warns = opened && trace.secrets;
   return <>

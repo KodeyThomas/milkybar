@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { Value } from '../trace/format.ts';
 import { actionWords, alterWords, busySession, changed, goalKind, groupOf, keptSecret, lineOf, marked, nameOf, sameValue, sentName, sourceOf, type Row } from '../state/model.ts';
-import { usable, type Move } from '../state/store.ts';
+import { isSlow, usable, type Move } from '../state/store.ts';
 import { beam, type Beam } from '../light/light.ts';
 import { copy, inkClass, inkVar, Prose, Seg, short, useNow } from '../app/parts.tsx';
 
@@ -55,7 +55,7 @@ function Wire({ message, back }: { message: number; back: boolean }) {
   useEffect(() => {
     const el = canvas.current!, look = { ink: inkVar(inks[m.sender]!), dir: back ? 'rtl' as const : 'ltr' as const, mode: action.kind === 'deliver' ? 'd' as const : action.kind === 'drop' ? 'x' as const : 'a' as const, on, mid: el.parentElement!.querySelector<HTMLElement>('.mid') };
     if (light.current?.el !== el) light.current = beam(el, { ...look, on: false });
-    light.current.set({ ...look, now: was.current < 0 });
+    light.current.set({ ...look, now: was.current < 0 || !isSlow(state) });
     was.current = state.at;
   });
   return <div className={`wire ${inkClass(inks[m.sender])}`} data-now={now} data-wire={sentName(trace, message)}><canvas ref={canvas} />{m.alter ? <Switch message={message} /> : <div className="mid"><span className="pub">known beforehand</span></div>}</div>;

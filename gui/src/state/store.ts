@@ -16,6 +16,8 @@ export interface State {
   view: View;
   unit: Unit;
   playing: boolean;
+  /** How fast Play goes, as a factor. */
+  speed: number;
   theme: 'dark' | 'light';
   side: boolean;
   /** The sidebar on a narrow window, where it is closed at first. */
@@ -31,13 +33,13 @@ export interface State {
 export type Act =
   | { do: 'open'; case: number }
   | { do: 'session'; session: number }
-  | { do: 'step'; by: 1 | -1 }
+  | { do: 'step'; by: 1 | -1; times?: number }
   | { do: 'go'; at: number }
   | { do: 'goto'; place: Place }
   | { do: 'view'; view: View }
   | { do: 'unit'; unit: Unit }
   | { do: 'resize'; by: 1 | -1 }
-  | { do: 'first' | 'last' | 'play' | 'pause' | 'tick' | 'theme' | 'explain' | 'close' }
+  | { do: 'first' | 'last' | 'play' | 'pause' | 'tick' | 'speed' | 'theme' | 'explain' | 'close' }
   | { do: 'side'; narrow: boolean }
   | { do: 'goal'; goal: number }
   | { do: 'over'; what: 'palette' | 'help' }
@@ -82,6 +84,8 @@ export function playFor(t: Trace, run: number, session: number): Play {
   return play;
 }
 export const playNow = (t: Trace, s: State) => playFor(t, t.cases[s.case]!.run, s.session);
+/** Only Play by message, at its usual speed or slower, moves things. Any other step shows its result at once. */
+export const isSlow = (s: State) => s.playing && s.unit === 'message' && s.speed <= 1;
 export const lastStop = (t: Trace, s: State) => playNow(t, s).stops.length - 1;
 /** Where the code view is: the place, or the one that belongs to the stop. */
 export const placeNow = (t: Trace, s: State) => s.place ?? placeAt(t, playNow(t, s), s.at);
@@ -91,12 +95,13 @@ const busiest = (t: Trace, n: number) => Math.max(0, t.runs[t.cases[n]!.run]!.se
 
 export function initial(t: Trace, theme: State['theme'] = 'dark'): State {
   const attack = t.cases.findIndex(c => c.goals.length > 0), n = Math.max(0, attack);
-  const state: State = { case: n, session: busiest(t, n), at: 0, place: null, view: 'messages', unit: 'message', playing: false, theme, side: true, pin: false, explain: true, over: null, goal: null, missing: null };
+  const state: State = { case: n, session: busiest(t, n), at: 0, place: null, view: 'messages', unit: 'message', playing: false, speed: 1, theme, side: true, pin: false, explain: true, over: null, goal: null, missing: null };
   return { ...state, at: lastStop(t, state) };
 }
 
-const KEEPS_GOAL = new Set<Act['do']>(['view', 'theme', 'side', 'explain', 'over', 'close', 'tick']);
+const KEEPS_GOAL = new Set<Act['do']>(['view', 'theme', 'side', 'explain', 'over', 'close', 'tick', 'speed']);
 
+export const SPEEDS = [.5, 1, 2, 4];
 const UNITS: Unit[] = ['message', 'line', 'operation', 'instruction'];
 const speaksAt = (t: Trace, s: State, place: Place) => speaks(ranOf(t, playNow(t, s), place.entry)!.path.blocks[place.block]!);
 
@@ -136,7 +141,12 @@ export function reduce(t: Trace, state: State, act: Act): State {
   switch (act.do) {
     case 'open': { const next: State = { ...s, case: act.case, place: null, session: busiest(t, act.case), playing: false, missing: null, over: null }; return { ...next, at: lastStop(t, next) }; }
     case 'session': { const next: State = { ...s, session: act.session, place: null, playing: false }; return { ...next, at: lastStop(t, next) }; }
-    case 'step': return { ...moved(t, s, act.by), missing: null, playing: false };
+    case 'step': {
+      let next = moved(t, s, act.by);
+      for (let n = act.times ?? 1; n > 1 && (next.place || (next.at > 0 && next.at < end())); n--) next = moved(t, next, act.by);
+      return { ...next, missing: null, playing: false };
+    }
+    case 'speed': return { ...s, speed: SPEEDS[(SPEEDS.indexOf(s.speed) + 1) % SPEEDS.length]! };
     case 'goto': return { ...s, missing: null, playing: false, place: act.place, at: stopBefore(playNow(t, s), act.place) };
     case 'view': return { ...s, view: act.view };
     case 'unit': return sized(t, s, act.unit);

@@ -30,7 +30,6 @@ function frame(now: number) {
 const go = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
 export const wake = (ms = 2600) => { awake = Math.max(awake, performance.now() + ms); go(); };
 function add<I extends { el: Canvas; o: object; jump(): void; draw(now: number, dt: number): boolean }>(it: I) { items.add(it as never); go(); return Object.assign(it, { set({ now, ...o }: { now?: boolean }) { Object.assign(it.o, o); if (now) it.jump(); go(); } }); }
-for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, () => wake(), { passive: true, capture: true });
 addEventListener('resize', go); new MutationObserver(() => { inks = null; go(); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
 
 export function rim(btn: HTMLElement): Rim {
@@ -54,7 +53,7 @@ export function rim(btn: HTMLElement): Rim {
     }
     const [g] = fit(halo); if (dark) g.drawImage(el, 0, 0, w, h); return busy || Math.abs((btn.matches(':hover, :focus-visible') ? 1 : 0) - it.hover) > .02;
   } };
-  it.jump(); btn.addEventListener('pointerdown', e => { const b = btn.getBoundingClientRect(); it.press(e.clientY < b.top + b.height / 2 ? .22 : .72); }); btn.addEventListener('pointerenter', go); btn.addEventListener('pointerleave', go); return add(it);
+  it.jump(); btn.addEventListener('pointerdown', e => { const b = btn.getBoundingClientRect(); it.press(e.clientY < b.top + b.height / 2 ? .22 : .72); }); btn.addEventListener('pointerenter', () => wake()); btn.addEventListener('pointerleave', go); return add(it);
 }
 
 export function beam(el: Canvas, o: BeamLook): Beam {

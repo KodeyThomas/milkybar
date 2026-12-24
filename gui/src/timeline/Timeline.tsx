@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { placeNow } from '../state/store.ts';
+import { isSlow, placeNow } from '../state/store.ts';
 import { hasCode, land, placesOf, ranOf } from '../state/place.ts';
 import { plain } from '../state/model.ts';
 import { doing } from '../explain/story.ts';
@@ -26,13 +26,13 @@ export function Timeline() {
         const { path, detail } = ranOf(trace, play, n)!;
         return grainOf(path.blocks, detail.against, s.w).map(([at, v]): [number, number] => [Math.round(s.x + at), v]);
       });
-      light.current!.set({ segs, cols, at: half ? x : 0 });
+      light.current!.set({ segs, cols, at: half ? x : 0, now: !isSlow(state) });
     };
     draw();
     const watch = new ResizeObserver(draw);
     watch.observe(box.current!);
     return () => watch.disconnect();
-  }, [trace, play, inks, now, share]);
+  }, [trace, play, inks, now, share, isSlow(state)]);
   const seek = (x: number) => {
     const el = box.current!, halves = [...el.querySelectorAll('.half')], entry = halves.findIndex(h => x <= h.getBoundingClientRect().right);
     const half = halves[entry]?.getBoundingClientRect(), what = half && x > el.getBoundingClientRect().left + 4 && state.unit !== 'message' ? ranOf(trace, play, entry) : null;
