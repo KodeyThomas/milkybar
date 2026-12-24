@@ -1,3 +1,5 @@
 audit: prims.mb secp256k1.mb ecdh_secp256k1.mb --secret ecdh_shared.scalar
 declassify secp256k1.mb:855:8 in `encode`: "the identity is k = 0 mod N, which every protocol rejects"
-1 declassification(s), 0 secrecy error(s), 0 warning(s)
+declassify ecdh_secp256k1.mb:178:11 in test "ecdh: uncompressed SPKI shared secret": "a test vector is public"
+declassify ecdh_secp256k1.mb:188:11 in test "ecdh: compressed SPKI shared secret": "a test vector is public"
+3 declassification(s), 0 secrecy error(s), 0 warning(s)

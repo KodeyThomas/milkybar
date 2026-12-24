@@ -7,7 +7,7 @@ use legacy_trees::legacy_tree;
 use milkybar_core::ast::Protocol;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::{analyzer, span};
-use milkybar_lang::{Diagnostic, Severity, audit, codes, module};
+use milkybar_lang::{Diagnostic, Severity, audit, codes, module, secrecy};
 use milkybar_proto::plan::{Program, compile};
 use rand_core::RngCore;
 
@@ -546,8 +546,8 @@ fn computing(operation: usize, hidden: Option<usize>, sends: &str) -> String {
 fn operating(items: &str, block: &str, sends: &str) -> String {
     format!(
         "{items} protocol P {{ mac M = hmac_sha256; kdf K = hkdf_sha256;
-            aead E = chacha20_poly1305; kem Q = dhkem_x25519_hkdf_sha256;
-            role Alice {{ let sk = random(Q.Sk); let pk = Q.pk(sk);
+            aead E = chacha20_poly1305; kem Q = dhkem_x25519_hkdf_sha256; sig S = ed25519;
+            role Alice {{ let sk = random(Q.Sk); let pk = Q.pk(sk); let ssk = random(S.Sk);
                 let r = random(Q.Coins); let ct = Q.encaps(pk, r);
                 let k = random(E.Key); let n = random(E.Nonce); let m = {DRAWN};
                 let sent = E.enc(k, n, \"a\", m); }}
@@ -577,6 +577,52 @@ fn e3_an_operation_on_public_operands_has_a_public_result() {
         let name = call.split_once('(').unwrap().0;
         let reason = format!("\"every operand of `{name}` is public, so its result is (E3)\"");
         assert!(report.contains(&reason), "{source}: {report}");
+    }
+}
+
+#[test]
+fn e3_one_secret_operand_keeps_the_result_of_an_operation_secret() {
+    for (operation, (_, _, operands, has_key)) in LABELLED.iter().enumerate() {
+        for hidden in 0..operands.len() {
+            let is_public = *has_key && hidden == 0;
+            let source = computing(operation, Some(hidden), "");
+            let expected: &[&str] = if is_public { &[] } else { &["L0401"] };
+            assert_eq!(sinks(&source), expected, "{source}");
+            let source = computing(operation, Some(hidden), "Alice -> Bob: v;");
+            let errors: Vec<_> = (load(&source).err().unwrap_or_default().into_iter())
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            let expected: &[Found] = if is_public { &[] } else { &[("M0501", "v")] };
+            assert_eq!(sites(&source, &errors), expected, "{source}");
+        }
+    }
+}
+
+#[test]
+fn e3_an_operation_is_released_only_where_the_library_labels_its_result() {
+    let others = ["Q.pk(sk)", "Q.encaps(pk, r)", "S.pk(ssk)", "S.sign(ssk, m)"]
+        .map(|call| operating("", &format!("let v = {call};"), "Alice -> Bob: v;"));
+    let labelled = (0..LABELLED.len()).map(|at| computing(at, None, "Alice -> Bob: v;"));
+    for source in labelled.chain(others) {
+        let program = load(&source).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let direct = program.direct();
+        let direct = direct.unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let found = secrecy::check(direct.unwrap().program());
+        assert!(found.is_empty(), "{source}: {found:?}");
+    }
+}
+
+#[test]
+fn e3_a_call_of_a_library_function_in_a_role_keeps_its_label() {
+    let items = "import \"std/hmac_sha256.mb\" as hmac;
+        fn tag() -> [u8; 32] { return hmac::mac(b\"key\", b\"message\"); }";
+    for call in ["hmac::mac(b\"key\", b\"message\")", "tag()"] {
+        let branch =
+            format!("let mut hit = false; {{ let w = {call}; if w == w {{ hit = true; }} }}");
+        assert_eq!(sinks(&operating(items, &branch, "")), ["L0401"], "{call}");
+        let sending = |sends: &str| operating(items, &format!("let v = {call};"), sends);
+        only_unified(&sending("Alice -> Bob: v;"), false, &[("M0501", "v")]);
+        only_unified(&sending("reveal Alice -> Bob: v;"), true, &[]);
     }
 }
 

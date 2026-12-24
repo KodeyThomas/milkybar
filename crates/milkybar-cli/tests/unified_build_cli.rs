@@ -470,7 +470,7 @@ test \"names\" {
     assert(near::which() == 1u8);
     assert(nested::which() == 2u8);
     assert(library::sha256_msg(b\"\")[0] == 0xe3u8);
-    assert(hmac::mac(b\"\", b\"\")[0] == 0xb6u8);
+    assert(declassify(hmac::mac(b\"\", b\"\")[0], \"a test vector is public\") == 0xb6u8);
 }
 ";
     let root = ROOT.replace("lib/math.mb", "math.mb");

@@ -1,5 +1,5 @@
 use milkybar_lang::preview::{self, Loaded};
-use milkybar_lang::{Diagnostic, Label, Span, codes, module, secrecy};
+use milkybar_lang::{Diagnostic, Label, Severity, Span, codes, module, secrecy};
 use milkybar_source::Stage;
 
 type Files<'a> = &'a [(&'a str, &'a str)];
@@ -690,6 +690,172 @@ fn e11_the_audit_finds_the_sites_of_every_module() {
         ]
     );
     assert_eq!(audit.diagnostics, []);
+}
+
+type Parameter = (&'static str, &'static str);
+type Keyed = (
+    &'static str,
+    &'static str,
+    &'static [Parameter],
+    &'static str,
+);
+
+const KEY: Parameter = ("key", "secret [u8; 32]");
+const NONCE: Parameter = ("nonce", "[u8; 12]");
+
+/// The functions of the library whose result is secret for every caller: the module, the name, the
+/// parameters, and the part of the result that depends on the key.
+const KEYED: [Keyed; 13] = [
+    ("sha256", "sha256_hmac32_1", &[KEY, ("a", "[u8; 32]")], ""),
+    (
+        "sha256",
+        "sha256_hmac32_2",
+        &[KEY, ("a", "[u8; 32]"), ("sep", "u8")],
+        "",
+    ),
+    (
+        "sha256",
+        "sha256_hmac32_4",
+        &[
+            KEY,
+            ("a", "[u8; 32]"),
+            ("sep", "u8"),
+            ("b", "[u8; 32]"),
+            ("c", "[u8; 32]"),
+        ],
+        "",
+    ),
+    (
+        "hmac_sha256",
+        "mac",
+        &[("key", "secret bytes"), ("msg", "bytes")],
+        "",
+    ),
+    (
+        "hkdf_sha256",
+        "extract",
+        &[("salt", "secret bytes"), ("ikm", "secret bytes")],
+        "",
+    ),
+    (
+        "hkdf_sha256",
+        "expand",
+        &[("prk", "secret bytes"), ("info", "bytes"), ("l", "u64")],
+        "",
+    ),
+    (
+        "chacha20_poly1305",
+        "enc",
+        &[KEY, NONCE, ("ad", "bytes"), ("m", "bytes")],
+        "",
+    ),
+    (
+        "chacha20_poly1305",
+        "dec",
+        &[KEY, NONCE, ("ad", "bytes"), ("c", "bytes")],
+        "",
+    ),
+    (
+        "mb_sealed",
+        "seal",
+        &[KEY, NONCE, ("ad", "bytes"), ("item", "bytes")],
+        "",
+    ),
+    (
+        "mb_sealed",
+        "open",
+        &[KEY, NONCE, ("ad", "bytes"), ("c", "bytes"), ("sort", "u8")],
+        "",
+    ),
+    (
+        "dhkem_x25519_hkdf_sha256",
+        "key",
+        &[("pk", "[u8; 32]"), ("r", "secret [u8; 32]")],
+        ".k",
+    ),
+    (
+        "dhkem_x25519_hkdf_sha256",
+        "decaps",
+        &[("sk", "secret [u8; 32]"), ("c", "[u8; 32]")],
+        ".k",
+    ),
+    (
+        "ecdh_secp256k1",
+        "ecdh_shared",
+        &[("public_der", "bytes"), ("scalar", "secret bytes")],
+        ".b",
+    ),
+];
+
+/// Calls a function of `KEYED` with parameters that have the label `label`.
+fn calling(at: usize, label: &str, body: &str) -> String {
+    let (module, name, params, _) = KEYED[at];
+    let params: Vec<_> = (params.iter())
+        .map(|(param, ty)| (param, ty.trim_start_matches("secret ")))
+        .collect();
+    let declared: Vec<_> = (params.iter())
+        .map(|(param, ty)| format!("{param}: {label}{ty}"))
+        .collect();
+    let args: Vec<_> = params.iter().map(|(param, _)| **param).collect();
+    format!(
+        "import \"std/{module}.mb\" as lib;
+fn caller({}) -> u64 {{
+    let r = lib::{name}({});
+    {body}
+    return 0;
+}}",
+        declared.join(", "),
+        args.join(", ")
+    )
+}
+
+fn errors(source: &str) -> Vec<(&'static str, String)> {
+    (unified(&[("main.mb", source)]).iter())
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.code, source[d.span.start..d.span.end].to_string()))
+        .collect()
+}
+
+#[test]
+fn e9_a_library_result_from_a_key_is_secret_without_a_label_on_the_key() {
+    for (at, (_, name, _, part)) in KEYED.iter().enumerate() {
+        let condition = format!("r{part}[0] == 1");
+        let source = calling(at, "", &format!("if {condition} {{ return 1; }}"));
+        let expected = [(codes::SECRET_BRANCH, condition)];
+        assert_eq!(errors(&source), expected, "{name}");
+    }
+    let compared = "import \"std/hmac_sha256.mb\" as hmac;
+fn accepts(key: bytes, message: bytes, tag: [u8; 32]) -> bool {
+    if hmac::mac(key, message) == tag { return true; }
+    return false;
+}";
+    let condition = "hmac::mac(key, message) == tag".to_string();
+    assert_eq!(errors(compared), [(codes::SECRET_BRANCH, condition)]);
+}
+
+#[test]
+fn e10_a_library_function_takes_a_public_argument_for_a_secret_parameter() {
+    for (at, (module, name, params, _)) in KEYED.iter().enumerate() {
+        assert_eq!(errors(&calling(at, "public ", "")), [], "{name}");
+        let path = format!("std/{module}.mb");
+        let program = load(&[("main.mb", &calling(at, "", ""))]).checked.unwrap();
+        let function = (program.program.funcs.iter())
+            .find(|f| f.name == format!("{path}::{name}"))
+            .unwrap_or_else(|| panic!("{path} has no {name}"));
+        let secret = params.iter().map(|(_, ty)| ty.starts_with("secret "));
+        let expected: Vec<_> = secret.map(|s| s.then_some(Label::Secret)).collect();
+        assert_eq!(function.labels.params, expected, "{name}");
+    }
+}
+
+#[test]
+fn e9_the_length_of_a_decryption_is_public() {
+    for (at, (_, name, ..)) in KEYED.iter().enumerate() {
+        if ["dec", "open"].contains(name) {
+            let source = calling(at, "", "if len(r) == 0 { return 1; }");
+            assert_eq!(errors(&source), [], "{name}");
+        }
+    }
 }
 
 #[test]
