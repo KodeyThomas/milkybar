@@ -209,6 +209,46 @@ fn recorder_cap_counts_past_the_limit() {
 }
 
 #[test]
+fn an_observer_sees_the_state_before_each_instruction() {
+    #[derive(Default)]
+    struct States {
+        steps: Vec<u8>,
+        seen: Vec<(Vec<U256>, Vec<u8>)>,
+    }
+    impl Observer for States {
+        fn event(&mut self, event: Event) {
+            if let Event::Step { opcode, .. } = event {
+                assert_eq!(self.steps.len(), self.seen.len());
+                self.steps.push(opcode);
+            }
+        }
+
+        fn state(&mut self, stack: &[U256], memory: &[u8]) {
+            self.seen.push((stack.to_vec(), memory.to_vec()));
+        }
+    }
+    let mut p = Program::new();
+    p.func(1, 0).op(DUP1).op(PUSH0).op(MSTORE).call(1).op(STOP);
+    p.func(1, 1).push_u64(2).op(ADD).op(RET);
+    let art = p.build(&profile(), Some(0)).expect("verifies");
+    let mut states = States::default();
+    art.execute_observed(0, &[U256::from_u64(5)], &profile(), &mut states)
+        .expect("executes");
+    let ops = [DUP1, PUSH0, MSTORE, CALL, PUSH1, ADD, RET, STOP];
+    assert_eq!(states.steps, ops);
+    let stacks: Vec<Vec<u64>> = (states.seen.iter())
+        .map(|(stack, _)| stack.iter().map(|word| word.as_u64().unwrap()).collect())
+        .collect();
+    let expected: [&[u64]; 8] = [&[5], &[5, 5], &[5, 5, 0], &[5], &[5], &[5, 2], &[7], &[7]];
+    assert_eq!(stacks, expected);
+    let five = U256::from_u64(5).to_be_bytes().to_vec();
+    assert_eq!(states.seen[2].1, []);
+    assert_eq!(states.seen[3].1, five);
+    assert_eq!(states.seen[4].1, [], "a call has its own memory");
+    assert_eq!(states.seen[7].1, five);
+}
+
+#[test]
 fn observer_throughput_on_keccak_f() {
     #[derive(Default)]
     struct Steps(u64);

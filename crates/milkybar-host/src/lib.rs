@@ -337,7 +337,7 @@ impl<'a> Host<'a> {
             let (entry, profile) = (manifest.function_index, &self.profile);
             let calls = self.calls.as_ref().and_then(|calls| calls.lock().ok());
             let outcome = if let Some(mut calls) = calls {
-                calls.begin(symbol);
+                calls.begin(symbol, args);
                 (set.artifact).execute_observed(entry, &words, profile, &mut *calls)
             } else {
                 set.artifact.execute(entry, &words, profile)

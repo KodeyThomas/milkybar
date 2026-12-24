@@ -350,6 +350,7 @@ impl<O: Observer> Machine<'_, O> {
             opcode: op,
             gas_before: self.gas_used(),
         });
+        self.obs.state(&self.cur.stack, &self.cur.mem);
         self.charge(info.gas)?;
 
         match op {

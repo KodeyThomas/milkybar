@@ -1,4 +1,5 @@
 use crate::sha256::Sha256;
+use crate::u256::U256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Event {
@@ -81,11 +82,19 @@ impl Event {
 
 pub trait Observer {
     fn event(&mut self, _event: Event) {}
+
+    /// The stack and the memory of the running frame, after each `Event::Step` and before the
+    /// instruction has an effect.
+    fn state(&mut self, _stack: &[U256], _memory: &[u8]) {}
 }
 
 impl<T: Observer + ?Sized> Observer for &mut T {
     fn event(&mut self, event: Event) {
         (**self).event(event);
+    }
+
+    fn state(&mut self, stack: &[U256], memory: &[u8]) {
+        (**self).state(stack, memory);
     }
 }
 
