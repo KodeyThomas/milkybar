@@ -19,7 +19,7 @@ The audit read source, tests and CI scripts, last checked against `main` at `adc
 |---|---|
 | [Status, source, names](#status-source-and-names) | A few rejections without tests |
 | [Types and algebra](#types-and-algebra) | Custom profiles; deep non-generic types |
-| [Effects and labels](#effects-and-labels) | Wide argument lists share a label |
+| [Effects and labels](#effects-and-labels) | Wide parameter lists share a label |
 | [Protocols and execution](#protocols-and-execution) | One session per `run` |
 | [Threats, goals, verdicts](#threats-goals-and-verdicts) | Persistent state is never decided; `scan --help` needs a correction |
 | [Primitives](#primitives) | Nothing divergent found |
@@ -51,7 +51,7 @@ Other type and algebra gaps a program can hit are listed under [Language](12a-kn
 
 | Rules | Status | Finding | Evidence |
 |---|---|---|---|
-| [E10](SPEC.md#secrecy-labels) | Divergent | E10 tracks each field of a structure separately. When a call's arguments have more than 127 parts, those from the 127th on share one label, so a public one can be refused as a possible flow. | [Language](12a-known-limitations.md#language), [`wide_types.rs`](../../crates/milkybar-lang/tests/wide_types.rs) |
+| [E10](SPEC.md#secrecy-labels) | Divergent | E10 tracks each field of a structure separately. When a function's parameters have more than 127 parts, those from the 127th on share one label, so a public one can be refused, with or without a call. Nothing secret is treated as public. | [Language](12a-known-limitations.md#language), [`wide_types.rs`](../../crates/milkybar-lang/tests/wide_types.rs) |
 
 I found no other divergence in E1–E12. The label checks refuse or warn; they give no [secrecy verdict](SPEC.md#outcomes). What `scan` can't read is listed under [Protocols with steps](12a-known-limitations.md#protocols-with-steps).
 

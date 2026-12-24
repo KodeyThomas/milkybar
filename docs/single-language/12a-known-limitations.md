@@ -40,7 +40,7 @@ None of these is evidence that a protocol is secure, and neither is a successful
 | An operation of a declared primitive, or `c + 1` on a `Counter`, in `verify { .. }` over all roles | Compute it in a role | [Y5](SPEC.md#declared-primitives), [Y12](SPEC.md#counters) |
 | A `psk` in a protocol with handlers | — | [Y6](SPEC.md#declared-primitives) |
 | A module item whose name the compiler needs for an entry, such as a function `Server_verify` for a role `Server`, or a constant `state`, `msgs` or `rand` | Another name | [N3](SPEC.md#names) |
-| A secrecy label for every part of a call's arguments. With more than 127 parts, those from the 127th on share one, so `L0402` can refuse the use of a public part. The finding then says it's a possible flow. | Pass the parts you branch or index on as their own arguments, ahead of the large value | [E10](SPEC.md#secrecy-labels) |
+| A secrecy label for every part of a function's parameters. A scalar is a part, and so is a whole array, `Vec`, `bytes` or enum value. With more than 127 parts, those from the 127th on share one, so a public part can be refused: with `L0402` at a call, or with the sink's own code, such as `L0401`, inside the function. Only the `L0402` finding says the flow is a possible one. Nothing secret is treated as public. | Put the parameters you branch or index on, and the `secret` ones, before any structure with many fields | [E10](SPEC.md#secrecy-labels) |
 
 **Schemes without an implementation.** `ecdsa_secp256k1`, `ml_kem_512`, `ml_kem_768` and `ml_kem_1024` pass a plain `check`. `check --all`, `build` and `run` stop at the scheme with `M1001`, and nothing replaces it ([Y11](SPEC.md#declared-primitives), C143).
 
@@ -200,7 +200,7 @@ Most uses of a long chain check quickly. `==` and `Codec` don't. These are costs
 
 The time for `==` grows with the square of the levels or a little faster. At 640 levels, `Codec::encode` is close to the limit of 4,096 instances (`L0214`).
 
-Running the code meets a limit much sooner. `test --interpreter` has 64 MiB unless you give `--mem`: encoding and decoding 30 levels runs, and 60 levels exceeds it.
+Running the code meets a limit much sooner. In the interpreter's default 64 MiB, encoding, decoding and comparing a value runs at 30 levels and exceeds the budget at 60. `--mem` raises it.
 
 ## Outside this version
 
