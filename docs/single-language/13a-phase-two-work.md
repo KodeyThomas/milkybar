@@ -81,6 +81,7 @@ There are two kinds of evidence, and they stay separate. Properties check functi
 | **2G4** Bounded event orders | No analysis exists for handlers. One run shows one order. | Source, [limitations](12a-known-limitations.md#protocols-with-handlers) | Run a small event list in every order that a stated rule allows, and evaluate the checks of `verify`. Goals about an attacker come later, with a design of their own. | 2F1, decision 5 |
 | **2G5** Persistent state | Every goal of a protocol with a `state` field is `UNKNOWN` | Golden, [state examples](../../examples/state/expected.txt) | Implement the approved [state analysis](../../crates/milkybar-core/README.md#4-attack-engine) | Decision 9 |
 | **2G6** Wider properties | An exhaustive property cannot take an array or a structure | Source, [limitations](12a-known-limitations.md#commands) | List small ones, and count the cases before starting | — |
+| **2G7** Timing on hardware | Nothing establishes that running time is independent of secrets on a processor. The probe on shared CI runners fails its own control. | [Workflow](../../.github/workflows/tier-h.yml) | Run the probe on a dedicated machine until its controls behave as designed, then report each operation | — |
 
 **Example for 2G2.** A shop protocol authenticates an order and also checks `total <= limit`. Today that comparison removes the verdict on the order's key, even if the total has nothing to do with the key.
 
@@ -92,6 +93,7 @@ There are two kinds of evidence, and they stay separate. Properties check functi
 - 2G4: a planted fault that only one order shows is found, and the report is an event list that `run --events` replays. The number of orders and the bounds are printed. A search that was cut short is never reported as complete.
 - 2G5: the verdicts of [sequence.mb](../../examples/state/sequence.mb) and [sequence_unchecked.mb](../../examples/state/sequence_unchecked.mb) agree with the ground truth in those files, and the second one shows the repeated message.
 - 2G6: `[bool; 4]` has 16 cases, each run once in an order that extends [F3](SPEC.md#choose-the-scope-of-a-claim). A type with too many cases is reported as incomplete, never sampled instead.
+- 2G7: on the dedicated machine the control that must leak does, and the controls that must not stay quiet, in repeated runs. Each operation is reported with its samples and the machine. A quiet result isn't a proof.
 
 `zero_knowledge` and `never` stay `UNSUPPORTED` unless a reference program needs one of them.
 

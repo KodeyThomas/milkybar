@@ -13,6 +13,10 @@ The first signed-off revision will be 0.1, identifier `milkybar-0.1`. Signing it
 - [ ] `check`, `build` and `run` name each goal that they did not check ([2I1](13a-phase-two-work.md#i-diagnostics-and-developer-experience)).
 - [ ] The maintainer has signed off the specification.
 
+## Known open issues
+
+Revision 0.1 ships without establishing [constant time on hardware](12a-known-limitations.md#timing-on-hardware). The maintainer accepted it as an open issue. Measuring it on a dedicated machine is [2G7](13a-phase-two-work.md#g-verification).
+
 ## Preview
 
 Start from a clean checkout, build the locked release binary and create a temporary output directory. Add the [Approval fixture and its imported variant](04-modules.md) to the tracked examples in the implementation change. [check-preview.sh](../../scripts/check-preview.sh) runs this acceptance test and the changes described below on both versions, and CI runs it against the locked release binary.
