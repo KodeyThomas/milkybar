@@ -137,7 +137,7 @@ No test writes these files. Never write an entry again to remove a difference. A
 
 ### Checks that ended with the old code
 
-**Awaiting the maintainer's decision.** The [release rules](10-release.md#retire-duplicate-internals) say that a deletion must not reduce what the tests cover. For these checks it did, because each needed a second implementation. Nobody has accepted this yet.
+**Accepted by the maintainer.** The [release rules](10-release.md#retire-duplicate-internals) say that a deletion must not reduce what the tests cover. For these checks it did, because each needed a second implementation. The maintainer accepted that loss for the rows below and no others. Later changes to the parser and to lowering have less independent evidence.
 
 | Check that ended | What remains |
 |---|---|
