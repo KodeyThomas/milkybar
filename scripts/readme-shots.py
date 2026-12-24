@@ -37,8 +37,9 @@ TERMINALS = [
 
 CELL, LINE, PAD, MARGIN, BAR = 8.4, 20, 18, 16, 38
 TEXT = "#e6edf3"
-INK = {31: "#ff7b72", 32: "#3fb950", 33: "#e3b341", 36: "#56d4dd"}
 DIM = "#8b949e"
+INK = {31: "#ff7b72", 32: "#3fb950", 33: "#e3b341", 34: "#79c0ff", 35: "#d2a8ff", 36: "#56d4dd", 37: TEXT}
+INK |= {90: DIM} | {code + 60: colour for code, colour in INK.items()}
 FILL = {42: "#3fb950", 41: "#ff7b72", 43: "#e3b341", 47: "#c9d1d9"}
 BLOCKS = {"█": 1, "▉": 7 / 8, "▊": 3 / 4, "▋": 5 / 8, "▌": 1 / 2, "▍": 3 / 8, "▎": 1 / 4, "▏": 1 / 8}
 ESCAPE = re.compile(r"\x1b\[([0-9;]*)([A-Za-z])|(\r)|(\n)|([^\x1b\r\n])")
