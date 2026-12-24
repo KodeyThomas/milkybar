@@ -72,6 +72,25 @@ enum Step<'a> {
     Payload(&'a str, usize),
 }
 
+/// What [`Encoding::tampered`] does to the component that it changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    AddOne,
+    AddGenerator,
+    FlipBit,
+    Negate,
+    OtherVariant,
+    OtherLength,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Altered {
+    pub wire: Vec<u8>,
+    pub change: Change,
+    /// The changed component below the message, such as `.paid`, or empty for all of it.
+    pub path: String,
+}
+
 struct Text<'t> {
     rest: &'t str,
     curve: Option<Curve>,
@@ -184,6 +203,23 @@ impl fmt::Display for Step<'_> {
             Self::Payload(variant, index) => write!(f, ".{variant}.{index}"),
         }
     }
+}
+
+/// Changes the first part that has another value, as `Encoding::change` does.
+fn change_first<'a>(
+    parts: impl Iterator<Item = (Step<'a>, &'a Encoding)>,
+    sent: &mut &[u8],
+    wire: &mut Vec<u8>,
+    path: &mut Vec<Step<'a>>,
+) -> Option<Option<Change>> {
+    for (step, part) in parts {
+        path.push(step);
+        if let Some(change) = part.change(sent, wire, path)? {
+            return Some(Some(change));
+        }
+        path.pop();
+    }
+    Some(None)
 }
 
 impl Encoding {
@@ -412,11 +448,21 @@ impl Encoding {
     /// Another value of the same type for the value in `sent`, which differs from it in the first
     /// component that has another value. None if the type has only one value.
     pub fn tampered(&self, sent: &[u8]) -> Option<Vec<u8>> {
+        self.altered(sent).map(|altered| altered.wire)
+    }
+
+    /// As `tampered`, and tells what it changed.
+    pub fn altered(&self, sent: &[u8]) -> Option<Altered> {
         let mut wire = Vec::with_capacity(sent.len());
         let mut rest = sent;
-        let changed = self.change(&mut rest, &mut wire)?;
+        let mut path = Vec::new();
+        let change = self.change(&mut rest, &mut wire, &mut path)??;
         wire.extend(rest);
-        changed.then_some(wire)
+        Some(Altered {
+            wire,
+            change,
+            path: path.iter().map(Step::to_string).collect(),
+        })
     }
 
     /// Whether [`Self::tampered`] has another value for every value of this type.
@@ -449,76 +495,85 @@ impl Encoding {
         }
     }
 
-    /// Moves a value from `sent` to `wire` up to the component that it changes. None if `sent` is
-    /// malformed there.
-    fn change(&self, sent: &mut &[u8], wire: &mut Vec<u8>) -> Option<bool> {
+    /// Moves a value from `sent` to `wire` up to the component that it changes, whose `path` it
+    /// leaves. The inner option is none if nothing has another value, and the outer one if `sent`
+    /// is malformed there.
+    fn change<'a>(
+        &'a self,
+        sent: &mut &[u8],
+        wire: &mut Vec<u8>,
+        path: &mut Vec<Step<'a>>,
+    ) -> Option<Option<Change>> {
         let start = wire.len();
-        match self {
-            Self::Bool => wire.push(u8::from(sent.split_off(..1)?[0] == 0)),
+        Some(Some(match self {
+            Self::Bool => {
+                wire.push(u8::from(sent.split_off(..1)?[0] == 0));
+                Change::Negate
+            }
             Self::Int(_) | Self::Wide(_) => {
                 wire.extend(sent.split_off(..self.len())?);
                 *wire.last_mut()? ^= 1;
+                Change::FlipBit
             }
             Self::Bytes(len) => {
                 wire.extend(sent.split_off(..*len)?);
                 wire[start] ^= 1;
+                Change::FlipBit
             }
             Self::Field { modulus, order } => {
                 let largest = modulus - &1.into();
                 wire.extend(plus_one(sent.split_off(..self.len())?, &largest, *order));
+                Change::AddOne
             }
             Self::Element(element) => {
                 let sent = sent.split_off(..self.len())?;
                 wire.extend(plus_one(sent, &element.largest_value(), ByteOrder::Big));
+                Change::AddOne
             }
             Self::Codec(codec) => {
                 wire.extend(sent.split_off(..codec.len)?);
-                return Some(false);
+                return Some(None);
             }
             Self::Scalar(curve) => {
                 let group = group_id(*curve);
                 let scalar = Fq::from_canonical(group, sent.split_off(..self.len())?)?;
                 wire.extend((scalar + Fq::one(group)).to_bytes());
+                Change::AddOne
             }
             Self::Point(curve) => {
                 let group = group_id(*curve);
                 let generator = Elem::generator(group);
                 let next = Elem::decode(group, sent.split_off(..self.len())?)? + generator;
                 wire.extend(next.encode().or_else(|| (next + generator).encode())?);
+                Change::AddGenerator
             }
             Self::Array(elem, len) => {
-                if elem.len() > 0 {
-                    for _ in 0..*len {
-                        if elem.change(sent, wire)? {
-                            return Some(true);
-                        }
-                    }
-                }
-                return Some(false);
+                let parts = if elem.len() > 0 { *len } else { 0 };
+                let parts = (0..parts).map(|index| (Step::Index(index), &**elem));
+                return change_first(parts, sent, wire, path);
             }
             Self::Struct(fields) => {
-                for (_, field) in fields {
-                    if field.change(sent, wire)? {
-                        return Some(true);
-                    }
-                }
-                return Some(false);
+                let parts = fields
+                    .iter()
+                    .map(|(name, field)| (Step::Field(name), field));
+                return change_first(parts, sent, wire, path);
             }
             Self::Enum(variants) => {
                 let index = sent.split_off(..INDEX_LEN)?;
                 wire.extend(index);
-                let (_, payload) = variants.get(position(index))?;
-                for part in payload {
-                    if part.change(sent, wire)? {
-                        return Some(true);
-                    }
+                let (name, payload) = variants.get(position(index))?;
+                let parts = (payload.iter().enumerate())
+                    .map(|(index, part)| (Step::Payload(name, index), part));
+                if let Some(change) = change_first(parts, sent, wire, path)? {
+                    return Some(Some(change));
                 }
                 let Some((next, payload)) = next_variant(variants, position(index)) else {
-                    return Some(false);
+                    return Some(None);
                 };
                 wire.truncate(start);
                 wire.extend((next as u32).to_be_bytes());
                 wire.extend(payload);
+                Change::OtherVariant
             }
             Self::Vector(elem, capacity) => {
                 let count = sent.split_off(..COUNT_LEN)?;
@@ -526,10 +581,11 @@ impl Encoding {
                 let count = position(count);
                 let mut last = wire.len();
                 if elem.len() > 0 {
-                    for _ in 0..count {
+                    for index in 0..count {
                         last = wire.len();
-                        if elem.change(sent, wire)? {
-                            return Some(true);
+                        let part = std::iter::once((Step::Index(index), &**elem));
+                        if let Some(change) = change_first(part, sent, wire, path)? {
+                            return Some(Some(change));
                         }
                     }
                 }
@@ -539,18 +595,18 @@ impl Encoding {
                 } else {
                     match elem.example() {
                         Some(example) if *capacity > 0 => wire.extend(example),
-                        _ => return Some(false),
+                        _ => return Some(None),
                     }
                 }
                 let count = shorter.unwrap_or(1) as u32;
                 wire[start..start + COUNT_LEN].copy_from_slice(&count.to_be_bytes());
+                Change::OtherLength
             }
-        }
-        Some(true)
+        }))
     }
 
     /// The bytes of some value on the wire. None if only a module knows the values of a part.
-    fn example(&self) -> Option<Vec<u8>> {
+    pub fn example(&self) -> Option<Vec<u8>> {
         Some(match self {
             Self::Codec(_) => return None,
             Self::Point(curve) => {
@@ -973,6 +1029,41 @@ mod tests {
         ] {
             let encoding = Encoding::parse(text, None).expect(text);
             assert!(!encoding.can_be_tampered(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_altered_value_tells_what_changed() {
+        for (text, sent, change, path) in [
+            (
+                "{at: codec2, on: bool-u8}",
+                &[5, 6, 1][..],
+                Change::Negate,
+                ".on",
+            ),
+            ("[bool-u8; 2]", &[1, 0], Change::Negate, "[0]"),
+            ("[{none: {}, n: u8}; 2]", &[1, 2], Change::FlipBit, "[0].n"),
+            (
+                "enum(A: codec1, B, C: u8)",
+                &[0, 0, 0, 2, 5],
+                Change::FlipBit,
+                ".C.0",
+            ),
+            (
+                "enum(A: codec1, B, C: u8)",
+                &[0, 0, 0, 0, 5],
+                Change::OtherVariant,
+                "",
+            ),
+            ("vec(u8; 2)", &[0, 0, 0, 0], Change::OtherLength, ""),
+        ] {
+            let encoding = Encoding::parse(text, None).expect(text);
+            let altered = encoding.altered(sent).expect(text);
+            assert_eq!(
+                (altered.change, altered.path.as_str()),
+                (change, path),
+                "{text}"
+            );
         }
     }
 
