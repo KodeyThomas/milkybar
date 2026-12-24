@@ -105,7 +105,7 @@ These came up while writing the [library reference](14b-library-reference.md). I
 
 ## Version the language on its own
 
-The maintainer decided the revision's [name and limits](SPEC.md#language-revision). The table below of which changes need a new revision is still a proposal.
+The maintainer decided the revision's [name and limits](SPEC.md#language-revision) and which changes need a new one.
 
 A `build.json` and a [project file](11a-project.md) name a language. New builds say `milkybar-0.1`. The compiler accepts `unified-0.3` as an older name for it and refuses any other value ([C62, C154](SPEC.md#conformance); [`c62_an_unknown_or_inconsistent_build_never_runs`](../../crates/milkybar-cli/tests/unified_cli.rs), [`d6_4_another_format_or_language_is_unsupported`](../../crates/milkybar-cli/tests/unified/project.rs)). The compiler has its own version, which [O7](SPEC.md#persistent-artifact-compatibility) keeps out of compatibility decisions. `--version` prints that version and both names of the revision. Source files name neither.
 
@@ -114,16 +114,7 @@ Keep the two apart:
 - A **language revision** says what source means: the rules and cases of one published specification. Compare its identifier for equality. Don't infer order from it.
 - A **compiler version** says which program you ran. A compiler states the revisions it accepts and refuses every other one. It never reads an old build under newer rules.
 
-| Change | New language revision? |
-|---|---|
-| A rule change that refuses a valid program or changes what it means: values, bytes, draws, failure sites, secrecy diagnostics or what a verdict claims | Yes |
-| A new built-in or reserved word, which can take a name your program uses ([X8](SPEC.md#built-in-functions)) | Yes |
-| A new construct that leaves every valid program unchanged | Yes, and compilers can keep accepting the previous revision |
-| A compiler fix that brings behaviour back to the rule, including removing a wrong `HOLDS` | No. Name it in the change notes. |
-| Lifting a known limitation, or deciding a goal that was `UNKNOWN` | No |
-| Gas schedule, ISA, artifact or stream format | No. Each has its own identifier. The [tooling contracts](14c-tooling-contracts.md#proposed-breaking-change-policy) propose rules for the formats. |
-
-Once a revision is signed off, edit its text only where no observation changes.
+[S4](SPEC.md#status) says which changes need a new revision. The [tooling contracts](14c-tooling-contracts.md#proposed-breaking-change-policy) propose rules for the formats.
 
 ## Which site does out of memory name?
 

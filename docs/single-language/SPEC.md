@@ -126,6 +126,17 @@ The compiler implements Target as well as Preview, apart from the [known limitat
 
 **S3.** For a language change, cite the rule and case IDs in the change description. Add a regression test at the first stage that can observe the behaviour. Changes to meaning must update the rule, the example and the expected observation together. Keep implementation status in the [release checklist](10-release.md).
 
+**S4.** Once a revision is signed off, edit its text only where no observation changes. This table says which changes need a new [language revision](#language-revision).
+
+| Change | New revision? |
+|---|---|
+| A rule change that refuses a valid program or changes what it means: values, bytes, draws, failure sites, secrecy diagnostics or what a verdict claims | Yes |
+| A new built-in or reserved word, which can take a name your program uses ([X8](#built-in-functions)) | Yes |
+| A new construct that leaves every valid program unchanged | Yes, and compilers can keep accepting the previous revision |
+| A compiler fix that brings behaviour back to the rule, including removing a wrong `HOLDS` | No. Name it in the [changelog](../../CHANGELOG.md). |
+| Lifting a known limitation, or deciding a goal that was `UNKNOWN` | No |
+| Gas schedule, ISA, artifact or stream format | No. Each has its own identifier. |
+
 ### How to use a rule
 
 For an `increment` helper, resolve the field under N5, check its type under T1–T4, verify permission under E4–E7, then check commit and rollback under V1. A type-correct helper can still fail the effect check. A permitted call can still roll back. Preserve these as separate observations.
