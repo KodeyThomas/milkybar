@@ -112,10 +112,24 @@ dhkem_x25519_hkdf_sha256.mb:dhkem_shared|--bytes-arg context=2|fn ct_dhkem_share
 dhkem_x25519_hkdf_sha256.mb:pk||import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_pk(sk: secret [u8; 32]) -> [u8; 32] { return kem::pk(sk); }
 dhkem_x25519_hkdf_sha256.mb:encaps||import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_encaps(r: secret [u8; 32]) -> [u8; 32] { return kem::encaps([9u8; 32], r); }
 dhkem_x25519_hkdf_sha256.mb:key||import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_key(r: secret [u8; 32]) -> [u8; 32] { return kem::key([9u8; 32], r).k; }
-dhkem_x25519_hkdf_sha256.mb:decaps|--samples 8|import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_decaps(sk: secret [u8; 32]) -> [u8; 32] { return kem::decaps(sk, [9u8; 32]).k; }'
+dhkem_x25519_hkdf_sha256.mb:decaps|--samples 8|import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_decaps(sk: secret [u8; 32]) -> [u8; 32] { return kem::decaps(sk, [9u8; 32]).k; }
+sha256.mb:sha256_hmac32_1||import "std/sha256.mb" as sha; fn ct_sha256_hmac32_1(key: secret [u8; 32]) -> [u8; 32] { return sha::sha256_hmac32_1(key, [1u8; 32]); }
+sha256.mb:sha256_hmac32_2||import "std/sha256.mb" as sha; fn ct_sha256_hmac32_2(key: secret [u8; 32]) -> [u8; 32] { return sha::sha256_hmac32_2(key, [1u8; 32], 2u8); }
+sha256.mb:sha256_hmac32_4||import "std/sha256.mb" as sha; fn ct_sha256_hmac32_4(key: secret [u8; 32]) -> [u8; 32] { return sha::sha256_hmac32_4(key, [1u8; 32], 2u8, [3u8; 32], [4u8; 32]); }
+hmac_sha256.mb:mac|--bytes-arg key=32 --bytes-arg msg=70|import "std/hmac_sha256.mb" as hmac; fn ct_mac(key: secret bytes, msg: bytes) -> [u8; 32] { return hmac::mac(key, msg); }
+hmac_sha256.mb:mac|--bytes-arg key=65 --bytes-arg msg=3|import "std/hmac_sha256.mb" as hmac; fn ct_mac_hashed_key(key: secret bytes, msg: bytes) -> [u8; 32] { return hmac::mac(key, msg); }
+hkdf_sha256.mb:extract|--bytes-arg salt=32 --bytes-arg ikm=32|import "std/hkdf_sha256.mb" as hkdf; fn ct_extract(salt: secret bytes, ikm: secret bytes) -> [u8; 32] { return hkdf::extract(salt, ikm); }
+hkdf_sha256.mb:expand|--bytes-arg prk=32 --bytes-arg info=2|import "std/hkdf_sha256.mb" as hkdf; fn ct_expand(prk: secret bytes, info: bytes) -> [u8; 42] { let o = hkdf::expand(prk, info, 42); let mut a: [u8; 42] = [0u8; 42]; for i in 0..42u64 { a[i] = o[i]; } return a; }
+chacha20_poly1305.mb:enc|--bytes-arg m=65|import "std/chacha20_poly1305.mb" as aead; fn ct_enc(key: secret [u8; 32], m: bytes) -> [u8; 81] { let c = aead::enc(key, [7u8; 12], b"ad", m); let mut a: [u8; 81] = [0u8; 81]; for i in 0..81u64 { a[i] = c[i]; } return a; }
+chacha20_poly1305.mb:dec|--bytes-arg c=33|import "std/chacha20_poly1305.mb" as aead; fn ct_dec_refused(key: secret [u8; 32], c: bytes) -> u64 { return len(aead::dec(key, [7u8; 12], b"ad", c)); }
+chacha20_poly1305.mb:dec|--bytes-arg m=17|import "std/chacha20_poly1305.mb" as aead; fn ct_dec(key: secret [u8; 32], m: bytes) -> [u8; 17] { let p = aead::dec(key, [7u8; 12], b"ad", aead::enc(key, [7u8; 12], b"ad", m)); let mut a: [u8; 17] = [0u8; 17]; for i in 0..17u64 { a[i] = p[i]; } return a; }
+mb_sealed.mb:seal|--bytes-arg v=32|import "std/mb_sealed.mb" as s; fn ct_seal(key: secret [u8; 32], v: bytes) -> [u8; 49] { let c = s::seal(key, [7u8; 12], b"ad", b"\x03\x20\x00\x00\x00" + v); let mut a: [u8; 49] = [0u8; 49]; for i in 0..49u64 { a[i] = c[i]; } return a; }
+mb_sealed.mb:open|--bytes-arg v=16|import "std/mb_sealed.mb" as s; fn ct_open(key: secret [u8; 32], v: bytes) -> [u8; 17] { let p = s::open(key, [7u8; 12], b"ad", s::seal(key, [7u8; 12], b"ad", b"\x03\x10\x00\x00\x00" + v), 3u8); let mut a: [u8; 17] = [0u8; 17]; for i in 0..17u64 { a[i] = p[i]; } return a; }
+mb_sealed.mb:open|--bytes-arg v=16|import "std/mb_sealed.mb" as s; fn ct_open_other_sort(key: secret [u8; 32], v: bytes) -> u64 { return len(s::open(key, [7u8; 12], b"ad", s::seal(key, [7u8; 12], b"ad", b"\x03\x10\x00\x00\x00" + v), 1u8)); }'
 secret_params() { grep -oE '[a-z_0-9]+: secret [^,)]+' <<<"$1" | tr '\n' ' '; }
 # Prints library:function for each function that no wrapper among the entries $1 calls with the same
-# `secret` parameters, and library:line for a `secret` that is not in a signature on one line.
+# `secret` parameters, and library:line for a `secret` that is neither in a signature on one line nor
+# a field of a structure.
 unwrapped() {
     local declares='^(pub )?fn ([a-z_0-9]+)\(' library line signature name target wrapper found
     while IFS=: read -r library line signature; do
@@ -133,7 +147,10 @@ unwrapped() {
         if [ "$found" = 0 ]; then
             echo "$library:$name"
         fi
-    done < <(grep -rnE --include='*.mb' '^[^/"]*: secret ' lib/lang | sed 's|^lib/lang/||')
+    done < <(find lib/lang -name '*.mb' -exec awk '
+        /^(pub )?(opaque )?struct .*[{]$/ { fields = 1 }
+        !fields && /^[^\/"]*: secret / { print FILENAME ":" FNR ":" $0 }
+        /^}/ { fields = 0 }' {} + | sed 's|^lib/lang/||')
 }
 for target in $(unwrapped "$ct_entries"); do
     echo "FAIL ct $target: no wrapper with its \`secret\` parameters in check-lower-libs.sh"
