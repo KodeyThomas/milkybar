@@ -166,7 +166,7 @@ async function startedWorker(module, base, source) {
   const blob = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   const failures = [];
   try {
-    for (const url of [blob, new URL('worker.js', base).href]) {
+    for (const url of [new URL('worker.js', base).href, blob]) {
       try {
         return await answered(new Worker(url), module);
       } catch (error) {
