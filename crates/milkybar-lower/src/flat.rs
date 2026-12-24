@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
+use milkybar_lang::MAX_DEPTH;
 use milkybar_lang::ir::{Block, Builtin, Contract, Expr, FieldFn, FuncDef, Labels, Program, Stmt};
+use milkybar_lang::nested::{Nested, fold};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{StructDef, Type};
 use milkybar_lang::value::Value;
@@ -41,14 +43,8 @@ pub fn flat_entry(
             flat.params.push((name.clone(), ty.clone()));
             continue;
         }
-        stmts.push(Stmt::Let {
-            name: name.clone(),
-            mutable: false,
-            ty: ty.clone(),
-            label: None,
-            value: flat.rebuild(name, ty),
-            span: func.span,
-        });
+        let value = flat.rebuild(name, ty, &mut stmts);
+        stmts.push(bound(name.clone(), ty, value, func.span));
     }
     stmts.push(Stmt::Block(func.body.clone()));
     Some(FuncDef {
@@ -64,6 +60,17 @@ pub fn flat_entry(
         },
         span: func.span,
     })
+}
+
+fn bound(name: String, ty: &Type, value: Expr, span: Span) -> Stmt {
+    Stmt::Let {
+        name,
+        mutable: false,
+        ty: ty.clone(),
+        label: None,
+        value,
+        span,
+    }
 }
 
 struct Flat<'a> {
@@ -83,35 +90,65 @@ impl Flat<'_> {
         }
     }
 
-    fn rebuild(&mut self, name: &str, ty: &Type) -> Expr {
-        let span = self.span;
-        match ty {
-            Type::Field(id) => Expr::Builtin {
-                builtin: Builtin::Field(*id, FieldFn::Reduce),
-                args: vec![self.part(name, self.program.fields[*id].value_type())],
-                ty: ty.clone(),
-                span,
-            },
-            Type::Array(elem, len) if !is_entry_type(ty) => Expr::ArrayLit {
-                elements: (0..*len).map(|_| self.rebuild(name, elem)).collect(),
-                elem_ty: (**elem).clone(),
-                len: *len,
-                span,
-            },
-            Type::Struct(id) => {
-                let def = &self.program.structs[*id];
-                let fields = (def.fields.iter().enumerate())
-                    .map(|(at, (field, ty))| (at, field.clone(), self.rebuild(name, ty)))
-                    .collect();
-                Expr::StructLit {
-                    name: def.name.clone(),
-                    id: *id,
-                    fields,
-                    span,
+    /// Expressions are visited with a call for each level, which a type can have too many of. A value
+    /// with as many as a source can write is bound in `stmts`.
+    fn rebuild(&mut self, name: &str, ty: &Type, stmts: &mut Vec<Stmt>) -> Expr {
+        let (program, span) = (self.program, self.span);
+        let (value, _) = fold(
+            ty,
+            |ty| match ty {
+                Type::Field(id) => {
+                    let value = Expr::Builtin {
+                        builtin: Builtin::Field(*id, FieldFn::Reduce),
+                        args: vec![self.part(name, program.fields[*id].value_type())],
+                        ty: ty.clone(),
+                        span,
+                    };
+                    Nested::Leaf((value, 2))
                 }
-            }
-            _ => self.part(name, ty.clone()),
-        }
+                Type::Array(elem, len) if !is_entry_type(ty) => {
+                    Nested::Node(ty, (0..*len).map(|_| &**elem).collect())
+                }
+                Type::Struct(id) => {
+                    let fields = program.structs[*id].fields.iter();
+                    Nested::Node(ty, fields.map(|(_, ty)| ty).collect())
+                }
+                _ => Nested::Leaf((self.part(name, ty.clone()), 1)),
+            },
+            |ty, parts| {
+                let levels = 1 + parts.iter().map(|(_, levels)| *levels).max().unwrap_or(0);
+                let parts = parts.into_iter().map(|(part, _)| part);
+                let value = match ty {
+                    Type::Struct(id) => {
+                        let def = &program.structs[*id];
+                        let fields = def.fields.iter().zip(parts).enumerate();
+                        Expr::StructLit {
+                            name: def.name.clone(),
+                            id: *id,
+                            fields: fields
+                                .map(|(at, ((field, _), part))| (at, field.clone(), part))
+                                .collect(),
+                            span,
+                        }
+                    }
+                    Type::Array(elem, len) => Expr::ArrayLit {
+                        elements: parts.collect(),
+                        elem_ty: (**elem).clone(),
+                        len: *len,
+                        span,
+                    },
+                    _ => unreachable!("only a structure and an array have parts"),
+                };
+                if levels < MAX_DEPTH {
+                    return (value, levels);
+                }
+                let name = format!("{name}.part{}", stmts.len());
+                stmts.push(bound(name.clone(), ty, value, span));
+                let ty = ty.clone();
+                (Expr::Local { name, ty, span }, 1)
+            },
+        );
+        value
     }
 }
 
@@ -133,17 +170,17 @@ pub fn flat_args<'a>(
 }
 
 fn flatten(ty: &Type, value: &Value, structs: &[StructDef], flat: &mut Vec<Value>) {
-    match (ty, value) {
-        (Type::Array(elem, _), Value::Array(items)) if !is_entry_type(ty) => {
-            for item in items {
-                flatten(elem, item, structs, flat);
+    let mut open = vec![(ty, value)];
+    while let Some((ty, value)) = open.pop() {
+        match (ty, value) {
+            (Type::Array(elem, _), Value::Array(items)) if !is_entry_type(ty) => {
+                open.extend(items.iter().rev().map(|item| (&**elem, item)));
             }
-        }
-        (Type::Struct(id), Value::Struct(fields)) => {
-            for ((_, ty), field) in structs[*id].fields.iter().zip(fields) {
-                flatten(ty, field, structs, flat);
+            (Type::Struct(id), Value::Struct(fields)) => {
+                let parts = structs[*id].fields.iter().zip(fields.iter()).rev();
+                open.extend(parts.map(|((_, ty), field)| (ty, field)));
             }
+            _ => flat.push(value.clone()),
         }
-        _ => flat.push(value.clone()),
     }
 }

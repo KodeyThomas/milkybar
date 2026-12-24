@@ -265,7 +265,7 @@ fn is_path(mut e: &ir::Expr) -> bool {
 
 fn optional(is_some: bool, value: Value) -> Value {
     let index = Value::Int(U256::from_u64(is_some.into()));
-    Value::Struct(vec![index, value])
+    Value::Struct(vec![index, value].into())
 }
 
 #[inline]
@@ -291,7 +291,7 @@ fn content(fixed_bytes: Value) -> Option<Vec<Value>> {
         return None;
     };
     match fields.pop() {
-        Some(Value::Array(items)) => Some(items),
+        Some(Value::Array(items)) => Some(items.into_vec()),
         _ => None,
     }
 }
@@ -884,7 +884,7 @@ impl<'p> Machine<'p> {
                 let values: Vec<Value> = evaluated.into_iter().map(|(_, v)| v).collect();
                 let words = 1 + values.iter().map(Value::words).sum::<u64>();
                 self.alloc(words, *span)?;
-                Ok(Value::Struct(values))
+                Ok(Value::Struct(values.into()))
             }
             ir::Expr::ArrayLit { elements, span, .. } => {
                 let mut values = Vec::with_capacity(elements.len());
@@ -893,7 +893,7 @@ impl<'p> Machine<'p> {
                 }
                 let words = 1 + values.iter().map(Value::words).sum::<u64>();
                 self.alloc(words, *span)?;
-                Ok(Value::Array(values))
+                Ok(Value::Array(values.into()))
             }
             ir::Expr::ArrayRepeat {
                 element,
@@ -919,7 +919,7 @@ impl<'p> Machine<'p> {
                     return Err(Control::Trap(TrapKind::MemoryLimit, *span));
                 }
                 out.resize(count, one);
-                Ok(Value::Array(out))
+                Ok(Value::Array(out.into()))
             }
             ir::Expr::Slice {
                 target,
@@ -1060,7 +1060,7 @@ impl<'p> Machine<'p> {
         let (v, ok) = f.eval(a, b, bits);
         Ok(match (f.saturating, ok) {
             (false, _) => {
-                let checked = Value::Struct(vec![Value::Bool(ok), Value::Int(v)]);
+                let checked = Value::Struct(vec![Value::Bool(ok), Value::Int(v)].into());
                 self.alloc(checked.words(), span)?;
                 checked
             }
@@ -1071,7 +1071,7 @@ impl<'p> Machine<'p> {
     }
 
     fn fixed_bytes(&mut self, content: Vec<Value>, span: Span) -> Result<Value, Control> {
-        let value = Value::Struct(vec![Value::Array(content)]);
+        let value = Value::Struct(vec![Value::Array(content.into())].into());
         self.alloc(value.words(), span)?;
         Ok(value)
     }
@@ -1166,10 +1166,8 @@ impl<'p> Machine<'p> {
             Some((lo, hi))
         };
         let checked = |v: Option<U256>| {
-            Value::Struct(vec![
-                Value::Bool(v.is_some()),
-                Value::Int(v.unwrap_or_default()),
-            ])
+            let parts = vec![Value::Bool(v.is_some()), Value::Int(v.unwrap_or_default())];
+            Value::Struct(parts.into())
         };
         let option = |v: Option<U256>| optional(v.is_some(), Value::Int(v.unwrap_or_default()));
         let canonical = |x: U256| (x < m).then_some(x);
@@ -1197,7 +1195,7 @@ impl<'p> Machine<'p> {
                 if f == FieldFn::ToBeBytes {
                     bytes.reverse();
                 }
-                Value::Array(bytes)
+                Value::Array(bytes.into())
             }
             (FieldFn::FromU256, Some(a)) => checked(canonical(a)),
             (FieldFn::New, Some(a)) => option(canonical(a)),

@@ -199,10 +199,10 @@ fn a_clause_keeps_its_bindings_apart_from_renamed_parameters() {
     f.contract.ensures.push(Clause { cond, span });
     let program = contract::enforce(program);
     let int = |x| Value::Int(U256::from_u64(x));
-    let point = |a| Value::Struct(vec![int(a), Value::Bool(false)]);
-    let bytes = || Value::Array(vec![int(0); 3]);
+    let point = |a| Value::Struct(vec![int(a), Value::Bool(false)].into());
+    let bytes = || Value::Array(vec![int(0); 3].into());
     let call = |v, tag, payload, a| {
-        let e = Value::Struct(vec![int(tag), int(payload), point(a), bytes()]);
+        let e = Value::Struct(vec![int(tag), int(payload), point(a), bytes()].into());
         let args = vec![int(v), e, point(0)];
         match call_function(&program, "f", args, &InterpOptions::default()) {
             Ok(value) => value == int(2),

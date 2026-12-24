@@ -1416,7 +1416,7 @@ fn call_function_reports_api_errors_distinctly() {
         &program,
         "g",
         vec![
-            Value::Array(vec![Value::Int(u(1)), Value::Int(u(2))]),
+            Value::Array(vec![Value::Int(u(1)), Value::Int(u(2))].into()),
             Value::Int(u(5)),
         ],
         &InterpOptions::default(),
