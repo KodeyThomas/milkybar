@@ -69,7 +69,7 @@ for n in (50, 200, 500, 1000, 2000):
     some = "Option::Some(x) => true, Option::None => false"
     run(f"encoded {n}", CODEC + structs(n, ", y: u8") + f"fn g(a: S{n}) -> bool {{ return match algebra::Codec::encode(a) {{ {some} }}; }}\n" + TEST, ["check", "check --all"])
     run(f"decoded {n}", CODEC + structs(n, ", y: u8") + f"fn g(w: [u8; {n+1}]) -> bool {{ let v: Option<S{n}> = algebra::Codec::decode(w); return match v {{ {some} }}; }}\n" + TEST, ["check"])
-for n in ((1000, 20000) if FULL else (1000, 4000)):
+for n in ((1000, 20000, 100000) if FULL else (1000, 4000)):
     run(f"calls {n}", "fn f0() -> u8 { return 1; }\n" + "".join(f"fn f{i}() -> u8 {{ return f{i-1}(); }}\n" for i in range(1, n + 1)) + TEST, ["check", "check --all"])
     c = "const C0: S0 = S0 { x: 1u8 };\n" + "".join(f"const C{i}: S{i} = S{i} {{ x: C{i-1} }};\n" for i in range(1, 350))
     deep, top = "const K0: S0 = S0 { x: 1u8 };\n", 5250

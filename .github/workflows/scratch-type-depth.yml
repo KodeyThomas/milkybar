@@ -93,7 +93,7 @@ jobs:
         working-directory: new
       - run: |
           set -o pipefail
-          timeout 40m python3 new/.scratch-depth/compare.py $PWD/old/target/release/milkybar $PWD/new/target/release/milkybar old 1500 | tee compare.txt
+          timeout 40m python3 new/.scratch-depth/compare.py $PWD/old/target/release/milkybar $PWD/new/target/release/milkybar old 1500 100000 | tee compare.txt
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

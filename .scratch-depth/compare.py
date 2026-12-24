@@ -1,7 +1,7 @@
 """Runs two binaries on the same programs and compares all that they print, and their exit codes."""
 import collections, concurrent.futures, os, random, resource, subprocess, sys, tempfile
 
-OLD, NEW, ROOT, COUNT = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+OLD, NEW, ROOT, COUNT, FIRST = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 SEED = "0x" + "07" * 32
 
 def cap():
@@ -136,7 +136,7 @@ COMMANDS = [["check"], ["check", "--all"], ["check", "--json"], ["audit"], ["ins
 with tempfile.TemporaryDirectory() as d:
     files = subprocess.run(["git", "ls-files", "*.mb"], cwd=ROOT, capture_output=True, text=True).stdout.split()
     jobs = [(f, [*c, f], ROOT) for f in files for c in COMMANDS]
-    for seed in range(COUNT):
+    for seed in range(FIRST, FIRST + COUNT):
         path = os.path.join(d, f"r{seed}.mb")
         open(path, "w").write(Program(seed).text())
         jobs += [(f"random {seed}", [*c, path], d) for c in COMMANDS]
