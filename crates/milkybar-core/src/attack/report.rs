@@ -2,9 +2,12 @@ use rand_core::{CryptoRng, RngCore};
 
 use super::sim::{Opt, RunData};
 use super::source::sessions;
-use super::{AttackClaim, AttackReport, AttackTrace, GoalResult, Verdict, WireAction, WireEvent};
+use super::{
+    AttackClaim, AttackReport, AttackTrace, Basis, GoalResult, Verdict, WireAction, WireEvent,
+};
 use crate::ast::{GoalDecl, GoalKind, Protocol};
 use crate::group::Field;
+use crate::span::Span;
 use crate::term::Value;
 
 impl Verdict {
@@ -75,14 +78,53 @@ impl Verdict {
     }
 }
 
+impl GoalResult {
+    /// A verdict that no search and no rule gave.
+    pub fn new(goal: String, span: Span, verdict: Verdict) -> Self {
+        Self {
+            goal,
+            span,
+            verdict,
+            basis: None,
+            compromised: None,
+            forgeries: Vec::new(),
+        }
+    }
+
+    /// Changes every name in it.
+    pub fn rename(&mut self, rename: impl Fn(&mut String)) {
+        rename(&mut self.goal);
+        self.verdict.rename(&rename);
+        if let Some(compromised) = &mut self.compromised {
+            compromised.after_step.iter_mut().for_each(&rename);
+            for (role, name) in &mut compromised.values {
+                rename(role);
+                rename(name);
+            }
+        }
+        for forgery in &mut self.forgeries {
+            rename(&mut forgery.summary);
+            forgery.derivation.iter_mut().for_each(&rename);
+        }
+    }
+
+    /// Drops what the verdict no longer supports. Whoever changes a verdict calls it.
+    pub fn settle(&mut self) {
+        let is_attack = matches!(self.verdict, Verdict::Violated { .. });
+        let is_proved = matches!(self.verdict, Verdict::Holds(_));
+        if is_attack || (matches!(self.basis, Some(Basis::Rule(_))) && !is_proved) {
+            self.basis = None;
+        }
+        if !is_attack {
+            self.forgeries.clear();
+        }
+    }
+}
+
 impl AttackReport {
     /// One verdict on every goal of a protocol that no search has run on.
     pub fn unsearched(proto: &Protocol, verdict: &Verdict) -> Self {
-        let result = |goal: &GoalDecl| GoalResult {
-            goal: describe(goal),
-            span: goal.span,
-            verdict: verdict.clone(),
-        };
+        let result = |goal: &GoalDecl| GoalResult::new(describe(goal), goal.span, verdict.clone());
         Self {
             results: proto.goals.iter().map(result).collect(),
             configs: 0,

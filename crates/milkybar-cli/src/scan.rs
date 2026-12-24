@@ -126,6 +126,7 @@ impl Search {
         if report.replay_required {
             for (r, replay) in report.results.iter_mut().zip(&replays) {
                 confirm_vm::require_replay(&mut r.verdict, replay.as_ref());
+                r.settle();
             }
         }
         Ok(Found {
@@ -186,8 +187,7 @@ impl Found {
     pub fn rename(&mut self, as_written: fn(&mut String)) {
         self.report.notes.iter_mut().for_each(as_written);
         for result in &mut self.report.results {
-            as_written(&mut result.goal);
-            result.verdict.rename(as_written);
+            result.rename(as_written);
         }
         for (replay, _) in self.replays.iter_mut().flatten() {
             replay.rename(as_written);
@@ -250,11 +250,7 @@ impl Request<'_> {
         why: &str,
     ) -> ! {
         let results: Vec<_> = goals
-            .map(|(goal, span)| GoalResult {
-                goal,
-                span,
-                verdict: Verdict::Unsupported(why.into()),
-            })
+            .map(|(goal, span)| GoalResult::new(goal, span, Verdict::Unsupported(why.into())))
             .collect();
         let note = results.is_empty().then_some(why);
         let engine = (self.search.engine != Engine::Ast).then(|| self.search.engine.name());

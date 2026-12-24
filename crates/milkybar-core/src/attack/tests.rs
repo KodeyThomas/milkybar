@@ -8,7 +8,7 @@ use super::attack;
 use super::budget::MAX_PRODUCT_SINGLES;
 use super::budget::WorkBudget;
 use super::know::push_products;
-use super::{AttackOptions, AttackReport, Verdict};
+use super::{AttackOptions, AttackReport, Basis, GoalResult, SPECIAL_SOUNDNESS, Verdict};
 
 fn run_example(name: &str) -> AttackReport {
     run_file(&format!("goals/{name}"))
@@ -203,6 +203,60 @@ fn schnorr_agreement_attack_names_a_derivation() {
         derivation.iter().all(|d| d.contains("' = ")),
         "every derivation must be of the form x' = ..: {joined}"
     );
+}
+
+fn goal<'a>(r: &'a AttackReport, prefix: &str) -> &'a GoalResult {
+    let found = r.results.iter().find(|g| g.goal.starts_with(prefix));
+    found.unwrap_or_else(|| panic!("no goal {prefix}"))
+}
+
+#[test]
+fn a_goal_names_its_search_or_its_rule() {
+    let r = run_example("schnorr");
+    let searched = Basis::Search {
+        sessions: 2,
+        configurations: r.configs,
+        exhaustive: true,
+    };
+    assert_eq!(goal(&r, "secrecy").basis, Some(searched));
+    let rule = Some(Basis::Rule(SPECIAL_SOUNDNESS));
+    assert_eq!(goal(&r, "soundness").basis, rule);
+    assert_eq!(goal(&r, "agreement").basis, None);
+
+    let schnorr = include_str!("../../../../examples/goals/schnorr.mb");
+    let r = run_src(&schnorr.replace("network active;", "network active; rom programmable;"));
+    let soundness = goal(&r, "soundness");
+    assert!(matches!(soundness.verdict, Verdict::Unknown(_)));
+    assert_eq!(soundness.basis, None, "the rule no longer decides the goal");
+}
+
+#[test]
+fn two_forgeries_of_one_goal_stay_apart() {
+    let r = run_example("schnorr");
+    let agreement = goal(&r, "agreement");
+    let Verdict::Violated {
+        summary,
+        derivation,
+        ..
+    } = &agreement.verdict
+    else {
+        panic!("expected attack")
+    };
+    let [shown, other] = &agreement.forgeries[..] else {
+        panic!("expected two forgeries: {:?}", agreement.forgeries)
+    };
+    assert!(shown.derivation.is_empty(), "{:?}", shown.derivation);
+    assert_eq!(&other.derivation, derivation);
+    assert!(other.summary.contains("accepted with"), "{}", other.summary);
+    assert_eq!(
+        *summary,
+        format!(
+            "{}; a derivation search independently confirmed a forgery for the same goal: {}",
+            shown.summary,
+            derivation.join(", ")
+        )
+    );
+    assert!(goal(&r, "secrecy").forgeries.is_empty());
 }
 
 #[test]

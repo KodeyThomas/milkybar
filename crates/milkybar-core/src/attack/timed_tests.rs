@@ -46,6 +46,43 @@ fn derived<R: RngCore + rand_core::CryptoRng>(
     syms.iter().map(|s| know.derivable(s)).collect()
 }
 
+/// The step and the values, such as `Alice.a`, that each goal gives the attacker.
+fn compromised(path: &str) -> Vec<Option<(Option<String>, Vec<String>)>> {
+    let results = run_file(path).results.into_iter();
+    let given = results.map(|r| {
+        r.compromised.map(|c| {
+            let values = c.values.iter().map(|(role, name)| format!("{role}.{name}"));
+            (c.after_step, values.collect())
+        })
+    });
+    given.collect()
+}
+
+#[test]
+fn a_goal_tells_what_it_gives_the_attacker_and_when() {
+    let after = |step: Option<&str>, values: &[&str]| {
+        let values = values.iter().map(ToString::to_string).collect();
+        Some((step.map(String::from), values))
+    };
+    assert_eq!(
+        compromised("goals/diffie_hellman"),
+        [None, after(None, &["Alice.a", "Bob.b"])]
+    );
+    let forward = [
+        "Alice.SA", "Alice.SB", "Alice.sa", "Bob.SA", "Bob.SB", "Bob.sb",
+    ];
+    assert_eq!(
+        compromised("timed/forward_secrecy"),
+        [
+            None,
+            after(Some("exchange"), &forward),
+            after(Some("exchange"), &forward)
+        ]
+    );
+    let healing = after(Some("old"), &["Alice.SB", "Alice.X1", "Alice.x1"]);
+    assert_eq!(compromised("timed/healing"), [healing.clone(), healing]);
+}
+
 fn every_grant(proto: &Protocol) -> Vec<Grant> {
     let mut out = Vec::new();
     for step in 0..proto.steps.len() {

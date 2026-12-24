@@ -1,7 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rand_core::{CryptoRng, CryptoRngCore, RngCore};
 
+use super::algebra::Env;
 use super::bind::TagBinding;
 use super::budget::{
     MAX_ATTACK_WORK, MAX_INTERLEAVED_SESSIONS, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget,
@@ -23,7 +24,9 @@ use super::source::{Ast, RunSource};
 use super::symmetric;
 use super::syntax::{role_exists, shadowed_generator_binding};
 use super::timed::{self, Grant};
-use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
+use super::{
+    AttackClaim, AttackOptions, AttackReport, Basis, Compromised, Forgery, GoalResult, Verdict,
+};
 use crate::ast::{GoalKind, Ident, Protocol, RoleItem, StepItem};
 use crate::codes;
 use crate::drbg::Sha256CtrDrbg;
@@ -52,6 +55,38 @@ struct GoalTiming {
 }
 
 impl GoalTiming {
+    /// What the goal itself reveals to the attacker, apart from the `threat` block. This follows
+    /// what `build_knowledge_until` adds for `forward` and for the grant of a `healing` goal.
+    fn compromised<F: Field>(
+        &self,
+        goal: &GoalKind,
+        longterm: &BTreeMap<String, Env<F>>,
+    ) -> Option<Compromised> {
+        let GoalKind::Secrecy { forward, timed, .. } = goal else {
+            return None;
+        };
+        let healing = self.heal_at.and(self.grants.first());
+        if healing.is_none() && !forward {
+            return None;
+        }
+        let mut values: BTreeSet<(String, String)> = BTreeSet::new();
+        for (role, env) in longterm {
+            for name in env.keys() {
+                if healing.is_none_or(|grant| grant.longterm(role, name)) {
+                    values.insert((role.clone(), name.clone()));
+                }
+            }
+        }
+        for grant in healing {
+            let held = grant.held.iter().flatten();
+            values.extend(held.map(|name| (grant.role.clone(), name.clone())));
+        }
+        Some(Compromised {
+            after_step: timed.as_ref().map(|t| t.step.name.clone()),
+            values: values.into_iter().collect(),
+        })
+    }
+
     fn honest_after<F: Field>(&self, config: &[Opt<F>]) -> bool {
         self.heal_at
             .is_none_or(|at| config.iter().skip(at).all(|o| matches!(o, Opt::Honest)))
@@ -315,6 +350,8 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
 
     let mut results: Vec<Option<Verdict>> = vec![None; proto.goals.len()];
     let mut notes: Vec<String> = Vec::new();
+    let mut forgeries: Vec<Vec<Forgery>> = vec![Vec::new(); proto.goals.len()];
+    let mut compromised: Vec<Option<Compromised>> = vec![None; proto.goals.len()];
     let no_corrupt = BTreeSet::new();
 
     {
@@ -334,7 +371,8 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 return Err(never_holds(&leak.owner, &leak.var));
             }
         }
-        for g in &proto.goals {
+        for ((g, t), compromised) in proto.goals.iter().zip(&timing).zip(&mut compromised) {
+            *compromised = t.compromised(&g.kind, &base.longterm);
             match &g.kind {
                 GoalKind::Secrecy { owner, var, .. }
                 | GoalKind::ZeroKnowledge { owner, var }
@@ -929,9 +967,18 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                             summary: old,
                             trace,
                             attack_trace,
-                            ..
+                            derivation,
                         }) = results[i].take()
                         {
+                            let shown = Forgery {
+                                summary: old.clone(),
+                                derivation,
+                            };
+                            let other = Forgery {
+                                summary,
+                                derivation: text.clone(),
+                            };
+                            forgeries[i] = vec![shown, other];
                             Verdict::Violated {
                                 summary: format!(
                                     "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
@@ -1237,6 +1284,20 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         }
     }
     let sessions_work = format!("{} session(s), {work}", settings.sessions);
+    let searched = Basis::Search {
+        sessions: settings.sessions,
+        configurations: menu_explored,
+        exhaustive: exhaustive && menu_explored == configs,
+    };
+    let bases: Vec<Option<Basis>> = (results.iter().zip(&proto.goals))
+        .map(|(result, goal)| match (result, &goal.kind) {
+            (None, _) => Some(searched),
+            (Some(Verdict::Holds(_)), GoalKind::Soundness { .. }) => {
+                Some(Basis::Rule(super::SPECIAL_SOUNDNESS))
+            }
+            _ => None,
+        })
+        .collect();
     let mut results: Vec<GoalResult> = results
         .into_iter()
         .zip(&proto.goals)
@@ -1253,10 +1314,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         .map(|(i, r)| {
             let (g, st, cut) = (&proto.goals[i], &deriv_state[i], &product_cut[i]);
             let (fragment, coverage) = (&fragment_cut[i], &coverage_gap[i]);
-            GoalResult {
-            goal: describe(g),
-            span: g.span,
-            verdict: r.unwrap_or_else(|| {
+            let verdict = r.unwrap_or_else(|| {
                 let methods_secrecy = matches!(g.kind, GoalKind::Secrecy { .. }) && secrecy_extra > 0;
                 if *cut && !mask_proof[i] {
                     return Verdict::Unknown(format!(
@@ -1364,8 +1422,13 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                     );
                 }
                 Verdict::Holds(format!("no attack found within bounds: {bounds}"))
-            }),
-        }
+            });
+            GoalResult {
+                basis: bases[i],
+                compromised: compromised[i].take(),
+                forgeries: std::mem::take(&mut forgeries[i]),
+                ..GoalResult::new(describe(g), g.span, verdict)
+            }
         })
         .collect();
     if super::bytes::builds(proto) {
@@ -1515,6 +1578,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             }
         }
     }
+    results.iter_mut().for_each(GoalResult::settle);
     if proto.goals.is_empty() {
         notes.push("no goals declared; add `goal ...;` lines to check something".into());
     }

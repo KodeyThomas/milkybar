@@ -119,7 +119,12 @@ pub fn merge(ast: AttackReport, vm: &AttackReport) -> (AttackReport, Vec<Option<
                 reason(&v.verdict)
             )),
         };
+        if kv == "VIOLATED" {
+            a.forgeries.clone_from(&v.forgeries);
+        }
         let previous = std::mem::replace(&mut a.verdict, verdict);
+        a.basis = None;
+        a.settle();
         disagreements.push(Some(Disagreement {
             ast: previous,
             vm: v.verdict.clone(),
@@ -146,17 +151,14 @@ pub fn same_goals(a: &[GoalResult], b: &[GoalResult]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use milkybar_core::attack::{Basis, Forgery};
     use milkybar_core::span::Span;
 
     use super::*;
 
     fn report(verdicts: Vec<Verdict>) -> AttackReport {
         let results = (verdicts.into_iter().enumerate())
-            .map(|(i, verdict)| GoalResult {
-                goal: format!("goal {i}"),
-                span: Span::new(i, i + 1),
-                verdict,
-            })
+            .map(|(i, verdict)| GoalResult::new(format!("goal {i}"), Span::new(i, i + 1), verdict))
             .collect();
         AttackReport {
             results,
@@ -210,5 +212,27 @@ mod tests {
         );
         assert_eq!(conflicts(&d), 2);
         assert!(reason(&merged.results[3].verdict).contains("conflict"));
+    }
+
+    #[test]
+    fn the_merge_keeps_only_the_facts_of_its_verdict() {
+        let basis = Some(Basis::Rule("rule"));
+        let forgeries = vec![Forgery {
+            summary: "found".into(),
+            derivation: Vec::new(),
+        }];
+        let unknown = || Verdict::Unknown("open".into());
+        let holds = || Verdict::Holds("proved".into());
+        let mut ast = report(vec![holds(), holds(), unknown(), attack()]);
+        ast.results[0].basis = basis;
+        ast.results[1].basis = basis;
+        ast.results[3].forgeries.clone_from(&forgeries);
+        let mut vm = report(vec![holds(), unknown(), attack(), holds()]);
+        vm.results[2].forgeries.clone_from(&forgeries);
+        let (merged, _) = merge(ast, &vm);
+        let bases: Vec<_> = merged.results.iter().map(|r| r.basis).collect();
+        assert_eq!(bases, [basis, None, None, None]);
+        let kept: Vec<_> = merged.results.iter().map(|r| r.forgeries.len()).collect();
+        assert_eq!(kept, [0, 0, 1, 0]);
     }
 }

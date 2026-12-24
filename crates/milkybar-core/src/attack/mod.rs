@@ -167,12 +167,45 @@ pub enum AttackClaim {
 }
 
 pub const PROOF_RULE: &str = "none, as a proof rule rather than a search";
+pub const SPECIAL_SOUNDNESS: &str = "special soundness";
+
+/// What a goal without an attack rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// `exhaustive` tells whether it ran every configuration within these bounds.
+    Search {
+        sessions: usize,
+        configurations: usize,
+        exhaustive: bool,
+    },
+    Rule(&'static str),
+}
+
+/// What a `forward` or `healing` goal gives the attacker, by role and name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compromised {
+    /// The step after which it happens, or none if that is the end of the run.
+    pub after_step: Option<String>,
+    pub values: Vec<(String, String)>,
+}
+
+/// One of several attacks on a goal, in the words of a verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forgery {
+    pub summary: String,
+    pub derivation: Vec<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct GoalResult {
     pub goal: String,
     pub span: Span,
     pub verdict: Verdict,
+    pub basis: Option<Basis>,
+    pub compromised: Option<Compromised>,
+    /// The attacks that a `Violated` verdict tells of if there are several. The first is the one
+    /// in its trace.
+    pub forgeries: Vec<Forgery>,
 }
 
 #[derive(Debug, Clone)]
