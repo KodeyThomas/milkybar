@@ -350,7 +350,7 @@ fn a_condition_nests_to_the_limit() {
         place(
             "const x: V = false;
             protocol P { role A { let y = true; } goal never { VALUE }; }",
-            1,
+            0,
             &[&["check"]],
         ),
     ];
