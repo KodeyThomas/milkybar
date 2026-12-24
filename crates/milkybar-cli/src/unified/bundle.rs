@@ -30,7 +30,7 @@ use super::session::{Entries, Entry as RunEntry, Runnable};
 use crate::exec::{
     Code, MapFile, MapLink, SharedCode, Sidecar, map_path, sidecar_path, verify_artifact,
 };
-use crate::json::Json;
+use crate::json::{Json, escaped};
 
 const FORMAT: &str = "milkybar-build-1";
 const LANGUAGE: &str = "milkybar-0.1";
@@ -682,7 +682,8 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         return Err(format!("the root `{root}` is not in `sources`").into());
     }
     let others = sources.keys().copied().filter(|path| *path != root);
-    let sources = SourceMap::without_text(std::iter::once(root).chain(others));
+    let paths = std::iter::once(root).chain(others).map(escaped);
+    let sources = SourceMap::without_text(paths);
     let mut files = HashMap::new();
     for (path, item) in inventory(&json, "files", &["path", "sha256", "kind"])? {
         if !stays_inside(path) {
@@ -730,7 +731,8 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
             bundle.add_entry(&files, artifact, path, &entry)?;
         }
         Kind::Protocol => {
-            let nested = Json::parse(nested).map_err(|e| format!("`{path}` is malformed: {e}"))?;
+            let nested =
+                Json::parse_escaped(nested).map_err(|e| format!("`{path}` is malformed: {e}"))?;
             let format = nested.get("format")?.str()?;
             bundle.check_shared(&nested, &json)?;
             match format {
@@ -819,7 +821,7 @@ impl Bundle {
         artifact: &str,
         text: &str,
     ) -> Result<Sidecar, Invalid> {
-        let json = Json::parse(text)?;
+        let json = Json::parse_escaped(text)?;
         let link = MapLink::of(&json)?;
         if json.get("source_path")?.str()? != self.root() {
             return Err("it names another root".into());
@@ -874,7 +876,7 @@ impl Bundle {
         }
         let digests = |json: &Json, key| -> Result<BTreeMap<String, String>, String> {
             (json.get(key)?.arr()?.iter())
-                .map(|f| Ok((text(f, "path")?.to_string(), text(f, "sha256")?.to_string())))
+                .map(|f| Ok((escaped(text(f, "path")?), text(f, "sha256")?.to_string())))
                 .collect()
         };
         if digests(nested, "files")? != digests(outer, "sources")? {

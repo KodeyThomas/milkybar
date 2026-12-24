@@ -42,6 +42,7 @@ use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
+use crate::json::escaped;
 use crate::lower::hex_of;
 use crate::options::{faults, named_profile};
 use crate::timing::{phase, work_counts};
@@ -1651,7 +1652,8 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
     let mut bundle = match opened {
         Ok(bundle) => bundle,
         Err(e) => {
-            let invalid = Finding::unplaced(e.status, codes::INVALID_ARTIFACT, e.message);
+            let message = escaped(&e.message);
+            let invalid = Finding::unplaced(e.status, codes::INVALID_ARTIFACT, message);
             report.settle(Stage::Verify, &[invalid], &nowhere);
             return report.finish();
         }

@@ -162,6 +162,27 @@ fn a_build_with_a_goal_that_its_protocol_cannot_have_is_refused() {
 }
 
 #[test]
+fn a_run_of_a_build_shows_the_control_characters_of_its_root_escaped() {
+    let ws = Workspace::new("goals-root");
+    let root = "it's\n\u{1b}[2J.mb";
+    let shown = r"it's\n\u{1b}[2J.mb";
+    let verify = "  verify B { assert 1u64 == 2u64; }\n  threat {";
+    ws.write(root, &REVEALED.replace("  threat {", verify));
+    ws.passes(&format!("build {root} --out o"));
+    let help = format!("`milkybar scan` needs the source `{shown}`, which a build does not hold");
+    let out = ws.run("run o/Revealed");
+    let transcript = String::from_utf8(out.stdout).unwrap();
+    let named = notice(&["secrecy A.x"], &help);
+    assert!(transcript.starts_with(&named), "{transcript}");
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains(&format!("\n  --> {shown}:5:14\n")),
+        "{error}"
+    );
+    assert_eq!(ws.stream("run o/Revealed").help, Some(help));
+}
+
+#[test]
 fn a_root_without_goals_prints_nothing_new() {
     let ws = Workspace::new("goals-none");
     ws.write("twice.mb", TWICE);

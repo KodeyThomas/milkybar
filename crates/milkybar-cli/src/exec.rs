@@ -394,7 +394,7 @@ impl MapFile {
         let sha256 = sha256_hex(&milkybar_vm::sha256(bytes));
         link.check_digest(&sha256)?;
         let text = std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8")?;
-        let json = Json::parse(text)?;
+        let json = Json::parse_escaped(text)?;
         let format = json.get("format")?.str()?;
         if ![LINE_MAP_FORMAT, SITE_MAP_FORMAT].contains(&format) {
             return Err(unsupported(format!(
@@ -740,7 +740,7 @@ fn read_manifest(path: &str) -> Result<Json, String> {
             "failed to read manifest {path}: {err} (`build` writes it next to the artifact; an artifact with several entries needs --entry NAME)"
         )
     })?;
-    Json::parse(&text).map_err(|err| format!("malformed manifest {path}: {err}"))
+    Json::parse_escaped(&text).map_err(|err| format!("malformed manifest {path}: {err}"))
 }
 
 fn read_map(artifact: &str, link: &MapLink) -> Result<MapFile, String> {
