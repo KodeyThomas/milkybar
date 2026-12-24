@@ -1,8 +1,8 @@
-name: Scratch check two builds
+name: Scratch check strict
 
 on:
   push:
-    branches: [scratch/r7-check-two]
+    branches: [scratch/r7-check-strict]
 
 permissions:
   contents: read
@@ -28,21 +28,8 @@ jobs:
           cp /tmp/target-new/release/milkybar /tmp/new && cp /tmp/target-old/release/milkybar /tmp/old
           sha256sum /tmp/old /tmp/new && rm -rf old
       - run: python3 .scratch-time/differential.py /tmp/old /tmp/new ${{ matrix.shard }} 2 30
-  stack:
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/checkout@v5
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
-          ref: 1623faef8b02a16b4ed872ed437ac0a11a33a283
-          path: old
-      - uses: dtolnay/rust-toolchain@stable
-      - run: |
-          for p in dev:debug release:release; do
-            cargo build --profile ${p%:*} --locked -p milkybar-cli --target-dir /tmp/target-new
-            (cd old && cargo build --profile ${p%:*} --locked -p milkybar-cli --target-dir /tmp/target-old)
-            cp /tmp/target-new/${p#*:}/milkybar /tmp/new-${p#*:} && cp /tmp/target-old/${p#*:}/milkybar /tmp/old-${p#*:}
-          done
-          sha256sum /tmp/old-* /tmp/new-*
-      - run: python3 .scratch-time/stack.py
+          name: differences-${{ matrix.shard }}
+          path: differences-*.jsonl

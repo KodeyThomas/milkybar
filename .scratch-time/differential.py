@@ -54,29 +54,40 @@ def run(binary, args, path, out):
         for n in names: files[os.path.relpath(os.path.join(base, n), out)] = open(os.path.join(base, n), "rb").read()
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace"), files
 
-def once(text):
-    """The text with each diagnostic at its first place only, and without the numbers of a summary."""
-    seen, out = set(), []
-    blocks = text.splitlines() if text.startswith("{") else re.split(r"(?m)^(?=error|warning|unsupported|limited)", text)
-    for b in blocks:
-        if b in seen and ("diagnostic" in b or re.match(r"error|warning|unsupported|limited", b)): continue
-        seen.add(b); out.append(b)
-    return "\n".join(out)
+def strict(old, new):
+    """How the JSON lines of a refused program differ, if the new ones only leave out errors of the old ones."""
+    if not (old[0] == new[0] == 1 and old[2] == new[2] and old[3] == new[3]): return "DIFFERENT", []
+    rows = [[json.loads(l) for l in side[1].splitlines()] for side in (old, new)]
+    errors = [[r for r in side if r["kind"] == "diagnostic"] for side in rows]
+    rest = [[{k: v for k, v in r.items() if k != "errors"} for r in side if r["kind"] != "diagnostic"] for side in rows]
+    counts = [[r["errors"] for r in side if r["kind"] == "summary"] for side in rows]
+    failed = [[sum(r["severity"] == "error" for r in side)] for side in errors]
+    if rest[0] != rest[1] or counts != failed or not errors[1]: return "DIFFERENT", []
+    left, gone = list(errors[1]), []
+    for row in errors[0]:
+        if left and row == left[0]: left.pop(0)
+        else: gone.append(row)
+    if left: return "DIFFERENT", []
+    other = [r for r in gone if r not in errors[1]]
+    return ("another error about the same element is gone" if other else "a repeated error is gone"), other
 
+CASES = open(f"differences-{SHARD}.jsonl", "w")
 LOCAL, LOCK, COUNT, SAMPLES = threading.local(), threading.Lock(), collections.Counter(), collections.defaultdict(list)
 
-def compare(path, label, commands):
+def compare(path, label, commands, few=False):
     accepted = None
     for args in commands:
-        if accepted is False and args[0] in ("build", "scan", "run", "test"): continue
+        if accepted is False and (args[0] in ("build", "scan", "run", "test") or few): continue
         d = getattr(LOCAL, "dir", None)
         if d is None: d = LOCAL.dir = tempfile.mkdtemp()
         old, new = run(OLD, args, path, d + "/out"), run(NEW, args, path, d + "/out")
         if args[0] == "check": accepted = new[0] == 0
         if old == new: kind = "same"
         elif old[0] == "timeout": kind = "old timed out"
-        elif (old[0], once(old[1]), once(old[2]), old[3]) == (new[0], once(new[1]), once(new[2]), new[3]): kind = "a repeated diagnostic is gone"
-        else: kind = "DIFFERENT"
+        else:
+            kind, other = strict(old, new) if args[:2] == ["check", "--json"] else ("a refused program, in text" if old[0] == new[0] == 1 else "DIFFERENT", [])
+            if args[:2] == ["check", "--json"]:
+                with LOCK: CASES.write(json.dumps({"label": label, "kind": kind, "other": other, "old": old[:3], "new": new[:3], "source": open(path).read()}) + "\n")
         with LOCK:
             COUNT[(args[0], kind, "accepted" if accepted else "refused")] += 1
             if kind != "same" and len(SAMPLES[kind]) < 12:
@@ -104,7 +115,7 @@ def mutant(i):
     if changed == text: return
     path = os.path.join(os.path.dirname(seed), f"zz_mutant_{SHARD}_{i}.mb")
     open(path, "w").write(changed)
-    try: compare(path, f"{seed} #{i}", FEW)
+    try: compare(path, f"{seed} #{i}", FEW, True)
     finally: os.remove(path)
 
 with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -119,4 +130,5 @@ for kind, found in SAMPLES.items():
     for label, command, text, old, new in found[:12 if kind == "DIFFERENT" else 3]:
         print(f"\n=== {kind}: {label}, {command}\n--- old {old[0]}\n{(old[1] + old[2])[-1500:]}\n--- new {new[0]}\n{(new[1] + new[2])[-1500:]}")
         if kind == "DIFFERENT": print("--- source\n" + text[:3000])
+CASES.close()
 sys.exit(any(k[1] == "DIFFERENT" for k in COUNT) or bool(SAMPLES["DIFFERENT"]))
