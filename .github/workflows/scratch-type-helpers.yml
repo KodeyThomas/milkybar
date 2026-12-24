@@ -1,0 +1,44 @@
+name: Scratch type helpers
+
+on:
+  push:
+    branches: [scratch/type-helpers-clean]
+
+permissions:
+  contents: read
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: scripts
+      - uses: actions/checkout@v5
+        with:
+          ref: 96b064fe56b885b1ce5689dac0e5077f488d778d
+          path: new
+      - uses: actions/checkout@v5
+        with:
+          ref: c341bde5ff37d513cafc3bfdef2d6c6f604783cf
+          path: width
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: for d in width new; do (cd $d && cargo build --release --locked -p milkybar-cli); done
+      - run: timeout 30m python3 scripts/.scratch-depth/helpers.py $PWD/new/target/release/milkybar new | tee helpers.txt
+      - if: ${{ !cancelled() }}
+        run: timeout 40m python3 scripts/.scratch-depth/compare.py $PWD/width/target/release/milkybar $PWD/new/target/release/milkybar width 1200 600000 | tee compare.txt
+      - if: ${{ !cancelled() }}
+        run: cd new && cargo test --release --locked -p milkybar-lang --test deep_types --test wide_types
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: clean
+          path: |
+            helpers.txt
+            compare.txt
