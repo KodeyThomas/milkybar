@@ -1,0 +1,17 @@
+{
+  "name": "milkybar-docs",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "3.1.4",
+    "markdown-it": "15.1.0"
+  }
+}
