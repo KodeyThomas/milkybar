@@ -13,6 +13,7 @@ use milkybar_lang::{ast::Type, pretty_type};
 use milkybar_lower::{EntryShape, LowerError, Lowerer};
 use milkybar_vm::Profile;
 
+use super::recorded::{Recorded, primitives};
 use super::repr::{Offset, Repr, Source, Target};
 use super::stmt::{Destination, Lowering, OWN, Outbox, USED};
 use super::{
@@ -27,7 +28,7 @@ use crate::events::{
 };
 use crate::plan::walk::{Local, Part, local, root, walk_stmt};
 use crate::plan::{Flow, Types, repr};
-use crate::{Backend, DRAW_LEN, Origin, Role, Var, slots_len};
+use crate::{Backend, DRAW_LEN, Origin, Primitive, Role, Var, slots_len};
 
 const TICK: &str = "now";
 const TICK_LEN: usize = 8;
@@ -51,7 +52,8 @@ pub struct Events<'p> {
     declared: Span,
     draws: Draws,
     entries: HashMap<String, Span>,
-    unrecorded: Vec<Diagnostic>,
+    pub(crate) primitives: Vec<Primitive>,
+    pub(crate) recorded: Recorded,
     warnings: Vec<Diagnostic>,
     sources: &'p SourceMap,
 }
@@ -118,7 +120,8 @@ impl<'p> Events<'p> {
                 program,
                 draws,
                 entries,
-                unrecorded: unrecorded(protocol),
+                primitives: primitives(&protocol.primitives),
+                recorded: Recorded::new(protocol, &[]),
                 sources,
             });
         }
@@ -170,7 +173,7 @@ impl<'p> Events<'p> {
     }
 
     pub fn unrecorded(&self) -> &[Diagnostic] {
-        &self.unrecorded
+        &self.recorded.refused
     }
 
     /// The index in the entry `symbol` of the draw at `site`, and the slots it takes.
@@ -273,22 +276,6 @@ fn distinct(mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
         }
     }
     found
-}
-
-fn unrecorded(protocol: &Protocol) -> Vec<Diagnostic> {
-    let threat = protocol
-        .threat
-        .iter()
-        .map(|t| ("a `threat` block", t.extent));
-    let goals = protocol.goals.iter().map(|g| ("a `goal`", g.extent));
-    let primitives = protocol.primitives.iter();
-    let primitives = primitives.map(|p| ("a declared primitive", p.span));
-    (primitives.chain(threat).chain(goals))
-        .map(|(what, at)| {
-            let message = format!("the manifest of an event protocol cannot record {what}");
-            Diagnostic::error(codes::UNSUPPORTED, message, at)
-        })
-        .collect()
 }
 
 fn layouts(protocol: &Protocol, program: &ir::Program) -> Result<Vec<RoleLayout>, Diagnostic> {

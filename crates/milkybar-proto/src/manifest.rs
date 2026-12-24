@@ -15,7 +15,7 @@ use crate::{
     AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Goal, Primitive, Threat, slots_len,
 };
 
-pub use event::{EVENT_FORMAT, events_to_json};
+pub use event::{EVENT_FORMAT_1, EVENT_FORMAT_2, events_to_json};
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 

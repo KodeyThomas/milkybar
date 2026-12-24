@@ -67,7 +67,7 @@ A build refuses what its manifest has no field for, because dropping it would ch
 |---|---|---|
 | With steps | `interleave`, `rom programmable`, `corrupt R after step s`, `forward after step s`, `healing after step s` and `never` | C129 |
 | With steps | A draw inside an `if`, a `for` or a nested block | C168 |
-| With handlers | A `threat` block, a `goal` and a declared primitive such as `sig` | |
+| With handlers | `never` | |
 
 For a function, `build --entry` also refuses a result that may be secret, a generic function, and a parameter or result without an entry layout. Parameters without one are fields, `Scalar`, `Point`, `bytes`, `Bytes<N>`, structures and arrays of anything but `u8`. `check --all` reports the same types for every `pub fn` of the root.
 

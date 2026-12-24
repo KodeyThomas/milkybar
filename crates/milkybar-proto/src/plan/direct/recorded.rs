@@ -16,7 +16,8 @@ pub(crate) struct Recorded {
 
 impl Recorded {
     pub(super) fn new(protocol: &Protocol, draws: &[Drawn]) -> Self {
-        let refused = (protocol.threat.iter().flat_map(unrecorded_settings))
+        let refused = (protocol.threat.iter())
+            .flat_map(|threat| unrecorded_settings(threat, protocol.event_driven))
             .chain(protocol.goals.iter().filter_map(unrecorded_goal))
             .chain(draws.iter().filter_map(unrecorded_draw))
             .map(|(what, at)| {
@@ -66,6 +67,8 @@ fn threat(threat: &SourceThreat) -> Threat {
                 after_step: leak.after_step.as_ref().map(text),
             })
             .collect(),
+        interleave: threat.interleave.is_some(),
+        rom_programmable: threat.rom_programmable.is_some(),
     }
 }
 
@@ -108,7 +111,10 @@ fn unrecorded_draw(drawn: &Drawn) -> Option<(&'static str, Span)> {
     }
 }
 
-fn unrecorded_settings(threat: &SourceThreat) -> impl Iterator<Item = (&'static str, Span)> {
+fn unrecorded_settings(
+    threat: &SourceThreat,
+    has_handlers: bool,
+) -> impl Iterator<Item = (&'static str, Span)> {
     let SourceThreat {
         sessions: _,
         network: _,
@@ -122,7 +128,8 @@ fn unrecorded_settings(threat: &SourceThreat) -> impl Iterator<Item = (&'static 
     let timed = timed.map(|c| ("a corruption after a step", c.extent));
     let interleave = interleave.map(|at| ("`interleave`", at));
     let rom = rom_programmable.map(|at| ("`rom programmable`", at));
-    timed.chain(interleave).chain(rom)
+    let of_steps = interleave.into_iter().chain(rom);
+    timed.chain(of_steps.filter(move |_| !has_handlers))
 }
 
 fn unrecorded_goal(goal: &SourceGoal) -> Option<(&'static str, Span)> {

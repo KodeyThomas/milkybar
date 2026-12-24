@@ -431,7 +431,12 @@ Preview compilers wrote two earlier layouts under the same format name: one befo
 and one before `fifo-v1`, when `policies` was `replay-v1` alone. The reader of builds knows their
 fields only to answer that such a build is unsupported and must be rebuilt from source. It asks
 for exactly those fields, so a damaged manifest still fails as one.
-The format has no field for a declared primitive, a threat or a goal, so a build refuses them (O9).
+
+A protocol with a declared primitive, a `threat` or a `goal` gets `milkybar-event-manifest-2` instead
+(O9). It adds three fields in the shapes of `milkybar-proto-manifest-5`: `primitives`, `goals`, and
+`threat`, which is `null` without a block and also has the settings `interleave` and
+`rom_programmable`. Every other protocol keeps version 1, byte for byte. No field holds the condition
+of a `never` goal, so a build refuses it.
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.

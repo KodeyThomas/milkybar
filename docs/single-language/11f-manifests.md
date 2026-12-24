@@ -106,8 +106,8 @@ D5 implements every row, with the related sites of calls that [D4](11e-diagnosti
 
 | Part | Where it belongs |
 |---|---|
-| A nested format for event protocols, with the entry limits of H18 | [B7](06-transitions.md#rules-for-many-participants) adds `milkybar-event-manifest-1`, as O9 says |
-| Timed goals, `interleave` and `rom` in the protocol manifest | Unsupported in a build until a format can record them ([01c](01c-legacy-retirement.md#goals-and-timed), C129) |
+| A nested format for event protocols, with the entry limits of H18 | [B7](06-transitions.md#rules-for-many-participants) adds `milkybar-event-manifest-1`, and [2H3](13a-phase-two-work.md#h-execution-and-runtime) adds version 2 with threats, goals and declared primitives, as O9 says |
+| Timed goals, `interleave` and `rom` in the manifest of a protocol with steps | Unsupported in a build until a format can record them ([01c](01c-legacy-retirement.md#goals-and-timed), C129) |
 | A digest of the compiler in `compiler` | Not planned. Two development builds of one version that produce the same files would give one program two build names, and O7 does not decide compatibility by compiler. |
 | A command that prints a manifest | Not planned. The files are JSON. |
 

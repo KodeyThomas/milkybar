@@ -252,7 +252,7 @@ Know the limits of those checks:
 - `run DIR/Approval` also checks that `build.json` matches the name in `current`. `run` on a build directory that holds `build.json` has no name to check it against.
 - The publisher renames files into place but does not call `fsync`. Don't count on a build surviving a power loss.
 
-A build cannot record everything that source can say. If the manifest has no field for a threat, goal or declared primitive, `build` reports `unsupported` and publishes nothing ([O9](SPEC.md#persistent-artifact-compatibility), C129). [Known limitations](12a-known-limitations.md#builds) lists the cases.
+A build cannot record everything that source can say. If the manifest has no field for a goal, a setting of the threat or a draw, `build` reports `unsupported` and publishes nothing ([O9](SPEC.md#persistent-artifact-compatibility), C129). [Known limitations](12a-known-limitations.md#builds) lists the cases.
 
 ## Old artifacts
 

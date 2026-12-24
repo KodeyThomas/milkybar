@@ -113,7 +113,7 @@ A false `HOLDS` is the worst fault this project can have. A change that can turn
 |---|---|---|---|---|
 | **2H1** Several sessions | `run` plays one session. The host library already takes a session count. | Source, [host](../../crates/milkybar-host/README.md#sessions) | `run --sessions N`, with the state kept from one session to the next | — |
 | **2H2** One role in a service | Only the CLI reads a build ([bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs)) | Source | A small library that loads and checks a build and runs one entry. The caller supplies transport, storage and randomness. | Decision 7. 2H3 for handlers. |
-| **2H3** Event builds | A build with handlers refuses a `threat`, a `goal` or a declared primitive ([Builds](12a-known-limitations.md#builds)) | Source | Add them to the next version of the event manifest, under [O9](SPEC.md#persistent-artifact-compatibility) | — |
+| **2H3** Event builds | Done: a build with handlers records its `threat`, its goals and its declared primitives in `milkybar-event-manifest-2`. `never` is still [refused](12a-known-limitations.md#builds). | [O9](SPEC.md#persistent-artifact-compatibility), [event_declarations.rs](../../crates/milkybar-cli/tests/unified/event_declarations.rs) | None, it's done | — |
 | **2H4** ML-KEM | No executable implementation ([Y11](SPEC.md#declared-primitives)) | Source | Write ML-KEM-768 as a library, check it and measure it. Decide about an instruction afterwards. | Decision 8 |
 
 **Example for 2H1.** *Proposed:* `milkybar run quota.mb --sessions 3`. The first two sessions are granted. The third is refused and exits with a failure, which is the correct outcome for this program.
@@ -124,7 +124,6 @@ A false `HOLDS` is the worst fault this project can have. A change that can turn
 
 - 2H1: one seed gives the same three sessions from source and from a build. A rejected entry keeps the last committed state. Without the option nothing changes.
 - 2H2: a program outside the CLI exchanges messages with a role run by the CLI, and the bytes match. A changed build is refused before anything runs. The caller cannot commit the state or send the messages of a rejected entry. The documentation says who is responsible for randomness, storage and replay across restarts.
-- 2H3: a build of a protocol with handlers and a goal records the goal, and `run` gives the same result as from source. An older compiler refuses the new version.
 - 2H4: the published test vectors pass on both engines, including rejected ciphertexts. Secret-dependent branches and addresses are checked with the existing tools. Gas, memory and code size are reported against the limit fixed before.
 
 ## I. Diagnostics and developer experience

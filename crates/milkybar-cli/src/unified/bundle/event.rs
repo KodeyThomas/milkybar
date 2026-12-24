@@ -1,3 +1,4 @@
+mod declared;
 mod earlier;
 
 use milkybar_lang::preview::{Curve, Members};
@@ -5,6 +6,7 @@ use milkybar_proto::encoding::Encoding;
 use milkybar_proto::events::{
     Draw, Entry, Field, Handler, Import, Limits, Machine, Policy, Role, Route, Trigger,
 };
+use milkybar_proto::manifest::EVENT_FORMAT_2;
 use milkybar_proto::{Backend, DRAW_LEN};
 
 use super::{Bundle, Files, Invalid, arg_lens, closed, flag, index, result_len, text, unsupported};
@@ -135,13 +137,22 @@ fn route(
 
 impl Bundle {
     pub(super) fn add_events(&mut self, nested: &Json, files: &Files) -> Result<(), Invalid> {
-        if let Some(before) = earlier::layout(nested, Limits::of(&self.profile)) {
+        let has_declarations = nested.get("format")?.str()? == EVENT_FORMAT_2;
+        if !has_declarations
+            && let Some(before) = earlier::layout(nested, Limits::of(&self.profile))
+        {
             return Err(unsupported(format!(
                 "the event manifest has the layout of a preview compiler from before {before}; \
                  rebuild from source"
             )));
         }
-        closed(nested, "the event manifest", &MANIFEST)?;
+        let declarations = if has_declarations {
+            &declared::FIELDS[..]
+        } else {
+            &[]
+        };
+        let fields = [&MANIFEST[..], declarations].concat();
+        closed(nested, "the event manifest", &fields)?;
         let limits = nested.get("limits")?;
         closed(limits, "`limits`", &LIMITS)?;
         let limits = Limits {
@@ -276,7 +287,11 @@ impl Bundle {
                 self.event_entry(files, artifact, json, &["role"], Place::Verify, &owner)?;
             verifies.push((id, entry));
         }
-        self.machine = Some(Machine::new(self.entry.clone(), roles, verifies));
+        let machine = Machine::new(self.entry.clone(), roles, verifies);
+        if has_declarations {
+            self.goals = declared::goals(nested, &machine, &self.sources)?;
+        }
+        self.machine = Some(machine);
         Ok(())
     }
 

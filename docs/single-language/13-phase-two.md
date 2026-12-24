@@ -76,7 +76,7 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | | 2G5 persistent state | L | The sensor channel gets a verdict on repeated readings |
 | | 2K7 protocol and session helpers | M | Two protocols share one voting role |
 | | 2J4 committee vote | M | The complete many-party program |
-| **4 · Use elsewhere** | 2H2 one role in a service, 2H3 event builds | L + M | A build is usable without the command line tool |
+| **4 · Use elsewhere** | 2H2 one role in a service, 2H3 event builds (done) | L + M | A build is usable without the command line tool |
 | | 2H4 ML-KEM measurement | M | A decision based on cost |
 | | 2E2, 2F4, 2G6, 2I2, 2I3 | M each | Shorter error handling, private inputs, wider properties, better editing |
 | | 2K10 iterators | M | Only if two real programs show that they help |

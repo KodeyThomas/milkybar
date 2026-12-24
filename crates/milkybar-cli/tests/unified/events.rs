@@ -23,11 +23,11 @@ fn job(tick: u64, payload: &str) -> String {
     )
 }
 
-fn timeout(tick: u64, to: &str) -> String {
+pub fn timeout(tick: u64, to: &str) -> String {
     format!(r#"{{ "tick": {tick}, "to": "{to}", "on": "timeout" }}"#)
 }
 
-fn list(events: &[String]) -> String {
+pub fn list(events: &[String]) -> String {
     let file = format!(
         r#"{{ "format": "milkybar-events-1", "events": [{}] }}"#,
         events.join(", ")
@@ -293,6 +293,7 @@ fn refuses_changes(
         replace_manifest(dir, protocol, &changed, &manifest);
         let errors = text(&out);
         assert_eq!(out.status.code(), Some(1), "{to}: {errors}");
+        assert!(out.stdout.is_empty(), "{to}: {errors}");
         assert!(
             errors.contains("V0004") && errors.contains(reason),
             "{to}: {errors}"
@@ -699,6 +700,11 @@ fn o9_an_event_manifest_records_the_entry_limits_and_is_closed() {
         (
             "milkybar-event-manifest-1",
             "milkybar-event-manifest-2",
+            "missing field `primitives`",
+        ),
+        (
+            "milkybar-event-manifest-1",
+            "milkybar-event-manifest-3",
             "unsupported",
         ),
         ("\"replay-v1\"", "\"fifo-v1\"", "unsupported"),
@@ -883,7 +889,7 @@ fn r5_a_damaged_event_manifest_is_not_taken_for_an_earlier_layout() {
 fn a_build_refuses_what_an_event_manifest_cannot_record() {
     let ws = workspace("events-goals");
     let source = example("jobs.mb");
-    let goal = "threat { network active; }\n    goal agreement Worker accepts with Coordinator on { completed };\n}\n";
+    let goal = "threat { network active; }\n    goal agreement Worker accepts with Coordinator on { completed };\n    goal never { Worker.completed == Coordinator.completed };\n    goal never { Worker.completed != Coordinator.completed };\n}\n";
     let source = source.strip_suffix("}\n").unwrap().to_string() + goal;
     ws.write(
         "goal.mb",
@@ -900,16 +906,16 @@ fn a_build_refuses_what_an_event_manifest_cannot_record() {
         .collect();
     assert_eq!(found, [("lower", "L0460"), ("lower", "L0460")]);
     assert_eq!(statuses(&stream)[EXECUTE - 2], "unsupported");
+    let errors = ws.fails("build goal.mb --out out", 1);
+    let refused = "the manifest of a build cannot record the expression of a `never` goal";
+    assert_eq!(errors.matches(refused).count(), 2, "{errors}");
+    assert!(!ws.0.join("out").exists());
     ws.write(
         "signed.mb",
         "protocol P { sig S = ed25519; role A { on timeout { } } role B {} }",
     );
     ws.passes("check signed.mb --all");
-    let errors = ws.fails("build signed.mb --out out", 1);
-    assert!(
-        errors.contains("cannot record a declared primitive"),
-        "{errors}"
-    );
+    ws.passes("build signed.mb --out out");
 }
 
 #[test]

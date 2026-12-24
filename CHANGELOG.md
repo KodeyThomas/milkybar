@@ -33,6 +33,10 @@ This breaks no reader that ignores fields it does not know.
 
 - Each object of `scan --json` has a version, `"v": 1`. Refuse any other.
 
+### Builds
+
+- `build` accepts a protocol with handlers that has a `threat`, a `goal` or a declared primitive. Its protocol manifest is `milkybar-event-manifest-2`, which older compilers refuse. Other builds keep their format and their name.
+
 ### Specification
 
 These bring a rule in line with the compiler. No program is accepted or refused differently.

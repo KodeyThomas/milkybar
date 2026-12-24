@@ -784,8 +784,8 @@ goal agreement Verifier accepts with Prover on { X, R, c, s };
 `check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
 (`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan`](#what-scan-reads)
 does. Goals change no run. The session counts do count for a `nonce` that a role
-declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
-`rom programmable` and `never`, which its manifest cannot hold.
+declares outside a step (`M0502`). `build` records the block and the goals. It refuses `never`, which
+no manifest can hold. For a protocol with steps it also refuses `interleave` and `rom programmable`.
 
 `check`, `build` and `run` name each goal that they leave unchecked, in source order and in the
 words of `scan`:
@@ -1300,8 +1300,9 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
 ```
 
 The protocol manifest of a protocol with [handlers](#handlers-and-events) is
-`milkybar-event-manifest-1`, and `run` then needs `--events`. `build` refuses such a protocol with
-a `threat` or a `goal`, because that format cannot record them.
+`milkybar-event-manifest-1`, or `milkybar-event-manifest-2` if it has a `threat`, a `goal` or a
+declared primitive. `run` then needs `--events`. A compiler that knows only version 1 refuses
+version 2 as unsupported (`V0004`).
 
 A build is staged in `DIR/Approval`, loaded and verified there, renamed into
 `builds` and then selected by renaming a new `current` over the old one. Any failure

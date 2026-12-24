@@ -2,15 +2,18 @@ use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Curve, Members};
 use milkybar_vm::Profile;
 
-use super::{J, artifact_path, hex, sha256_hex};
+use super::{J, artifact_path, goals, hex, primitives, sha256_hex, threat};
 use crate::DRAW_LEN;
 use crate::artifact::Artifacts;
 use crate::events::{Entry, Limits, Policy, Route, Trigger};
 use crate::plan::Events;
 
-pub const EVENT_FORMAT: &str = "milkybar-event-manifest-1";
+pub const EVENT_FORMAT_1: &str = "milkybar-event-manifest-1";
+/// Version 1 with `primitives`, `goals` and `threat`.
+pub const EVENT_FORMAT_2: &str = "milkybar-event-manifest-2";
 
-/// The manifest of a protocol with handlers, for entries lowered under `profile`.
+/// The manifest of a protocol with handlers, for entries lowered under `profile`. It has the first
+/// version unless the protocol declares something that only the second one records.
 pub fn events_to_json(
     events: &Events,
     artifacts: &Artifacts,
@@ -144,8 +147,16 @@ pub fn events_to_json(
         ])
     });
     let limits = Limits::of(profile);
-    let json = J::Obj(vec![
-        ("format", EVENT_FORMAT.into()),
+    let recorded = &events.recorded;
+    let is_plain =
+        events.primitives.is_empty() && recorded.goals.is_empty() && recorded.threat.is_none();
+    let format = if is_plain {
+        EVENT_FORMAT_1
+    } else {
+        EVENT_FORMAT_2
+    };
+    let mut fields = vec![
+        ("format", format.into()),
         ("protocol", machine.protocol.as_str().into()),
         (
             "isa",
@@ -184,9 +195,27 @@ pub fn events_to_json(
         ("draw_len", DRAW_LEN.into()),
         ("roles", J::Arr(roles.collect())),
         ("verifies", J::Arr(verifies.collect())),
-        ("files", J::Arr(files.collect())),
-    ]);
+    ];
+    if !is_plain {
+        let (_, _, source) = sources.file(0);
+        let threat = recorded.threat.as_ref().map(|declared| {
+            let mut fields = threat(declared);
+            fields.extend([
+                ("interleave", J::Bool(declared.interleave)),
+                ("rom_programmable", J::Bool(declared.rom_programmable)),
+            ]);
+            J::Obj(fields)
+        });
+        fields.extend([
+            ("primitives", primitives(&events.primitives)),
+            ("goals", goals(&recorded.goals, source)),
+            ("threat", threat.into()),
+        ]);
+    }
+    fields.push(("files", J::Arr(files.collect())));
     let mut out = String::new();
-    json.write(&mut out, 0).expect("writing to a String");
+    J::Obj(fields)
+        .write(&mut out, 0)
+        .expect("writing to a String");
     Ok(out + "\n")
 }

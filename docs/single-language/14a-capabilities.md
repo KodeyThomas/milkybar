@@ -105,7 +105,7 @@ For a protocol with steps, the search reads scalars, points, `Bytes<N>`, boolean
 
 A build never drops what its format can't record. It reports the declaration as unsupported and publishes nothing ([O9](SPEC.md#persistent-artifact-compatibility)).
 
-- With steps, `build` refuses `interleave`, `rom programmable`, `corrupt R after step s`, `forward after step s`, `healing after step s` and `never`.
+- With steps, `build` refuses `interleave`, `rom programmable`, `corrupt R after step s`, `forward after step s`, `healing after step s` and `never`. With handlers, it refuses only `never`.
 - It also refuses a draw inside an `if`, a `for` or a nested block.
 - `build --entry` refuses a generic function, a result that may be secret, and a parameter or result without an entry layout. Fields, `Scalar`, `Point`, `bytes`, `Bytes<N>`, structures and arrays of anything but `u8` can't be parameters.
 

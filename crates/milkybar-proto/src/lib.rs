@@ -326,6 +326,8 @@ pub struct Threat {
     pub passive: bool,
     pub corrupt: Vec<String>,
     pub leaks: Vec<Leak>,
+    pub interleave: bool,
+    pub rom_programmable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -14,7 +14,9 @@ use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::events::Machine;
-use milkybar_proto::manifest::{EVENT_FORMAT, FORMAT as FORMAT_OF_STEPS, sha256_hex};
+use milkybar_proto::manifest::{
+    EVENT_FORMAT_1, EVENT_FORMAT_2, FORMAT as FORMAT_OF_STEPS, sha256_hex,
+};
 use milkybar_proto::plan::Repr;
 use milkybar_proto::{
     Backend, Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
@@ -740,7 +742,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
                     bundle.goals = read_claims(&nested)?.iter().map(described).collect();
                     bundle.add_protocol(&nested, &files)?;
                 }
-                EVENT_FORMAT => bundle.add_events(&nested, &files)?,
+                EVENT_FORMAT_1 | EVENT_FORMAT_2 => bundle.add_events(&nested, &files)?,
                 _ => unreachable!("checked with the rest of the manifest"),
             }
         }
@@ -847,7 +849,7 @@ impl Bundle {
 
     fn check_shared(&self, nested: &Json, outer: &Json) -> Result<(), Invalid> {
         let format = nested.get("format")?.str()?;
-        if ![FORMAT_OF_STEPS, EVENT_FORMAT].contains(&format) {
+        if ![FORMAT_OF_STEPS, EVENT_FORMAT_1, EVENT_FORMAT_2].contains(&format) {
             return Err(unsupported(format!(
                 "unsupported protocol manifest format `{format}`"
             )));
