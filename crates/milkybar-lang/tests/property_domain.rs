@@ -199,12 +199,13 @@ fn f(ring: Ring) -> bool { return true; }",
     )
     .unwrap();
     let int = |x| Value::Int(U256::from_u64(x));
-    let key = |k, id| Value::Struct(vec![int(k), int(id)]);
-    let ring = Value::Struct(vec![
-        Value::Array(vec![key(91, 1), key(92, 2)]),
-        Value::Array(vec![int(93), int(94)]),
+    let key = |k, id| Value::Struct(vec![int(k), int(id)].into());
+    let ring = vec![
+        Value::Array(vec![key(91, 1), key(92, 2)].into()),
+        Value::Array(vec![int(93), int(94)].into()),
         int(3),
-    ]);
+    ];
+    let ring = Value::Struct(ring.into());
     let shown = |label: Option<Label>| {
         let params = &program.funcs[0].params;
         describe(

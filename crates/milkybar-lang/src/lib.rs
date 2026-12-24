@@ -15,6 +15,7 @@ pub mod ir;
 mod limbs;
 mod literal;
 pub mod module;
+pub mod nested;
 pub mod pretty;
 pub mod preview;
 pub mod property;
@@ -26,6 +27,8 @@ pub mod u256;
 pub mod value;
 pub mod visit;
 pub mod wide;
+
+pub use milkybar_source::scan::MAX_DEPTH;
 
 pub use int::IntType;
 pub use interpret::{

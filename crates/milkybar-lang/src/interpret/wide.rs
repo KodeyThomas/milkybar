@@ -166,7 +166,7 @@ impl<'p> Machine<'p> {
     }
 
     fn checked_wide(&mut self, value: Value, ok: bool, at: Span) -> Result<Value, Control> {
-        let checked = Value::Struct(vec![Value::Bool(ok), value]);
+        let checked = Value::Struct(vec![Value::Bool(ok), value].into());
         self.alloc(checked.words(), at)?;
         Ok(checked)
     }

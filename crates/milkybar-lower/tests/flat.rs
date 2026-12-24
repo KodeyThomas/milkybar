@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use common::compile_ok;
 use milkybar_lang::u256::U256;
-use milkybar_lang::value::Value;
+use milkybar_lang::value::{Items, Value};
 use milkybar_lang::{InterpOptions, call_function};
 use milkybar_lower::{flat_args, flat_entry, lower_program};
 use milkybar_vm::{Outcome, Profile};
@@ -27,11 +27,13 @@ fn f(t: Tree, k: u64, empty: [F; 0]) -> u256 {
 }",
     );
     let func = program.function("f").unwrap().clone();
-    let leaf = |tag: [u64; 3], x| Value::Struct(vec![Value::Array(tag.map(int).to_vec()), int(x)]);
+    let leaf = |tag: [u64; 3], x| {
+        Value::Struct(vec![Value::Array(tag.map(int).into_iter().collect()), int(x)].into())
+    };
     let tree = |on, delta| {
-        let leaves = Value::Array(vec![leaf([1, 2, 3], 16), leaf([4, 5, 6], 5)]);
-        let tree = Value::Struct(vec![Value::Bool(on), leaves, delta]);
-        [tree, int(7), Value::Array(Vec::new())]
+        let leaves = Value::Array(vec![leaf([1, 2, 3], 16), leaf([4, 5, 6], 5)].into());
+        let tree = Value::Struct(vec![Value::Bool(on), leaves, delta].into());
+        [tree, int(7), Value::Array(Items::default())]
     };
     let minus_two = Value::Int(U256::from_u64(2).wrapping_neg());
     let inputs = [tree(true, minus_two.clone()), tree(false, int(1))];
@@ -69,7 +71,11 @@ fn an_entry_that_is_already_flat_is_unchanged() {
     let program = compile_ok("fn f(a: u8, on: bool, key: [u8; 32]) -> u8 { return a; }");
     let func = &program.funcs[0];
     assert!(flat_entry(func, &program, |_| true).is_none());
-    let args = [int(1), Value::Bool(true), Value::Array(vec![int(0); 32])];
+    let args = [
+        int(1),
+        Value::Bool(true),
+        Value::Array(vec![int(0); 32].into()),
+    ];
     let flat = flat_args(&func.params, &program.structs, &args);
     assert!(matches!(flat, Cow::Borrowed(_)));
 }

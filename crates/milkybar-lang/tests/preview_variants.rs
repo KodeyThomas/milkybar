@@ -628,7 +628,7 @@ fn f6_an_enum_without_payloads_is_enumerated_and_sampled_in_order() {
     );
     assert!(Domain::new(&checked.program, &q.params).is_err());
     assert!(Sampler::new(&checked.program, &q.params).is_err());
-    let held = Value::Struct(vec![Value::Int(U256::ONE), Value::Bool(true)]);
+    let held = Value::Struct(vec![Value::Int(U256::ONE), Value::Bool(true)].into());
     assert_eq!(
         describe(&q.params, &[], structs, &[held]),
         "h = Held::One(true)"
