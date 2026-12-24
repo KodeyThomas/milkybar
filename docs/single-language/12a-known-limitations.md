@@ -41,6 +41,7 @@ None of these is evidence that a protocol is secure, and neither is a successful
 | A `psk` in a protocol with handlers | — | [Y6](SPEC.md#declared-primitives) |
 | A module item whose name the compiler needs for an entry, such as a function `Server_verify` for a role `Server`, or a constant `state`, `msgs` or `rand` | Another name | [N3](SPEC.md#names) |
 | A secrecy label for every part of a function's parameters. A scalar is a part, and so is a whole array, `Vec`, `bytes` or enum value. With more than 127 parts, those from the 127th on share one, so a public part can be refused: with `L0402` at a call, or with the sink's own code, such as `L0401`, inside the function. Only the `L0402` finding says the flow is a possible one. Nothing secret is treated as public. | Put the parameters you branch or index on, and the `secret` ones, before any structure with many fields | [E10](SPEC.md#secrecy-labels) |
+| A secret result of `x25519::x25519`, of a signing function or of one that makes a public key, if the key you pass has no label. `check` then accepts a branch on the result. | Label the scalar or the key, as in `k: secret [u8; 32]`. The functions for MACs, key derivation and encryption [need no label](14b-library-reference.md#secrets-and-results). | [E10](SPEC.md#secrecy-labels) |
 
 **Schemes without an implementation.** `ecdsa_secp256k1`, `ml_kem_512`, `ml_kem_768` and `ml_kem_1024` pass a plain `check`. `check --all`, `build` and `run` stop at the scheme with `M1001`, and nothing replaces it ([Y11](SPEC.md#declared-primitives), C143).
 

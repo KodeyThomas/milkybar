@@ -174,14 +174,17 @@ A declared primitive doesn't have this problem. If `E.dec` fails, the entry reje
 
 ## Secrets and results
 
-A library function's result is secret when a secret argument reaches it, unless the body releases it ([E10](SPEC.md#secrecy-labels)). Some results you'd expect to be public aren't:
+A library function's result is secret when a secret argument reaches it, unless the body releases it ([E10](SPEC.md#secrecy-labels)). Some results are secret even if you didn't label the key, and some you'd expect to be public aren't:
 
-| From a secret key | Label of the result |
+| Result of | Label |
 |---|---|
-| `ed25519_public_key`, `ed25519_sign`, `ecdsa_public_key`, `bip340_sign`, `x25519::base`, `kem::pk`, `hmac::mac`, `aead::enc` | Secret |
+| `hmac::mac`, `sha256_hmac32_1`, `sha256_hmac32_2`, `sha256_hmac32_4`, `hkdf::extract`, `hkdf::expand`, `aead::enc`, `aead::dec`, `k` of `kem::key` and `kem::decaps`, `b` of `ecdh_shared` | Always secret |
+| `ed25519_public_key`, `ed25519_sign`, `ecdsa_public_key`, `bip340_sign`, `x25519::x25519`, `x25519::base`, `kem::pk` | Secret if the key is labelled `secret` |
 | `bip340_key`, `ecdsa_sign` | Public, released inside the module |
 
-To publish a secret result, write `declassify(value, "reason")` ([E11](SPEC.md#secrecy-labels)). `milkybar audit` lists your releases and the ones in imported modules.
+The length of a `bytes` is public, so you can test whether `aead::dec` returned something without a release.
+
+To publish a secret result, write `declassify(value, "reason")` ([E11](SPEC.md#secrecy-labels)). `milkybar audit` lists your releases and the ones in imported modules, including those in their tests, which have the reason `a test vector is public`.
 
 A function that branches on an argument refuses a secret one at the call. That includes `Field::inverse`, `multiply` and `power` for the scalar `k`, `Modular` operations, `Polynomial::degree` and decoders of the encoding wrappers. The secrecy check looks at what a secret can influence inside a program. It isn't a statement about your hardware or your protocol.
 
@@ -265,12 +268,12 @@ Treat the state structures as opaque: their fields are readable, but only the fu
 
 | Module | Signature | Notes |
 |---|---|---|
-| `std/hmac_sha256.mb` | `mac(key: bytes, msg: bytes) -> [u8; 32]` | Compare tags as `[u8; 32]`; that `==` is constant-time, [as the specification means it](SPEC.md#secrecy-labels). |
+| `std/hmac_sha256.mb` | `mac(key: secret bytes, msg: bytes) -> secret [u8; 32]` | Compare tags as `[u8; 32]`; that `==` is constant-time, [as the specification means it](SPEC.md#secrecy-labels). |
 | `std/hmac_sha256.mb` | `bytes32(a: [u8; 32]) -> bytes` | Converts an array to `bytes`. |
-| `std/hkdf_sha256.mb` | `extract(salt: bytes, ikm: bytes) -> [u8; 32]` | RFC 5869 |
-| `std/hkdf_sha256.mb` | `expand(prk: bytes, info: bytes, l: u64) -> bytes` | Traps if `l` > 8,160. |
-| `std/chacha20_poly1305.mb` | `enc(key: [u8; 32], nonce: [u8; 12], ad: bytes, m: bytes) -> bytes` | Ciphertext followed by a 16-byte tag |
-| `std/chacha20_poly1305.mb` | `dec(key: [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> bytes` | [Empty on failure](#an-empty-decryption-result-is-ambiguous) |
+| `std/hkdf_sha256.mb` | `extract(salt: secret bytes, ikm: secret bytes) -> secret [u8; 32]` | RFC 5869 |
+| `std/hkdf_sha256.mb` | `expand(prk: secret bytes, info: bytes, l: u64) -> secret bytes` | Traps if `l` > 8,160. |
+| `std/chacha20_poly1305.mb` | `enc(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, m: bytes) -> secret bytes` | Ciphertext followed by a 16-byte tag |
+| `std/chacha20_poly1305.mb` | `dec(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> secret bytes` | [Empty on failure](#an-empty-decryption-result-is-ambiguous) |
 
 You choose every nonce. Never reuse one with the same key; the library doesn't check.
 
@@ -350,7 +353,7 @@ Comparison with results produced elsewhere:
 | `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | RFC 8032, BIP 340 and Wycheproof files, run by [check-lang-signatures.py](../../scripts/check-lang-signatures.py) |
 | `sha256`, `sha512`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Published examples inside each module's own tests, with no pinned external file |
 
-[check-lower-libs.sh](../../scripts/check-lower-libs.sh) also samples constant-time behaviour of `emul`, `pmul`, the signing and key functions, `ecdh_shared` and `decaps`. A clean sample isn't a proof.
+[check-lower-libs.sh](../../scripts/check-lower-libs.sh) also samples constant-time behaviour of `emul`, `pmul`, the signing and key functions, `ecdh_shared`, `decaps` and the functions for MACs, key derivation and encryption. A clean sample isn't a proof.
 
 The VM runs these tests without extra options. On the interpreter, some tests of the curve, signature and `prims` files run out of the default fuel. That's a budget failure, not a wrong result ([interpreter budget](12a-known-limitations.md#interpreter-budget)).
 
