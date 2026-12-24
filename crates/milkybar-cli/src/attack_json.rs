@@ -7,6 +7,8 @@ use crate::confirm_vm::Replay;
 use crate::engine::{self, Disagreement, Engine};
 use crate::json::Json;
 
+const VERSION: u64 = 1;
+
 fn num(n: usize) -> Json {
     Json::Num(n as u64)
 }
@@ -24,6 +26,7 @@ fn named(values: &[(String, Value)]) -> Json {
 
 pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) -> Json {
     let mut out = Json::obj([
+        ("v", Json::Num(VERSION)),
         ("goal", r.goal.as_str().into()),
         ("line", num(line)),
         ("verdict", engine::kind(&r.verdict).into()),
@@ -202,6 +205,7 @@ mod tests {
         let report = attack(input, &AttackOptions::default(), &mut rng).unwrap();
         let r = &report.results[0];
         let json = Json::parse(&super::goal(40, r, None).to_string()).unwrap();
+        assert_eq!(json.get("v").unwrap().num(), Ok(1));
         assert_eq!(json.get("verdict").unwrap().str(), Ok("VIOLATED"));
         assert_eq!(json.get("goal").unwrap().str(), Ok("secrecy Prover.x"));
         assert_eq!(json.get("line").unwrap().num(), Ok(40));

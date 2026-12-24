@@ -187,11 +187,11 @@ The script is short on purpose. It doesn't validate each record against the sche
 
 ## Read `scan` results
 
-`scan --json` is not the JSONL v2 stream. It has no `v`, `begin` or `summary`: it prints one object per goal, in goal order, and notes go to stderr. These two lines are from the [saved output](../../crates/milkybar-cli/tests/snapshots/attack_json/vacuous_corrupt_goal.jsonl) for [vacuous_corrupt_goal.mb](../../examples/corpus/vacuous_corrupt_goal.mb), and that run exits 0:
+`scan --json` is not the JSONL v2 stream. It has no `begin` or `summary`: it prints one object per goal, in goal order, and notes go to stderr. Each object has its own version, `"v": 1`. Refuse any other. These two lines are from the [saved output](../../crates/milkybar-cli/tests/snapshots/attack_json/vacuous_corrupt_goal.jsonl) for [vacuous_corrupt_goal.mb](../../examples/corpus/vacuous_corrupt_goal.mb), and that run exits 0:
 
 ```jsonl
-{"goal":"secrecy Prover.x","line":37,"reason":"Prover is corrupted by the threat model","verdict":"VACUOUS"}
-{"goal":"agreement Verifier accepts with Prover on {R, s}","line":38,"reason":"a corrupted role takes part in the goal","verdict":"VACUOUS"}
+{"goal":"secrecy Prover.x","line":37,"reason":"Prover is corrupted by the threat model","v":1,"verdict":"VACUOUS"}
+{"goal":"agreement Verifier accepts with Prover on {R, s}","line":38,"reason":"a corrupted role takes part in the goal","v":1,"verdict":"VACUOUS"}
 ```
 
 To list every goal that is not `HOLDS`:
@@ -318,7 +318,4 @@ This covers formats and commands, not the language. The language isn't stable: a
 
 A diagnostic code should never be reused for a different failure. The crate version is not a compatibility signal for any of these.
 
-The maintainer also decided two points that the table leaves open:
-
-- Each object of `scan --json` gets a version field, `"v": 1`, after signoff. It has none today.
-- Breaking changes are announced in the [changelog](../../CHANGELOG.md).
+The maintainer also decided that breaking changes are announced in the [changelog](../../CHANGELOG.md).

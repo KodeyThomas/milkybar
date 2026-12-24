@@ -244,6 +244,15 @@ fn legacy_scan(name: &str) -> String {
     std::fs::read_to_string(path.join(name)).expect("a recorded scan")
 }
 
+fn without_version(goals: &str) -> String {
+    let version = "\"v\":1,";
+    let recorded = |goal: &str| {
+        assert_eq!(goal.matches(version).count(), 1, "{goal}");
+        format!("{}\n", goal.replace(version, ""))
+    };
+    goals.lines().map(recorded).collect()
+}
+
 #[test]
 fn a_scan_prints_what_the_legacy_scan_printed() {
     let without_artifact = |text: &str| -> String {
@@ -271,8 +280,13 @@ fn a_scan_prints_what_the_legacy_scan_printed() {
         let scan = Scan::unified(LOGIN, extra);
         assert_eq!(scan.code, Some(2), "{extra:?}");
         assert_eq!(scan.stderr, format!("{seed}{notes}"), "{extra:?}");
+        let shown = if extra.contains(&"--json") {
+            without_version(&scan.stdout)
+        } else {
+            scan.stdout
+        };
         assert_eq!(
-            without_artifact(&scan.stdout),
+            without_artifact(&shown),
             without_artifact(&legacy_scan(recorded)),
             "{extra:?}"
         );
@@ -544,7 +558,8 @@ fn c105_a_misplaced_draw_is_analysed_where_it_is_written() {
         let scan = Scan::of(&[file, "--json", "--no-confirm-vm"]);
         let on_the_vm = Scan::of(&[file, "--engine", "vm"]);
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(scan.stdout.trim_end(), recorded.next().unwrap(), "{source}");
+        let shown = without_version(&scan.stdout);
+        assert_eq!(shown.trim_end(), recorded.next().unwrap(), "{source}");
         let exit = if verdict == "HOLDS" { 0 } else { 2 };
         assert_eq!(scan.code, Some(exit), "{source}");
         let shown = format!("\"verdict\":\"{verdict}\"");

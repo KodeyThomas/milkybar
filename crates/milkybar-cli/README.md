@@ -113,6 +113,7 @@ form, such as `Scalar(<hex>)`. A goal object has:
 
 | Field | Type | |
 |---|---|---|
+| `v` | number | `1`, the version of this schema |
 | `goal` | string | the goal as written |
 | `line` | number | its line in the file |
 | `verdict` | string | `HOLDS`, `VIOLATED`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` |

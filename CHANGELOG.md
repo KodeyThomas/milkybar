@@ -27,6 +27,12 @@ Breaking changes to the language, the commands and the file formats are announce
   if declassify(hmac::mac(key, message) == tag, "the outcome is public") { return true; }
   ```
 
+### Commands and formats
+
+This breaks no reader that ignores fields it does not know.
+
+- Each object of `scan --json` has a version, `"v": 1`. Refuse any other.
+
 ### Specification
 
 These bring a rule in line with the compiler. No program is accepted or refused differently.

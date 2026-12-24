@@ -414,6 +414,7 @@ fn j7_every_goal_of_a_protocol_with_handlers_is_unsupported() {
     let expected: String = lines()
         .map(|(line, goal)| {
             let fields = [
+                ("v", Json::Num(1)),
                 ("goal", goal.into()),
                 ("line", Json::Num(line as u64)),
                 ("verdict", "UNSUPPORTED".into()),

@@ -157,10 +157,12 @@ fn report(
     })
 }
 
-/// A goal without its line, and without the gas and the identity of the program that replayed it.
 fn verdict(goal: &str) -> Result<Json, String> {
     let mut goal = Json::parse(goal)?;
     if let Json::Obj(fields) = &mut goal {
+        if fields.remove("v") != Some(Json::Num(1)) {
+            return Err("a goal without version 1".into());
+        }
         fields.remove("line");
         if let Some(Json::Obj(replay)) = fields.get_mut("vm_replay") {
             replay.remove("artifact_sha256");
@@ -351,8 +353,8 @@ fn a_converted_example_keeps_its_verdicts_on_every_engine() {
 
 #[test]
 fn only_a_position_and_the_replayed_program_may_change_in_a_verdict() {
-    let holds = r#"{"goal":"secrecy A.x","line":4,"reason":"masked","verdict":"HOLDS"}"#;
-    let violated = r#"{"goal":"secrecy A.y","line":5,"verdict":"VIOLATED","vm_replay":{"artifact_sha256":"ab","gas":7,"isa":"vm-isa-2","status":"confirmed"}}"#;
+    let holds = r#"{"goal":"secrecy A.x","line":4,"reason":"masked","v":1,"verdict":"HOLDS"}"#;
+    let violated = r#"{"goal":"secrecy A.y","line":5,"v":1,"verdict":"VIOLATED","vm_replay":{"artifact_sha256":"ab","gas":7,"isa":"vm-isa-2","status":"confirmed"}}"#;
     let report = |exit, goals: String| report(exit, &goals, verdict).unwrap();
     let goals = format!("{holds}\n{violated}\n");
     let old = report(2, goals.clone());

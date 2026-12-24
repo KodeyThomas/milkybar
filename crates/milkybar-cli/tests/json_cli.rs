@@ -43,6 +43,7 @@ fn snapshots() {
         let (code, out) = attack(file, &["--no-confirm-vm"], &[]);
         assert_eq!(code, exit, "{file}: {out}");
         out.lines().for_each(|line| goal(line, "disabled"));
+        let out = out.replace("\"v\":1,", "");
         let stem = Path::new(file).file_stem().unwrap().to_str().unwrap();
         let snapshot = dir.join(format!("{stem}.jsonl"));
         if bless {
@@ -145,7 +146,7 @@ fn named(v: &Json) {
 
 fn goal(line: &str, replay: &str) {
     let v = Json::parse(line).unwrap_or_else(|e| panic!("{e}: {line}"));
-    let base = ["goal", "line", "verdict", "reason"];
+    let base = ["v", "goal", "line", "verdict", "reason"];
     let verdict = text(v.get("verdict").unwrap());
     let m = match verdict {
         "VIOLATED" => exact(
@@ -156,6 +157,7 @@ fn goal(line: &str, replay: &str) {
         "UNKNOWN" | "UNSUPPORTED" | "VACUOUS" => exact(&v, &base),
         other => panic!("unknown verdict {other}"),
     };
+    assert_eq!(m["v"].num(), Ok(1), "{line}");
     text(&m["goal"]);
     number(&m["line"]);
     text(&m["reason"]);
