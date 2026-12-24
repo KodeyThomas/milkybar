@@ -13,7 +13,7 @@ ${top({ root })}
 <main class="wrap lost" id="content">
   <span class="cut" aria-hidden="true"></span>
   <h1>This message was dropped.</h1>
-  <p>No page has this address. It may have moved when the documentation was rearranged.</p>
+  <p>No page has this address. These three lead to everything else.</p>
   <ul>
     <li><a href="${root}index.html">The home page</a></li>
     <li><a href="${root}docs/index.html">The documentation, with a search</a></li>

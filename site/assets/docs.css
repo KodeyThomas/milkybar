@@ -43,7 +43,7 @@
 .prose article a { overflow-wrap: anywhere; }
 .prose blockquote { margin-block: 16px; padding: 2px 0 2px 18px; border-left: var(--wire) solid var(--ink-3); }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin-block: 36px; }
-.prose img { max-width: 100%; height: auto; border-radius: 12px; }
+.prose img { display: block; max-width: 100%; height: auto; border-radius: 12px; }
 .prose p code, .prose li code { overflow-wrap: anywhere; }
 .table td, .table th, .table a, .table code { overflow-wrap: break-word; }
 .prose [id] { scroll-margin-top: 20px; }
@@ -99,6 +99,7 @@
 .toc h2, .doc-nav summary { font-size: .95rem; font-weight: 600; letter-spacing: 0; color: var(--ink); }
 .toc h2 { margin-bottom: 6px; }
 .toc a, .doc-nav li a { display: flex; align-items: center; min-height: 44px; padding: 6px 12px; margin-inline: -12px; border-radius: 7px; font-size: .95rem; line-height: 1.3; color: var(--ink-2); text-decoration: none; }
+.toc a { display: block; padding-block: 12px; }
 .toc a:hover, .doc-nav li a:hover { color: var(--ink); text-decoration: underline; }
 .toc ul ul { padding-left: 14px; }
 .toc ul ul a { font-size: .9rem; }
