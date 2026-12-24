@@ -1,4 +1,4 @@
-import { code, detail } from './path.ts';
+import { code, detail, path, type Path } from './path.ts';
 import { count, either, flag, hex, list, nullable, one, record, source, text, type Of } from './shape.ts';
 
 export const VERSION = 'milkybar-debug-2';
@@ -211,6 +211,16 @@ export function parse(json: string): Trace {
   const read = trace.read(value, 'trace');
   references(read);
   return read;
+}
+
+const read = new WeakMap<Trace, Map<number, Path>>();
+/** A path of the trace. It is parsed the first time it is asked for. */
+export function parsePath(t: Trace, n: number): Path {
+  let known = read.get(t);
+  if (!known) read.set(t, known = new Map());
+  let found = known.get(n);
+  if (!found) known.set(n, found = path.read(JSON.parse(t.paths[n]!), `path[${n}]`));
+  return found;
 }
 
 function references(t: Trace) {

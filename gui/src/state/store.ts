@@ -1,13 +1,20 @@
 import type { Trace } from '../trace/format.ts';
-import { changed, listed, playOf, sentName, wires } from './model.ts';
+import { changed, listed, playOf, sentName, wires, type Play } from './model.ts';
+import { hasCode, placeAt, ranOf, speaks, stepFrom, stopBefore, type Place, type Unit } from './place.ts';
 
 export type Move = 'deliver' | 'alter' | 'drop';
 export interface Changes { [name: string]: Exclude<Move, 'deliver'> }
 
+export type View = 'messages' | 'code' | 'compare';
 export interface State {
   case: number;
   session: number;
+  /** The stop, when stepping by message. Inside an entry it is the last one before. */
   at: number;
+  /** Where the run is inside an entry, or null if it is at the stop. */
+  place: Place | null;
+  view: View;
+  unit: Unit;
   playing: boolean;
   theme: 'dark' | 'light';
   side: boolean;
@@ -26,6 +33,10 @@ export type Act =
   | { do: 'session'; session: number }
   | { do: 'step'; by: 1 | -1 }
   | { do: 'go'; at: number }
+  | { do: 'goto'; place: Place }
+  | { do: 'view'; view: View }
+  | { do: 'unit'; unit: Unit }
+  | { do: 'resize'; by: 1 | -1 }
   | { do: 'first' | 'last' | 'play' | 'pause' | 'tick' | 'theme' | 'explain' | 'close' }
   | { do: 'side'; narrow: boolean }
   | { do: 'goal'; goal: number }
@@ -61,18 +72,46 @@ export function usable(t: Trace, state: State, message: number): boolean {
   return sent !== null || action.kind !== 'deliver';
 }
 
-export const lastStop = (t: Trace, s: State) => playOf(t, t.cases[s.case]!.run, s.session).stops.length - 1;
+const plays = new WeakMap<Trace, Map<string, Play>>();
+/** The run on screen, or the honest one beside it. */
+export function playFor(t: Trace, run: number, session: number): Play {
+  let known = plays.get(t);
+  if (!known) plays.set(t, known = new Map());
+  const key = `${run}/${session}`, play = known.get(key) ?? playOf(t, run, session);
+  known.set(key, play);
+  return play;
+}
+export const playNow = (t: Trace, s: State) => playFor(t, t.cases[s.case]!.run, s.session);
+export const lastStop = (t: Trace, s: State) => playNow(t, s).stops.length - 1;
+/** Where the code view is: the place, or the one that belongs to the stop. */
+export const placeNow = (t: Trace, s: State) => s.place ?? placeAt(t, playNow(t, s), s.at);
 
 /** The session in which an attack changes something, or else the first. */
 const busiest = (t: Trace, n: number) => Math.max(0, t.runs[t.cases[n]!.run]!.sessions.findIndex(s => changed(s).length > 0));
 
 export function initial(t: Trace, theme: State['theme'] = 'dark'): State {
   const attack = t.cases.findIndex(c => c.goals.length > 0), n = Math.max(0, attack);
-  const state: State = { case: n, session: busiest(t, n), at: 0, playing: false, theme, side: true, pin: false, explain: true, over: null, goal: null, missing: null };
+  const state: State = { case: n, session: busiest(t, n), at: 0, place: null, view: 'messages', unit: 'message', playing: false, theme, side: true, pin: false, explain: true, over: null, goal: null, missing: null };
   return { ...state, at: lastStop(t, state) };
 }
 
-const KEEPS_GOAL = new Set<Act['do']>(['theme', 'side', 'explain', 'over', 'close', 'tick']);
+const KEEPS_GOAL = new Set<Act['do']>(['view', 'theme', 'side', 'explain', 'over', 'close', 'tick']);
+
+const UNITS: Unit[] = ['message', 'line', 'operation', 'instruction'];
+const speaksAt = (t: Trace, s: State, place: Place) => speaks(ranOf(t, playNow(t, s), place.entry)!.path.blocks[place.block]!);
+
+function sized(t: Trace, s: State, unit: Unit): State {
+  if (unit !== 'message' && !hasCode(t)) return s;
+  return { ...s, unit, place: unit === 'message' ? null : s.place };
+}
+
+function moved(t: Trace, s: State, by: 1 | -1): State {
+  const end = lastStop(t, s);
+  if (s.unit === 'message') return { ...s, place: null, at: Math.min(end, Math.max(0, s.place && by < 0 ? s.at : s.at + by)) };
+  const play = playNow(t, s), place = stepFrom(t, play, placeNow(t, s), by, s.unit);
+  if (place) return { ...s, place, at: stopBefore(play, place) };
+  return { ...s, place: null, at: by > 0 ? end : 0 };
+}
 
 function change(t: Trace, s: State, name: string, to: Move): State {
   const { [name]: _, ...rest } = changesOf(t, s.case, s.session), wanted: Changes = to === 'deliver' ? rest : { ...rest, [name]: to };
@@ -87,7 +126,7 @@ function change(t: Trace, s: State, name: string, to: Move): State {
     found = find(t, left);
   }
   if (!found) return { ...s, playing: false, explain: true, missing: wanted };
-  const ended = s.at >= lastStop(t, s), next: State = { ...s, ...found, missing: null, playing: false };
+  const ended = s.at >= lastStop(t, s) && !s.place, next: State = { ...s, ...found, place: null, missing: null, playing: false };
   return { ...next, at: ended ? lastStop(t, next) : Math.min(s.at, lastStop(t, next)) };
 }
 
@@ -95,15 +134,27 @@ export function reduce(t: Trace, state: State, act: Act): State {
   const s = state.goal === null || KEEPS_GOAL.has(act.do) ? state : { ...state, goal: null };
   const end = () => lastStop(t, s);
   switch (act.do) {
-    case 'open': { const next: State = { ...s, case: act.case, session: busiest(t, act.case), playing: false, missing: null, over: null }; return { ...next, at: lastStop(t, next) }; }
-    case 'session': { const next: State = { ...s, session: act.session, playing: false }; return { ...next, at: lastStop(t, next) }; }
-    case 'step': return { ...s, missing: null, playing: false, at: Math.min(end(), Math.max(0, s.at + act.by)) };
-    case 'go': return { ...s, missing: null, playing: false, at: Math.min(end(), Math.max(0, act.at)) };
-    case 'first': return { ...s, playing: false, at: 0 };
-    case 'last': return { ...s, playing: false, at: end() };
-    case 'play': return { ...s, playing: true, at: s.at >= end() ? 0 : s.at };
+    case 'open': { const next: State = { ...s, case: act.case, place: null, session: busiest(t, act.case), playing: false, missing: null, over: null }; return { ...next, at: lastStop(t, next) }; }
+    case 'session': { const next: State = { ...s, session: act.session, place: null, playing: false }; return { ...next, at: lastStop(t, next) }; }
+    case 'step': return { ...moved(t, s, act.by), missing: null, playing: false };
+    case 'goto': return { ...s, missing: null, playing: false, place: act.place, at: stopBefore(playNow(t, s), act.place) };
+    case 'view': return { ...s, view: act.view };
+    case 'unit': return sized(t, s, act.unit);
+    case 'resize': {
+      const place = placeNow(t, s), kept = place && ranOf(t, playNow(t, s), place.entry)?.path.blocks[place.block]!.kept;
+      // The smallest step opens and closes the block that it is on.
+      if (s.unit === 'instruction' && place && kept) {
+        if (act.by > 0) return place.inside ? s : { ...s, place: { ...place, inside: true } };
+        if (place.inside && !speaksAt(t, s, place)) return { ...s, place: { ...place, step: ranOf(t, playNow(t, s), place.entry)!.starts[place.block]!, inside: false } };
+      }
+      return sized(t, s, UNITS[Math.max(0, Math.min(UNITS.length - 1, UNITS.indexOf(s.unit) + act.by))]!);
+    }
+    case 'go': return { ...s, missing: null, place: null, playing: false, at: Math.min(end(), Math.max(0, act.at)) };
+    case 'first': return { ...s, playing: false, place: null, at: 0 };
+    case 'last': return { ...s, playing: false, place: null, at: end() };
+    case 'play': return s.at >= end() && !s.place ? { ...s, playing: true, at: 0 } : { ...s, playing: true };
     case 'pause': return { ...s, playing: false };
-    case 'tick': { if (!s.playing) return s; const at = Math.min(end(), s.at + 1); return { ...s, at, playing: at < end() }; }
+    case 'tick': { if (!s.playing) return s; const next = moved(t, s, 1); return { ...next, playing: next.place !== null || next.at < end() }; }
     case 'theme': return { ...s, theme: s.theme === 'dark' ? 'light' : 'dark' };
     case 'side': return act.narrow ? { ...s, pin: !s.pin } : { ...s, side: !s.side };
     case 'goal': {
