@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::generic::{Argument, NamedInstance, bindings};
-use super::traits::{CODEC, EQUAL};
+use super::traits::{CODEC, Callee, EQUAL};
 use super::{Checker, ExprFlow, Scope, Signature};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::codes;
@@ -57,7 +57,8 @@ pub(super) enum Purpose {
 
 pub(super) struct Supplied {
     name: Arc<str>,
-    reached: Vec<String>,
+    /// Its place in `Traits::supplied`, if it reaches any declared function.
+    reached: Option<usize>,
 }
 
 impl Purpose {
@@ -475,7 +476,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let bound = bindings(&f.generics, std::iter::once(Argument::Type(ty)));
         let (callee, signature) = self.function_instance(f, bound, span)?;
         if !N::SYMBOLIC {
-            self.traits.reached.push((span, name));
+            self.traits.reached.push((span, Callee::Declared(name)));
         }
         edges.push(callee.clone());
         Some(ir::Expr::Call {
@@ -554,41 +555,40 @@ impl<'a, N: Size> Checker<'a, N> {
         span: Span,
     ) -> Option<Arc<str>> {
         let key = (ty.clone(), purpose);
-        if let Some(known) = self.supplied.get(&key) {
-            let reached = known.reached.iter().map(|name| (span, name.clone()));
-            self.traits.reached.extend(reached);
-            return Some(known.name.clone());
-        }
-        let is_part = !self.supplying.is_empty();
-        self.supplying.push(key);
-        if is_part {
-            return None;
-        }
-        // Types can nest more levels than the stack holds calls. A function whose parts need
-        // another one is given up, and made again after that one.
-        let first = self.traits.reached.len();
-        let mut name = None;
-        while let Some((ty, purpose)) = self.supplying.last().cloned() {
-            let waiting = self.supplying.len();
-            self.traits.reached.truncate(first);
-            name = self.supply(&ty, purpose, span);
-            if name.is_some() {
-                self.supplying.pop();
-            } else if self.supplying.len() == waiting {
-                self.supplying.clear();
+        if !self.supplied.contains_key(&key) {
+            let is_part = !self.supplying.is_empty();
+            self.supplying.push(key.clone());
+            if is_part {
+                return None;
+            }
+            // Types can nest more levels than the stack holds calls. A function whose parts need
+            // another one is given up, and made again after that one.
+            let first = self.traits.reached.len();
+            while let Some((ty, purpose)) = self.supplying.last().cloned() {
+                let waiting = self.supplying.len();
+                if self.supply(&ty, purpose, span).is_some() {
+                    self.supplying.pop();
+                } else if self.supplying.len() == waiting {
+                    self.supplying.clear();
+                }
+                self.traits.reached.truncate(first);
             }
         }
-        name
+        let known = self.supplied.get(&key)?;
+        let callee = known.reached.map(|id| (span, Callee::Supplied(id)));
+        self.traits.reached.extend(callee);
+        Some(known.name.clone())
     }
 
-    fn supply(&mut self, ty: &Type<N>, purpose: Purpose, span: Span) -> Option<Arc<str>> {
+    fn supply(&mut self, ty: &Type<N>, purpose: Purpose, span: Span) -> Option<()> {
         let of = self.interface(purpose.interface())?;
-        let name = format!(
+        let name: Arc<str> = format!(
             "<{} as {}>::{}",
             self.type_str(ty),
             self.trait_def(of).name,
             purpose.item()
-        );
+        )
+        .into();
         let first = self.traits.reached.len();
         let mut edges = Vec::new();
         let (params, ret, body) = match purpose {
@@ -603,8 +603,12 @@ impl<'a, N: Size> Checker<'a, N> {
             Purpose::Encode => self.encoded_parts(ty, of, span, &mut edges)?,
             Purpose::Decode => self.decoded_parts(ty, of, span, &mut edges)?,
         };
-        let reached = self.traits.reached[first..].iter();
-        let reached = reached.map(|(_, name)| name.clone()).collect();
+        let callees = self.traits.reached.drain(first..);
+        let callees: Vec<_> = callees.map(|(_, callee)| callee).collect();
+        let reached = (!callees.is_empty()).then(|| {
+            self.traits.supplied.push(callees);
+            self.traits.supplied.len() - 1
+        });
         self.call_edges.insert(name.clone(), edges);
         self.fn_spans.insert(name.clone(), span);
         let signature = Signature {
@@ -612,14 +616,8 @@ impl<'a, N: Size> Checker<'a, N> {
             ret: ret.clone(),
         };
         self.fn_sigs.insert(name.clone(), signature);
-        let shared: Arc<str> = name.as_str().into();
-        let supplied = Supplied {
-            name: shared.clone(),
-            reached,
-        };
-        self.supplied.insert((ty.clone(), purpose), supplied);
         self.supplied_functions.push(ir::FuncDef {
-            name,
+            name: name.to_string(),
             args_at: None,
             params,
             ret,
@@ -628,7 +626,9 @@ impl<'a, N: Size> Checker<'a, N> {
             body: block(body),
             span: NOWHERE,
         });
-        Some(shared)
+        self.supplied
+            .insert((ty.clone(), purpose), Supplied { name, reached });
+        Some(())
     }
 
     fn part_equality(
@@ -739,11 +739,11 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
-    pub(super) fn named_supplies(&self) -> impl Iterator<Item = NamedInstance> {
-        self.supplied
-            .iter()
-            .filter_map(|((ty, purpose), supplied)| {
-                self.named_supply(ty, purpose.instance_item(), supplied.name.to_string())
-            })
+    pub(super) fn named_supplies(&self) -> impl Iterator<Item = NamedInstance<N>> {
+        (self.supplied.iter()).map(|((ty, purpose), supplied)| NamedInstance {
+            name: supplied.name.clone(),
+            item: purpose.instance_item().to_string(),
+            args: vec![Argument::Type(ty.clone())],
+        })
     }
 }
