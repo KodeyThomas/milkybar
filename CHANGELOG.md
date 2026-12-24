@@ -1,6 +1,6 @@
 # Changelog
 
-Breaking changes to the language, the commands and the file formats are announced here, grouped by [language revision](docs/single-language/SPEC.md#language-revision). [S4](docs/single-language/SPEC.md#status) says which changes need a new revision. Compiler fixes that change a result, such as removing a wrong `HOLDS`, are listed too.
+Breaking changes to the language, the commands and the file formats are announced here, grouped by [language revision](docs/single-language/SPEC.md#language-revision). [S4](docs/single-language/SPEC.md#status) says which changes need a new revision, and [O14](docs/single-language/SPEC.md#changes-to-commands-and-formats) which changes to a command or format are breaking. Compiler fixes that change a result, such as removing a wrong `HOLDS`, are listed too.
 
 ## milkybar-0.1
 

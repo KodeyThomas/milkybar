@@ -150,9 +150,12 @@ and `delivered` (value, or `null` for a dropped message).
 | `skipped` (the protocol does not compile) | `isa`, `reason` |
 | `disabled` (`--no-confirm-vm`) | none |
 
-An object has exactly the fields listed for it. A change to the schema is a
-change to this section: a new field or `kind` is added here first, and no field
-is renamed or removed. `tests/json_cli.rs` checks every line it prints against
+An object has exactly the fields listed for it. A new field is added here first
+and keeps `v`. [O14](../../docs/single-language/SPEC.md#changes-to-commands-and-formats)
+says which changes need a new `v`, such as a renamed field or a new `kind`. A
+reader refuses another `v` and may ignore a field that it does not know.
+
+`tests/json_cli.rs` checks every line it prints against
 these tables, and compares the output for six examples, which cover every
 verdict and every `claim` kind but `no_extractor`, with the snapshots in
 `tests/snapshots/attack_json/`. A change to the attack search can change a

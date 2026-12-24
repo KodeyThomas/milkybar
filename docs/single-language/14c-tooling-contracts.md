@@ -11,7 +11,7 @@ To gate a script or CI job on `check`, `test`, `build` or `run`, add `--json` an
 | To parse results | [Diagnostics](#diagnostics), [JSONL records](#jsonl-v2-records), [worked example](#worked-example-gate-on-a-test-run), [`scan`](#read-scan-results) |
 | To publish or run a build | [Builds](#publish-and-load-a-build) |
 | To know whether an old file still works | [Old artifacts](#old-artifacts), [certificates](#model-check-certificates) |
-| To plan for upgrades | [Proposed breaking-change policy](#proposed-breaking-change-policy) |
+| To plan for upgrades | [Breaking-change policy](#breaking-change-policy) |
 
 ## Commands and flags
 
@@ -298,24 +298,14 @@ The checker accepts one combination of versions, pinned in [check.rs](../../crat
 
 The recorder, `milkybar-record`, refuses a source with imports, handlers, secrecy errors, warnings or constructs that the engine cannot read, and a protocol outside the legacy group. See [record.rs](../../crates/milkybar-record/tests/record.rs).
 
-## Proposed breaking-change policy
+## Breaking-change policy
 
-**Not in force yet.** The maintainer decided to adopt this policy as numbered rules after the specification is signed off. Nothing in this section changes a schema or a command. It collects the commitments that exist and suggests answers where there are none.
+<a id="proposed-breaking-change-policy"></a>
 
-A change is breaking if a consumer that followed the current contract could now fail, or could read a weaker result as a stronger one. Choose the new version before you change the producer.
+The policy is in force. Rules [O13–O15](SPEC.md#changes-to-commands-and-formats) say which changes to a command or format are breaking, and what a breaking change needs. To be ready for one:
 
-This covers formats and commands, not the language. The language isn't stable: a later 0.x [revision](SPEC.md#language-revision) may change what your program means or refuse it, under a new identifier.
+- Refuse a `v` or `format` that you do not know.
+- Ignore fields that you do not know in JSONL v2 and `scan --json`, so that an addition does not stop you.
+- Read the [changelog](../../CHANGELOG.md) before you upgrade. It announces breaking changes, and new values in a file that an older compiler refuses as unsupported.
 
-| Surface | Compatible | Breaking | Basis |
-|---|---|---|---|
-| JSONL v2 | A new optional field or diagnostic code, new message wording | A removed or renamed field, or a new `kind`, `status`, stage, command, mode or outcome. Use a new `v`. | O6 and the closed lists in the schema |
-| `build.json` | Nothing changes its fields | Any field change. Use a new `format`, and keep the old reader. | [O9](SPEC.md#persistent-artifact-compatibility) |
-| Nested manifests and maps | A reader for a new version beside the old ones | A change in meaning under an existing `format`. Dropping an old reader needs its own rule, as the preview handler builds have. | O7, O9 |
-| Project and events files | A new compiler that still reads the old `format` | A new field. Use a new `format`, because both files are closed. | [11a](11a-project.md), [events schema](schemas/events-v1.schema.json) |
-| Certificates | — | Any change of a pinned value. Use a new certificate version and keep the v1 checker. | The strict checker |
-| `scan --json` | A new field, documented first | A removed or renamed field, or a new `verdict` or `kind` value | [CLI README](../../crates/milkybar-cli/README.md#schema) |
-| Commands, flags and exit statuses | A new command or flag | A removed or renamed one, or a status with a new meaning. Refuse the old spelling before reading a file. | [Retired commands](10-release.md#retired-commands) |
-
-A diagnostic code should never be reused for a different failure. The crate version is not a compatibility signal for any of these.
-
-The maintainer also decided that breaking changes are announced in the [changelog](../../CHANGELOG.md).
+The policy does not cover the language. It isn't stable: a later 0.x [revision](SPEC.md#language-revision) may change what your program means or refuse it, under a new identifier.

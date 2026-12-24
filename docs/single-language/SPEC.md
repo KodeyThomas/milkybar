@@ -32,7 +32,8 @@ You can't choose a language revision for a command on a single source file. The 
 | How do I check every input? | [Properties](#properties) | F |
 | How do I write generic or algebraic code? | [Algebra](#algebra) | M |
 | What bytes do hashes and primitives use? | [Primitives](#primitives) | Y |
-| What did a command report, and what is in a build? | [Outcomes](#outcomes), [project files](#project-files) | O |
+| What did a command report, and what is in a build? | [Outcomes](#outcomes), [project files](#project-files) | O1–O12 |
+| May this command or format change? | [Changes to commands and formats](#changes-to-commands-and-formats) | O13–O15 |
 
 If you change the compiler, each rule has test cases under [conformance](#conformance), and [draft 0.3 decisions](#draft-03-decisions) maps the larger design choices to them.
 
@@ -3324,6 +3325,28 @@ Builds of protocols with handlers are the one exception to keeping old readers. 
 **O11.** `root` and `out` are relative to the directory of the project file, with forward slashes and without `.`, `..`, an empty part, a backslash or a colon. Imports of a root follow N1. A target name consists of ASCII letters, digits, `-` and `_`, and two names differ in more than case. A target is the same request as the explicit command with its root, entry and profile and the output directory `<out>/<name>`. It publishes the same build, which does not record the project.
 
 **O12.** The operands name the selected targets. Without one, `check`, `test` and `build` select every target, and `run`, `audit` and `inspect` need the project to have only one. An option that the file sets is a usage error. Every other option applies to each selected target. Targets run in the order of the file, also after one failed, and each reports its own stages. The exit status is zero only if every target passed. `--json` requires exactly one selected target, because a stream has one `begin` and one `summary`.
+
+### Changes to commands and formats
+
+**O13.** A change to a command or a format is breaking if a consumer that followed its contract could now fail, or could read a weaker result as a stronger one. Classify the change, and choose the new version, before changing the producer. This rule decides for a surface or a change that O14 does not list. It covers commands and formats, and S4 covers the language. The compiler version says nothing about compatibility.
+
+**O14.** Use this table for the listed surfaces. A field also counts as changed if its type or its meaning changes.
+
+| Surface | Compatible | Breaking | For a breaking change |
+|---|---|---|---|
+| JSONL v2 (O4) | A new field that the schema does not require, a new diagnostic code, new message wording | A field removed, renamed or changed. A new `kind`, `command`, stage, `status`, `severity`, `mode`, `outcome` or sampler `id`, because the schema closes these lists. | A new `v` |
+| `scan --json` | A new field, after it is in the [documented output](../../crates/milkybar-cli/README.md#milkybar-scan---json) | A field removed, renamed or changed. A new `verdict`, `kind` or `status`. | A new `v` |
+| `build.json` (O7) | A new `language`, `isa`, `gas_schedule` or profile name, which an existing reader reports as unsupported | A field added, removed, renamed or changed, or a new `kind` | A new `format`. Keep the old reader. |
+| Nested manifests and source maps (O9) | A new value that an existing reader reports as unsupported | A field added, removed, renamed or changed. Some readers ignore an unknown field, so an addition would be lost without an error. | A new `format`. Keep the old reader unless a rule names the format it drops, as O7 does for preview builds with handlers. |
+| Project files (O10) and [event lists](#delivery-policies) (H8) | A new `language` in a project file, which an existing reader reports as unsupported | Any other change to the fields or their values, because both files are closed | A new `format`. Keep reading the old one. |
+| Certificates | None | A change to a field or to a value that the checker pins | A new certificate version. Keep the checker of the old one. |
+| Commands, flags and exit statuses | A new command or flag | A command, flag or flag value removed or renamed. An exit status with another meaning. | Refuse the old spelling as a usage error, before reading any file |
+
+The new values that the table calls unsupported are the one exception to O13. An existing reader refuses a file with such a value, but it cannot misread it. The `format` therefore stays, as O7 allows for a language revision, ISA or gas schedule. If the schema lists the values, extend the list in the same change.
+
+Every object of `scan --json` has its version in `v`, which is 1. A reader refuses another version and may ignore additional fields, as O6 says for v2.
+
+**O15.** Announce every breaking change in the [changelog](../../CHANGELOG.md), and every new value that existing readers report as unsupported. Never reuse a diagnostic code for a different failure. A code that no command reports any more stays registered, and `milkybar explain` says that it is retired.
 
 ## Conformance
 
