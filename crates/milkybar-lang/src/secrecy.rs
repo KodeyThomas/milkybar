@@ -9,7 +9,7 @@ use crate::ir::{
     Arm, BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, FuncDef, Label, Labels, Place,
     Program, Stmt, Type, expr_type,
 };
-use crate::nested::{Nested, fold, fold_once};
+use crate::nested::{Nested, fold_once};
 use crate::span::{Diagnostic, Span};
 use crate::types::inside_out;
 
@@ -403,52 +403,8 @@ fn prim_public(name: &str) -> Option<&'static [usize]> {
     }
 }
 
-/// The names on a way: of the calls to a sink, or of the fields to a part. Ways share their rest,
-/// which can be as long as calls or types nest.
-#[derive(Clone, Default)]
-struct Route(Option<Rc<Hop>>);
-
-struct Hop {
-    name: Rc<str>,
-    rest: Route,
-    hops: usize,
-    /// Whether some call on the way has the bit that parts share, so another one may go it.
-    is_possible: bool,
-}
-
-impl Route {
-    fn through(name: &Rc<str>, rest: &Self, is_possible: bool) -> Self {
-        Self(Some(Rc::new(Hop {
-            name: name.clone(),
-            rest: rest.clone(),
-            hops: rest.hops() + 1,
-            is_possible: is_possible || rest.is_possible(),
-        })))
-    }
-
-    fn hops(&self) -> usize {
-        self.0.as_ref().map_or(0, |hop| hop.hops)
-    }
-
-    fn is_possible(&self) -> bool {
-        self.0.as_ref().is_some_and(|hop| hop.is_possible)
-    }
-
-    fn names(&self) -> impl Iterator<Item = &str> {
-        std::iter::successors(self.0.as_deref(), |hop| hop.rest.0.as_deref()).map(|hop| &*hop.name)
-    }
-}
-
-/// The parts of the arguments in one parameter that share a bit and hold the same.
-#[derive(Clone)]
-struct Group {
-    held: Mask,
-    first: Route,
-    /// How many parts there are, if that is a number to count to.
-    parts: Option<u64>,
-}
-
-type Groups = Rc<Vec<Group>>;
+/// What the parts of a value hold, each with the number of parts that do, if that fits.
+type Groups = Rc<Vec<(Mask, Option<u64>)>>;
 /// The groups of the values met so far, by their structure and `Content::id`.
 type KnownGroups = RefCell<HashMap<(usize, (usize, Mask)), Groups>>;
 
@@ -470,10 +426,13 @@ struct Part<'p, 's, N> {
 }
 
 /// What an argument brings to the sinks of a bit of its parameter.
+#[derive(Clone)]
 struct Flow {
-    bit: usize,
     held: Mask,
-    from: String,
+    bit: usize,
+    /// The parts that bring it, if they share the bit. Otherwise the bit says which part does.
+    from: Option<Rc<str>>,
+    /// Whether another part that shares the bit may be the one that a sink reads.
     is_possible: bool,
 }
 
@@ -483,6 +442,8 @@ struct Shapes<'a, N> {
     parts: Vec<Option<u64>>,
     /// The tree of each structure whose parts all hold the same.
     uniform: RefCell<HashMap<(usize, Mask), Tree>>,
+    /// What `param` gives for each structure.
+    params: RefCell<HashMap<(usize, u64, Mask), Tree>>,
 }
 
 impl<'a, N> Shapes<'a, N> {
@@ -491,6 +452,7 @@ impl<'a, N> Shapes<'a, N> {
             prog,
             parts: vec![Some(1); prog.structs.len()],
             uniform: RefCell::default(),
+            params: RefCell::default(),
         };
         for id in inside_out(&prog.structs) {
             if !prog.structs[id].has_one_label() {
@@ -573,24 +535,37 @@ impl<'a, N> Shapes<'a, N> {
         self.labelled(ty).filter(|_| before < SHARED as u64 - 1)
     }
 
-    /// The tree of a parameter with their bits in its parts. `parts` counts those up to it.
-    fn numbered(&self, ty: &Type<N>, parts: &mut u64) -> Tree {
-        let open = |ty: &Type<N>| {
-            let more = self.parts(ty);
-            if more == Some(0) {
-                return Nested::Leaf(Tree::Leaf(0));
-            }
-            if let Some(fields) = self.split(ty, *parts) {
-                let types = fields.iter().map(|(_, ty)| ty);
-                return Nested::Node(Whole::Fields(None), types.collect());
-            }
-            *parts = parts.saturating_add(more.unwrap_or(u64::MAX));
-            Nested::Leaf(Tree::Leaf(1 << bit_of(*parts)))
-        };
-        fold(ty, open, Whole::of)
+    /// The number of parts up to the end of a value of type `ty` that has `before` parts before it.
+    fn after(&self, ty: &Type<N>, before: u64) -> u64 {
+        before.saturating_add(self.parts(ty).unwrap_or(u64::MAX))
     }
 
-    /// Visits the parts of `args` in the order of `numbered`. Those that share a bit come together
+    /// The tree of a parameter with `before` parts before it, each of whose parts holds its bit.
+    fn param(&self, ty: &Type<N>, before: u64) -> Tree {
+        let id = |(ty, before, label): &(&Type<N>, u64, Mask)| match ty.innermost() {
+            Type::Struct(id) => Some((*id, *before, *label)),
+            _ => None,
+        };
+        let open = |(ty, before, label): (&Type<N>, u64, Mask)| {
+            if self.parts(ty) == Some(0) {
+                return Nested::Leaf(self.uniform(ty, label));
+            }
+            let (Type::Struct(id), Some(_)) = (ty.innermost(), self.split(ty, before)) else {
+                let bit = bit_of(self.after(ty, before));
+                return Nested::Leaf(self.uniform(ty, 1 << bit | label));
+            };
+            let mut before = before;
+            let parts = self.fields(*id, label).map(|(ty, label)| {
+                let start = before;
+                before = self.after(ty, start);
+                (ty, start, label)
+            });
+            Nested::Node(self.whole(*id, label), parts.collect())
+        };
+        fold_once((ty, before, 0), &self.params, id, open, Whole::of)
+    }
+
+    /// Visits the parts of `args` in the order of their bits. Those that share a bit come together
     /// as far as they are in one value.
     fn each_part<'s>(
         &'s self,
@@ -605,8 +580,7 @@ impl<'a, N> Shapes<'a, N> {
             while let Some((depth, name, ty, content)) = open.pop() {
                 path.truncate(depth);
                 path.push(name.as_str());
-                let more = self.parts(ty);
-                if more == Some(0) {
+                if self.parts(ty) == Some(0) {
                     continue;
                 }
                 if let Some(fields) = self.split(ty, parts) {
@@ -616,7 +590,7 @@ impl<'a, N> Shapes<'a, N> {
                     );
                     continue;
                 }
-                parts = parts.saturating_add(more.unwrap_or(u64::MAX));
+                parts = self.after(ty, parts);
                 visit(Part {
                     bit: bit_of(parts),
                     param,
@@ -628,60 +602,88 @@ impl<'a, N> Shapes<'a, N> {
         }
     }
 
-    /// What `args` bring to the sinks of the bits that `wanted` accepts. The parts of a parameter
-    /// that share a bit are together if they hold the same: which of them a sink reads is unknown.
-    fn flows(&self, func: &FuncDef<N>, args: &[Tree], wanted: impl Fn(usize) -> bool) -> Vec<Flow> {
+    /// The name of the part of the parameters of `func` that alone has `bit`.
+    fn part_name(&self, func: &FuncDef<N>, bit: usize) -> String {
+        let args = vec![Tree::Leaf(0); func.params.len()];
+        let mut name = String::new();
+        self.each_part(func, &args, |part| {
+            if part.bit == bit {
+                name = part.path.join(".");
+            }
+        });
+        name
+    }
+
+    /// What `args` bring to the sinks of the bits in `wanted`. The parts of a parameter that share
+    /// a bit are together if they hold the same: which of them a sink reads is unknown.
+    fn flows(&self, func: &FuncDef<N>, args: &[Tree], wanted: Mask) -> Vec<Flow> {
         let parts = func.params.iter().map(|(_, ty)| self.parts(ty));
         let is_shared = parts
             .fold(Some(0), sum)
             .is_none_or(|parts| parts > SHARED as u64);
         let mut flows = Vec::new();
-        let mut shared: Vec<(usize, String, Group)> = Vec::new();
-        let known = RefCell::default();
+        let mut shared: Vec<((usize, Mask), Option<u64>, String)> = Vec::new();
+        let known = KnownGroups::default();
         self.each_part(func, args, |part| {
             let held = part.content.flat();
-            if held == 0 || !wanted(part.bit) {
+            if held == 0 || wanted >> part.bit & 1 == 0 {
                 return;
             }
             if part.bit < SHARED {
                 flows.push(Flow {
-                    bit: part.bit,
                     held,
-                    from: part.path.join("."),
+                    bit: part.bit,
+                    from: None,
                     is_possible: false,
                 });
                 return;
             }
-            for group in self.groups(part.ty, part.content, &known).iter() {
-                let same = |(param, _, old): &&mut (usize, String, Group)| {
-                    *param == part.param && old.held == group.held
-                };
-                if let Some((.., old)) = shared.iter_mut().find(same) {
-                    old.parts = sum(old.parts, group.parts);
+            for &(held, parts) in self.groups(part.ty, part.content, &known).iter() {
+                let key = (part.param, held);
+                if let Some((_, all, _)) = shared.iter_mut().find(|(old, ..)| *old == key) {
+                    *all = sum(*all, parts);
                 } else {
-                    let names = part.path.iter().copied().chain(group.first.names());
-                    let path = names.collect::<Vec<_>>().join(".");
-                    shared.push((part.param, path, group.clone()));
+                    shared.push((key, parts, self.first_holder(&part, held, &known)));
                 }
             }
         });
         // The first one names the way from here on, so a part that is secret itself goes first.
-        shared.sort_by_key(|(.., group)| group.held & SECRET == 0);
-        flows.extend(shared.into_iter().map(|(_, path, group)| Flow {
+        shared.sort_by_key(|((_, held), ..)| held & SECRET == 0);
+        flows.extend(shared.into_iter().map(|((_, held), parts, path)| Flow {
+            held,
             bit: SHARED,
-            held: group.held,
-            from: match group.parts {
-                Some(1) => path,
-                Some(2) => format!("{path} and 1 other part"),
-                Some(parts) => format!("{path} and {} other parts", parts - 1),
-                None => format!("{path} and other parts"),
-            },
+            from: Some(match parts {
+                Some(1) => path.into(),
+                Some(2) => format!("{path} and 1 other part").into(),
+                Some(parts) => format!("{path} and {} other parts", parts - 1).into(),
+                None => format!("{path} and other parts").into(),
+            }),
             is_possible: is_shared,
         }));
         flows
     }
 
-    /// The parts of a value that hold something, with those together that hold the same.
+    /// The name of the first part in `part` that holds `held`, as some part does.
+    fn first_holder(&self, part: &Part<'_, '_, N>, held: Mask, known: &KnownGroups) -> String {
+        let mut path = part.path.to_vec();
+        let (mut ty, mut content) = (part.ty, part.content);
+        while let Some(fields) = self.labelled(ty) {
+            let mut fields = fields.iter().enumerate();
+            let holder = fields.find_map(|(i, (name, ty))| {
+                let content = content.field(i);
+                let groups = self.groups(ty, content, known);
+                (groups.iter().any(|(m, _)| *m == held)).then_some((name, ty, content))
+            });
+            let Some((name, next, inner)) = holder else {
+                break;
+            };
+            path.push(name);
+            (ty, content) = (next, inner);
+        }
+        path.join(".")
+    }
+
+    /// What the parts of a value hold, from the first part that holds anything on.
     fn groups(&self, ty: &Type<N>, content: Content<'_>, known: &KnownGroups) -> Groups {
         let id = |(ty, content): &(&Type<N>, Content<'_>)| match ty.innermost() {
             Type::Struct(id) => Some((*id, content.id())),
@@ -702,77 +704,50 @@ impl<'a, N> Shapes<'a, N> {
                         let parts = parts.map(|(i, (_, ty))| (ty, content.field(i)));
                         Nested::Node(fields, parts.collect())
                     }
-                    _ => Nested::Leaf(Rc::new(vec![Group {
-                        held,
-                        first: self.first_part(ty),
-                        parts,
-                    }])),
+                    _ => Nested::Leaf(Rc::new(vec![(held, parts)])),
                 }
             },
-            |fields, parts| {
-                let mut all: Vec<Group> = Vec::new();
-                for ((name, _), groups) in fields.iter().zip(&parts) {
-                    let name = Rc::from(name.as_str());
-                    for group in groups.iter() {
-                        if let Some(old) = all.iter_mut().find(|old| old.held == group.held) {
-                            old.parts = sum(old.parts, group.parts);
-                        } else {
-                            all.push(Group {
-                                first: Route::through(&name, &group.first, false),
-                                ..*group
-                            });
-                        }
+            |_, groups| {
+                let mut all: Vec<(Mask, Option<u64>)> = Vec::new();
+                for &(held, parts) in groups.iter().flat_map(|groups| groups.iter()) {
+                    if let Some((_, known)) = all.iter_mut().find(|(old, _)| *old == held) {
+                        *known = sum(*known, parts);
+                    } else {
+                        all.push((held, parts));
                     }
                 }
                 Rc::new(all)
             },
         )
     }
-
-    fn first_part(&self, ty: &Type<N>) -> Route {
-        let first = |ty: &Type<N>| {
-            let mut fields = self.labelled(ty)?.iter();
-            fields.find(|(_, ty)| self.parts(ty) != Some(0))
-        };
-        let fields = std::iter::successors(first(ty), |(_, ty)| first(ty));
-        let names: Vec<_> = fields.map(|(name, _)| name.as_str()).collect();
-        names
-            .into_iter()
-            .rev()
-            .fold(Route::default(), |rest, name| {
-                Route::through(&Rc::from(name), &rest, false)
-            })
-    }
 }
 
-impl PartialEq for Route {
-    fn eq(&self, other: &Self) -> bool {
-        let (mut a, mut b) = (self, other);
-        while let (Some(x), Some(y)) = (&a.0, &b.0) {
-            if Rc::ptr_eq(x, y) {
-                return true;
-            }
-            if (x.hops, x.is_possible, &x.name) != (y.hops, y.is_possible, &y.name) {
-                return false;
-            }
-            (a, b) = (&x.rest, &y.rest);
-        }
-        a.0.is_none() && b.0.is_none()
-    }
+struct Call {
+    callee: usize,
+    flows: Vec<Flow>,
 }
 
-impl Drop for Route {
-    fn drop(&mut self) {
-        let mut next = self.0.take();
-        while let Some(mut hop) = next.and_then(Rc::into_inner) {
-            next = hop.rest.0.take();
+impl Call {
+    fn hop(&self, flow: usize) -> Hop {
+        Hop {
+            callee: self.callee,
+            flow: self.flows[flow].clone(),
+            note: "",
         }
     }
 }
 
-#[derive(Clone, PartialEq)]
+/// The place in `Summary::calls` of the call that a bit reaches a sink through, if it does not do so
+/// in the function itself.
+type Through = Option<usize>;
+
 struct Summary {
-    sinks: Vec<BTreeMap<Site, Route>>,
+    /// By sink, the bits that reach it.
+    sinks: BTreeMap<Site, Vec<(Mask, Through)>>,
+    /// The calls that some bit reaches a sink through.
+    calls: Vec<Call>,
+    /// The bits that reach any sink.
+    read: Mask,
     ret: Tree,
     steered: bool,
 }
@@ -780,17 +755,54 @@ struct Summary {
 impl Summary {
     fn new(ret: Tree) -> Self {
         Self {
-            sinks: vec![BTreeMap::new(); BITS],
+            sinks: BTreeMap::new(),
+            calls: Vec::new(),
+            read: 0,
             ret,
             steered: false,
         }
     }
+
+    /// The sinks, each with all bits that reach it.
+    fn sites(&self) -> impl Iterator<Item = (&Site, Mask)> {
+        (self.sinks.iter()).map(|(site, ways)| (site, all_bits(ways)))
+    }
+
+    /// Adds a way to `site` for those of `bits` that have none, and tells whether any had none.
+    fn reach(&mut self, site: Site, bits: Mask, through: Through) -> bool {
+        let known = self.sinks.get(&site).map_or(0, |ways| all_bits(ways));
+        let new = bits & !SECRET & !known;
+        if new != 0 {
+            self.sinks.entry(site).or_default().push((new, through));
+            self.read |= new;
+        }
+        new != 0
+    }
 }
 
+fn all_bits(ways: &[(Mask, Through)]) -> Mask {
+    ways.iter().fold(0, |all, (bits, _)| all | bits)
+}
+
+/// A finding in a function, whose summary has the rest of the way.
 struct Report {
     site: Site,
     display: Span,
-    route: Route,
+    /// The place of the call in `Summary::calls` and that of the flow in its `flows`.
+    through: Option<(usize, usize)>,
+}
+
+/// A call on the way to a sink, and what comes in there.
+struct Hop {
+    callee: usize,
+    flow: Flow,
+    note: &'static str,
+}
+
+struct Finding {
+    site: Site,
+    display: Span,
+    way: Vec<Hop>,
 }
 
 type Env = HashMap<String, Tree>;
@@ -807,6 +819,8 @@ struct Cx<'a, N> {
     types: HashMap<String, Type<N>>,
     public: HashSet<String>,
     sum: Summary,
+    /// The functions that this one calls.
+    callees: Vec<usize>,
     stmt: Pos,
     reports: Vec<Report>,
     warnings: Vec<Diagnostic>,
@@ -826,16 +840,15 @@ impl<N: Clone> Cx<'_, N> {
             self.reports.push(Report {
                 site,
                 display: at,
-                route: Route::default(),
+                through: None,
             });
         }
-        for b in bits(m) {
-            self.sum.sinks[b].entry(site).or_default();
-        }
+        self.sum.reach(site, m, None);
     }
 
     fn call(&mut self, name: &str, args: &[Tree], span: Span) -> Tree {
         let sums = self.sums;
+        self.callees.extend(self.index.get(name));
         self.sum.steered |= self.index.get(name).is_some_and(|&f| sums[f].steered);
         let all = args.iter().fold(0, |a, t| a | t.flat());
         if name == crate::TARGET_ISA {
@@ -869,24 +882,28 @@ impl<N: Clone> Cx<'_, N> {
                 structures.push((part.bit, Tree::Fields(fields.clone())));
             }
         });
-        if (map.iter().zip(&callee.sinks)).any(|(m, sinks)| *m != 0 && !sinks.is_empty()) {
-            for flow in shapes.flows(func, args, |bit| !callee.sinks[bit].is_empty()) {
-                let call = Rc::from(format!("{name}({})", flow.from));
-                for (site, rest) in &callee.sinks[flow.bit] {
-                    self.sum.steered |= flow.held & SECRET != 0 && site.kind != Kind::Public;
-                    let route = Route::through(&call, rest, flow.is_possible);
-                    for b in bits(flow.held) {
-                        let sinks = &mut self.sum.sinks[b];
-                        sinks.entry(*site).or_insert_with(|| route.clone());
-                    }
-                    if flow.held & self.hot != 0 {
-                        self.reports.push(Report {
-                            site: *site,
-                            display: span,
-                            route,
-                        });
-                    }
-                }
+        if bits(callee.read).any(|bit| map[bit] != 0) {
+            let flows = shapes.flows(func, args, callee.read);
+            let call = self.sum.calls.len();
+            let mut is_new = false;
+            for (site, reaching) in callee.sites() {
+                let into = flows.iter().filter(|flow| reaching >> flow.bit & 1 == 1);
+                let held = into.fold(0, |all, flow| all | flow.held);
+                self.sum.steered |= held & SECRET != 0 && site.kind != Kind::Public;
+                is_new |= self.sum.reach(*site, held, Some(call));
+            }
+            let reports = self.reports.len();
+            let hot = self.hot;
+            for (at, flow) in flows.iter().enumerate().filter(|(_, f)| f.held & hot != 0) {
+                let sites = callee.sites().filter(|(_, m)| m >> flow.bit & 1 == 1);
+                self.reports.extend(sites.map(|(&site, _)| Report {
+                    site,
+                    display: span,
+                    through: Some((call, at)),
+                }));
+            }
+            if is_new || self.reports.len() > reports {
+                self.sum.calls.push(Call { callee: g, flows });
             }
         }
         let flat = |m| (m & SECRET) | bits(m).fold(0, |a, b| a | map[b]);
@@ -1253,28 +1270,78 @@ struct Analysis<'a, N = u64> {
 
 impl<'a, N: Clone> Analysis<'a, N> {
     fn new(prog: &'a Program<N>, keep_released: bool) -> Self {
-        let empty = Summary::new(Tree::Leaf(0));
+        #[derive(Clone, Copy, PartialEq)]
+        enum State {
+            Unseen,
+            Open,
+            Settled,
+        }
         let functions = prog.funcs.iter().enumerate();
         let mut analysis = Self {
             prog,
             shapes: Shapes::new(prog),
-            sums: vec![empty; prog.funcs.len()],
+            sums: (0..prog.funcs.len())
+                .map(|_| Summary::new(Tree::Leaf(0)))
+                .collect(),
             index: functions.map(|(i, f)| (f.name.as_str(), i)).collect(),
             keep_released,
         };
-        loop {
-            let mut is_settled = true;
-            for func in 0..prog.funcs.len() {
-                let sum = analysis.run(func).sum;
-                if sum != analysis.sums[func] {
+        // A summary needs those of the functions that this one calls. Calls can nest more levels
+        // than the stack holds calls.
+        let mut states = vec![State::Unseen; prog.funcs.len()];
+        for func in 0..prog.funcs.len() {
+            let mut open = vec![func];
+            while let Some(&func) = open.last() {
+                if states[func] == State::Settled {
+                    open.pop();
+                    continue;
+                }
+                let Cx { sum, callees, .. } = analysis.run(func);
+                let waiting = open.len();
+                if states[func] == State::Unseen {
+                    states[func] = State::Open;
+                    for callee in callees {
+                        assert!(states[callee] != State::Open, "recursion is an error");
+                        if states[callee] == State::Unseen {
+                            open.push(callee);
+                        }
+                    }
+                }
+                if open.len() == waiting {
                     analysis.sums[func] = sum;
-                    is_settled = false;
+                    states[func] = State::Settled;
                 }
             }
-            if is_settled {
-                return analysis;
-            }
         }
+        analysis
+    }
+
+    /// The calls on the way to `site` that starts with `first`.
+    fn way(&self, first: Hop, site: &Site) -> Vec<Hop> {
+        let mut way = vec![first];
+        while let Some(next) = way.last().and_then(|hop| self.next_hop(hop, site)) {
+            way.push(next);
+        }
+        way
+    }
+
+    fn next_hop(&self, Hop { callee, flow, .. }: &Hop, site: &Site) -> Option<Hop> {
+        let (sum, bit) = (&self.sums[*callee], flow.bit);
+        let mut ways = sum.sinks[site].iter();
+        let (_, through) = ways.find(|(bits, _)| bits >> bit & 1 == 1)?;
+        let call = &sum.calls[(*through)?];
+        let reaching = all_bits(&self.sums[call.callee].sinks[site]);
+        let brings = |flow: &Flow| flow.held >> bit & 1 == 1 && reaching >> flow.bit & 1 == 1;
+        Some(call.hop(call.flows.iter().position(brings)?))
+    }
+
+    fn hop_name(&self, hop: &Hop) -> String {
+        let func = &self.prog.funcs[hop.callee];
+        let part = match &hop.flow.from {
+            Some(parts) => parts.to_string(),
+            None => self.shapes.part_name(func, hop.flow.bit),
+        };
+        format!("{}({part}){} -> ", func.name, hop.note)
     }
 
     fn cx(&self, func: usize, stmt: Pos, hot: Mask, env: Env, sum: Summary) -> Cx<'_, N> {
@@ -1290,6 +1357,7 @@ impl<'a, N: Clone> Analysis<'a, N> {
             types: HashMap::new(),
             public: HashSet::new(),
             sum,
+            callees: Vec::new(),
             stmt,
             reports: Vec::new(),
             warnings: Vec::new(),
@@ -1311,13 +1379,14 @@ impl<'a, N: Clone> Analysis<'a, N> {
         let mut public = Vec::new();
         let mut hot = SECRET;
         for (i, (name, ty)) in params.iter().enumerate() {
-            let t = self.shapes.numbered(ty, &mut parts);
+            let t = self.shapes.param(ty, parts);
+            parts = self.shapes.after(ty, parts);
             match labels.params.get(i).copied().flatten() {
                 Some(Label::Secret) => hot |= t.flat(),
                 Some(Label::Public) => public.extend(bits(t.flat())),
                 None => {}
             }
-            env.insert(name.clone(), self.shapes.shape(ty, &t));
+            env.insert(name.clone(), t);
             types.insert(name.clone(), ty.clone());
         }
         let ret_secret = if labels.ret == Some(Label::Secret) {
@@ -1325,13 +1394,14 @@ impl<'a, N: Clone> Analysis<'a, N> {
         } else {
             0
         };
-        let blank = Summary::new(self.shapes.uniform(&ret, ret_secret));
+        let result = self.shapes.uniform(&ret, ret_secret);
         let contract = (prog.funcs.get(func))
             .map(|f| &f.contract)
             .filter(|contract| !contract.is_empty())
             .map(|contract| (contract, env.clone()));
         loop {
-            let mut cx = self.cx(func, pos(span), hot, env.clone(), blank.clone());
+            let blank = Summary::new(result.clone());
+            let mut cx = self.cx(func, pos(span), hot, env.clone(), blank);
             cx.types.clone_from(&types);
             for &b in &public {
                 cx.sink(1 << b, Kind::Public, span);
@@ -1420,7 +1490,7 @@ pub(crate) fn audit_only<N: Clone>(
     wanted: impl Fn(Option<&FuncDef<N>>) -> bool,
 ) -> Audit {
     let a = Analysis::new(prog, false);
-    let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
+    let mut reports: BTreeMap<Pos, Finding> = BTreeMap::new();
     let mut unplaced = Vec::new();
     let mut reached_by_call = HashSet::new();
     let mut warnings = Vec::new();
@@ -1428,25 +1498,37 @@ pub(crate) fn audit_only<N: Clone>(
     let all = 0..prog.funcs.len() + prog.tests.len();
     for func in all.filter(|&func| wanted(prog.funcs.get(func))) {
         let cx = a.run(func);
-        let mut found = cx.reports;
+        let way = |report: &Report| {
+            let first = report.through.map(|(call, at)| cx.sum.calls[call].hop(at));
+            first.map_or(Vec::new(), |first| a.way(first, &report.site))
+        };
+        let mut found: Vec<Finding> = (cx.reports.iter())
+            .map(|report| Finding {
+                site: report.site,
+                display: report.display,
+                way: way(report),
+            })
+            .collect();
         if let Some(def) = prog.funcs.get(func)
             && let Some(public) = prim_public(def.declared_name())
         {
-            let sinks = &a.sums[func].sinks;
+            let sum = &a.sums[func];
             let held = |param| if public.contains(&param) { 0 } else { SECRET };
             let args: Vec<_> = (0..def.params.len()).map(|i| Tree::Leaf(held(i))).collect();
-            for flow in a.shapes.flows(def, &args, |bit| !sinks[bit].is_empty()) {
-                let call = Rc::from(format!(
-                    "{}({}), which the precompile contract lets be secret,",
-                    def.name, flow.from
-                ));
-                for (site, rest) in &sinks[flow.bit] {
-                    found.push(Report {
+            for flow in a.shapes.flows(def, &args, sum.read) {
+                let sites = sum.sites().filter(|(_, m)| m >> flow.bit & 1 == 1);
+                found.extend(sites.map(|(site, _)| {
+                    let first = Hop {
+                        callee: func,
+                        flow: flow.clone(),
+                        note: ", which the precompile contract lets be secret,",
+                    };
+                    Finding {
                         site: *site,
                         display: Span::new(site.at.0, site.at.1),
-                        route: Route::through(&call, rest, flow.is_possible),
-                    });
-                }
+                        way: a.way(first, site),
+                    }
+                }));
             }
         }
         for r in found {
@@ -1457,7 +1539,7 @@ pub(crate) fn audit_only<N: Clone>(
             if r.site.at == NOWHERE {
                 reached_by_call.insert(r.site.func);
             }
-            let rank = |r: &Report| (r.route.hops(), r.site.kind, pos(r.display));
+            let rank = |r: &Finding| (r.way.len(), r.site.kind, pos(r.display));
             let stmt = if r.site.stmt == NOWHERE {
                 pos(r.display)
             } else {
@@ -1485,7 +1567,7 @@ pub(crate) fn audit_only<N: Clone>(
         .map(|r| {
             let kind = r.site.kind;
             let sink = Span::new(r.site.at.0, r.site.at.1);
-            let d = if r.route.hops() == 0 {
+            let d = if r.way.is_empty() {
                 Diagnostic::error(
                     kind.code(),
                     format!("the {} depends on a secret", kind.noun()),
@@ -1494,13 +1576,13 @@ pub(crate) fn audit_only<N: Clone>(
             } else {
                 let func = fn_name(r.site.func);
                 let mut way = String::new();
-                if r.route.is_possible() {
+                if r.way.iter().any(|hop| hop.flow.is_possible) {
                     way = format!(
                         "possible flow, as the parts of the arguments from the {SHARED}th on share \
                          a label: "
                     );
                 }
-                way.extend(r.route.names().flat_map(|name| [name, " -> "]));
+                way.extend(r.way.iter().map(|hop| a.hop_name(hop)));
                 Diagnostic::error(
                     codes::SECRET_IN_CALLEE,
                     format!("a secret argument reaches the {} in {func}", kind.noun()),
