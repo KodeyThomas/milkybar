@@ -1,0 +1,32 @@
+name: Scratch parsers order
+
+on:
+  push:
+    branches: [scratch/r7-parsers-order]
+
+permissions:
+  contents: read
+
+jobs:
+  order:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: 434e36044ff946ea6e282f3affdf5a879682ba8e
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          (cd old && cargo build --release --locked -p milkybar-cli --target-dir /tmp/target-old) && cp /tmp/target-old/release/milkybar /tmp/old-bin
+          cargo build --release --locked -p milkybar-cli --target-dir /tmp/target-new && cp /tmp/target-new/release/milkybar /tmp/new-bin
+          python3 .scratch-stack/swap.py
+          cargo build --release --locked -p milkybar-cli --target-dir /tmp/target-new && cp /tmp/target-new/release/milkybar /tmp/swapped-bin
+          git checkout crates && rm -rf old && sha256sum /tmp/*-bin
+      - name: With the parts read in another order
+        run: python3 .scratch-stack/order.py /tmp/old-bin /tmp/swapped-bin
+      - name: The split
+        run: |
+          python3 .scratch-stack/order.py /tmp/old-bin /tmp/new-bin | tee /tmp/order.txt
+          grep -q '^forms with a difference: 0$' /tmp/order.txt
