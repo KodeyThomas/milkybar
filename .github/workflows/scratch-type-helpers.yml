@@ -1,0 +1,96 @@
+name: Scratch type helpers
+
+on:
+  push:
+    branches: [scratch/type-helpers]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-type-helpers
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  binaries:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: new
+      - uses: actions/checkout@v5
+        with:
+          ref: 05a5c2ed71073d5e34abdfef084a1c93eb799e28
+          path: width
+      - uses: actions/checkout@v5
+        with:
+          ref: 4ae8d6e0dc39b3f585698f6e556795aaa46b49b0
+          path: calls
+      - uses: dtolnay/rust-toolchain@stable
+      - run: for d in width calls new; do (cd $d && cargo build --release --locked -p milkybar-cli); done
+      - run: |
+          set -o pipefail
+          for d in width calls new; do timeout 25m python3 new/.scratch-depth/helpers.py $PWD/$d/target/release/milkybar $d; done | tee helpers.txt
+      - if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          timeout 40m python3 new/.scratch-depth/compare.py $PWD/width/target/release/milkybar $PWD/new/target/release/milkybar width 1200 300000 | tee compare.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: binaries
+          path: |
+            helpers.txt
+            compare.txt
+
+  tests:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - uses: taiki-e/install-action@nextest
+      - name: Tests, each program checked by width and by the helpers
+        run: |
+          ulimit -v 12000000
+          SECRECY_LOG=$PWD/compared.txt timeout 75m cargo nextest run --profile workspace --release --locked --no-fail-fast --partition hash:${{ matrix.part }}/3 \
+            -p milkybar-lang -p milkybar-lower -p milkybar-cli -p milkybar-proto -p milkybar-record 2>&1 | tail -400 | tee tests.txt
+          exit "${PIPESTATUS[0]}"
+      - name: The control has to fail
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        run: |
+          if SECRECY_FAULT=1 SECRECY_LOG=$PWD/control.txt timeout 20m cargo nextest run --profile workspace --release --locked --no-fail-fast -p milkybar-lang > control.log 2>&1; then exit 1; fi
+          grep -a "Summary\|panicked at crates/milkybar-lang/src/secrecy.rs" control.log | sort | uniq -c | head
+      - if: ${{ !cancelled() }}
+        run: awk '{n[$1]++; if($2>0) f[$1]++; if($3>0) m[$1]++} END{for(k in n) print k, n[k], f[k]+0, m[k]+0}' compared.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-${{ matrix.part }}
+          path: |
+            tests.txt
+            compared.txt
+            target/nextest/workspace/junit.xml

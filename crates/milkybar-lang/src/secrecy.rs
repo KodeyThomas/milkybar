@@ -1332,6 +1332,10 @@ impl<'a, N: Clone> Analysis<'a, N> {
         let call = &sum.calls[(*through)?];
         let reaching = all_bits(&self.sums[call.callee].sinks[site]);
         let brings = |flow: &Flow| flow.held >> bit & 1 == 1 && reaching >> flow.bit & 1 == 1;
+        // The control: takes the last flow instead of the first.
+        if std::env::var_os("SECRECY_FAULT").is_some() {
+            return Some(call.hop(call.flows.iter().rposition(brings)?));
+        }
         Some(call.hop(call.flows.iter().position(brings)?))
     }
 
@@ -1419,7 +1423,36 @@ impl<'a, N: Clone> Analysis<'a, N> {
 }
 
 /// Follows secrets through the expressions of a role as if no function released any.
-pub struct Unreleased<'a>(Analysis<'a>);
+pub struct Unreleased<'a>(Analysis<'a>, Option<crate::secrecy_old::Unreleased<'a>>);
+
+/// Whether the old analysis is fast enough to run beside the new one.
+fn is_small<N>(prog: &Program<N>) -> bool {
+    let is_flat = |ty: &Type<N>| {
+        let mut levels = 0;
+        let mut ty = ty;
+        while let Type::Array(elem, _) = ty {
+            levels += 1;
+            ty = elem;
+        }
+        levels < 300
+    };
+    std::env::var_os("SECRECY_LOG").is_some()
+        && prog.structs.len() < 500
+        && (prog.funcs.iter())
+            .all(|f| f.params.iter().all(|(_, ty)| is_flat(ty)) && is_flat(&f.ret))
+}
+
+fn log(what: &str, found: usize, more: usize) {
+    use std::io::Write;
+    if let Ok(path) = std::env::var("SECRECY_LOG") {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+        let line = format!("{what} {found} {more}\n");
+        file.unwrap().write_all(line.as_bytes()).unwrap();
+    }
+}
 
 /// What a secret reaches in an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1431,7 +1464,11 @@ pub struct Reached {
 
 impl<'a> Unreleased<'a> {
     pub fn new(prog: &'a Program) -> Self {
-        Self(Analysis::new(prog, true))
+        let old = is_small(prog).then(|| crate::secrecy_old::Unreleased::new(prog));
+        if old.is_some() {
+            same_summaries(prog, true);
+        }
+        Self(Analysis::new(prog, true), old)
     }
 
     /// The reach of every secret that a label in a type declares. A plain copy of a variable reads
@@ -1441,10 +1478,15 @@ impl<'a> Unreleased<'a> {
         let mut cx = (self.0).cx(usize::MAX, pos(e.span()), SECRET, Env::new(), sum);
         let copy = matches!(e, Expr::Local { .. });
         let value = !copy && cx.expr(e).flat() & SECRET != 0;
-        Reached {
+        let new = Reached {
             value,
             control: cx.sum.steered,
+        };
+        if let Some(old) = &self.1 {
+            assert_eq!(format!("{new:?}"), format!("{:?}", old.reach(e)));
+            log("reach", new.value.into(), new.control.into());
         }
+        new
     }
 }
 
@@ -1465,10 +1507,15 @@ pub struct Audit {
 /// Whether the result of `func` may be secret in a call whose unlabelled arguments are public.
 pub fn returns_secret(prog: &Program, func: &str) -> bool {
     let analysis = Analysis::new(prog, false);
-    (analysis.index.get(func)).is_some_and(|&func| {
+    let new = (analysis.index.get(func)).is_some_and(|&func| {
         let cx = analysis.run(func);
         cx.sum.ret.flat() & cx.hot != 0
-    })
+    });
+    if is_small(prog) {
+        assert_eq!(new, crate::secrecy_old::returns_secret(prog, func));
+        log("returns", new.into(), 0);
+    }
+    new
 }
 
 pub fn check<N: Clone>(prog: &Program<N>) -> Vec<Diagnostic> {
@@ -1489,6 +1536,22 @@ pub(crate) fn audit_only<N: Clone>(
     prog: &Program<N>,
     wanted: impl Fn(Option<&FuncDef<N>>) -> bool,
 ) -> Audit {
+    let new = audit_new(prog, &wanted);
+    if is_small(prog) {
+        same_summaries(prog, false);
+        let old = crate::secrecy_old::audit_only(prog, &wanted);
+        let shown = |d: &Vec<Diagnostic>| format!("{d:#?}");
+        assert_eq!(shown(&new.diagnostics), shown(&old.diagnostics));
+        assert_eq!(
+            format!("{:?}", new.declassified),
+            format!("{:?}", old.declassified)
+        );
+        log("audit", new.diagnostics.len(), new.declassified.len());
+    }
+    new
+}
+
+fn audit_new<N: Clone>(prog: &Program<N>, wanted: impl Fn(Option<&FuncDef<N>>) -> bool) -> Audit {
     let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Finding> = BTreeMap::new();
     let mut unplaced = Vec::new();
@@ -1603,4 +1666,64 @@ pub(crate) fn audit_only<N: Clone>(
         diagnostics: out,
         declassified,
     }
+}
+
+/// The parts of `tree` from the first one on, up to 500 of them.
+fn text(tree: &Tree) -> String {
+    let mut text = String::new();
+    let mut open = vec![tree];
+    for _ in 0..500 {
+        match open.pop() {
+            Some(Tree::Leaf(m)) => text += &format!("{m:x} "),
+            Some(Tree::Mixed(m)) => text += &format!("mixed {m:x} "),
+            Some(Tree::Fields(fields)) => {
+                text += &format!("({} {:x} ", fields.len(), fields.flat);
+                open.extend(fields.iter().rev());
+            }
+            None => break,
+        }
+    }
+    text
+}
+
+/// Every way to a sink in the summaries.
+fn summaries<N: Clone>(prog: &Program<N>, keep_released: bool) -> Vec<String> {
+    let analysis = Analysis::new(prog, keep_released);
+    let mut all = Vec::new();
+    for (func, sum) in analysis.sums.iter().enumerate() {
+        for bit in 1..BITS {
+            for (site, _) in sum.sites().filter(|(_, m)| m >> bit & 1 == 1) {
+                let start = Hop {
+                    callee: func,
+                    flow: Flow {
+                        held: 0,
+                        bit,
+                        from: None,
+                        is_possible: false,
+                    },
+                    note: "",
+                };
+                let way = &analysis.way(start, site)[1..];
+                let is_possible = way.iter().any(|hop| hop.flow.is_possible);
+                let way: String = way.iter().map(|hop| analysis.hop_name(hop)).collect();
+                all.push(format!("{func} {bit} {site:?} {is_possible} {way}"));
+            }
+        }
+        all.push(format!("{func} {} {}", sum.steered, text(&sum.ret)));
+    }
+    all
+}
+
+fn same_summaries<N: Clone>(prog: &Program<N>, keep_released: bool) {
+    let Some(old) = crate::secrecy_old::summaries(prog, keep_released) else {
+        log("summaries too large", 0, 0);
+        return;
+    };
+    let new = summaries(prog, keep_released);
+    for (new, old) in new.iter().zip(&old) {
+        assert_eq!(new, old);
+    }
+    assert_eq!(new.len(), old.len());
+    let possible = new.iter().filter(|way| way.contains(" true ")).count();
+    log("summaries", new.len(), possible);
 }
