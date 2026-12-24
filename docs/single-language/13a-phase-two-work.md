@@ -133,21 +133,12 @@ Call chains, build sites, the formatter, projects and the language server are [d
 
 | Item | Gap today | Evidence | Proposal | Needs |
 |---|---|---|---|---|
-| **2I1** Undecided goals | `check`, `build` and `run` print `unchecked:` for properties and contracts but nothing for goals | Source, [unified.rs](../../crates/milkybar-cli/src/unified.rs) | The same notice for each goal, on the terminal and in the JSON stream, with a pointer to `scan` | Decision 1 |
+| **2I1** Undecided goals | Done in [#564](https://github.com/KodeyThomas/milkybar/pull/564): `check`, `build` and `run` name each goal that they leave unchecked and point to `scan` | [CLI reference](../../crates/milkybar-cli/README.md#programs), [goals.rs](../../crates/milkybar-cli/tests/unified/goals.rs) | None, it's done | — |
 | **2I2** Explain a failure | A secrecy error does not show where the secret came from, or where a nonce was first used. A failing sample is not made smaller. | Audit | Relate those places. After a sampled failure, try smaller inputs within a fixed budget and report both. | — |
 | **2I3** Editing | No hover, completion or rename ([11c](11c-language-server.md#first-version)) | Source | Record every resolved use first. Then hover and completion, and rename last. | — |
 
-**Example for 2I1.** *Proposed output* of `milkybar check login.mb`, after the five stages:
-
-```text
-unchecked: goal secrecy Prover.x
-unchecked: goal soundness Verifier accepts => knows Prover.x
-note: `milkybar scan login.mb` looks for attacks on these goals
-```
-
 **Accept when**
 
-- 2I1: a protocol that reveals the value of its own secrecy goal shows the notice in all three commands. Exit codes stay the same, and a protocol without goals prints nothing new. If the JSON stream needs a new record, its version follows [O4–O6](SPEC.md#unified-diagnostic-stream).
 - 2I2: an error for `y = x + 1` relates the declaration of `x` and shows no value. A smaller failing input is run again and fails at the same site.
 - 2I3: rename changes every use across modules and projects or refuses. A test compares it with the checker's own list of uses.
 

@@ -10,7 +10,7 @@ The first signed-off revision will be 0.1, identifier `milkybar-0.1`. Signing it
 
 - [x] New builds and project files write `milkybar-0.1`, and `unified-0.3` ones are still accepted.
 - [x] `milkybar --version` lists the accepted revisions.
-- [ ] `check`, `build` and `run` name each goal that they did not check ([2I1](13a-phase-two-work.md#i-diagnostics-and-developer-experience)).
+- [x] `check`, `build` and `run` name each goal that they did not check ([2I1](13a-phase-two-work.md#i-diagnostics-and-developer-experience)). Shipped in [#564](https://github.com/KodeyThomas/milkybar/pull/564), with tests in [goals.rs](../../crates/milkybar-cli/tests/unified/goals.rs).
 - [ ] The key parameters of the encryption and key-derivation library are `secret` ([E10](SPEC.md#secrecy-labels)).
 - [ ] The maintainer has signed off the specification.
 
