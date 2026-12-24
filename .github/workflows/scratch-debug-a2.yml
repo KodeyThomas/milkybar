@@ -1,0 +1,68 @@
+name: Scratch debug recorder A2
+on:
+  push:
+    branches: [scratch/debug-recorder-a2]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-debug-recorder-a2
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy -p milkybar-vm -p milkybar-proto -p milkybar-host -p milkybar-cli --all-targets --locked -- -D warnings
+      - if: always()
+        run: cargo test --release --locked --no-fail-fast -p milkybar-vm --test observer
+      - if: always()
+        run: cargo test --release --locked --no-fail-fast -p milkybar-proto
+      - if: always()
+        run: cargo build --release --locked -p milkybar-cli && cargo test --release --locked --no-fail-fast -p milkybar-cli --test debug_cli
+      - if: always()
+        run: scripts/check-ct-asm.sh | tail -5
+      - name: exports
+        if: always()
+        run: |
+          cp target/release/milkybar /tmp/new; cp /tmp/new target/keep
+          mkdir -p /tmp/fx/in; cp examples/goals/schnorr.mb examples/primitives/signed_dh.mb examples/corpus/dh_mac_hash.mb /tmp/fx/in; cd /tmp/fx/in
+          for n in schnorr signed_dh dh_mac_hash; do /usr/bin/time -f "$n debug %es %MKB" $GITHUB_WORKSPACE/target/keep debug $n.mb --out ../$n.json --seed 0x$(printf '11%.0s' $(seq 32)) --dangerously-allow-secrets; $GITHUB_WORKSPACE/target/keep debug $n.mb --out ../$n.safe.json; done; ls -l ..
+          cat > $GITHUB_WORKSPACE/gui/src/trace/zz.test.ts <<'T'
+          import { readFileSync, readdirSync } from 'node:fs'; import { test } from 'node:test'; import { parse } from './format.ts';
+          import { deepEqual } from 'node:assert/strict'; import { path } from './path.ts'; import { replayOf } from '../code/replay.ts';
+          for (const f of readdirSync('/tmp/fx').filter(f => f.endsWith('.json'))) test(f, () => {
+            const t = parse(readFileSync('/tmp/fx/' + f, 'utf8')), used = new Map(); let marks = 0;
+            for (const r of t.runs) for (const e of [...r.setup, ...r.sessions.flatMap(s => s.entries)]) if (e.detail) used.set(e.detail.path, e.detail.code);
+            for (const [p, c] of used) {
+              const whole = path.read(JSON.parse(t.paths[p]!), 'path'), one = replayOf(t.codes[c]!, { ...whole, marks: whole.marks.slice(0, 1) });
+              for (const m of whole.marks) { const s = one.stack(m.at); deepEqual(s.words.map(one.word), m.frames.at(-1)!.map(one.word)); deepEqual(s.depth, m.frames.length - 1); marks++; }
+            }
+            console.log(f, 'missing', t.missing, 'codes', t.codes.length, 'paths', t.paths.length, 'bytes of paths', t.paths.reduce((n, p) => n + p.length, 0), 'marks checked', marks);
+          });
+          T
+          cd $GITHUB_WORKSPACE/gui && node --test src/trace/zz.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: traces, path: /tmp/fx/*.json }
+      - name: old binary
+        if: always()
+        run: |
+          git fetch -q --depth 1 origin cd65b4ad882b107429f10fb8bc9e3660547d78e3 && git checkout -q -f FETCH_HEAD
+          cargo build --release --locked -p milkybar-cli && cp target/release/milkybar /tmp/old
+          git checkout -q -f ${{ github.sha }}
+      - name: builds and runs before and after
+        if: always()
+        run: |
+          H=0x$(printf '11%.0s' $(seq 32)); n=0; bad=0; rm -rf /tmp/b; mkdir -p /tmp/b
+          for f in $(find examples -name '*.mb' | sort); do for v in old new; do
+              rm -rf /tmp/b/out; timeout 200 /tmp/$v build $f --out /tmp/b/out > /tmp/b/$v.txt 2>&1; echo "exit $?" >> /tmp/b/$v.txt
+              (cd /tmp/b/out 2>/dev/null && find . -type f | sort | xargs sha256sum) >> /tmp/b/$v.txt 2>/dev/null
+              timeout 200 /tmp/$v run $f --seed $H >> /tmp/b/$v.txt 2>&1; echo "exit $?" >> /tmp/b/$v.txt; done
+            n=$((n+1)); cmp -s /tmp/b/old.txt /tmp/b/new.txt || { bad=$((bad+1)); echo "differs: $f"; diff /tmp/b/old.txt /tmp/b/new.txt | head -6; }
+          done; echo "bytes of the last output: $(wc -c < /tmp/b/new.txt)"; echo "builds: $n, different: $bad"

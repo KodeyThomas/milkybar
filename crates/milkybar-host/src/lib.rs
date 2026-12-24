@@ -338,7 +338,13 @@ impl<'a> Host<'a> {
             let calls = self.calls.as_ref().and_then(|calls| calls.lock().ok());
             let outcome = if let Some(mut calls) = calls {
                 calls.begin(symbol, args);
-                (set.artifact).execute_observed(entry, &words, profile, &mut *calls)
+                let outcome = set
+                    .artifact
+                    .execute_observed(entry, &words, profile, &mut *calls);
+                if let Ok(outcome) = &outcome {
+                    calls.end(outcome.gas_used());
+                }
+                outcome
             } else {
                 set.artifact.execute(entry, &words, profile)
             };

@@ -69,6 +69,12 @@ pub struct Transition {
     pub writes: Vec<usize>,
 }
 
+/// The span of the code that loads and saves the state of a role. It is empty, and so differs from
+/// that of the first statement, with which it shares its line.
+pub(crate) fn edge(first: Span) -> Span {
+    Span::new(first.start, first.start)
+}
+
 #[derive(Debug, Clone)]
 pub struct Sequence<C> {
     pub roles: Vec<String>,

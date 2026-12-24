@@ -1,4 +1,5 @@
 mod cases;
+mod paths;
 mod trace;
 
 use std::fs::{self, File, OpenOptions};
@@ -10,6 +11,7 @@ use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
 use milkybar_core::runtime::{Fault, OsRng};
 use milkybar_lang::{Diagnostic, preview};
+use milkybar_proto::debug::path;
 use milkybar_proto::plan::{Program, as_written};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
@@ -118,6 +120,10 @@ fn record(path: &Path, options: &Options) -> Result<String, String> {
         artifacts: &artifacts,
         profile: profile.clone(),
         assertions: plan.assertions(),
+        sites: (options.secrets).then(|| {
+            let global = direct.session().global_verify;
+            path::sites(plan, global.map(|verify| verify.symbol.as_str()))
+        }),
     };
     let changes = ordered(&subject, &options.changes);
     subject.faults(&changes).map_err(|why| failed(&why))?;
@@ -169,7 +175,7 @@ fn record(path: &Path, options: &Options) -> Result<String, String> {
         (goals, report.sessions),
         options.secrets,
     );
-    let json = trace.json().map_err(|why| failed(&why))?;
+    let json = trace.json(MAX_BYTES).map_err(|why| failed(&why))?;
     if json.len() > MAX_BYTES {
         let len = json.len();
         return Err(failed(&format!(

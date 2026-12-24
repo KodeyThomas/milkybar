@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use milkybar_core::attack::{AttackClaim, AttackTrace, Verdict, WireAction};
 use milkybar_core::drbg::Sha256CtrDrbg;
@@ -8,6 +9,7 @@ use milkybar_host::{
 };
 use milkybar_lang::Span;
 use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::debug::path::{self, Code, Sites};
 use milkybar_proto::debug::{self, Call, Calls, Carried, Failure};
 use milkybar_proto::drive::{Abort, Session};
 use milkybar_proto::plan::{Assertion, Direct, Plan, as_written};
@@ -97,6 +99,8 @@ pub struct Subject<'a> {
     pub artifacts: &'a Artifacts,
     pub profile: Profile,
     pub assertions: Vec<Assertion>,
+    /// What the code of an entry does, if the paths through it are recorded.
+    pub sites: Option<Sites>,
 }
 
 /// Values for the draws, each fixed by its number and by how often it was made before.
@@ -159,9 +163,10 @@ pub fn record(
     let own = usize::from(values.drawn.len() < subject.direct.draws.len());
     let mut runs = Vec::new();
     let mut cases = Vec::new();
+    let codes = subject.codes(subject.artifacts);
     for moves in subject.mixes(requested) {
         let faults = subject.faults(&moves)?;
-        let run = subject.run(&faults, &moves, &mut values)?;
+        let run = subject.run(&faults, &moves, &mut values, &codes)?;
         if moves != requested && !subject.sends(&run, &moves) {
             continue;
         }
@@ -176,12 +181,19 @@ pub fn record(
     let Some((g, artifacts)) = compiled.filter(|(g, _)| subject.matches(g)) else {
         return Ok((runs, cases));
     };
+    let codes = subject.codes(artifacts);
     for (nth, (goal, trace)) in attacks.into_iter().enumerate() {
         let Ok(mut network) = ScriptedNetwork::new(g, trace) else {
             continue;
         };
         let mut draws = TraceDraws::new(trace);
-        let attack = subject.replay((g, artifacts), trace, nth + own, &mut draws, &mut network);
+        let attack = subject.replay(
+            (g, artifacts, &codes),
+            trace,
+            nth + own,
+            &mut draws,
+            &mut network,
+        );
         if !network.finish().is_empty() {
             continue;
         }
@@ -190,7 +202,7 @@ pub fn record(
             stream: &mut values.stream,
         };
         let honest = subject.replay(
-            (g, artifacts),
+            (g, artifacts, &codes),
             trace,
             nth + own,
             &mut draws,
@@ -271,7 +283,18 @@ impl Subject<'_> {
         })
     }
 
-    fn run(&self, faults: &Faults, moves: &[Fault], values: &mut Values) -> Result<Run, String> {
+    fn codes(&self, artifacts: &Artifacts) -> Vec<Arc<Code>> {
+        let sites = self.sites.as_ref();
+        sites.map_or_else(Vec::new, |sites| path::codes(artifacts, sites))
+    }
+
+    fn run(
+        &self,
+        faults: &Faults,
+        moves: &[Fault],
+        values: &mut Values,
+        codes: &[Arc<Code>],
+    ) -> Result<Run, String> {
         let direct = self.direct;
         let mut made = vec![0; direct.draws.len()];
         let mut draws = |draw: usize| -> Result<Vec<u8>, String> {
@@ -283,7 +306,7 @@ impl Subject<'_> {
             direct,
             self.artifacts,
             self.profile.clone(),
-            &self.spans(),
+            (&self.spans(), codes),
             &mut draws,
             &mut network,
         )?;
@@ -492,14 +515,17 @@ impl Subject<'_> {
     /// Runs the sessions of an attack, or none if a role traps or lacks a draw.
     fn replay(
         &self,
-        (g, artifacts): (&Generated, &Artifacts),
+        (g, artifacts, codes): (&Generated, &Artifacts, &[Arc<Code>]),
         trace: &AttackTrace,
         draws: usize,
         values: &mut dyn HostDraws,
         network: &mut dyn Network,
     ) -> Option<Run> {
-        let mut host = Host::new(g, artifacts, self.profile.clone())
-            .watched(Calls::new(artifacts, &self.spans()));
+        let mut host = Host::new(g, artifacts, self.profile.clone()).watched(Calls::new(
+            artifacts,
+            &self.spans(),
+            codes,
+        ));
         host.sessions = trace.sessions;
         let ran = host.run(values, network).ok()?;
         let calls = host.into_calls()?.calls;
