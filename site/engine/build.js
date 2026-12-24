@@ -21,12 +21,12 @@ const SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates', 'g
 const FAST = ['curve25519-dalek', 'k256', 'crypto-bigint', 'sha2', 'milkybar-core', 'milkybar-vm'];
 
 const PROFILE = {
-  'profile.site.inherits': 'release',
-  'profile.site.opt-level': 's',
-  'profile.site.lto': 'fat',
-  'profile.site.codegen-units': 1,
-  'profile.site.strip': 'symbols',
-  ...Object.fromEntries(FAST.map((name) => [`profile.site.package.${name}.opt-level`, 3])),
+  'profile.engine.inherits': 'release',
+  'profile.engine.opt-level': 's',
+  'profile.engine.lto': 'fat',
+  'profile.engine.codegen-units': 1,
+  'profile.engine.strip': 'symbols',
+  ...Object.fromEntries(FAST.map((name) => [`profile.engine.package.${name}.opt-level`, 3])),
   [`target.${TARGET}.rustflags`]: [
     `-Clink-arg=--max-memory=${MEMORY_LIMIT}`,
     `-Clink-arg=-zstack-size=${STACK_SIZE}`,
@@ -43,11 +43,11 @@ function compiled() {
     '--config',
     `${key}=${JSON.stringify(value)}`,
   ]);
-  const args = ['--locked', '-p', 'milkybar-cli', '--target', TARGET, '--profile', 'site'];
+  const args = ['--locked', '-p', 'milkybar-cli', '--target', TARGET, '--profile', 'engine'];
   const { RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, ...env } = process.env;
   execFileSync('cargo', ['build', ...args, ...settings], { cwd: root, env, stdio: 'inherit' });
   const target = JSON.parse(command('cargo', ['metadata', '--format-version=1', '--no-deps']));
-  return join(target.target_directory, TARGET, 'site', 'milkybar.wasm');
+  return join(target.target_directory, TARGET, 'engine', 'milkybar.wasm');
 }
 
 function commit() {
