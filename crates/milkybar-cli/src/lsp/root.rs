@@ -1,10 +1,12 @@
+use std::collections::HashSet;
 use std::fmt::Write;
 
-use milkybar_lang::preview::{self, FunctionId, ModuleText, ParsedModule, Symbol};
+use milkybar_lang::preview::{
+    self, ModuleText, NameDeclaration, NameKind, ParsedModule, ResolvedNames, Symbol,
+};
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{SourceMap, Span};
 use milkybar_proto::plan::Program;
-use milkybar_source::scan::{TokenKind, scan};
 use milkybar_source::{Column, Diagnostic, FileSpan, Severity, SourceId, Stage, line_col};
 
 use super::position::{Encoding, Lines};
@@ -21,8 +23,9 @@ pub struct Root {
     /// Whether the root or an import could not be read.
     pub incomplete: bool,
     modules: Vec<ParsedModule>,
-    declarations: Vec<Span>,
-    calls: Vec<(FunctionId, Span)>,
+    names: ResolvedNames,
+    /// Where the operators that call a function of an `impl` start.
+    operators: HashSet<usize>,
 }
 
 pub fn is_embedded(path: &str) -> bool {
@@ -46,17 +49,14 @@ impl Root {
                 }
             });
         let modules = std::mem::take(&mut loaded.modules);
-        let (functions, calls) = loaded.resolved().unwrap_or_default();
-        let declarations = functions.iter().map(|f| f.span).collect();
-        let mut calls: Vec<_> = (calls.iter().map(|call| (call.target, call.span)))
-            .chain(loaded.other_calls.iter().copied())
-            .collect();
-        if loaded.resolved().is_none() {
-            calls.clear();
-        }
-        if let Ok(checked) = &loaded.checked {
-            calls.retain(|(_, call)| !checked.program.operator_calls.contains(call));
-        }
+        let names = loaded.names();
+        let operators = loaded.checked.as_ref().map_or_else(
+            |_| HashSet::new(),
+            |checked| {
+                let calls = checked.program.operator_calls.iter();
+                calls.map(|call| call.start).collect()
+            },
+        );
         let (program, findings) = match unreadable {
             Some(message) => (Err(loaded.sources), vec![(Stage::Parse, unread(message))]),
             None => plain_check(path, loaded),
@@ -74,8 +74,8 @@ impl Root {
             program,
             incomplete,
             modules,
-            declarations,
-            calls,
+            names,
+            operators,
         }
     }
 
@@ -136,9 +136,12 @@ impl Root {
         module.map_or(&[], |module| &module.items)
     }
 
+    pub fn range_of(&self, span: Span, encoding: Encoding) -> Option<(&str, Json)> {
+        self.place(self.sources().to_file_span(span)?, encoding)
+    }
+
     pub fn range(&self, span: Span, encoding: Encoding) -> Option<Json> {
-        let (_, range) = self.place(self.sources().to_file_span(span)?, encoding)?;
-        Some(range)
+        self.range_of(span, encoding).map(|(_, range)| range)
     }
 
     /// The offset of a position in the whole program.
@@ -148,62 +151,72 @@ impl Root {
         Some(base + self.lines[index].offset(text, at.0, at.1, encoding))
     }
 
-    /// The function that the call at `offset` names.
-    pub fn called_at(&self, offset: usize) -> Option<usize> {
-        let mut calls = self.calls.iter().filter(|(_, call)| touches(*call, offset));
-        calls.find_map(|(target, call)| {
-            let (path, _) = self.callee(*call)?;
-            touches(path, offset).then_some(target.0)
-        })
+    /// The place where the name at `offset` is declared. The alias in a path stands for the item
+    /// that the path names, if that resolves.
+    pub fn named_at(&self, offset: usize) -> Option<usize> {
+        let mut uses = self.names.uses.range(..=offset);
+        let (_, &(alias, declared)) = uses.next_back()?;
+        if !touches(alias, offset) {
+            return None;
+        }
+        let kind = self.names.declarations.get(&declared).map(|d| d.kind);
+        let item = (self.names.uses.range(alias.end..).next())
+            .filter(|(start, _)| kind == Some(NameKind::Import) && self.joins(alias.end, **start));
+        Some(item.map_or(declared, |(_, (_, item))| *item))
+    }
+
+    /// Whether only `::` is between two names.
+    fn joins(&self, end: usize, start: usize) -> bool {
+        let (base, _, text) = self.sources().file(end);
+        (text.get(end - base..start - base)).is_some_and(|between| between.trim() == "::")
+    }
+
+    /// As [`Self::named_at`], without a value that is the first operand of an operator that calls
+    /// a function.
+    pub fn defined_at(&self, offset: usize) -> Option<usize> {
+        let (start, _) = self.names.uses.range(..=offset).next_back()?;
+        let named = self.named_at(offset)?;
+        let is_operand = self.operators.contains(start)
+            && self
+                .names
+                .declarations
+                .get(&named)
+                .is_some_and(|d| matches!(d.kind, NameKind::Local | NameKind::Parameter));
+        (!is_operand).then_some(named)
     }
 
     pub fn declared_at(&self, offset: usize) -> Option<usize> {
-        (self.declarations.iter()).position(|declaration| touches(*declaration, offset))
+        let (start, declared) = self.names.declarations.range(..=offset).next_back()?;
+        touches(declared.span, offset).then_some(*start)
     }
 
-    pub fn declaration(&self, function: usize) -> Option<FileSpan> {
-        self.sources().to_file_span(self.declarations[function])
+    pub fn declaration(&self, start: usize) -> Option<&NameDeclaration> {
+        self.names.declarations.get(&start)
     }
 
-    pub fn path(&self, file: SourceId) -> &str {
-        self.sources().registry().path(file).unwrap_or_default()
+    /// The file of an offset in the whole program, and the offset in it.
+    pub fn split(&self, offset: usize) -> (&str, usize) {
+        let (base, path, _) = self.sources().file(offset);
+        (path, offset - base)
     }
 
-    /// The function that `path` declares at `start`.
-    pub fn function(&self, path: &str, start: usize) -> Option<usize> {
-        (0..self.declarations.len()).find(|&function| {
-            let declaration = self.declaration(function);
-            declaration.is_some_and(|span| span.start == start && self.path(span.file) == path)
-        })
+    fn joined(&self, path: &str, offset: usize) -> Option<usize> {
+        let mut files = self.sources().files();
+        let (base, ..) = files.find(|(_, file, _)| *file == path)?;
+        Some(base + offset)
     }
 
-    /// Where the calls of `function` write its name.
-    pub fn calls_of(&self, function: usize) -> impl Iterator<Item = FileSpan> {
-        let calls = (self.calls.iter()).filter(move |(target, _)| target.0 == function);
-        calls.filter_map(|(_, call)| self.sources().to_file_span(self.callee(*call)?.1))
-    }
-
-    /// The path that a call names, and the last name in it. The span of a call can start with
-    /// parentheses.
-    fn callee(&self, call: Span) -> Option<(Span, Span)> {
-        let (base, _, text) = self.sources().file(call.start);
-        let tokens = scan(&text[call.start - base..call.end - base]).ok()?;
-        let first = (tokens.iter()).position(|token| token.kind != TokenKind::LParen)?;
-        let name = |at: usize| {
-            let token = tokens.get(at)?;
-            let span = Span::new(call.start + token.span.start, call.start + token.span.end);
-            matches!(token.kind, TokenKind::Ident(_)).then_some(span)
+    /// The names that mean what `path` declares at `start`, and the declaration if it is wanted.
+    pub fn uses_of(&self, path: &str, start: usize, with_declaration: bool) -> Vec<Span> {
+        let Some(start) = self.joined(path, start) else {
+            return Vec::new();
         };
-        let is_path = |at: usize| {
-            tokens
-                .get(at)
-                .is_some_and(|t| t.kind == TokenKind::ColonColon)
-        };
-        let mut last = first;
-        while is_path(last + 1) && name(last + 2).is_some() {
-            last += 2;
-        }
-        Some((name(first)?.merge(name(last)?), name(last)?))
+        let declaration = self.declaration(start).filter(|_| with_declaration);
+        let uses = self.names.uses.values();
+        let uses = uses.filter(|(_, declared)| *declared == start);
+        uses.map(|(span, _)| *span)
+            .chain(declaration.map(|d| d.span))
+            .collect()
     }
 }
 

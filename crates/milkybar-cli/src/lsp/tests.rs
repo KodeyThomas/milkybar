@@ -1029,3 +1029,186 @@ fn a_uri_names_the_path_that_an_import_resolves_to() {
     assert_eq!(uri_of("/a b/\u{e9}%.mb"), "file:///a%20b/%C3%A9%25.mb");
     assert_eq!(uri_of("untitled:Untitled-1"), "untitled:Untitled-1");
 }
+
+const NAMES: &str = "pub const LIMIT: u8 = 2;
+pub struct Pair { left: u8, right: u8 }
+pub enum Shape { Empty, Full(u8) }
+pub trait Doubled { type Out; fn doubled(a: Self) -> Self::Out; }
+";
+const USES: &str = "import \"names.mb\" as names;
+type Alias = names::Pair; struct Own { half: u8 }
+impl names::Doubled for Own { type Out = u8; fn doubled(a: Self) -> u8 { return a.half * 2; } }
+fn size(s: names::Shape) -> u8 {
+    return match s { names::Shape::Empty => 0, names::Shape::Full(n) => n };
+}
+fn sum<T: names::Doubled<Out = u8>, const N: usize>(items: [T; N]) -> u8 {
+    let mut total = 0u8;
+    for i in 0..N { total = total ^ T::doubled(items[i]); }
+    return total;
+}
+test \"\u{1d11e}\" { let p = Alias { left: names::LIMIT, right: 1 }; let q = Own { half: p.left }; assert sum([q]) == Own::doubled(q); }
+";
+
+/// The text before a name, the name, and the file and the line that declare it.
+type Named<'a> = (&'a str, &'a str, &'a str, u64);
+
+fn assert_definitions(files: &[(&str, &str)], text: &str, encoding: Encoding, named: &[Named]) {
+    let (uri, _) = files[0];
+    let places = named.iter().map(|(before, name, ..)| {
+        let (line, start) = position(text, &format!("{before}{name}"), encoding);
+        (line, start + before.len() as u64)
+    });
+    let requests = (1..)
+        .zip(places)
+        .map(|(id, place)| at(id, DEFINITION, uri, place));
+    let opened = files.iter().map(|(uri, text)| open(uri, text));
+    let session = session(encoding, opened.chain(requests));
+    assert!(
+        session.shown(uri, 1).is_empty(),
+        "{:?}",
+        session.shown(uri, 1)
+    );
+    for (id, (before, name, file, line)) in (1..).zip(named) {
+        let answer = session.answer(id);
+        assert_ne!(answer, &Json::Null, "{before}{name}");
+        assert_eq!(text_of(answer, "uri"), *file, "{before}{name}");
+        let range = answer.get("range").unwrap();
+        let (_, text) = files.iter().find(|(uri, _)| uri == file).unwrap();
+        assert_eq!(&selected(text, range, encoding), name);
+        let start = range.get("start").unwrap();
+        assert_eq!(start.get("line"), Ok(&(*line).into()), "{before}{name}");
+    }
+}
+
+#[test]
+fn d8_9_every_kind_of_name_has_a_definition() {
+    let (uses, names) = ("file:///d8/uses.mb", "file:///d8/names.mb");
+    for encoding in [Utf8, Utf16] {
+        let files = [(uses, USES), (names, NAMES)];
+        assert_definitions(
+            &files,
+            USES,
+            encoding,
+            &[
+                ("= names::", "Pair", names, 1),
+                ("impl names::", "Doubled", names, 3),
+                ("for ", "Own", uses, 1),
+                ("{ type ", "Out", names, 3),
+                ("; fn ", "doubled", names, 3),
+                ("return a.", "half", uses, 1),
+                ("return ", "a", uses, 2),
+                ("match ", "s", uses, 3),
+                ("s { names::Shape::", "Empty", names, 2),
+                ("s { names::", "Shape", names, 2),
+                ("(n) => ", "n", uses, 4),
+                ("Doubled<", "Out", names, 3),
+                ("items: [", "T", uses, 6),
+                ("items: [T; ", "N", uses, 6),
+                ("{ ", "total", uses, 7),
+                ("items[", "i", uses, 8),
+                ("^ T::", "doubled", names, 3),
+                ("let p = ", "Alias", uses, 1),
+                ("Alias { ", "left", names, 1),
+                ("half: p.", "left", names, 1),
+                ("left: names::", "LIMIT", names, 0),
+                ("== Own::", "doubled", uses, 2),
+                ("sum([", "q", uses, 11),
+            ],
+        );
+    }
+}
+
+const EXCHANGE: &str = "protocol Exchange {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    role Alice { knows Bob.B; secret a = random(Scalar); }
+    role Bob { secret b = random(Scalar); public B = b * G; }
+    step exchange {
+        Alice { let A = a * G; }
+        Alice -> Bob: A;
+    }
+    step derive {
+        Bob { let k = hash(\"\u{1d11e}\", b * A); }
+        Alice { let k = hash(\"\u{1d11e}\", a * B); }
+    }
+    verify { assert Alice.k == Bob.k; }
+    threat { sessions Alice = 1, Bob = 1; network active; corrupt Bob after step exchange; }
+    goal secrecy Alice.k;
+}
+";
+
+/// The files, lines and texts of the references to the name after `before`.
+fn references<'a>(
+    files: &[(&'a str, &str)],
+    (before, name): (&str, &str),
+    encoding: Encoding,
+) -> Vec<(&'a str, u64, String)> {
+    let (uri, text) = files[0];
+    let (line, start) = position(text, &format!("{before}{name}"), encoding);
+    let place = (line, start + before.len() as u64);
+    let opened = files.iter().map(|(uri, text)| open(uri, text));
+    let session = session(encoding, opened.chain([at(1, REFERENCES, uri, place)]));
+    let places = session.answer(1).arr().unwrap().iter().map(|place| {
+        let (uri, text) = (files.iter())
+            .find(|(uri, _)| *uri == text_of(place, "uri"))
+            .unwrap();
+        let range = place.get("range").unwrap();
+        let line = range.get("start").unwrap().get("line").unwrap();
+        (*uri, line.num().unwrap(), selected(text, range, encoding))
+    });
+    places.collect()
+}
+
+#[test]
+fn d8_9_roles_steps_and_messages_have_definitions() {
+    let uri = "file:///d8/exchange.mb";
+    for encoding in [Utf8, Utf16] {
+        assert_definitions(
+            &[(uri, EXCHANGE)],
+            EXCHANGE,
+            encoding,
+            &[
+                ("knows ", "Bob", uri, 3),
+                ("knows Bob.", "B", uri, 3),
+                ("b * ", "G", uri, 1),
+                ("-> ", "Bob", uri, 3),
+                ("Bob: ", "A", uri, 5),
+                ("b * ", "A", uri, 5),
+                ("a * ", "B", uri, 3),
+                ("assert ", "Alice", uri, 2),
+                ("== Bob.", "k", uri, 9),
+                ("after step ", "exchange", uri, 4),
+                ("secrecy Alice.", "k", uri, 10),
+            ],
+        );
+    }
+}
+
+#[test]
+fn d8_9_references_cross_files_and_include_the_declaration() {
+    let (uses, names) = ("file:///d8/uses.mb", "file:///d8/names.mb");
+    let named = |uri, line, name: &str| (uri, line, name.to_string());
+    for encoding in [Utf8, Utf16] {
+        let from = |files: &[(&'static str, &str)], name| references(files, name, encoding);
+        let library = [(names, NAMES), (uses, USES)];
+        assert_eq!(
+            from(&library, ("const ", "LIMIT")),
+            [named(names, 0, "LIMIT"), named(uses, 11, "LIMIT")]
+        );
+        assert_eq!(
+            from(&library, ("{ ", "left")),
+            [
+                named(names, 1, "left"),
+                named(uses, 11, "left"),
+                named(uses, 11, "left")
+            ]
+        );
+        let program = [(uses, USES), (names, NAMES)];
+        let imports = from(&program, ("as ", "names"));
+        assert_eq!(imports.len(), 1 + USES.matches("names::").count());
+        assert!(imports.iter().all(|(uri, ..)| *uri == uses));
+        let at_the_alias = from(&program, ("left: ", "names"));
+        assert_eq!(at_the_alias, from(&program, ("left: names::", "LIMIT")));
+        let total = from(&program, ("mut ", "total"));
+        assert_eq!(total.len(), 4);
+    }
+}

@@ -21,6 +21,10 @@ struct Server {
 
 impl Server {
     fn start(folder: Option<&str>) -> Self {
+        Self::offering(folder, r#"{"general":{"positionEncodings":["utf-8"]}}"#)
+    }
+
+    fn offering(folder: Option<&str>, capabilities: &str) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_milkybar"))
             .args(["lsp"])
             .stdin(Stdio::piped())
@@ -35,8 +39,7 @@ impl Server {
             requests: 0,
         };
         let folder = folder.map_or(Json::Null, |folder| uri(folder).into());
-        let encodings = r#"{"general":{"positionEncodings":["utf-8"]}}"#;
-        let params = format!(r#"{{"rootUri":{folder},"capabilities":{encodings}}}"#);
+        let params = format!(r#"{{"rootUri":{folder},"capabilities":{capabilities}}}"#);
         server.request("initialize", &params);
         server.notify("initialized", "{}");
         server
@@ -323,6 +326,57 @@ fn d8_1_every_target_of_a_project_shows_what_check_reports() {
     assert!(expected.len() >= 3);
     assert_eq!(shown(&server), expected);
     server.stop();
+}
+
+/// A workspace with a module and a program that names its constant after a character of four bytes
+/// and two UTF-16 units.
+fn named() -> (Workspace, String, String) {
+    let copy = Workspace(temp_path("lsp", "names"));
+    fs::create_dir_all(&copy.0).unwrap();
+    let write = |name: &str, text: &str| {
+        let path = copy.0.join(name);
+        fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let library = write("lib.mb", "pub const LIMIT: u8 = 1 + 2;\n");
+    let program = "import \"lib.mb\" as lib;\ntest \"\u{1d11e}\" { assert lib::LIMIT == 3; }\n";
+    let program = write("main.mb", program);
+    (copy, library, program)
+}
+
+const ENCODINGS: [(&str, usize); 2] = [("utf-8", 26), ("utf-16", 24)];
+
+fn asked(path: &str, line: usize, character: usize) -> String {
+    let uri = uri(path);
+    format!(
+        r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":{line},"character":{character}}},"context":{{"includeDeclaration":true}}}}"#
+    )
+}
+
+fn located(path: &str, line: usize, start: usize) -> Json {
+    let uri = uri(path);
+    let end = start + "LIMIT".len();
+    let range = format!(
+        r#"{{"start":{{"line":{line},"character":{start}}},"end":{{"line":{line},"character":{end}}}}}"#
+    );
+    Json::parse_any(&format!(r#"{{"uri":"{uri}","range":{range}}}"#)).unwrap()
+}
+
+#[test]
+fn d8_9_a_name_leads_to_its_declaration_in_both_encodings() {
+    let (_copy, library, program) = named();
+    for (encoding, start) in ENCODINGS {
+        let offered = format!(r#"{{"general":{{"positionEncodings":["{encoding}"]}}}}"#);
+        let mut server = Server::offering(None, &offered);
+        server.open(&program);
+        let place = asked(&program, 1, start);
+        let definition = server.request("textDocument/definition", &place);
+        assert_eq!(definition, located(&library, 0, 10), "{encoding}");
+        let references = server.request("textDocument/references", &place);
+        let expected = vec![located(&library, 0, 10), located(&program, 1, start)];
+        assert_eq!(references, Json::Arr(expected), "{encoding}");
+        server.stop();
+    }
 }
 
 #[test]

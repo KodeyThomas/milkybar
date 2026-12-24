@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use milkybar_lang::module;
 use milkybar_lang::preview::{self, Symbol, SymbolKind, Unformatted};
+use milkybar_lang::{Span, module};
 use milkybar_source::{Diagnostic, FileSpan};
 
 use super::position::{Encoding, Lines};
@@ -602,8 +602,8 @@ impl<W: Write> Server<W> {
         Ok(Json::Arr(found))
     }
 
-    /// The first root in which `find` gives a function for the position in `params`.
-    fn function(
+    /// The first root in which `find` gives a declaration for the position in `params`.
+    fn name(
         &self,
         params: &Json,
         find: impl Fn(&Root, usize) -> Option<usize>,
@@ -622,36 +622,35 @@ impl<W: Write> Server<W> {
     }
 
     fn definition(&self, params: &Json) -> Result<Json, String> {
-        let called = self.function(params, Root::called_at)?;
-        let place = called.and_then(|(root, function)| {
-            let declaration = root.declaration(function)?;
-            self.location(root, declaration)
-        });
+        let place = self
+            .name(params, Root::defined_at)?
+            .and_then(|(root, start)| self.span_location(root, root.declaration(start)?.span));
         Ok(place.unwrap_or(Json::Null))
+    }
+
+    fn span_location(&self, root: &Root, span: Span) -> Option<Json> {
+        let (path, range) = root.range_of(span, self.encoding)?;
+        Some(location(self.uri(path), range))
     }
 
     fn references(&self, params: &Json) -> Result<Json, String> {
         let context = params.get("context");
         let with_declaration =
             context.and_then(|c| c.get("includeDeclaration")) == Ok(&Json::Bool(true));
-        let named =
-            |root: &Root, offset| root.called_at(offset).or_else(|| root.declared_at(offset));
-        let target = self.function(params, named)?.and_then(|(root, function)| {
-            let declaration = root.declaration(function)?;
-            Some((root.path(declaration.file), declaration.start))
-        });
-        let Some((path, start)) = target else {
+        let named = |root: &Root, offset| {
+            let declared = root.declared_at(offset);
+            declared.or_else(|| root.named_at(offset))
+        };
+        let Some((path, start)) =
+            (self.name(params, named)?).map(|(root, start)| root.split(start))
+        else {
             return Ok(Json::Arr(Vec::new()));
         };
         let mut places = BTreeMap::new();
         for root in self.roots.values() {
-            let Some(function) = root.function(path, start) else {
-                continue;
-            };
-            let declaration = root.declaration(function).filter(|_| with_declaration);
-            for span in root.calls_of(function).chain(declaration) {
-                if let Some(location) = self.location(root, span) {
-                    places.insert((root.path(span.file), span.start), location);
+            for span in root.uses_of(path, start, with_declaration) {
+                if let Some(location) = self.span_location(root, span) {
+                    places.insert(root.split(span.start), location);
                 }
             }
         }
