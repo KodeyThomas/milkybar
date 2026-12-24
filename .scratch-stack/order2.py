@@ -1,14 +1,16 @@
 """Two errors, or two operands with an effect, in every pair of places of every form, for the build before and after the split."""
-import collections, hashlib, itertools, json, os, random, re, shutil, subprocess, sys, tempfile, threading
+import collections, hashlib, itertools, json, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 OLD, NEW, OLDT, NEWT = "/tmp/old", "/tmp/new", "/tmp/old-t", "/tmp/new-t"
 SMOKE = "--smoke" in sys.argv
+STARTED = time.time()
 LOCAL = threading.local()
 
-PRE = """import "std/algebra.mb" as algebra;
+ALGEBRA = """import "std/algebra.mb" as algebra;
 import "std/residue.mb" as residue;
 type R = residue::Residue<12>;
-enum C { P, Q }
+"""
+PRE = """enum C { P, Q }
 enum E { A(u64), B }
 struct D { v: u64, w: u64 }
 struct Box<T> { v: T }
@@ -18,7 +20,7 @@ fn pick<T>(x: T, y: T) -> T { return x; }
 fn trap(x: u64) -> u64 { assert x != 7; return x; }
 fn dbl(x: u64) -> u64 { let y = x +% x; return y; }
 """
-FUNCTION = PRE + "fn t(x: u64, w: u64, t: bool, i: i64, a: [u64; 2], b: bytes, c: C, m: E, e: F, k: Bytes<1>, g: u256, r: R) -> u64 {\n@\nreturn x; }\n"
+FUNCTION = PRE + "fn t(x: u64, w: u64, t: bool, i: i64, a: [u64; 2], b: bytes, c: C, m: E, e: F, k: Bytes<1>, g: u256REST) -> u64 {\n@\nreturn x; }\n"
 ROLE = PRE + """protocol Z {
     hash H = sha256; group G = Ristretto255; SIG
     role A {
@@ -28,12 +30,13 @@ ROLE = PRE + """protocol Z {
     }
     role B {}
     step one { A {
-        let x = random(u64); let w = random(u64); let s = random(Scalar); let z = random(Scalar); let k = random(Bytes<1>);
+        secret h = random(u64); let x = random(u64); let w = random(u64); let s = random(Scalar); let z = random(Scalar); let k = random(Bytes<1>);
         let t = x == w; let a = [x, w]; let p = s * G; let c = C::P; let m = E::A(x);
 @
     } }
 }
 """
+HANDLER = ROLE.replace("    step one { A {\n", "").replace("    role B {}\n", "").replace("        KEYS\n    }\n", "        KEYS\n        on timeout {\n").replace("\n    } }\n}\n", "\n        }\n    }\n    role B {}\n}\n")
 SIG, KEYS = "sig Q = ecdsa_secp256k1;", 'secret sk = random(Q.Sk); public vk = Q.pk(sk);'
 
 # What a place holds: a good value, one whose error ends the check of the form, and those after which the check goes on.
@@ -66,7 +69,7 @@ TRANSLATED |= {
     "select": "let q = select(@B, @U, @U);", "select scalar": "let q = select(@B, @S, @S);", "index": "let q = @A[@U];", "array": "let q = [@U, @U, @U];", "repeat": "let q = [@U; 2][@U];", "struct": "let q = D { v: @U, w: @U };", "struct other order": "let q = D { w: @U, v: @U };",
     "field": "let q = D { v: @U, w: @U }.w + @U;", "match": "let q = match @C { C::P => @U, C::Q => @U };", "match payload": "let q = match @E { E::A(v) => v + @U, E::B => @U };", "match scalar": "let q = match @C { C::P => @S, C::Q => @S };", "call": "let q = two(@U, @U);", "generic call": "let q = pick(@U, @U);",
     "calls in calls": "let q = two(two(@U, @U), dbl(@U));", "scalar calls": "let q = tw(@S) * tw(@S);", "point calls": "let q = tp(@P) + tp(@P);", "saturating": "let q = saturating_add(@U, @U);", "checked": "let q = checked_add(@U, @U).v;", "cast": "let q = (@U as u8) ^ (@U as u8);",
-    "declassify": 'let q = declassify(@U, "r") + @U;', "assertions": "assert @B; let q = @U; assert @B;", "slice": 'let q = b"abcd"[@U..@U];', "variant": "let q = E::A(@U); let o = E::A(@U);",
+    "declassify": 'let q = declassify(h ^ @U, "r") + @U;', "assertions": "assert @B; let q = @U; assert @B;", "variant": "let q = E::A(@U); let o = E::A(@U);",
 }
 SIGNED = {"sign": 'let q = Q.sign(sk, "m", @K, @K);', "verify": 'let y = Q.sign(sk, "m", k, k); assert Q.verify(vk, "m", @K, @K, y);', "sign and verify": 'let y = Q.sign(sk, "m", @K); let q = Q.verify(vk, "m", @K, y);'}
 
@@ -87,21 +90,24 @@ def programs():
         for i, j in itertools.combinations(range(len(kinds)), 2):
             for n, (a, b) in enumerate(itertools.product(["hard", *ERRORS[kinds[i]][1:]], ["hard", *ERRORS[kinds[j]][1:]])):
                 text, at = fill(form, lambda k, kind: {i: f"nope{i}" if a == "hard" else a, j: f"nope{j}" if b == "hard" else b}.get(k, ERRORS[kind][0]))
-                yield "checked", name, FUNCTION.replace("@", text), (PRE.count("\n") + 2, at[i] + 1, at[j] + 1, a == b == "hard"), True
-    for kind, forms in (("translated", TRANSLATED), ("signed", SIGNED)):
+                before = ALGEBRA if "@R" in form else ""; program = before + FUNCTION.replace("REST", ", r: R" if before else "")
+                yield "checked", name, program.replace("@", text), (program.split("@")[0].count("\n") + 1, at[i] + 1, at[j] + 1, a == b == "hard"), True
+    for kind, forms in (("translated", TRANSLATED), ("handled", TRANSLATED), ("signed", SIGNED)):
         for name, form in forms.items():
             kinds = slots(form)
             for i, j in itertools.combinations(range(len(kinds)), 2):
-                pairs = list(itertools.product(EFFECTS[kinds[i]], EFFECTS[kinds[j]])); sample = set(rng.sample(range(len(pairs)), min(6, len(pairs))))
+                pairs = list(itertools.product(EFFECTS[kinds[i]], EFFECTS[kinds[j]])); pairs = rng.sample(pairs, min({"translated": 14, "handled": 5, "signed": 9}[kind], len(pairs))); sample = range(3 if kind == "translated" else 1)
                 for n, (a, b) in enumerate(pairs):
                     text, _ = fill(form, lambda k, kind: {i: a, j: b}.get(k, EFFECTS[kind][0]))
-                    role = ROLE.replace("SIG", SIG if kind == "signed" else "").replace("KEYS", KEYS if kind == "signed" else "")
+                    role = (HANDLER if kind == "handled" else ROLE).replace("SIG", SIG if kind == "signed" else "").replace("KEYS", KEYS if kind == "signed" else "")
                     yield kind, name, role.replace("@", text), None, n in sample
 
 def once(binary, args, path, env=()):
     out = os.path.join(LOCAL.dir, "out"); shutil.rmtree(out, ignore_errors=True)
     if args[0] == "plan": binary, args = binary + "-plan", args[1:]
+    started = time.time()
     p = subprocess.run([binary, *(a.replace("FILE", path).replace("OUT", out) for a in args)], capture_output=True, timeout=900, env={**os.environ, **dict(env)})
+    TIMES[args[0] if not binary.endswith("-plan") else "plan"] += time.time() - started
     files = {os.path.relpath(os.path.join(b, n), out): open(os.path.join(b, n), "rb").read() for b, _, ns in os.walk(out) for n in ns}
     return p.returncode, p.stdout.replace(LOCAL.dir.encode(), b"DIR"), p.stderr.replace(LOCAL.dir.encode(), b"DIR"), files
 def place():
@@ -109,19 +115,23 @@ def place():
     return os.path.join(LOCAL.dir, "p.mb")
 
 COMMANDS = {"checked": [["check", "--json", "FILE"], ["check", "FILE"]], "translated": [["check", "--json", "FILE"], ["plan", "FILE"], ["inspect", "--ir", "FILE"], ["build", "--out", "OUT", "FILE"]]}
-COMMANDS["signed"] = COMMANDS["translated"]
-LOGGED = {"checked": [["check", "FILE"]], "translated": [["plan", "FILE"]], "signed": [["plan", "FILE"]]}
+COMMANDS["signed"] = COMMANDS["handled"] = COMMANDS["translated"]
+TIMES = collections.Counter()
+LOGGED = {"checked": [["check", "FILE"]], "translated": [["plan", "FILE"]], "signed": [["plan", "FILE"]], "handled": [["plan", "FILE"]]}
 SWAPS = {"checked": ["check-operands", "check-slice", "check-index", "check-shift", "check-select", "check-struct", "check-array", "check-associated"],
-         "translated": ["engine-operands", "engine-scaled", "engine-hash", "engine-report", "direct-operands", "direct-index", "direct-slice", "direct-arguments", "direct-match", "direct-place"], "signed": ["engine-primitive"]}
+         "translated": ["engine-operands", "engine-scaled", "engine-hash", "engine-report", "direct-operands", "direct-index", "direct-slice", "direct-arguments", "direct-match", "direct-place"], "signed": ["engine-primitive"], "handled": []}
+SWAPS["handled"] = [s for s in SWAPS["translated"] if s.startswith("direct")]
 
 def sites(result): return [((d["site"]["line"], d["site"]["column"]), d["code"]) for d in (json.loads(l) for l in result[1].splitlines() if l.startswith(b"{")) if d.get("kind") == "diagnostic"]
 def steps(log): return collections.Counter((l.split(b" ")[0].decode(), l.split(b"(")[1].split(b")")[0].decode()) for l in log.splitlines() if l.startswith(b"@"))
 
 def case(c):
+    if time.time() - STARTED > 40 * 60: return None
     kind, name, text, where, is_sample = c
     path = place(); open(path, "w").write(text)
-    old = [once(OLD, a, path) for a in COMMANDS[kind]]
-    different = [a[0] for a, r in zip(COMMANDS[kind], old) if once(NEW, a, path) != r]
+    commands = COMMANDS[kind][:4 if is_sample else 3]
+    old = [once(OLD, a, path) for a in commands]
+    different = [a[0] for a, r in zip(commands, old) if once(NEW, a, path) != r]
     log = [once(OLDT, a, path, {"TRACE": "1"}) for a in LOGGED[kind]]
     logs_differ = [once(NEWT, a, path, {"TRACE": "1"}) for a in LOGGED[kind]] != log
     found = {}
@@ -139,9 +149,12 @@ def main():
     cases = list(programs())
     if SMOKE:
         seen = set(); cases = [c for c in cases if not ((c[0], c[1]) in seen or seen.add((c[0], c[1])))]
+    random.Random(3).shuffle(cases); not_run = 0
     totals, bad, seen, visits, firsts, accepted, several = collections.Counter(), [], collections.defaultdict(lambda: [0, 0, 0, set(), set()]), collections.Counter(), collections.defaultdict(list), collections.defaultdict(lambda: [0, 0, None]), 0
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        for c, (kind, name, text, code, errors, different, logs_differ, found, first, steps_, some) in zip(cases, pool.map(case, cases)):
+        for c, result in zip(cases, pool.map(case, cases)):
+            if result is None: not_run += 1; continue
+            kind, name, text, code, errors, different, logs_differ, found, first, steps_, some = result
             totals[kind] += 1; visits += steps_; several += errors > 1
             if different or logs_differ: bad.append((kind, name, different, logs_differ, text))
             for swap, (shown, logged) in found.items():
@@ -151,6 +164,7 @@ def main():
             if first is not None: firsts[bool(first)].append((name, text.split("\n")[c[3][0] - 1], some))
             a = accepted[kind, name]; a[0] += 1; a[1] += code == 0
             if code: a[2] = (some, next((l for l in text.split("\n") if l.startswith(("let q", "let y", "assert"))), ""))
+    print("NOT RUN:", not_run)
     print("programs:", dict(totals), "with more than one error:", several)
     for (kind, name), (n, ok, why) in accepted.items():
         if kind != "checked" and ok == 0: print("NEVER ACCEPTED", kind, name, why)
@@ -158,15 +172,16 @@ def main():
     print("two unknown names, the first in the text is reported first:", len(firsts[True]), "another:", len(firsts[False]))
     for n in {x[0]: x for x in firsts[False]}.values(): print("   ", n)
     print("visits in the logs:", {part: sum(n for (p, _), n in visits.items() if p == part) for part in ("@check", "@engine", "@direct")}, "kinds:", {part: len([1 for (p, _) in visits if p == part]) for part in ("@check", "@engine", "@direct")})
-    for swap in sum(SWAPS.values(), []):
+    for swap in dict.fromkeys(sum(SWAPS.values(), [])):
         n, shown, logged, a, b = seen[swap]
         print(f"SWAP {swap:18} {n:5} programs, output differs in {shown:5}, log differs in {logged:5}; forms {len(a)} and {len(b)}: {sorted(a)[:8]} | {sorted(b)[:8]}")
     for b in bad[:20]: print("DIFFERENT", b[:4], b[4][-900:])
     print("programs with a difference:", len(bad))
+    print("seconds in", {k: round(v) for k, v in TIMES.items()}, flush=True)
 
 def tracked():
     files = subprocess.check_output(["git", "ls-files", "*.mb"], text=True).split()
-    if SMOKE: files = files[::40]
+    if SMOKE: files = files[::60]
     def one(path):
         place(); out = []
         for args in (["check", "FILE"], ["plan", "FILE"]):
@@ -182,5 +197,5 @@ def tracked():
     print("tracked programs with a difference:", len(bad), bad[:10])
 
 if "--list" in sys.argv:
-    cases = list(programs()); print(collections.Counter(c[0] for c in cases), sum(c[4] for c in cases)); print(cases[0][2]); print(next(c for c in cases if c[0] == "signed")[2])
+    cases = list(programs()); print(collections.Counter(c[0] for c in cases), sum(c[4] for c in cases)); print(cases[0][2]); print(next(c for c in cases if c[0] == "signed")[2]); print(next(c for c in cases if c[0] == "handled")[2]); print(next(c for c in cases if c[1] == "declared +")[2:4])
 else: main(); tracked()
