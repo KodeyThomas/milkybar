@@ -1,8 +1,10 @@
 mod cases;
+mod open;
+mod shape;
 mod trace;
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, ErrorKind, Write as _};
+use std::io::{BufWriter, ErrorKind, Read as _, Write as _};
 use std::path::Path;
 use std::process::{self, Command};
 
@@ -22,7 +24,7 @@ use crate::options::{fail, faults};
 use crate::root::{logical_root, module_text};
 use crate::scan::{Found, Search, Subject as Scanned};
 use crate::unified::{not_analysed, plain_check};
-use crate::viewer;
+use crate::viewer::{self, Origin};
 
 use cases::{Subject, changed};
 use trace::Trace;
@@ -62,26 +64,72 @@ pub fn main(args: &Args) -> ! {
         secrets: allows_secrets || out.is_none(),
     };
     let stop = |message: String| -> ! { fail(&message, 1) };
-    let trace = record(Path::new(source), &options).unwrap_or_else(|message| stop(message));
+    let input = read(source).unwrap_or_else(|message| stop(message));
+    let text = match input {
+        Input::Protocol(text) => text,
+        Input::Trace(trace) => {
+            if let Some((flag, _)) = args.flags().next() {
+                refuse(&format!(
+                    "`{flag}` needs a protocol, and {source} is a recorded trace"
+                ));
+            }
+            open::check(&trace)
+                .map_err(|why| format!("cannot open {source}: {why}"))
+                .and_then(|()| launch(trace.trim().as_bytes(), Origin::File))
+                .unwrap_or_else(|message| stop(message));
+            process::exit(0)
+        }
+    };
+    let trace = record(Path::new(source), &text, &options).unwrap_or_else(|message| stop(message));
     if let Some(out) = out {
         export(out, trace.as_bytes(), allows_secrets).unwrap_or_else(|message| stop(message));
         println!("wrote {out}");
     } else {
-        launch(trace.as_bytes()).unwrap_or_else(|message| stop(message));
+        launch(trace.as_bytes(), Origin::Run).unwrap_or_else(|message| stop(message));
     }
     process::exit(0)
 }
 
-/// Runs the protocol in `path` and the attacks that a scan finds, and returns the trace. Without
+enum Input {
+    Protocol(String),
+    Trace(String),
+}
+
+/// Reads a protocol, or a trace of at most `MAX_BYTES`. What it starts with tells them apart.
+fn read(path: &str) -> Result<Input, String> {
+    let failed = |e: std::io::Error| format!("failed to read {path}: {e}");
+    let mut file = File::open(path).map_err(failed)?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    let is_trace = open::is_trace(&bytes);
+    if !is_trace {
+        file.read_to_end(&mut bytes).map_err(failed)?;
+    } else if bytes.len() > MAX_BYTES {
+        return Err(format!(
+            "cannot open {path}: it is too large, and at most {MAX_BYTES} bytes are allowed"
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("failed to read {path}: stream did not contain valid UTF-8"))?;
+    Ok(if is_trace {
+        Input::Trace(text)
+    } else {
+        Input::Protocol(text)
+    })
+}
+
+/// Runs the protocol `text` of `path` and the attacks that a scan finds, and returns the trace. Without
 /// the secrets it holds no value but those that the untouched run sent. Diagnostics go to stderr.
-fn record(path: &Path, options: &Options) -> Result<String, String> {
+fn record(path: &Path, text: &str, options: &Options) -> Result<String, String> {
     let shown = path.display();
     let failed = |why: &str| format!("cannot record {shown}: {why}");
-    let text = fs::read_to_string(path).map_err(|e| format!("failed to read {shown}: {e}"))?;
     let root = logical_root(shown.to_string());
     let profile = Profile::default_profile();
     let loaded = preview::check_within(&root, profile.max_integer_bits(), |module| {
-        module_text(&root, &text, module)
+        module_text(&root, text, module)
     });
     let (program, findings) = plain_check(&root, loaded);
     let sources = (program.as_ref()).map_or_else(|sources| sources, Program::sources);
@@ -130,7 +178,7 @@ fn record(path: &Path, options: &Options) -> Result<String, String> {
     let compile = |profile: &Profile| program.for_replay(profile);
     let scanned = Scanned {
         path: &root,
-        source: &text,
+        source: text,
         protocol: &plan.engine_input,
         errors: Vec::new(),
         unsupported: not_analysed(plan, program.sources()),
@@ -234,7 +282,7 @@ fn create_private(path: &Path) -> std::io::Result<File> {
     Ok(file)
 }
 
-fn launch(trace: &[u8]) -> Result<(), String> {
+fn launch(trace: &[u8], from: Origin) -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("milkybar-{:016x}", OsRng.next_u64()));
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -246,7 +294,7 @@ fn launch(trace: &[u8]) -> Result<(), String> {
         .create(&dir)
         .map_err(|e| format!("cannot create debugger directory {}: {e}", dir.display()))?;
     let page = dir.join("debugger.html");
-    if let Err(e) = write_page(&dir, &page, trace) {
+    if let Err(e) = write_page(&dir, &page, trace, from) {
         let _ = fs::remove_dir_all(&dir);
         return Err(format!("cannot write debugger page: {e}"));
     }
@@ -276,10 +324,10 @@ fn launch(trace: &[u8]) -> Result<(), String> {
     }
 }
 
-fn write_page(dir: &Path, page: &Path, trace: &[u8]) -> std::io::Result<()> {
+fn write_page(dir: &Path, page: &Path, trace: &[u8], from: Origin) -> std::io::Result<()> {
     is_private(dir, DIR_MODE)?;
     let mut html = BufWriter::new(create_private(page)?);
-    viewer::write(&mut html, trace)?;
+    viewer::write(&mut html, trace, from)?;
     html.flush()
 }
 

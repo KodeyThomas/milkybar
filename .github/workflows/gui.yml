@@ -51,8 +51,13 @@ jobs:
           cache: npm
           cache-dependency-path: gui/package-lock.json
       - run: cargo build --release --locked -p milkybar-cli
-      - run: cargo test --release --locked -p milkybar-cli --test debug_cli
+      - run: cargo test --release --locked -p milkybar-cli --test debug_cli --test debug_open_cli
       - run: gui/browser/record.sh target/release/milkybar target/pages examples/goals/schnorr.mb examples/primitives/signed_dh.mb examples/docs/dh_mac_hash.mb examples/goals/musig_2of2.mb examples/goals/diffie_hellman.mb
+      - name: Open exports with and without secrets
+        run: |
+          target/release/milkybar debug examples/goals/schnorr.mb --out target/schnorr_left_out.json
+          target/release/milkybar debug examples/goals/schnorr.mb --out target/schnorr_secrets.json --dangerously-allow-secrets
+          gui/browser/record.sh target/release/milkybar target/pages target/schnorr_left_out.json target/schnorr_secrets.json
       - uses: actions/upload-artifact@v7
         with:
           name: debugger-pages

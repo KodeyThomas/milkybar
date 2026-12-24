@@ -87,9 +87,8 @@ impl Json {
 
     fn read(text: &str, any: bool) -> Result<Self, String> {
         let mut parser = Parser {
-            bytes: text.as_bytes(),
-            pos: 0,
             any,
+            ..Parser::any(text)
         };
         let value = parser.value(0)?;
         parser.ws();
@@ -183,13 +182,29 @@ impl fmt::Display for Json {
 const MAX_DEPTH: usize = 16;
 const MAX_ANY_DEPTH: usize = 128;
 
-struct Parser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+pub(crate) struct Parser<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) pos: usize,
     any: bool,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    /// Reads what `Json::parse_any` does.
+    pub(crate) fn any(text: &'a str) -> Self {
+        Self {
+            bytes: text.as_bytes(),
+            pos: 0,
+            any: true,
+        }
+    }
+
+    pub(crate) fn take(&mut self, literal: &str) -> bool {
+        self.ws();
+        let found = self.bytes[self.pos..].starts_with(literal.as_bytes());
+        self.pos += if found { literal.len() } else { 0 };
+        found
+    }
+
     fn ws(&mut self) {
         while self
             .bytes
@@ -200,12 +215,12 @@ impl Parser<'_> {
         }
     }
 
-    fn peek(&mut self) -> Option<u8> {
+    pub(crate) fn peek(&mut self) -> Option<u8> {
         self.ws();
         self.bytes.get(self.pos).copied()
     }
 
-    fn err<T>(&self, what: &str) -> Result<T, String> {
+    pub(crate) fn err<T>(&self, what: &str) -> Result<T, String> {
         Err(format!("expected {what} at byte {}", self.pos))
     }
 
@@ -216,7 +231,7 @@ impl Parser<'_> {
         match self.peek() {
             Some(b'{') => {
                 let mut map = BTreeMap::new();
-                for (key, value) in self.seq(b'}', depth, |p, d| {
+                for (key, value) in self.seq(b'}', depth, |p, d| -> Result<_, String> {
                     let key = p.string()?;
                     if p.peek() != Some(b':') {
                         return p.err("`:`");
@@ -311,12 +326,12 @@ impl Parser<'_> {
         char::REPLACEMENT_CHARACTER
     }
 
-    fn seq<T>(
+    pub(crate) fn seq<T, E: From<String>>(
         &mut self,
         close: u8,
         depth: usize,
-        mut item: impl FnMut(&mut Self, usize) -> Result<T, String>,
-    ) -> Result<Vec<T>, String> {
+        mut item: impl FnMut(&mut Self, usize) -> Result<T, E>,
+    ) -> Result<Vec<T>, E> {
         self.pos += 1;
         let mut items = Vec::new();
         if self.peek() == Some(close) {
@@ -331,12 +346,12 @@ impl Parser<'_> {
                     self.pos += 1;
                     return Ok(items);
                 }
-                _ => return self.err(&format!("`,` or `{}`", close as char)),
+                _ => return Ok(self.err(&format!("`,` or `{}`", close as char))?),
             }
         }
     }
 
-    fn string(&mut self) -> Result<String, String> {
+    pub(crate) fn string(&mut self) -> Result<String, String> {
         if self.peek() != Some(b'"') {
             return self.err("a string");
         }
