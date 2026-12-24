@@ -1,0 +1,32 @@
+name: Scratch debug main
+
+on:
+  push:
+    branches: [scratch/r7-debug-main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - run: time cargo build --workspace --locked --tests
+      - env:
+          FILTER: '(binary_id(milkybar-cli::nesting) & (test(=a_condition_nests_to_the_limit) | test(=a_value_nests_to_the_limit_in_a_function) | test(=a_value_nests_to_the_limit_in_a_protocol))) | (binary_id(milkybar-cli::frontend_smoke) & (test(=trees_at_the_depth_limit_pass_later_stages))) | (binary_id(milkybar-lang) & (test(=preview::parse::types::tests::kept::every_fixed_text_reads_as_kept_from_the_legacy_parser) | test(=preview::parse::types::tests::nesting_has_a_limit_in_every_part_of_a_type))) | (binary_id(milkybar-lang::generics) & (test(=a_generic_call_nests_without_repeating_its_operands))) | (binary_id(milkybar-lang::preview_syntax) & (test(=an_expression_nests_to_the_limit_in_every_place))) | (binary_id(milkybar-proto::expansion) & (test(=a_value_at_the_nesting_limit_passes_every_later_stage))) | (binary_id(milkybar-proto::typed) & (test(=a_message_without_a_bounded_layout_is_refused))) | (binary_id(milkybar-source) & (test(=scan::tests::malformed_expressions_report_one_diagnostic))) | (binary_id(milkybar-core) & test(=attack::interleave_tests::backward_copies_schedule_sequentially)) | binary_id(milkybar-lang::deep_types) | binary_id(milkybar-lang::check_time) | binary_id(milkybar-cli::nesting)'
+        run: |
+          ulimit -s 8192 && ulimit -s
+          time cargo nextest run --config-file .config/scratch-debug.toml --status-level all --workspace --locked --no-fail-fast --color never -E "$FILTER"
+  frames:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb
+      - run: chmod +x .scratch-stack/limited.sh && cargo build --locked -p milkybar-cli
+      - run: python3 .scratch-stack/stack.py
