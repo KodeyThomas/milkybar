@@ -1,0 +1,21 @@
+name: WebKit trace
+on:
+  push:
+    branches: [gui/webkit-trace]
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: gui/.nvmrc
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install --with-deps webkit
+      - run: npx playwright test code.spec.ts --project webkit -g "100,000" || true
+      - run: nproc; npx playwright test trace.spec.ts --project webkit
