@@ -38,10 +38,10 @@ const FORMS: [(&str, &str, usize); 10] = [
 
 type Errors = Vec<(&'static str, String)>;
 
-/// The result of `run`, which has to come within `LIMIT`. The stack is large enough for a debug build.
+/// The result of `run` on the stack of a main thread, which has to come within `LIMIT`.
 fn in_time<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
     let (send, receive) = mpsc::channel();
-    let thread = thread::Builder::new().stack_size(64 << 20);
+    let thread = thread::Builder::new().stack_size(8 << 20);
     thread.spawn(move || send.send(run())).unwrap();
     receive.recv_timeout(LIMIT).expect("the check finishes")
 }
