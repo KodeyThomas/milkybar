@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<style>
+.g { fill: #eeeffa; }
+.i { stroke: #171a3a; }
+.n { fill: #eeeffa; stroke: #171a3a; }
+.a { stroke: #d0312d; }
+@media (prefers-color-scheme: dark) {
+  .g { fill: #14162b; }
+  .i { stroke: #f1f2fa; }
+  .n { fill: #14162b; stroke: #f1f2fa; }
+  .a { stroke: #ff6b5e; }
+}
+</style>
+<rect class="g" width="32" height="32" rx="7"/>
+<path class="i" d="M3 16h9" fill="none" stroke-width="4"/>
+<path class="a" d="M20 16h9" fill="none" stroke-width="4"/>
+<rect class="n" x="11" y="11" width="10" height="10" stroke-width="3"/>
+</svg>
