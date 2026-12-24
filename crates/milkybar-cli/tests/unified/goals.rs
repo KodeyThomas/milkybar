@@ -1,5 +1,6 @@
 use std::fs;
 
+use super::builds::alter;
 use super::common::text;
 use super::json::Json;
 use super::{ANALYSIS, TRANSCRIPT, Workspace, notice};
@@ -120,6 +121,43 @@ fn a_run_of_a_build_names_the_recorded_goals_without_the_source() {
         let stream = ws.stream(&format!("run {dir}"));
         assert_eq!(stream.unchecked_goals, RECORDED);
         assert_eq!(stream.help.as_deref(), Some(NO_SOURCE));
+    }
+}
+
+/// Anybody can make a build whose digests match.
+#[test]
+fn a_build_with_a_goal_that_its_protocol_cannot_have_is_refused() {
+    let ws = Workspace::new("goals-forged");
+    ws.write("p.mb", REVEALED);
+    ws.passes("build p.mb --out o");
+    let record = |role: &str, var: &str| {
+        let _ = fs::remove_dir_all(ws.0.join("copy"));
+        ws.copy_selected("o/Revealed", "copy");
+        alter(&ws, "copy", "Revealed.manifest.json", |fields| {
+            let goal = Json::obj([
+                ("kind", "secrecy".into()),
+                ("roles", Json::from_iter([role])),
+                ("vars", Json::from_iter([var])),
+                ("injective", Json::Bool(false)),
+                ("forward", Json::Bool(false)),
+                ("line", 6.into()),
+            ]);
+            fields.insert("goals".into(), Json::Arr(vec![goal]));
+        });
+    };
+    record("B", "x");
+    assert_eq!(ws.stream("run copy").unchecked_goals, ["secrecy B.x"]);
+    for (role, var) in [
+        ("A", "x\nverify: passed"),
+        ("A", "x\u{1b}[2K"),
+        ("A", "x HOLDS"),
+        ("A", "1x"),
+        ("A", ""),
+        ("A\n", "x"),
+        ("C", "x"),
+    ] {
+        record(role, var);
+        ws.assert_unsupported_build("copy", "one of the `goals` is not supported");
     }
 }
 

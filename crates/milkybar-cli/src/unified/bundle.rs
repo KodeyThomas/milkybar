@@ -23,6 +23,7 @@ use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
 
 use super::events;
+use super::project::is_identifier;
 use super::report::Status;
 use super::scan::described;
 use super::session::{Entries, Entry as RunEntry, Runnable};
@@ -501,8 +502,11 @@ fn read_goals(nested: &Json) -> Result<Vec<String>, Invalid> {
             "this `threat` is not supported in a unified build".into(),
         ));
     }
+    let roles = nested.get("roles")?.arr()?.iter();
+    let roles = roles.map(|role| role.get("name")?.str());
+    let roles = roles.collect::<Result<Vec<_>, String>>()?;
     let goals = nested.get("goals")?.arr()?.iter().map(|goal| {
-        let known = recorded_goal(goal).ok().flatten();
+        let known = recorded_goal(goal, &roles).ok().flatten();
         known.ok_or_else(|| {
             unsupported("one of the `goals` is not supported in a unified build".into())
         })
@@ -534,8 +538,9 @@ fn is_known_threat(threat: &Json) -> Result<bool, String> {
     })
 }
 
-/// What a recorded goal says, or none if it is of an unknown form.
-fn recorded_goal(goal: &Json) -> Result<Option<String>, String> {
+/// What a recorded goal says. There is none for an unknown form, or for names that a protocol with
+/// the `declared` roles cannot have.
+fn recorded_goal(goal: &Json, declared: &[&str]) -> Result<Option<String>, String> {
     let names = |key| -> Result<Vec<Name>, String> {
         let names = goal.get(key)?.arr()?.iter().map(|name| {
             Ok(Name {
@@ -550,6 +555,11 @@ fn recorded_goal(goal: &Json) -> Result<Option<String>, String> {
         value: value.clone(),
     };
     let (roles, vars) = (names("roles")?, names("vars")?);
+    let is_name = |name: &Name| is_identifier(&name.text);
+    let is_role = |name: &Name| declared.contains(&name.text.as_str());
+    if !(roles.iter().all(is_role) && roles.iter().chain(&vars).all(is_name)) {
+        return Ok(None);
+    }
     let forward = flag(goal, "forward")?;
     let claim: Claim = match (goal.get("kind")?.str()?, &roles[..], &vars[..]) {
         ("secrecy", [role], [value]) => Claim::Secrecy {

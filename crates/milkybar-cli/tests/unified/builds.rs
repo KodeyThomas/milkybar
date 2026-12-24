@@ -281,7 +281,7 @@ protocol P {
 }
 
 /// Changes one file of a copied build and every digest that depends on it.
-fn alter(
+pub fn alter(
     ws: &Workspace,
     build: &str,
     file: &str,
