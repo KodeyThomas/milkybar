@@ -16,6 +16,7 @@ use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind, WITHOUT_PROTOCOL};
 use crate::layout::{
     Layout, MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, ceil_words, encode_int, pack_bytes,
+    struct_words,
 };
 use crate::runtime;
 use crate::{
@@ -172,6 +173,7 @@ impl FunctionSig {
 
 struct LowerContext<'a> {
     program: &'a ir::Program,
+    layout: Layout<'a>,
     functions: &'a HashMap<String, usize>,
     signatures: &'a [Option<FunctionSig>],
     prims: Precompiles,
@@ -213,12 +215,14 @@ pub(crate) fn lower(
             .find(|(source, ..)| *source == source_index)
             .map(|(.., plan)| plan)
     };
+    let words = struct_words(program);
+    let layout = Layout::of(program, &words);
     let mut signatures: Vec<Option<FunctionSig>> = Vec::with_capacity(reachable.len());
     for &source_index in reachable {
         signatures.push(match entry_plan(source_index) {
             Some(_) => None,
             None => Some(
-                FunctionSig::internal(&program.funcs[source_index], Layout::of(program))
+                FunctionSig::internal(&program.funcs[source_index], layout)
                     .map_err(|error| vec![error])?,
             ),
         });
@@ -226,6 +230,7 @@ pub(crate) fn lower(
 
     let ctx = LowerContext {
         program,
+        layout,
         functions: &name_to_vm,
         signatures: &signatures,
         prims,
@@ -369,6 +374,7 @@ fn lower_function(
     );
     emitter.ret = sig.ret;
     emitter.prims = ctx.prims;
+    emitter.layout = ctx.layout;
     if emitter.needs_heap(&sig.params, &func.body) {
         emitter.start_heap(sig.fflags & FuncMeta::MARGS != 0, func.span)?;
     }
@@ -416,6 +422,7 @@ fn lower_entry_function(
     );
     emitter.ret = RetConv::entry_ret(&plan.result);
     emitter.prims = ctx.prims;
+    emitter.layout = ctx.layout;
     if emitter.needs_heap(&[], &func.body) {
         emitter.start_heap(false, func.span)?;
     }
@@ -596,6 +603,7 @@ struct FuncEmitter<'a> {
     asserts: u64,
     ret: RetConv,
     prims: Precompiles,
+    layout: Layout<'a>,
     overflow_traps: Vec<(String, Span)>,
     heap: bool,
     heap_base_pushes: Vec<(usize, u32)>,
@@ -646,6 +654,7 @@ impl<'a> FuncEmitter<'a> {
             asserts: 0,
             ret: RetConv::Unit,
             prims: Precompiles::default(),
+            layout: Layout::default(),
             overflow_traps: Vec::new(),
             heap: false,
             heap_base_pushes: Vec::new(),
@@ -1523,7 +1532,7 @@ impl<'a> FuncEmitter<'a> {
                 id, fields, span, ..
             } => {
                 for (field, _, value) in fields {
-                    let Some((offset, ty)) = self.layout().field(*id, *field) else {
+                    let Some((offset, ty)) = self.layout.field(*id, *field) else {
                         return Err(unsupported(*span, "struct literal"));
                     };
                     self.write_part(base + offset, value, ty)?;
@@ -1638,7 +1647,7 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn lower_arm(&mut self, id: usize, base: u64, arm: &ir::Arm) -> Result<(), LowerError> {
-        let layout = self.layout();
+        let layout = self.layout;
         self.record(arm.value.span());
         self.push_scope();
         let payload = layout.structs[id].variants[arm.variant].fields.clone();
@@ -2250,16 +2259,12 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    fn layout(&self) -> Layout<'a> {
-        Layout::of(self.program())
-    }
-
     fn is_scalar(&self, ty: &Type) -> bool {
-        self.layout().is_scalar(ty)
+        self.layout.is_scalar(ty)
     }
 
     fn words(&self, ty: &Type) -> Option<u64> {
-        self.layout().aggregate_words(ty)
+        self.layout.aggregate_words(ty)
     }
 
     fn stride(&self, ty: &Type) -> u64 {
@@ -2304,7 +2309,7 @@ impl<'a> FuncEmitter<'a> {
             }
             (ir::ConstValue::Struct(_, items), Type::Struct(id)) => {
                 for (field, item) in items.iter().enumerate() {
-                    let Some((offset, ty)) = self.layout().field(*id, field) else {
+                    let Some((offset, ty)) = self.layout.field(*id, field) else {
                         return Err(unsupported(span, "constant struct"));
                     };
                     self.store_const(item, ty, dst + offset, span)?;
@@ -2328,7 +2333,7 @@ impl<'a> FuncEmitter<'a> {
         span: Span,
     ) -> Result<Type, LowerError> {
         let layout = match base_ty {
-            Type::Struct(id) => self.layout().field(*id, field),
+            Type::Struct(id) => self.layout.field(*id, field),
             _ => None,
         };
         let Some((offset, ty)) = layout else {
@@ -3043,7 +3048,7 @@ impl<'a> FuncEmitter<'a> {
             _ => None,
         };
         let v_ty = match id {
-            Some(id) => self.layout().field(id, 1).map(|(_, t)| t.clone()),
+            Some(id) => self.layout.field(id, 1).map(|(_, t)| t.clone()),
             None => Some(ty.clone()),
         };
         let Some(Type::U(bits)) = v_ty else {
@@ -3056,7 +3061,7 @@ impl<'a> FuncEmitter<'a> {
         match (id, f.op) {
             (Some(id), _) => {
                 let base = self.alloc_words(self.words(ty).unwrap_or(0), span)?;
-                let slots = [0, 1].map(|i| self.layout().field(id, i).map(|(o, _)| o));
+                let slots = [0, 1].map(|i| self.layout.field(id, i).map(|(o, _)| o));
                 let [Some(ok), Some(v)] = slots else {
                     return Err(unsupported(span, "`Checked` struct"));
                 };
@@ -3257,7 +3262,8 @@ fn entry() -> u8 { return 0u8; }
 ";
         let loaded = preview::check("main.mb", |_| Some(source.to_string()));
         let program = loaded.checked.expect("the source checks").program;
-        let layout = Layout::of(&program);
+        let words = struct_words(&program);
+        let layout = Layout::of(&program, &words);
         let func = |name: &str| {
             program
                 .funcs

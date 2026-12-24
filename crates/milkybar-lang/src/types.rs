@@ -423,6 +423,30 @@ impl<N> StructDef<N> {
     }
 }
 
+/// The structures of a checked program, each after those that it holds.
+pub fn inside_out<N>(structs: &[StructDef<N>]) -> Vec<usize> {
+    let mut order = Vec::with_capacity(structs.len());
+    let mut is_listed = vec![false; structs.len()];
+    let mut open: Vec<usize> = (0..structs.len()).rev().collect();
+    while let Some(&id) = open.last() {
+        let waiting = open.len();
+        if !is_listed[id] {
+            let held = structs[id].fields.iter().map(|(_, ty)| ty.innermost());
+            open.extend(held.filter_map(|ty| match ty {
+                Type::Struct(held) if !is_listed[*held] => Some(*held),
+                _ => None,
+            }));
+        }
+        if open.len() == waiting {
+            open.pop();
+            if !std::mem::replace(&mut is_listed[id], true) {
+                order.push(id);
+            }
+        }
+    }
+    order
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ByteOrder {
     #[default]
