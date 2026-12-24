@@ -110,6 +110,9 @@ impl<'a> Trace<'a> {
         let runs = runs.map(|(id, run)| self.run(run, id == 0));
         let mut fields = vec![
             ("version", VERSION.into()),
+            ("codes", Json::Arr(Vec::new())),
+            ("paths", Json::Arr(Vec::new())),
+            ("missing", "nothing".into()),
             ("secrets", Json::Bool(self.secrets)),
             ("protocol", name(&self.subject.direct.protocol)?),
             ("roles", roles.collect::<Result<_, _>>()?),
@@ -473,6 +476,12 @@ impl<'a> Trace<'a> {
                 ),
                 ("checks", self.results(run, session)),
                 (
+                    "sides",
+                    (self.subject.assertions.iter())
+                        .map(|_| Json::Null)
+                        .collect(),
+                ),
+                (
                     "verify",
                     or_null(session.verify.map(|verify| self.verify(verify))),
                 ),
@@ -580,6 +589,8 @@ impl<'a> Trace<'a> {
             ("receives", nums(transition.map_or(&[], |t| &t.receives))),
             ("sends", nums(&sends)),
             ("binds", binds),
+            ("computed", Json::Null),
+            ("detail", Json::Null),
         ]))
     }
 

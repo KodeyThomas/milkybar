@@ -22,6 +22,7 @@ pub enum Failure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub symbol: String,
+    pub args: Vec<Vec<u8>>,
     pub instructions: u64,
     /// The assertions that it came to, by their index.
     pub reached: Vec<usize>,
@@ -68,10 +69,11 @@ impl Calls {
         }
     }
 
-    pub fn begin(&mut self, symbol: &str) {
+    pub fn begin(&mut self, symbol: &str, args: &[&[u8]]) {
         self.current = self.entries[symbol];
         self.calls.push(Call {
             symbol: symbol.to_string(),
+            args: args.iter().map(|arg| arg.to_vec()).collect(),
             instructions: 0,
             reached: Vec::new(),
             last: None,
@@ -166,7 +168,7 @@ pub fn record<B: AsRef<[u8]>>(
             let reason = format!("the session runs more than {MAX_ENTRIES} entries");
             return Err(Stop::Fault(reason));
         }
-        calls.begin(symbol);
+        calls.begin(symbol, args);
         let result = vm.attempt_observed(symbol, args, &mut calls);
         let (result, outcome) = match result {
             Ok(out) => (Ok(out.clone()), Ok(out)),
