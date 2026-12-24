@@ -73,15 +73,38 @@ impl<'a> Layout<'a> {
     }
 
     fn flat_words(self, ty: &Type) -> Option<u64> {
-        match ty {
-            Type::Struct(id) => (self.structs.get(*id)?.fields.iter())
-                .try_fold(0u64, |sum, (_, field)| {
-                    sum.checked_add(self.flat_words(field)?)
-                }),
-            Type::Array(elem, len) => self.flat_words(elem)?.checked_mul(*len),
-            _ if self.is_scalar(ty) => Some(1),
-            _ => self.wide_words(ty),
+        enum Next<'a> {
+            Type(&'a Type),
+            /// The end of the element of an array of this length.
+            Elements(u64),
         }
+        if self.is_scalar(ty) {
+            return Some(1);
+        }
+        let mut words = 0u64;
+        let mut around = Vec::new();
+        let mut open = vec![Next::Type(ty)];
+        while let Some(next) = open.pop() {
+            let more = match next {
+                Next::Elements(len) => {
+                    std::mem::replace(&mut words, around.pop()?).checked_mul(len)?
+                }
+                Next::Type(Type::Struct(id)) => {
+                    let fields = self.structs.get(*id)?.fields.iter();
+                    open.extend(fields.map(|(_, field)| Next::Type(field)));
+                    0
+                }
+                Next::Type(Type::Array(elem, len)) => {
+                    around.push(std::mem::take(&mut words));
+                    open.extend([Next::Elements(*len), Next::Type(elem)]);
+                    0
+                }
+                Next::Type(ty) if self.is_scalar(ty) => 1,
+                Next::Type(ty) => self.wide_words(ty)?,
+            };
+            words = words.checked_add(more)?;
+        }
+        Some(words)
     }
 
     pub fn aggregate_words(self, ty: &Type) -> Option<u64> {

@@ -722,40 +722,31 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn check_struct_cycles(&mut self) {
-        let n = self.structs.len();
-        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for (i, s) in self.structs.iter().enumerate() {
-            for (_, t) in &s.fields {
-                let mut stack = vec![t.clone()];
-                while let Some(ty) = stack.pop() {
-                    match ty {
-                        Type::Struct(j) => edges[i].push(j),
-                        Type::Array(elem, _) => stack.push(*elem),
-                        _ => {}
-                    }
+        let held = |id: usize| {
+            let fields = self.structs[id].fields.iter();
+            fields.filter_map(|(_, ty)| match ty.innermost() {
+                Type::Struct(held) => Some(*held),
+                _ => None,
+            })
+        };
+        let mut holders = vec![0usize; self.structs.len()];
+        for id in (0..self.structs.len()).flat_map(held) {
+            holders[id] += 1;
+        }
+        // A structure leaves once nothing holds it any more, so only those of a cycle stay, with
+        // what they hold.
+        let mut free: Vec<usize> = (0..holders.len()).filter(|&id| holders[id] == 0).collect();
+        let mut left = 0;
+        while let Some(id) = free.pop() {
+            left += 1;
+            for id in held(id) {
+                holders[id] -= 1;
+                if holders[id] == 0 {
+                    free.push(id);
                 }
             }
         }
-        let mut color = vec![0u8; n];
-        let mut has_cycle = false;
-        fn dfs(v: usize, edges: &[Vec<usize>], color: &mut [u8]) -> bool {
-            color[v] = 1;
-            for &u in &edges[v] {
-                if color[u] == 1 {
-                    return true;
-                }
-                if color[u] == 0 && dfs(u, edges, color) {
-                    return true;
-                }
-            }
-            color[v] = 2;
-            false
-        }
-        for v in 0..n {
-            if color[v] == 0 && dfs(v, &edges, &mut color) {
-                has_cycle = true;
-            }
-        }
+        let has_cycle = left < self.structs.len();
         self.has_type_cycle = has_cycle;
         if has_cycle {
             let names: Vec<String> = self.structs.iter().map(|s| s.name.clone()).collect();
@@ -819,7 +810,7 @@ impl<'a, N: Size> Checker<'a, N> {
             ast::Type::Unit => Some(Type::Unit),
             ast::Type::Array(elem, n) => {
                 let e = self.resolve_element(elem, span)?;
-                Some(Type::Array(Box::new(e), self.length(n)?))
+                Some(Type::array(e, self.length(n)?))
             }
             ast::Type::Checked(inner) => {
                 let inner = self.resolve_type(inner, span)?;
@@ -918,12 +909,11 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn type_str(&self, t: &Type<N>) -> String {
-        match t {
+        t.text(|ty| match ty {
             Type::Struct(id) => self.structs[*id].name.clone(),
             Type::Field(id) => self.fields[*id].name.clone(),
-            Type::Array(elem, n) => format!("[{}; {n}]", self.type_str(elem)),
             other => other.to_string(),
-        }
+        })
     }
 
     fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
@@ -965,8 +955,8 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn list_declarations(&self, ty: &Type<N>, found: &mut Vec<(&'a str, Span)>) {
+        let ty = ty.innermost();
         let declared = match ty {
-            Type::Array(elem, _) => return self.list_declarations(elem, found),
             Type::Field(id) => {
                 let name = &self.fields[*id].name;
                 let decl = self.ast.fields.iter().find(|f| f.name == *name);
@@ -1339,7 +1329,7 @@ impl<'a, N: Size> Checker<'a, N> {
         match ty {
             Type::Wide(int) => {
                 let words = known_width(int)?.words();
-                Some(Type::Array(Box::new(word), words.into()))
+                Some(Type::array(word, words.into()))
             }
             Type::Array(elem, _) if **elem == word => expected
                 .filter(|to| matches!(to, Type::Wide(_)))

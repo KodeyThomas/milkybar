@@ -131,12 +131,11 @@ pub fn pretty_place(p: &ir::Program, place: &ir::Place) -> String {
 }
 
 pub fn pretty_type(p: &ir::Program, t: &Type) -> String {
-    match t {
+    t.text(|ty| match ty {
         Type::Struct(id) => p.structs[*id].name.clone(),
         Type::Field(id) => p.fields[*id].name.clone(),
-        Type::Array(elem, n) => format!("[{}; {n}]", pretty_type(p, elem)),
         other => other.to_string(),
-    }
+    })
 }
 
 pub fn pretty_labelled_type(p: &ir::Program, t: &Type, label: Option<Label>) -> String {

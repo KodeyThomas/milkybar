@@ -90,7 +90,7 @@ fn bound(name: &str, value: Expr, span: Span) -> Stmt {
 fn copying(name: String, len: u64, span: Span) -> FuncDef {
     let byte = Type::U(Bits::B8);
     let index = Type::U(Bits::B64);
-    let ret = Type::Array(Box::new(byte.clone()), len);
+    let ret = Type::array(byte.clone(), len);
     let out = Stmt::Let {
         name: "out".to_string(),
         mutable: true,

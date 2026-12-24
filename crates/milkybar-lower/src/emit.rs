@@ -2067,7 +2067,7 @@ impl<'a> FuncEmitter<'a> {
         } else {
             Bits::B64
         };
-        let array = |n: usize| Type::Array(Box::new(Type::U(bits)), n as u64);
+        let array = |n: usize| Type::array(Type::U(bits), n as u64);
         let valid = self.program().function(name).is_some_and(|f| {
             f.ret == array(layout.output)
                 && f.params.len() == args.len()
@@ -2378,7 +2378,7 @@ impl<'a> FuncEmitter<'a> {
                         self.push_u64(self.byte_offset(self.stride(&elem)));
                         self.op(opcode::MUL);
                         self.op(opcode::ADD);
-                        Ok(Slot::Value(*elem))
+                        Ok(Slot::Value((*elem).clone()))
                     }
                     Slot::Value(Type::Bytes) => {
                         self.bounds_check_bytes_read(index.span());

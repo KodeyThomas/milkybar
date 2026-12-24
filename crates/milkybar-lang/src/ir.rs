@@ -659,10 +659,8 @@ pub fn expr_type<N: Clone>(e: &Expr<N>) -> Type<N> {
         Expr::Unit { .. } => Type::Unit,
         Expr::Len { .. } => Type::U(Bits::B64),
         Expr::StructLit { id, .. } => Type::Struct(*id),
-        Expr::ArrayLit { elem_ty, len, .. } => Type::Array(Box::new(elem_ty.clone()), len.clone()),
-        Expr::ArrayRepeat { elem_ty, count, .. } => {
-            Type::Array(Box::new(elem_ty.clone()), count.clone())
-        }
+        Expr::ArrayLit { elem_ty, len, .. } => Type::array(elem_ty.clone(), len.clone()),
+        Expr::ArrayRepeat { elem_ty, count, .. } => Type::array(elem_ty.clone(), count.clone()),
         Expr::Slice { .. } => Type::Bytes,
         Expr::Declassify { value, .. } => expr_type(value),
     }
