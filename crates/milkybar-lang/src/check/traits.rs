@@ -7,10 +7,11 @@ use super::operator::Purpose;
 use super::{Checker, ExprFlow, Resolved, Scope, Signature};
 use crate::ast::{
     self, Bound, ConstKind, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemBound, ItemRule,
-    Length, ParamKind, TraitDef, TypeArg,
+    Length, ParamKind, TraitDef, TypeArg, TypeName,
 };
 use crate::constant::{NormalForm, Size};
 use crate::ir::{self, ByteOrder, FieldFn};
+use crate::preview::Site;
 use crate::span::{Diagnostic, Span};
 use crate::types::{Label, Type};
 use crate::{SELF, codes};
@@ -459,7 +460,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 match actual {
                     Type::Field(id) => self.fields[*id].name == *name,
-                    Type::Struct(id) => self.struct_ids.get(name) == Some(id),
+                    Type::Struct(id) => self.struct_ids.get(name.as_str()) == Some(id),
                     _ => false,
                 }
             }
@@ -868,7 +869,7 @@ impl<'a, N: Size> Checker<'a, N> {
             return Some(Subject::Trait(id));
         }
         if self.is_type_param(prefix) {
-            let ty = self.resolve_type(&ast::Type::Named(prefix.to_string()), span)?;
+            let ty = self.resolve_type(&ast::Type::Named(prefix.into()), span)?;
             let of_impl = self.this.as_ref().is_some_and(|this| this.is_impl)
                 && prefix.split("::").next() == Some(SELF);
             if of_impl && prefix == SELF {
@@ -889,7 +890,7 @@ impl<'a, N: Size> Checker<'a, N> {
         if let Some(&decl) = self.generic_structs.get(prefix) {
             return Some(Subject::Head(decl));
         }
-        let ty = ast::Type::scalar(prefix).unwrap_or_else(|| ast::Type::Named(prefix.to_string()));
+        let ty = ast::Type::scalar(prefix).unwrap_or_else(|| ast::Type::Named(prefix.into()));
         self.resolve_type(&ty, span).map(Subject::Type)
     }
 
@@ -1039,8 +1040,12 @@ impl<'a, N: Size> Checker<'a, N> {
         out
     }
 
-    pub(super) fn member_type(&mut self, name: &str, span: Span) -> Option<Type<N>> {
+    pub(super) fn member_type(&mut self, name: &TypeName, span: Span) -> Option<Type<N>> {
         let (ty, of, item) = self.associated(name, Need::Type, span)?;
+        if let Some(start) = name.start() {
+            let declared = self.trait_def(of).types.iter().find(|t| t.name == item);
+            self.uses_member(name, Span::new(start, start + 1), declared.map(|t| t.span));
+        }
         self.project(&ty, of, item, span)
     }
 
@@ -1051,9 +1056,96 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<(ConstKind, NormalForm)> {
         let (ty, of, item) = self.associated(name, Need::Const, span)?;
         let consts = &self.trait_def(of).consts;
-        let kind = consts.iter().find(|c| c.name == item)?.kind;
+        let declared = consts.iter().find(|c| c.name == item)?;
+        let kind = declared.kind;
+        self.uses_member(name, span, Some(declared.span));
         let form = self.associated_constant(&ty, of, item, span)?;
         Some((kind, form))
+    }
+
+    /// Records that the path `name` at `path` ends with the item of a type or a trait `declared`
+    /// there, and the associated types before it.
+    fn uses_member(&mut self, name: &str, path: Span, declared: Option<Span>) {
+        if self.names.is_none() {
+            return;
+        }
+        let mut found = vec![declared];
+        let mut before = name;
+        while let Some((shorter, _)) = before.rsplit_once("::")
+            && self.is_member(shorter)
+        {
+            let associated = self.associated(shorter, Need::Type, path);
+            found.push(associated.and_then(|(_, of, item)| {
+                let declared = self.trait_def(of).types.iter().find(|t| t.name == item);
+                declared.map(|t| t.span)
+            }));
+            before = shorter;
+        }
+        if let Some(names) = &mut self.names {
+            for (after, declared) in (0..).zip(found) {
+                if let Some(declared) = declared {
+                    names.uses(Site::path_end(path, after), Site::name(declared));
+                }
+            }
+        }
+    }
+
+    /// Records the item of a trait that each item of an `impl` supplies, and those that the bounds
+    /// name.
+    pub(super) fn uses_interfaces(&mut self) {
+        if self.names.is_none() {
+            return;
+        }
+        let ast = self.ast;
+        let impls = ast.impls.iter();
+        let impls = impls.filter_map(|imp| Some((imp, self.trait_def(self.trait_of(imp)?))));
+        let mut supplied = Vec::new();
+        for (imp, def) in impls {
+            for item in &imp.types {
+                let of = def.types.iter().find(|of| of.name == item.name);
+                supplied.extend(of.map(|of| (item.span, of.span)));
+            }
+            for item in &imp.consts {
+                let of = def.consts.iter().find(|of| of.name == item.name);
+                supplied.extend(of.map(|of| (item.span, of.span)));
+            }
+            for f in &ast.funcs[imp.funcs.clone()] {
+                let of = def.funcs.iter().find(|of| of.name == member(f));
+                supplied.extend(of.map(|of| (f.span, of.span)));
+            }
+        }
+        for def in &ast.traits {
+            self.items_of_bounds(&def.bounds, &mut supplied);
+            for ty in &def.types {
+                self.items_of_bounds(&ty.bounds, &mut supplied);
+            }
+        }
+        let generics = (ast.structs.iter().map(|s| &s.generics))
+            .chain(ast.funcs.iter().map(|f| &f.generics))
+            .chain(ast.impls.iter().map(|imp| &imp.generics));
+        for param in generics.flat_map(|generics| &generics.params) {
+            self.items_of_bounds(&param.bounds, &mut supplied);
+        }
+        if let Some(names) = &mut self.names {
+            for (at, declared) in supplied {
+                names.uses(Site::name(at), Site::name(declared));
+            }
+        }
+    }
+
+    fn items_of_bounds(&self, bounds: &[Bound], found: &mut Vec<(Span, Span)>) {
+        for bound in bounds {
+            for item in &bound.items {
+                let of = self.traits.ids.get(bound.name.as_str());
+                let of = of.and_then(|&of| self.item_owner(of, &item.name));
+                let types = of.iter().flat_map(|&of| &self.trait_def(of).types);
+                let declared = types.filter(|ty| ty.name == item.name);
+                found.extend(declared.map(|ty| (item.span, ty.span)));
+                if let ItemRule::Implements(bounds) = &item.rule {
+                    self.items_of_bounds(bounds, found);
+                }
+            }
+        }
     }
 
     /// The kind of an associated constant, if every trait that could supply it agrees.
@@ -1346,6 +1438,12 @@ impl<'a, N: Size> Checker<'a, N> {
         let target = self.or_operand_error(args, scope, |this| {
             this.target(name, args, expected, scope, span)
         })?;
+        let declared = match &target {
+            Target::Function(f, _) => Some(f.span),
+            Target::Abstract(of, at, _) => Some(self.trait_def(*of).funcs[*at].span),
+            Target::Field(..) | Target::Equality(_) | Target::Encoding(..) => None,
+        };
+        self.uses_member(name, span, declared);
         let mut generic = None;
         let (callee, signature) = match target {
             Target::Field(id, f) => {

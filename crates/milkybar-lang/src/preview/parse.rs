@@ -62,6 +62,8 @@ pub(super) struct Module {
     pub fields: Vec<FieldDecl>,
     pub aliases: Vec<AliasDef>,
     pub structs: Vec<StructDef>,
+    /// The variants of each enum, by where the enum is named.
+    pub variants: Vec<(Span, Vec<(String, Span)>)>,
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
     pub traits: Vec<TraitDef>,
@@ -344,6 +346,7 @@ impl<'s> Parser<'s> {
                 fields: Vec::new(),
                 aliases: Vec::new(),
                 structs: Vec::new(),
+                variants: Vec::new(),
                 consts: Vec::new(),
                 funcs: Vec::new(),
                 traits: Vec::new(),
@@ -731,6 +734,7 @@ impl Parser<'_> {
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.mark_previous(TokenRole::Fields);
         let mut variants: Vec<Variant> = Vec::new();
+        let mut named = Vec::new();
         let mut fields = vec![(crate::VARIANT.to_string(), Type::U(Bits::B32), span)];
         loop {
             let (variant, at) = self.name("a variant name")?;
@@ -754,6 +758,7 @@ impl Parser<'_> {
                 }
                 self.expect(&TokenKind::RParen, "`)` after the payload")?;
             }
+            named.push((variant.clone(), at));
             variants.push(Variant {
                 name: variant,
                 fields: first..fields.len(),
@@ -763,6 +768,7 @@ impl Parser<'_> {
             }
         }
         self.expect(&TokenKind::RBrace, "`}`")?;
+        self.module.variants.push((span, named));
         self.module.structs.push(StructDef {
             public,
             opaque: false,

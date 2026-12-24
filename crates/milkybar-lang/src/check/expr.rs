@@ -359,6 +359,7 @@ impl<N: Size> Checker<'_, N> {
             return None;
         };
         self.refuse_opaque(&bty, "use its fields", span)?;
+        self.uses_field(*id, field, span);
         let sdef = &self.structs[*id];
         let Some(idx) = sdef.field(field) else {
             self.errors.push(Diagnostic::error(
@@ -462,7 +463,7 @@ impl<N: Size> Checker<'_, N> {
     ) -> Option<Type<N>> {
         if vty.is_field()
             || matches!(ty, ast::Type::Named(n)
-                if self.field_ids.contains_key(n) && !self.is_type_param(n))
+                if self.field_ids.contains_key(n.as_str()) && !self.is_type_param(n))
         {
             self.field_operator("`as`", span);
             return None;
@@ -499,6 +500,7 @@ impl<N: Size> Checker<'_, N> {
         let id = self.named_literal(name, fields, expected, flow.scope, span)?;
         let sdef = self.structs[id].clone();
         self.check_field_names(&sdef, name, fields, span)?;
+        self.uses_labels(id, fields, span);
         let mut lowered = Vec::with_capacity(fields.len());
         for (fname, fexpr) in fields {
             let idx = sdef.field(fname)?;

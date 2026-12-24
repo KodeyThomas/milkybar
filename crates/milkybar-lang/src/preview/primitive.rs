@@ -296,16 +296,16 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         &mut self,
         protocol: &Protocol<ast::Stmt, ast::Type, ast::Expr>,
         scope: &Scope,
-    ) -> Vec<(String, PrimitiveKind)> {
-        let mut declared: Vec<(String, PrimitiveKind)> = Vec::new();
+    ) -> Vec<(Name, PrimitiveKind)> {
+        let mut declared: Vec<(Name, PrimitiveKind)> = Vec::new();
         let is_helper = |name: &str| {
             let mut functions = scope.names.functions.keys();
             functions.any(|f| f.rsplit_once('.').is_some_and(|(_, helper)| helper == name))
         };
         for line in &protocol.primitives {
             let (name, at) = &line.name;
-            let is_taken = declared.iter().any(|(other, _)| other == name)
-                || scope.hash.as_ref() == Some(name)
+            let is_taken = declared.iter().any(|((other, _), _)| other == name)
+                || scope.hash.as_ref().is_some_and(|(hash, _)| hash == name)
                 || is_helper(name);
             if !self.claim_declared(name, *at, "a primitive", is_taken, protocol, scope) {
                 continue;
@@ -324,7 +324,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
                     span: *at,
                 });
             }
-            declared.push((name.clone(), line.kind));
+            declared.push((line.name.clone(), line.kind));
         }
         declared
     }
@@ -334,11 +334,15 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         &mut self,
         name: &mut String,
         at: Span,
+        written: Option<Span>,
         scope: &Scope,
     ) -> bool {
         let Some((declared, ty)) = name.split_once('.') else {
             return false;
         };
+        if let Some(written) = written {
+            self.uses_primitive(declared, written, scope);
+        }
         let refused = match scope.primitive(declared) {
             None if scope.names.types.contains_key(name) => return false,
             None => format!("unknown type `{name}`"),
@@ -373,6 +377,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
                 .extend(text.map(|text| unsupported("a string value", text.span())));
             return false;
         };
+        self.uses_primitive(declared, at, scope);
         let Some(operation) = kind.operation(written) else {
             let keyword = kind.keyword();
             let message = format!(

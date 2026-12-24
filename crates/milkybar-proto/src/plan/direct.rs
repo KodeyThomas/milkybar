@@ -901,7 +901,7 @@ impl EntryItem<'_> {
                 span: at.0,
             };
             stmts.push(at.declare("out", value));
-            (Type::Named(out_name), &["out", "state"])
+            (Type::Named(out_name.into()), &["out", "state"])
         };
         self.receive(&mut stmts);
         if entry.on_demand.is_some() {

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use milkybar_source::scan::{MAX_DEPTH, Token, TokenKind};
 
 use super::{Parser, integer, span};
-use crate::ast::{BinOp, Expr, Length, Type, TypeArg, UnOp};
+use crate::ast::{BinOp, Expr, Length, Type, TypeArg, TypeName, UnOp};
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::span::{Diagnostic, Span};
@@ -348,7 +348,8 @@ impl<'t> TypeParser<'t> {
     }
 
     fn declared(&mut self, name: &str) -> Result<Tall<Type>, Diagnostic> {
-        let name = self.path(name)?;
+        let start = self.previous().start;
+        let name = TypeName::written(self.path(name)?, start);
         if !self.at(&TokenKind::Lt) {
             return Ok((Type::Named(name), 0));
         }

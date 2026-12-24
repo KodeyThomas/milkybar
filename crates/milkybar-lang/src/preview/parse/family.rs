@@ -98,8 +98,8 @@ impl Parser<'_> {
         let ty = self.ty()?;
         let template_span = at.merge(self.previous());
         let (template, args) = match ty {
-            Type::Named(name) => (name, Vec::new()),
-            Type::Instance(name, args) => (name, args.into()),
+            Type::Named(name) => (name.to_string(), Vec::new()),
+            Type::Instance(name, args) => (name.to_string(), args.into()),
             _ => {
                 let message = "expected the name of a role template";
                 return Err(Diagnostic::error(codes::SYNTAX, message, template_span));

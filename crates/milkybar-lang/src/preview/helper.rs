@@ -939,10 +939,10 @@ pub(super) fn expand(
                     Some((name.clone(), field.ty.clone()?, field.span))
                 });
                 let outcome_type = if body.generics.is_empty() {
-                    Type::Named(summary.outcome.clone())
+                    Type::Named(summary.outcome.as_str().into())
                 } else {
                     let sizes = body.sizes(function.span).into();
-                    Type::Instance(summary.outcome.clone(), sizes)
+                    Type::Instance(summary.outcome.as_str().into(), sizes)
                 };
                 let ret = std::mem::replace(&mut function.ret, outcome_type);
                 let result = (!summary.is_unit).then(|| (RESULT.to_string(), ret, function.span));

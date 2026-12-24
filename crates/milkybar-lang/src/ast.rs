@@ -1,4 +1,6 @@
-use std::ops::Range;
+use std::fmt;
+use std::num::NonZeroU32;
+use std::ops::{Deref, DerefMut, Range};
 
 use crate::codes;
 use crate::int::IntType;
@@ -21,11 +23,77 @@ pub enum Type {
     Bytes,
     Unit,
     Array(Box<Self>, Length),
-    Named(String),
+    Named(TypeName),
     /// A generic structure with its arguments.
-    Instance(String, Box<[TypeArg]>),
+    Instance(TypeName, Box<[TypeArg]>),
     Checked(Box<Self>),
     Qualified(Label, Box<Self>),
+}
+
+/// The name of a declared type, and where a source writes it. Two names are equal wherever they are.
+#[derive(Debug, Clone)]
+pub struct TypeName {
+    text: String,
+    /// One more than the offset of the first character.
+    at: Option<NonZeroU32>,
+}
+
+impl TypeName {
+    pub(crate) fn written(text: String, start: usize) -> Self {
+        let at = u32::try_from(start + 1).ok().and_then(NonZeroU32::new);
+        Self { text, at }
+    }
+
+    pub(crate) fn start(&self) -> Option<usize> {
+        self.at.map(|at| at.get() as usize - 1)
+    }
+}
+
+impl<T: Into<String>> From<T> for TypeName {
+    fn from(text: T) -> Self {
+        let text = text.into();
+        Self { text, at: None }
+    }
+}
+
+impl Deref for TypeName {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.text
+    }
+}
+
+impl DerefMut for TypeName {
+    fn deref_mut(&mut self) -> &mut String {
+        &mut self.text
+    }
+}
+
+impl PartialEq for TypeName {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for TypeName {}
+
+impl PartialEq<str> for TypeName {
+    fn eq(&self, other: &str) -> bool {
+        self.text == other
+    }
+}
+
+impl PartialEq<TypeName> for String {
+    fn eq(&self, other: &TypeName) -> bool {
+        *self == other.text
+    }
+}
+
+impl fmt::Display for TypeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
 }
 
 impl From<IntType> for Type {
@@ -72,7 +140,8 @@ impl TypeArg {
     pub(crate) fn make_type(&mut self) {
         if let Self::Const(Expr::Local { name, span }) = self {
             let name = std::mem::take(name);
-            let ty = Type::scalar(&name).unwrap_or(Type::Named(name));
+            let named = |name| Type::Named(TypeName::written(name, span.start));
+            let ty = Type::scalar(&name).unwrap_or_else(|| named(name));
             *self = Self::Type(ty, *span);
         }
     }
@@ -108,20 +177,6 @@ impl Generics {
     pub(crate) fn has_type(&self, name: &str) -> bool {
         (self.position(name)).is_some_and(|i| self.params[i].kind == ParamKind::Type)
     }
-
-    /// The names of the type parameters, or else of the constant ones.
-    pub(crate) fn names(&self, types: bool) -> Vec<String> {
-        (self.params.iter())
-            .filter(|p| (p.kind == ParamKind::Type) == types)
-            .map(|p| p.name.clone())
-            .collect()
-    }
-}
-
-/// Whether `path` is one of `type_params` or starts with it. The linker leaves it to the checker.
-pub(crate) fn starts_with_param(type_params: &[String], path: &str) -> bool {
-    let first = path.split("::").next().unwrap_or(path);
-    type_params.iter().any(|t| t == first)
 }
 
 #[derive(Debug, Clone)]
@@ -743,7 +798,7 @@ pub(crate) fn written(ty: &Type) -> String {
         Type::Bytes => "bytes".into(),
         Type::Unit => "()".into(),
         Type::Array(elem, n) => format!("[{}; {}]", written(elem), length(n)),
-        Type::Named(name) => name.clone(),
+        Type::Named(name) => name.to_string(),
         Type::Instance(name, args) => {
             let args: Vec<_> = args.iter().map(argument).collect();
             format!("{name}<{}>", args.join(", "))

@@ -60,7 +60,7 @@ pub(super) const ITEMS: [Item; 4] = [
 ];
 
 fn named(name: &str) -> Type {
-    Type::Named(name.to_string())
+    Type::Named(name.into())
 }
 
 fn generics(params: &[(&str, ParamKind)]) -> Generics {
@@ -77,9 +77,10 @@ fn generics(params: &[(&str, ParamKind)]) -> Generics {
 }
 
 impl Item {
-    pub fn variant_names(self) -> Vec<String> {
+    pub fn variant_names(self) -> Vec<(String, Span)> {
+        let named = |(name, _): &(&str, _)| (name.to_string(), HERE);
         match self.body {
-            Body::Enum(variants) => variants.iter().map(|(name, _)| name.to_string()).collect(),
+            Body::Enum(variants) => variants.iter().map(named).collect(),
             Body::Vector => Vec::new(),
         }
     }
@@ -161,12 +162,12 @@ impl Function {
 
     pub fn declaration<'a>(self, name: String, item: impl Fn(usize) -> &'a str) -> FuncDef {
         let vector = Type::Instance(
-            item(VEC).to_string(),
+            item(VEC).into(),
             [TypeArg::Type(named("T"), HERE), TypeArg::Const(local("N"))].into(),
         );
         let instance = |of: usize, args: Vec<Type>| {
             let args = args.into_iter().map(|ty| TypeArg::Type(ty, HERE));
-            Type::Instance(item(of).to_string(), args.collect())
+            Type::Instance(item(of).into(), args.collect())
         };
         let (second, ret, stmts) = match self {
             Self::Push => {

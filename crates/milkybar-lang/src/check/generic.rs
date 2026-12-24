@@ -1191,10 +1191,10 @@ impl<'a, N: Size> Checker<'a, N> {
                     let (_, inner) = &def.fields[def.field("v")?];
                     ast::Type::Checked(Box::new(self.named_type(inner)?))
                 } else {
-                    ast::Type::Named(def.name.clone())
+                    ast::Type::Named(def.name.as_str().into())
                 }
             }
-            Type::Field(id) => ast::Type::Named(self.proven_fields[*id].name.clone()),
+            Type::Field(id) => ast::Type::Named(self.proven_fields[*id].name.as_str().into()),
             Type::Array(..) | Type::Param(_) => return None,
         })
     }

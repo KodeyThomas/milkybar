@@ -16,6 +16,7 @@ mod psk;
 mod role;
 mod setup;
 mod traits;
+mod uses;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -26,7 +27,7 @@ use milkybar_source::{SourceId, Stage};
 use crate::ast::{
     AliasDef, Block, CertFactor, Clause, ConstDef, ConstKind, Expr, FieldDecl, FuncDef, Generics,
     ImplDef, Import, Length, ModuleScope, ParamKind, Place, Program, Stmt, StructDef, TraitDef,
-    Type, TypeArg, starts_with_param,
+    Type, TypeArg, TypeName,
 };
 use crate::int::IntType;
 use crate::ir::{BinOp, Builtin, FieldFn, UnOp};
@@ -63,6 +64,9 @@ pub use psk::Psk;
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 pub use traits::{DECODED, ENCODED};
+use uses::{Binding, Party, let_binding};
+pub use uses::{Declaration as NameDeclaration, NameKind, ResolvedNames};
+pub(crate) use uses::{Site, Table};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
 const TIME: &str = "now";
@@ -248,9 +252,16 @@ pub struct Loaded {
     /// The functions and calls of a program that is not `checked`, if its names resolved.
     resolved: Option<(Vec<Function>, Vec<CallEdge>)>,
     unparsed: HashSet<SourceId>,
+    names: Table,
 }
 
 impl Loaded {
+    /// What each name of the files means, for every name that resolved. Errors elsewhere hide none
+    /// of them, and a module that does not parse has none.
+    pub fn names(&self) -> ResolvedNames {
+        self.names.resolved(&self.sources)
+    }
+
     /// The functions and the calls to them, or none if a module did not parse or an import, an
     /// item or a call did not resolve. A type error does not hide them.
     pub fn resolved(&self) -> Option<(&[Function], &[CallEdge])> {
@@ -331,7 +342,8 @@ enum Group {
     Declared {
         curve: Curve,
         module: usize,
-        generators: HashMap<String, String>,
+        /// The constant of each, and where its line names it.
+        generators: HashMap<String, (String, Span)>,
     },
     Failed,
 }
@@ -340,18 +352,23 @@ struct Scope<'a> {
     path: &'a str,
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
+    /// Each alias with its import, and whether a warning reports it.
+    imports: &'a [(String, Span, bool)],
+    /// Whether the module has no file.
+    embedded: bool,
     group: Option<Group>,
-    hash: Option<String>,
-    primitives: Vec<(String, PrimitiveKind)>,
+    hash: Option<group::Name>,
+    primitives: Vec<(group::Name, PrimitiveKind)>,
     /// Where the initializer of the binding being linked is.
     initializer: Option<Span>,
     /// The module of `Counter`, if that name means its type here.
     counter: Option<usize>,
-    locals: Vec<String>,
-    type_params: Vec<String>,
+    locals: Vec<Binding>,
+    type_params: Vec<Binding>,
     /// Why the clause being linked cannot name `result`, if it cannot.
     no_result: Option<&'static str>,
     roles: Vec<String>,
+    parties: Vec<Party>,
     global: bool,
     in_handler: bool,
 }
@@ -366,7 +383,7 @@ impl Scope<'_> {
         let Expr::Local { name, .. } = base else {
             return None;
         };
-        let hidden = || self.locals.contains(name) || self.names.consts.contains_key(name);
+        let hidden = || self.local(name).is_some() || self.names.consts.contains_key(name);
         (self.roles.contains(name) && (self.global || !hidden())).then(|| format!("{name}.{value}"))
     }
 
@@ -382,8 +399,8 @@ impl Scope<'_> {
     }
 
     fn primitive(&self, name: &str) -> Option<PrimitiveKind> {
-        let declared = self.primitives.iter().find(|(known, _)| known == name);
-        let is_hidden = self.locals.iter().any(|local| local == name);
+        let declared = self.primitives.iter().find(|((known, _), _)| known == name);
+        let is_hidden = self.local(name).is_some();
         declared.map(|(_, kind)| *kind).filter(|_| !is_hidden)
     }
 
@@ -394,7 +411,7 @@ impl Scope<'_> {
         }
     }
 
-    fn generator(&self, name: &str) -> Option<&String> {
+    fn generator(&self, name: &str) -> Option<&(String, Span)> {
         match self.group.as_ref()? {
             Group::Declared { generators, .. } => generators.get(name),
             Group::Failed => None,
@@ -459,7 +476,7 @@ struct Loader<R> {
     consts: Vec<Item>,
     traits: Vec<Item>,
     /// The variants of each enum.
-    variants: HashMap<usize, Vec<String>>,
+    variants: HashMap<usize, Vec<group::Name>>,
     /// The calls that the checker resolves by a type.
     members: Vec<(Option<Caller>, Span)>,
     functions: Vec<Function>,
@@ -488,6 +505,7 @@ struct Loader<R> {
     misplaced: Vec<Diagnostic>,
     hashes: bool,
     lints: lint::Lints,
+    names: Table,
 }
 
 /// The role of every token of one module, whose imports are not read. The scanner numbers the
@@ -581,6 +599,7 @@ pub fn check_within(
         misplaced: Vec::new(),
         hashes: false,
         lints: lint::Lints::default(),
+        names: Table::default(),
     };
     loader.load(root.to_string(), Span::new(0, 0));
     loader.finish()
@@ -626,7 +645,10 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         if self.stack.is_empty() {
             self.name_library(&parsed);
         }
-        self.parsed.push(ParsedModule::new(&path, &parsed));
+        let embedded = path.starts_with("std/");
+        let module = ParsedModule::new(&path, &parsed);
+        self.names.declare_items(&module, &parsed, embedded);
+        self.parsed.push(module);
         self.unsupported.append(&mut parsed.unsupported);
         self.errors.append(&mut parsed.misnamed);
         let is_function = |name: &str| parsed.funcs.iter().any(|f| f.name == name);
@@ -725,7 +747,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         let first_struct = self.types.len() + parsed.fields.len();
         for (at, s) in parsed.structs.iter().enumerate() {
             if !s.variants.is_empty() {
-                let variants = s.variants.iter().map(|v| v.name.clone()).collect();
+                let named = parsed.variants.iter().find(|(name, _)| *name == s.span);
+                let variants = named.map_or_else(Vec::new, |(_, variants)| variants.clone());
                 self.variants.insert(first_struct + at, variants);
             }
         }
@@ -790,6 +813,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             path: &path,
             names: &names,
             aliases: &aliases,
+            imports: &imports,
+            embedded,
             group: None,
             hash: None,
             primitives: Vec::new(),
@@ -799,6 +824,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             type_params: Vec::new(),
             no_result: None,
             roles: Vec::new(),
+            parties: Vec::new(),
             global: false,
             in_handler: false,
         };
@@ -885,7 +911,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             for p in &mut property.params {
                 self.link_type(&mut p.ty, p.span, scope, false);
             }
-            scope.locals = property.params.iter().map(|p| p.name.clone()).collect();
+            self.bind_params(&property.params, scope);
+            self.show(scope, 0, property.body.span);
             self.link_block(&mut property.body, scope, caller.as_ref(), &mut Vec::new());
             scope.locals.clear();
             property.name = self.ir_name(&path, &property.name);
@@ -905,23 +932,26 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             scope.primitives = self.declared_primitives(&protocol, scope);
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
+            scope.parties = self.parties(&protocol, scope);
+            self.uses_of_protocol(&protocol, scope);
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
             for psk in &mut protocol.psks {
                 let (name, at) = &psk.name;
                 self.keep_generator(name, *at, scope);
                 self.link_type(&mut psk.ty, psk.ty_span, scope, false);
                 for holder in &psk.holders {
-                    bindings[holder.id].push(name.clone());
+                    bindings[holder.id].push(Binding::named(name, *at));
                 }
             }
             for (role, item) in protocol.setup.iter_mut().flatten() {
                 std::mem::swap(&mut scope.locals, &mut bindings[*role]);
+                self.show(scope, 0, item.extent());
                 self.link_role_item(item, *role, scope, caller.as_ref());
                 std::mem::swap(&mut scope.locals, &mut bindings[*role]);
             }
             for instance in &mut protocol.instances {
                 let template = self.link_instance(instance, scope);
-                bindings[instance.role] = template.map_or_else(Vec::new, Template::names);
+                bindings[instance.role] = template.map_or_else(Vec::new, Template::bindings);
             }
             let mut hoisted = std::mem::take(&mut self.hoisted);
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
@@ -947,6 +977,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                             (block.body).extend(draws.map(|(_, draw)| Local::Declare(draw)));
                             block.body.push(local);
                         }
+                        self.show(scope, 0, block.extent);
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
                     }
                     Action::Send(send) => {
@@ -960,7 +991,11 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                                 .with_help("every role knows the generators of the protocol"),
                             );
                         }
-                        bindings[send.to.id].push(send.name.clone());
+                        let received = &scope.parties[send.to.id].values;
+                        bindings[send.to.id].push(match received.get(&send.name) {
+                            Some(&site) => Binding::new(&send.name, site, send.span.end),
+                            None => Binding::unwritten(&send.name),
+                        });
                     }
                 }
             }
@@ -975,6 +1010,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 } else {
                     scope.locals.clear();
                 }
+                self.show(scope, 0, verify.extent);
                 let role = verify.role.map_or(0, |role| role.id);
                 for stmt in &mut verify.asserts {
                     self.link_computation(stmt, role, scope, caller.as_ref());
@@ -1037,7 +1073,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             let constant = group::constant(curve, index, &self.ir_name(scope.path, name));
             let used = scope.declares(name)
                 || protocol.declares(name)
-                || generators.insert(name.clone(), constant.clone()).is_some();
+                || (generators.insert(name.clone(), (constant.clone(), *at))).is_some();
             if used {
                 self.errors.push(Diagnostic::error(
                     codes::DUPLICATE,
@@ -1048,7 +1084,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 self.program.consts.push(ConstDef {
                     public: false,
                     name: constant,
-                    ty: Type::Named(curve.item("Point")),
+                    ty: Type::Named(curve.item("Point").into()),
                     value: group::derived(curve, index, name, *at),
                     span: *at,
                 });
@@ -1064,9 +1100,9 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
     fn keep_generator(&mut self, name: &str, at: Span, scope: &Scope) {
         let taken = if scope.generator(name).is_some() {
             "a generator"
-        } else if scope.hash.as_deref() == Some(name) {
+        } else if scope.hash.as_ref().is_some_and(|(known, _)| known == name) {
             "the hash"
-        } else if scope.primitives.iter().any(|(known, _)| known == name) {
+        } else if scope.primitives.iter().any(|((known, _), _)| known == name) {
             "a primitive"
         } else {
             return;
@@ -1076,8 +1112,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
     }
 
     fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope, exported: bool) {
-        scope.locals = generics.names(false);
-        scope.type_params = generics.names(true);
+        self.bind_generics(generics, scope);
         for param in &mut generics.params {
             self.link_bounds(&mut param.bounds, scope, exported);
         }
@@ -1095,7 +1130,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         }
         self.link_type(&mut f.ret, f.span, scope, exported);
         let mut ops = Vec::new();
-        (scope.locals).extend(f.params.iter().map(|p| p.name.clone()));
+        self.bind_params(&f.params, scope);
+        self.show(scope, 0, f.span.merge(f.body.span));
         self.link_contract(f, scope, &caller);
         self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
         scope.leave();
@@ -1118,7 +1154,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         if f.ret == Type::Unit {
             scope.no_result = Some("a function that returns nothing has no `result`");
         }
-        scope.locals.push(RESULT.to_string());
+        scope.locals.push(Binding::unwritten(RESULT));
         self.link_clauses(&mut f.contract.ensures, scope, caller);
         scope.locals.pop();
         scope.no_result = None;
@@ -1165,6 +1201,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                     });
                 }
                 self.link(stmt, scope, caller, &mut Vec::new());
+                self.name_binding(scope, *name_span, stmt.span());
                 self.refuse_draws(role, site);
             }
             Declaration::Draw {
@@ -1182,7 +1219,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 }
                 self.link_type(ty, *ty_span, scope, false);
                 self.refuse_draws(role, None);
-                scope.locals.push(name.clone());
+                let binding = Binding::named(name, *name_span);
+                self.bind(scope, binding, NameKind::Local, *span);
             }
         }
     }
@@ -1243,6 +1281,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 }
             }
         }
+        self.show(scope, outer, block.span);
         scope.locals.truncate(outer);
     }
 
@@ -1271,7 +1310,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                     self.link_expr(value, scope, caller, ops);
                     scope.initializer = None;
                 }
-                scope.locals.push(name.clone());
+                let binding = let_binding(name, value, *span, scope);
+                self.bind(scope, binding, NameKind::Local, *span);
             }
             Stmt::Assign {
                 set, place, value, ..
@@ -1317,13 +1357,16 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 start,
                 end,
                 body,
-                ..
+                span,
             } => {
                 self.link_expr(start, scope, caller, ops);
                 self.link_expr(end, scope, caller, ops);
-                scope.locals.push(var.clone());
+                let outer = scope.locals.len();
+                let binding = Binding::new(var, Site::bound(*span), body.span.start);
+                self.bind(scope, binding, NameKind::Local, *span);
+                self.show(scope, outer, body.span);
                 self.link_block(body, scope, caller, ops);
-                scope.locals.pop();
+                scope.locals.truncate(outer);
             }
             Stmt::Return { value, .. } => {
                 if let Some(value) = value {
@@ -1351,6 +1394,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, message, *span));
             return;
         };
+        let declared = scope.parties.get(id).map(|party| Site::name(party.span));
+        self.uses_name(Site::name(*span), scope, declared);
         *role = Expr::Int {
             value: (id as u64).into(),
             ty: Some(IntType::unsigned(Bits::B64)),
@@ -1379,7 +1424,10 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         ops: &mut Vec<Op>,
     ) {
         match place {
-            Place::Local { .. } => {}
+            Place::Local { name, span } => {
+                let declared = scope.local(name).and_then(|local| local.site);
+                self.uses_name(Site::name(*span), scope, declared);
+            }
             Place::Index { base, index, .. } => {
                 self.link_place(base, scope, caller, ops);
                 self.link_expr(index, scope, caller, ops);
@@ -1428,6 +1476,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             Expr::Local { name, span } => self.link_value(name, *span, scope),
             Expr::Field { base, field, span } => {
                 if let Some(name) = scope.role_value(base, field) {
+                    self.uses_role_value(base, field, *span, scope);
                     *expr = Expr::Local { name, span: *span };
                 } else {
                     self.link_expr(base, scope, caller, ops);
@@ -1471,10 +1520,13 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             Expr::Match { subject, arms, .. } => {
                 self.link_expr(subject, scope, caller, ops);
                 for arm in arms {
-                    self.link_name(&mut arm.ty, arm.span, scope);
+                    self.uses_variant(&arm.ty, &arm.variant, arm.span, scope);
+                    self.link_name(&mut arm.ty, arm.span, Some(arm.span), scope);
                     let outer = scope.locals.len();
-                    let names = arm.bindings.iter().flatten();
-                    scope.locals.extend(names.map(|(name, _)| name.clone()));
+                    for (name, at) in arm.bindings.iter().flatten() {
+                        self.bind(scope, Binding::named(name, *at), NameKind::Local, arm.span);
+                    }
+                    self.show(scope, outer, arm.value.span());
                     self.link_expr(&mut arm.value, scope, caller, ops);
                     scope.locals.truncate(outer);
                 }
@@ -1516,7 +1568,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                     let help = format!("start from `{name}::empty()` and add values with `push`");
                     self.errors.push(error.with_help(help));
                 }
-                self.link_name(name, *span, scope);
+                self.link_name(name, *span, Some(*span), scope);
             }
             Expr::Call {
                 name,
@@ -1538,7 +1590,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                         *span,
                     ));
                 }
-                self.link_name(name, *span, scope);
+                self.link_name(name, *span, Some(*span), scope);
                 *expr = Expr::StructLit {
                     name: std::mem::take(name),
                     fields: (args.drain(..))
@@ -1582,6 +1634,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 args,
                 span,
             } => {
+                self.uses_import(name, *span, scope);
                 let library = self.library_function(name, scope);
                 let item = match self.lookup(name, scope, |n| &n.functions) {
                     Lookup::Found(id) => self.functions[id.0].ir_name.clone(),
@@ -1610,8 +1663,11 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                     *expr = converted;
                     return;
                 }
-                if (starts_with_param(&scope.type_params, name) && name.contains("::"))
-                    || self.link_member(name, scope, *span)
+                if let Some(param) = scope.type_param(name) {
+                    self.uses_name(Site::name(*span), scope, param.site);
+                }
+                if (scope.type_param(name).is_some() && name.contains("::"))
+                    || self.link_member(name, scope, *span, Some(*span))
                 {
                     if name.ends_with("::new") {
                         self.library_used[library::OPTION] = true;
@@ -1623,8 +1679,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                     self.members.push((caller.cloned(), *span));
                     return;
                 }
-                if starts_with_param(&scope.type_params, name)
-                    || self.link_field_function(name, scope, *span)
+                if scope.type_param(name).is_some() || self.link_field_function(name, scope, *span)
                 {
                     return;
                 }
@@ -1717,8 +1772,9 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             }
             _ => return None,
         }
+        self.uses_variant(ty, variant, at, scope);
         let mut ty = ty.to_string();
-        self.link_name(&mut ty, at, scope);
+        self.link_name(&mut ty, at, Some(at), scope);
         Some((ty, variant.to_string()))
     }
 
@@ -1770,8 +1826,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
     }
 
     fn names_type(&self, name: &str, scope: &Scope) -> bool {
-        scope.type_params.iter().any(|t| t == name)
-            || !scope.locals.iter().any(|l| l == name)
+        scope.type_params.iter().any(|param| param.name == name)
+            || scope.local(name).is_none()
                 && !scope.names.consts.contains_key(name)
                 && (Type::scalar(name).is_some()
                     || matches!(self.lookup(name, scope, |n| &n.types), Lookup::Found(_)))
@@ -1784,35 +1840,45 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, reason, at));
             return;
         }
-        if scope.locals.contains(name) || starts_with_param(&scope.type_params, name) {
+        if let Some(local) = scope.local(name).or_else(|| scope.type_param(name)) {
+            self.uses_name(Site::name(at), scope, local.site);
             return;
         }
-        if let Some(generator) = scope.generator(name) {
+        if let Some((generator, declared)) = scope.generator(name) {
+            self.uses_name(Site::name(at), scope, Some(Site::name(*declared)));
             name.clone_from(generator);
             return;
         }
+        self.uses_import(name, at, scope);
         if !name.contains("::") && !scope.names.consts.contains_key(name) {
             *name = self.ir_name(scope.path, name);
             return;
         }
         if matches!(self.lookup(name, scope, |n| &n.consts), Lookup::Unknown)
-            && self.link_member(name, scope, at)
+            && self.link_member(name, scope, at, Some(at))
         {
             return;
         }
         let Some(id) = self.find(name, scope, |n| &n.consts, "unresolved constant", at) else {
             return;
         };
-        self.link_item(name, id, |l| &l.consts, at);
+        self.link_item(name, id, |l| &l.consts, at, Some(at), scope);
     }
 
+    /// `written` is where the path starts, if a source has it.
     fn link_item(
         &mut self,
         name: &mut String,
         id: usize,
         items: impl Fn(&Self) -> &[Item],
         at: Span,
+        written: Option<Span>,
+        scope: &Scope,
     ) {
+        if let Some(written) = written {
+            let declared = items(self)[id].span;
+            self.uses_item(name, written, scope, declared);
+        }
         let item = &items(self)[id];
         if name.contains("::") && !item.public {
             let error = private(&item.name, item.span, at);
@@ -1835,12 +1901,15 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         if !matches!(field.kind, ItemKind::Field) {
             return false;
         }
+        let is_optional = function == FieldFn::New.name();
+        let linked = format!("{}::{function}", field.ir_name);
+        let declared = self.types[id].span;
+        self.uses_item(ty, at, scope, declared);
         let named = &self.types[id];
         if ty.contains("::") && !named.public {
             self.errors.push(private(&named.name, named.span, at));
         } else {
-            let is_optional = function == FieldFn::New.name();
-            *name = format!("{}::{function}", field.ir_name);
+            *name = linked;
             self.library_used[library::OPTION] |= is_optional;
         }
         true
@@ -1895,7 +1964,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
     }
 
     fn kind(&self, name: &str, scope: &Scope) -> Option<ItemKind> {
-        if starts_with_param(&scope.type_params, name) {
+        if scope.type_param(name).is_some() {
             return None;
         }
         let Lookup::Found(id) = self.lookup(name, scope, |n| &n.types) else {
@@ -1975,6 +2044,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             return None;
         }
         let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;
+        let declared = self.functions[id.0].span;
+        self.uses_item(name, at, scope, declared);
         let function = &self.functions[id.0];
         if name.contains("::") && !function.public {
             self.errors.push(private(&function.name, function.span, at));
@@ -1983,12 +2054,19 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         Some(id)
     }
 
-    fn link_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
-        if self.link_declared_type(name, at, scope) {
+    /// Links the name of a type, which starts at `written` if a source has it.
+    fn link_name(&mut self, name: &mut String, at: Span, written: Option<Span>, scope: &Scope) {
+        if self.link_declared_type(name, at, written, scope) {
             return;
         }
-        if starts_with_param(&scope.type_params, name) {
+        if let Some(param) = scope.type_param(name) {
+            if let Some(written) = written {
+                self.uses_name(Site::name(written), scope, param.site);
+            }
             return;
+        }
+        if let Some(written) = written {
+            self.uses_import(name, written, scope);
         }
         if name == crate::BYTES && !scope.names.types.contains_key(name) {
             let error = Diagnostic::error(
@@ -2018,7 +2096,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             return;
         }
         if matches!(self.lookup(name, scope, |n| &n.types), Lookup::Unknown)
-            && self.link_member(name, scope, at)
+            && self.link_member(name, scope, at, written)
         {
             return;
         }
@@ -2028,14 +2106,14 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         if let Some(used) = self.library_used.get_mut(id) {
             *used = true;
         }
-        self.link_item(name, id, |l| &l.types, at);
+        self.link_item(name, id, |l| &l.types, at, written, scope);
     }
 
     fn link_type(&mut self, ty: &mut Type, at: Span, scope: &mut Scope, exported: bool) {
         if exported
             && let Type::Named(name) | Type::Instance(name, _) = ty
-            && !scope.type_params.contains(name)
-            && let Some(&id) = scope.names.types.get(name)
+            && scope.type_params.iter().all(|param| param.name != **name)
+            && let Some(&id) = scope.names.types.get(name.as_str())
             && let Some(id) = self.exposed(id, &mut Vec::new())
         {
             let name = &self.types[id].name;
@@ -2047,15 +2125,15 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             (self.errors).push(error.with_help(format!("mark `{name}` `pub`")));
         }
         match ty {
-            Type::Named(name) => self.link_name(name, at, scope),
+            Type::Named(name) => self.link_type_name(name, at, scope),
             Type::Instance(name, args) => {
                 if name == crate::BYTES
-                    && !scope.names.types.contains_key(name)
-                    && !scope.type_params.contains(name)
+                    && !scope.names.types.contains_key(name.as_str())
+                    && scope.type_param(name).is_none()
                 {
-                    *name = crate::STD_BYTES.to_string();
+                    *name = crate::STD_BYTES.into();
                 } else {
-                    self.link_name(name, at, scope);
+                    self.link_type_name(name, at, scope);
                 }
                 self.link_type_args(name, args, scope, exported);
             }
@@ -2069,6 +2147,11 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             }
             Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }
+    }
+
+    fn link_type_name(&mut self, name: &mut TypeName, at: Span, scope: &Scope) {
+        let written = name.start().map(|start| Span::new(start, start + 1));
+        self.link_name(name, at, written, scope);
     }
 
     fn ir_name(&self, module: &str, name: &str) -> String {
@@ -2137,6 +2220,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 &self.templates,
                 &self.protocols,
                 self.max_integer_bits,
+                &mut self.names,
             ) {
                 Ok(checked) => {
                     if self.hashes {
@@ -2242,6 +2326,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             other_calls: self.other_calls,
             resolved,
             unparsed: self.unparsed,
+            names: self.names,
         }
     }
 }

@@ -35,8 +35,8 @@ use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn, Modulus};
 use crate::pretty::binop_str;
 use crate::preview::group::member;
 use crate::preview::{
-    Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Template,
-    Verify, linked_hash, linked_primitive,
+    Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Site, Step, Table,
+    Template, Verify, linked_hash, linked_primitive,
 };
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Severity, Span};
@@ -88,6 +88,7 @@ pub(crate) fn check_mixed(
     templates: &[Template],
     protocols: &[Written],
     max_integer_bits: u64,
+    names: &mut Table,
 ) -> Result<Mixed, Vec<Diagnostic>> {
     let is_generic = ast.funcs.iter().any(|f| !f.generics.is_empty())
         || ast.structs.iter().any(|s| !s.generics.is_empty())
@@ -95,7 +96,9 @@ pub(crate) fn check_mixed(
         || !ast.impls.is_empty()
         || !templates.is_empty();
     if !is_generic {
-        return Checker::<u64>::new(ast, max_integer_bits).run(protocols);
+        let mut checker = Checker::<u64>::new(ast, max_integer_bits);
+        checker.names = Some(names);
+        return checker.run(protocols);
     }
     let Mixed {
         program: definitions,
@@ -104,6 +107,7 @@ pub(crate) fn check_mixed(
     } = {
         let mut checker = Checker::<NormalForm>::new(ast, max_integer_bits);
         checker.templates = templates;
+        checker.names = Some(names);
         checker.run(protocols)?
     };
     let generic: HashSet<&str> = (ast.funcs.iter().filter(|f| !f.generics.is_empty()))
@@ -410,6 +414,8 @@ struct Checker<'a, N> {
 
     /// Those of the catalog that this program loads.
     groups: Vec<group::Group>,
+    /// Where to record the names that only types resolve, while the definitions are checked.
+    names: Option<&'a mut Table>,
     /// That of the `group` line, while the roles of the protocol are checked.
     group: Option<group::Group>,
     counter: Option<usize>,
@@ -472,6 +478,7 @@ impl<'a, N: Size> Checker<'a, N> {
             call_edges: HashMap::new(),
             const_budget_words: MAX_CONST_WORDS,
             groups: Vec::new(),
+            names: None,
             group: None,
             counter: None,
         }
@@ -479,6 +486,7 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn run(mut self, protocols: &[Written]) -> Result<Mixed<N>, Vec<Diagnostic>> {
         self.declare_items();
+        self.uses_interfaces();
         self.find_groups();
         if self.unsettled {
             return Err(self.errors);
@@ -540,6 +548,31 @@ impl<'a, N: Size> Checker<'a, N> {
             })
         } else {
             Err(self.errors)
+        }
+    }
+
+    /// Records the field that the code at `span` selects from the structure `id`.
+    fn uses_field(&mut self, id: usize, field: &str, span: Span) {
+        let declaration = self.struct_declaration(id);
+        let (Some(names), Some(def)) = (&mut self.names, declaration) else {
+            return;
+        };
+        let at = Site::last(span);
+        names.select(at, def.span);
+        if let Some((_, _, declared)) = def.fields.iter().find(|(name, ..)| name == field) {
+            names.uses(at, Site::name(*declared));
+        }
+    }
+
+    fn uses_labels(&mut self, id: usize, fields: &[(String, ast::Expr)], span: Span) {
+        let declaration = self.struct_declaration(id);
+        let (Some(names), Some(def)) = (&mut self.names, declaration) else {
+            return;
+        };
+        for (at, (field, _)) in fields.iter().enumerate() {
+            if let Some((_, _, declared)) = def.fields.iter().find(|(name, ..)| name == field) {
+                names.uses(Site::label(span, at), Site::name(*declared));
+            }
         }
     }
 
@@ -830,8 +863,8 @@ impl<'a, N: Size> Checker<'a, N> {
             ast::Type::Instance(name, args) => self.struct_type(name, args, span),
             ast::Type::Named(name) => match self.named_struct(name, span) {
                 Some(id) => Some(Type::Struct(id)),
-                None if self.field_ids.contains_key(name) => {
-                    Some(Type::Field(self.field_ids[name]))
+                None if self.field_ids.contains_key(name.as_str()) => {
+                    Some(Type::Field(self.field_ids[name.as_str()]))
                 }
                 None if self.generic_structs.contains_key(name.as_str()) => {
                     self.struct_type(name, &[], span)
@@ -1624,6 +1657,7 @@ impl<'a, N: Size> Checker<'a, N> {
                         ordered[idx] = Some(v);
                     }
                 }
+                self.uses_labels(id, fields, *span);
                 if ordered.iter().any(std::option::Option::is_none) {
                     self.errors.push(Diagnostic::error(
                         codes::MISSING_FIELDS,
@@ -2672,6 +2706,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 };
                 self.refuse_opaque(&bty, "use its fields", *span)?;
+                self.uses_field(*id, field, *span);
                 let sdef = &self.structs[*id];
                 let Some(idx) = sdef.field(field) else {
                     self.errors.push(Diagnostic::error(

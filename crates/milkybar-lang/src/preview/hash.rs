@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::group::{self, Curve, HASH, Name};
 use super::primitive::PrimitiveLine;
 use super::protocol::Protocol;
-use super::{Loader, Scope, counter, is_reserved};
+use super::{Loader, Scope, Site, counter, is_reserved};
 use crate::ast;
 use crate::contract::each_in_block;
 use crate::ir::{
@@ -492,10 +492,10 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         &mut self,
         protocol: &Protocol<ast::Stmt, ast::Type, ast::Expr>,
         scope: &Scope,
-    ) -> Option<String> {
+    ) -> Option<Name> {
         let (name, at) = &protocol.hashes.first()?.name;
         self.claim_declared(name, *at, "a hash", false, protocol, scope);
-        Some(name.clone())
+        Some((name.clone(), *at))
     }
 
     /// Refuses `name` for a declaration of a protocol if it already means something there.
@@ -548,12 +548,13 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
             *name = function.to_string();
             return false;
         }
-        if let Some(declared) = declared
-            && (scope.hash.as_deref() != Some(declared)
-                || scope.locals.iter().any(|local| local == declared))
-        {
-            *name = format!("{declared}.{function}");
-            return false;
+        if let Some(declared) = declared {
+            let hash = scope.hash.as_ref().filter(|(known, _)| known == declared);
+            let Some((_, line)) = hash.filter(|_| scope.local(declared).is_none()) else {
+                *name = format!("{declared}.{function}");
+                return false;
+            };
+            self.uses_name(Site::name(at), scope, Some(Site::name(*line)));
         }
         let is_scalar = function == NAMES[1];
         let curve = scope.curve();

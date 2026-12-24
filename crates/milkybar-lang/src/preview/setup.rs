@@ -67,14 +67,39 @@ impl<I> SetupItem<ast::Stmt, ast::Type, I> {
     /// The name it binds.
     pub(crate) fn name(&self) -> Option<&String> {
         match self {
-            Self::Declare(Declaration::Value {
+            Self::Declare(declaration) => declaration.name(),
+            Self::Import { name, .. } | Self::Copy { name, .. } => Some(name),
+        }
+    }
+
+    /// The name it binds, and where that is written.
+    pub(super) fn named(&self) -> Option<(&str, Span)> {
+        let at = match self {
+            Self::Declare(declaration) => declaration.name_span(),
+            Self::Import { span, .. } => *span,
+            Self::Copy { name_span, .. } => *name_span,
+        };
+        Some((self.name()?, at))
+    }
+
+    pub(super) fn extent(&self) -> Span {
+        match self {
+            Self::Declare(Declaration::Value { stmt, .. }) => stmt.span(),
+            Self::Declare(Declaration::Draw { span, .. }) => *span,
+            Self::Import { extent, .. } | Self::Copy { extent, .. } => *extent,
+        }
+    }
+}
+
+impl<T> Declaration<ast::Stmt, T> {
+    pub(super) fn name(&self) -> Option<&String> {
+        match self {
+            Self::Value {
                 stmt: ast::Stmt::Let { name, .. },
                 ..
-            })
-            | Self::Declare(Declaration::Draw { name, .. })
-            | Self::Import { name, .. }
-            | Self::Copy { name, .. } => Some(name),
-            Self::Declare(Declaration::Value { .. }) => None,
+            }
+            | Self::Draw { name, .. } => Some(name),
+            Self::Value { .. } => None,
         }
     }
 }

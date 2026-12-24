@@ -1,7 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CallEdge, Curve, Function, FunctionId, Item, ItemKind, Loader, Lookup, Names, Scope, parse,
+    Binding, CallEdge, Curve, Function, FunctionId, Item, ItemKind, Loader, Lookup, Names, Scope,
+    parse,
 };
 use crate::ast::{
     Bound, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemRule, ModuleScope, ParamKind,
@@ -60,11 +61,17 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         };
         let target = self.expanded(id).filter(|target| target.exact);
         (target.and_then(|target| self.variants.get(&target.id)))
-            .is_some_and(|variants| variants.iter().any(|name| name == variant))
+            .is_some_and(|variants| variants.iter().any(|(name, _)| name == variant))
     }
 
     /// Links the type or trait that `name` starts with, and leaves the rest to the checker.
-    pub(super) fn link_member(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
+    pub(super) fn link_member(
+        &mut self,
+        name: &mut String,
+        scope: &Scope,
+        at: Span,
+        written: Option<Span>,
+    ) -> bool {
         let names_group = || {
             let first = name.split("::").next().unwrap_or(name);
             name.contains("::") && scope.group_types(first).is_some()
@@ -83,9 +90,9 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
                 if self.declaration(id).is_some_and(is_field) && is_field_function(rest) {
                     return false;
                 }
-                self.link_name(&mut head, at, scope);
+                self.link_name(&mut head, at, written, scope);
             } else if let Lookup::Found(id) = self.lookup(&head, scope, |n| &n.traits) {
-                self.link_item(&mut head, id, |l| &l.traits, at);
+                self.link_item(&mut head, id, |l| &l.traits, at, written, scope);
             } else {
                 continue;
             }
@@ -121,14 +128,15 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
     }
 
     fn link_trait_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        self.uses_import(name, at, scope);
         if let Some(id) = self.find(name, scope, |n| &n.traits, "unknown trait", at) {
-            self.link_item(name, id, |l| &l.traits, at);
+            self.link_item(name, id, |l| &l.traits, at, Some(at), scope);
         }
     }
 
     pub(super) fn link_trait(&mut self, mut def: TraitDef, scope: &mut Scope, is_root: bool) {
         let exported = def.public && !is_root;
-        scope.type_params = vec![SELF.to_string()];
+        scope.type_params = vec![Binding::unwritten(SELF)];
         self.link_bounds(&mut def.bounds, scope, exported);
         for ty in &mut def.types {
             self.link_bounds(&mut ty.bounds, scope, exported);
@@ -161,7 +169,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         if let Some((name, at)) = &mut def.of {
             self.link_trait_name(name, *at, scope);
         }
-        scope.type_params.push(SELF.to_string());
+        scope.type_params.push(Binding::unwritten(SELF));
         for item in &mut def.types {
             self.link_type(&mut item.ty, item.span, scope, false);
         }
@@ -194,9 +202,8 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         f.generics = def.generics.clone();
         let shared = f.generics.params.len();
         f.generics.params.extend(params);
-        scope.locals = f.generics.names(false);
-        scope.type_params = f.generics.names(true);
-        scope.type_params.push(SELF.to_string());
+        self.bind_generics(&f.generics, scope);
+        scope.type_params.push(Binding::unwritten(SELF));
         for param in &mut f.generics.params[shared..] {
             self.link_bounds(&mut param.bounds, scope, exported);
         }

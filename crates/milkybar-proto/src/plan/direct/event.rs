@@ -811,7 +811,7 @@ impl<'a> Builder<'a> {
                 ];
                 (self.items.structs).push(structure(name.clone(), fields, span));
                 stmts.push(at.declare("out", value));
-                (Type::Named(name), STATE, OUTBOX)
+                (Type::Named(name.into()), STATE, OUTBOX)
             }
         };
         let word = Repr::Uint(Bits::B64);

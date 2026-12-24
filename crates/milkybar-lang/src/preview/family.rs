@@ -1,5 +1,6 @@
 use super::{
-    Caller, Handler, Loader, Lookup, Members, RoleRef, Scope, SetupItem, Trigger, private,
+    Binding, Caller, Handler, Loader, Lookup, Members, NameKind, RoleRef, Scope, SetupItem,
+    Trigger, private,
 };
 use crate::ast::{Expr, Generics, Stmt, Type};
 use crate::codes;
@@ -55,10 +56,14 @@ type Item = SetupItem<Stmt, Type, Expr>;
 
 impl Template {
     /// What its handlers can read by name.
-    pub(super) fn names(&self) -> Vec<String> {
-        let index = self.index.iter().map(|(name, _)| name);
-        let items = self.items.iter().filter_map(SetupItem::name);
-        index.chain(items).cloned().collect()
+    pub(super) fn bindings(&self) -> Vec<Binding> {
+        let index = self
+            .index
+            .iter()
+            .map(|(name, at)| Binding::named(name, *at));
+        let items = self.items.iter().filter_map(SetupItem::named);
+        let items = items.map(|(name, at)| Binding::named(name, at));
+        index.chain(items).collect()
     }
 }
 
@@ -78,9 +83,11 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         scope.roles = template.peers.iter().map(|p| p.name.clone()).collect();
         if let Some((name, at)) = &template.index {
             self.keep_value(name, *at, scope);
-            scope.locals.push(name.clone());
+            self.bind(scope, Binding::named(name, *at), NameKind::Local, *at);
         }
+        self.uses_of_template(&template, scope);
         for item in &mut template.items {
+            self.show(scope, 0, item.extent());
             self.link_role_item(item, 0, scope, None);
         }
         let bound = scope.locals.clone();
@@ -93,6 +100,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         template.items.splice(0..0, hoisted);
         scope.leave();
         scope.roles.clear();
+        scope.parties.clear();
         template.name = self.ir_name(scope.path, &template.name);
         self.templates.push(template);
     }
@@ -110,7 +118,14 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
             }
             SetupItem::Import { name, span, .. } => {
                 self.keep_generator(name, *span, scope);
-                scope.locals.push(name.clone());
+                let imported = scope
+                    .parties
+                    .get(role)
+                    .and_then(|party| party.values.get(name));
+                scope.locals.push(match imported {
+                    Some(&site) => Binding::new(name, site, span.end),
+                    None => Binding::unwritten(name),
+                });
             }
             SetupItem::Copy {
                 members,
@@ -118,12 +133,18 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
                 name_span,
                 ty,
                 ty_span,
+                extent,
                 ..
             } => {
                 self.keep_generator(name, *name_span, scope);
                 self.link_members(members, scope);
                 self.link_type(ty, *ty_span, scope, false);
-                scope.locals.push(name.clone());
+                self.bind(
+                    scope,
+                    Binding::named(name, *name_span),
+                    NameKind::Local,
+                    *extent,
+                );
             }
         }
     }
@@ -144,6 +165,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         scope.in_handler = true;
         if let Trigger::Receive {
             name,
+            name_span,
             ty,
             ty_span,
             members,
@@ -153,15 +175,17 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         {
             self.link_members(members, scope);
             self.link_type(ty, *ty_span, scope, false);
-            scope.locals.push(name.clone());
+            let binding = Binding::named(name, *name_span);
+            self.bind(scope, binding, NameKind::Parameter, *name_span);
             if let Some((name, at)) = sender {
                 self.keep_value(name, *at, scope);
-                scope.locals.push(name.clone());
+                self.bind(scope, Binding::named(name, *at), NameKind::Parameter, *at);
             }
         }
         for stmt in &mut handler.body {
             self.link_computation(stmt, handler.role, scope, caller);
         }
+        self.show(scope, 0, handler.extent);
         scope.in_handler = false;
     }
 
@@ -178,6 +202,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
             self.link_members(&mut binding.members, scope);
         }
         let (name, at) = (&mut instance.template, instance.template_span);
+        self.uses_import(name, at, scope);
         let found = self.lookup(name, scope, |names| &names.templates);
         let Lookup::Found(id) = found else {
             if matches!(found, Lookup::Unknown) {
@@ -186,6 +211,8 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
             }
             return None;
         };
+        let declared = self.templates[id].span;
+        self.uses_item(name, at, scope, declared);
         let template = &self.templates[id];
         if name.contains("::") && !template.public {
             let item = name.rsplit("::").next().unwrap_or(name);

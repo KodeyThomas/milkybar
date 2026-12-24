@@ -590,12 +590,14 @@ impl Repr {
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
             Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
-                ast::Type::Named(name.clone())
+                ast::Type::Named(name.as_str().into())
             }
-            Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
+            Self::Scalar(curve) | Self::Point(curve) => {
+                ast::Type::Named(curve.item(&self.name()).into())
+            }
             Self::Counter => ast::Type::Named(counter::TYPE.into()),
-            Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
-            Self::Declared { name, .. } => ast::Type::Named(name.clone()),
+            Self::Bytes(len) => ast::Type::Named(typed_name(*len).into()),
+            Self::Declared { name, .. } => ast::Type::Named(name.as_str().into()),
         }
     }
 
