@@ -173,11 +173,13 @@ fn fixed() -> Vec<(String, Vec<String>)> {
 
 #[test]
 fn every_fixed_text_reads_as_kept_from_the_legacy_parser() {
-    let mut kept = KEPT.lines();
-    for (name, texts) in fixed() {
-        assert_eq!(Some(summary(&name, &texts).as_str()), kept.next());
-    }
-    assert_eq!(kept.next(), None);
+    on_test_stack(|| {
+        let mut kept = KEPT.lines();
+        for (name, texts) in fixed() {
+            assert_eq!(Some(summary(&name, &texts).as_str()), kept.next());
+        }
+        assert_eq!(kept.next(), None);
+    });
 }
 
 #[test]
