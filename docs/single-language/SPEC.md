@@ -481,7 +481,7 @@ An unsuffixed literal takes the type of the other value operand. If both are uns
 
 Signed integers, structures, arrays and `bytes` are type errors except where the table names them. A constant initializer may call `len` and no other function here. A call to a built-in is not a statement of its own.
 
-Every function in the table runs in constant time and is no sink of E10. The result is secret if any argument is. This includes `ok`, so branching on it needs a release. The exceptions are `declassify` under E11, `len` and `target_isa()`, whose results are public. The interpreter returns the same `target_isa()` as the target it is compared with, as V3 requires.
+Every function in the table is constant-time, as E10 means it, and is no sink of E10. The result is secret if any argument is. This includes `ok`, so branching on it needs a release. The exceptions are `declassify` under E11, `len` and `target_isa()`, whose results are public. The interpreter returns the same `target_isa()` as the target it is compared with, as V3 requires.
 
 ```milkybar
 test "built-in results" {
@@ -521,7 +521,7 @@ Adding a built-in reserves a name that programs may already use. It needs a new 
 
 The operand of a free function must be a field value. For an imported field write `alias::F::reduce(n)`. Reject another member name. M22 extends the widths of the exponent and of `reduce`. The other functions that name `u256` need a modulus of at most 256 bits. A constant initializer cannot call any of these functions.
 
-All of them run in constant time and are no sinks, except that the operand of `inv` must be public. For a secret use `try_inv`. Each result is secret if an argument is. Releasing the `ok` of a `try_inv` says that the value was not zero, so the reason should state why that is harmless.
+All of them are constant-time, as E10 means it, and are no sinks, except that the operand of `inv` must be public. For a secret use `try_inv`. Each result is secret if an argument is. Releasing the `ok` of a `try_inv` says that the value was not zero, so the reason should state why that is harmless.
 
 ### Byte buffers
 
@@ -536,6 +536,8 @@ All of them run in constant time and are no sinks, except that the operand of `i
 | Slice | Run-time bounds, a `bytes` | No | Constant bounds and not empty, a `Bytes<hi - lo>` |
 | Index and `len` | Yes | Yes | No |
 | `==` | Stops at the first difference, a sink of E10 | Constant time | Equal widths only, constant time |
+
+"Constant time" here is meant as in [E10](#secrecy-labels).
 
 L4 gives the type of a byte literal. The other operand of `==` or `+` and a `bytes` parameter count as an expected type. Every operand of `+` that is a literal is a `bytes`. A `let` without a type gives `Bytes<N>`, so write `let pad: bytes = b"\x80";` for a buffer. `b""` needs the expected type.
 
@@ -895,6 +897,8 @@ The other operations accept secrets. These are bit operations, wrapping arithmet
 If a secret argument reaches a sink inside a called function, report L0402 at the call and relate the sink with the calls between them. Apply the contract of a `prim_*` function whether it is called in its own module or through an import, because a target may replace its body by a variable-time instruction. Check every function, test and property, whether or not anything calls it. Several errors at one sink may be reported as one.
 
 These errors stop execution and publication. A program that passes has the same control flow, addresses and gas in any two runs that agree on public inputs and released values. [`lower ct`](../../crates/milkybar-cli/README.md) samples this property. Its clean result is no proof and does not replace the check.
+
+Where this specification calls an operation constant-time, it means this property of the program on the VM: its control flow, addresses and gas don't depend on secrets. It isn't a statement about time measured on hardware, which [isn't established](12a-known-limitations.md#timing-on-hardware).
 
 ```milkybar
 fn same(a: secret [u8; 32], b: [u8; 32]) -> public bool {

@@ -418,8 +418,9 @@ There are two levels.
    the event to its control-flow channel and so reports a leak exactly when a
    secret reaches a variable-time op, which keeps WS3's checker sound
    without seeing inside the op.
-2. **Host level (every op except `*_VT`):** the Rust implementation runs in
-   time independent of secret operands: no secret-dependent branch, table
+2. **Host level (every op except `*_VT`):** the Rust implementation is written
+   to run in time independent of secret operands, which measurement has not
+   established: no secret-dependent branch, table
    index or early exit, masked selection for the window lookup, fixed
    iteration counts (all `w` bits of a scalar or exponent), constant-time
    inversion and square root. This matters because the WS6b session host runs
@@ -428,8 +429,9 @@ There are two levels.
 
 The `vm-isa-1` word ops follow the host level too, with stated exceptions
 (WS14 decision 13, `src/u256.rs`). `ADDMOD`, `MULMOD`, `LT`, `GT`, `SLT`,
-`SGT`, `SHL`, `SHR`, `SAR`, `ROL` and `ROR` run in time independent of their
-operand values, bar two public-input checks: a shift amount of 256 or more,
+`SGT`, `SHL`, `SHR`, `SAR`, `ROL` and `ROR` are written to run in time
+independent of their operand values (measurement has not established it, see
+below), bar two public-input checks: a shift amount of 256 or more,
 and an `ADDMOD`/`MULMOD` modulus of zero, so the modulus must be public (as
 every library modulus is). Comparisons go by borrow, shifts by masked limb
 selection, and `ADDMOD`/`MULMOD` by a fixed-shape Knuth division with masked

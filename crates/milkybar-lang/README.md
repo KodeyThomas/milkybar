@@ -729,13 +729,14 @@ M4 made both scan all 256 bits (decision 7).
 declassified values are equal. They have the same control flow, the same
 memory-address trace and the same gas, at both ISAs (both `target_isa()`
 arms are checked). This is the property `lower ct` samples, so it becomes a
-cross-check (M6). The host-time guarantee adds one assumption about the
+cross-check (M6). A guarantee about host time would need one more assumption, about the
 opcodes that can still see a secret operand: `ADD`, `SUB`, `MUL`, `AND`, `OR`,
 `XOR`, `NOT`, `EQ`, `ISZERO`, the shifted value of `SHL`/`SHR`, stored values,
 and the constant-time precompiles. They must take operand-independent host
 time. Reading `u256.rs` supports this: the loops have fixed counts, and the
 one possible early exit, the derived `==` behind `EQ`, measured flat in §1.
-The timing harness (§6) tests it.
+The timing harness (§6) is meant to test it and has not established it (VM
+README §5).
 
 ### 4. Impact on `lib/lang`, measured
 
@@ -915,8 +916,8 @@ about as much as `lower ct` and gates.
 **How it complements the static check.** The checker proves the VM-level
 property for well-typed code, but only modulo the sink table and the `prim_*`
 contracts. Tier V cross-checks the checker; a leak in a well-typed entry is a
-checker bug. Tier H checks the one assumption the types cannot reach, that
-host time per opcode is operand-independent. That assumption is false for
+checker bug. Tier H is meant to check the one assumption the types cannot reach, that
+host time per opcode is operand-independent, and has not established it (VM README §5). That assumption is false for
 `DIV`/`MOD`, shift amounts and `LT`/`GT` (§1), which is why those are sinks. Tier N checks the precompile contracts the checker trusts.
 
 ### 7. Diagnostics

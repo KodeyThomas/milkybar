@@ -138,6 +138,18 @@ A protocol can check, run and still not be analysed. The tables separate the two
 
 The engine input holds scalars, points, `Bytes<N>`, counters, declared primitives and their hashes, comparisons and boolean literals. A module function can compute with these if its body is a sequence of `let` bindings and a `return`. `scan` cannot read a call of one in a `verify` block or in `never`, so every goal is `UNSUPPORTED`. Bind the result in a step instead.
 
+### Timing on hardware
+
+A program that passes the secrecy check isn't known to take the same time for different secrets on a real processor. Use test secrets, not live keys.
+
+| Not established | What is established | Rules |
+|---|---|---|
+| Running time on hardware that is independent of secrets | On the VM, two runs with the same public inputs and released values have the same control flow, memory addresses and gas. [`lower ct`](../../crates/milkybar-cli/README.md) samples this. In the x86-64 release binary, [check-ct-asm.sh](../../scripts/check-ct-asm.sh), which CI runs, finds no data-dependent jump and no division in `ADDMOD`, `MULMOD` and `CSELECT`. | [E10](SPEC.md#secrecy-labels) |
+
+The assembly check reads jumps, calls and divisions in those three functions. It doesn't look at memory addresses, other operations, other processors or time. The one branch on an operand that it allows asks whether the modulus is zero, so keep the modulus public.
+
+A [timing probe](../../.github/workflows/tier-h.yml) on shared CI runners has reported differences on operations that change from one run to the next, its own control among them. It shows neither a leak nor the absence of one.
+
 ## Limits
 
 | Limit | `default` | `researcher` | Rules |
