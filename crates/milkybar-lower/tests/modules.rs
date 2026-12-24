@@ -296,7 +296,9 @@ fn modules_of_types_and_statements_agree_with_the_vm() {
         "examples/lang/modmul256.mb",
         "examples/lang/modmul256_ct.mb",
         "lib/lang/collections/count.mb",
+        "lib/lang/option.mb",
         "lib/lang/prims.mb",
+        "lib/lang/result.mb",
     ] {
         let program = preview::check(path, read).checked.unwrap().program;
         assert!(!program.tests.is_empty(), "{path}");

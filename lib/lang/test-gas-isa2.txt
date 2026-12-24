@@ -36,6 +36,13 @@ lib/lang/keccak.mb: load_state/store_state round trip: 199095
 lib/lang/keccak.mb: sha3_256 135-byte message (suffix and 0x80 share a byte): 97491
 lib/lang/mb_sealed.mb: a sealed value opens under its own key, nonce, data and sort: 2481714
 lib/lang/mb_wire.mb: wire layout: 45782
+lib/lang/option.mb: an option holds a value or does not: 873
+lib/lang/option.mb: zero, false and an empty payload are values: 2067
+lib/lang/option.mb: a fallback replaces only a missing value: 2171
+lib/lang/option.mb: the first value wins: 1743
+lib/lang/option.mb: a missing value becomes the given error: 1078
+lib/lang/option.mb: each helper on 4 bytes: 8225
+lib/lang/option.mb: each helper on 256 bytes: 444040
 lib/lang/prims.mb: invalid descriptors and non-canonical elements: 36631
 lib/lang/prims.mb: small moduli: 63906
 lib/lang/prims.mb: 2^255 - 19: 29736
@@ -47,6 +54,13 @@ lib/lang/prims.mb: secp256k1: 3G, 0G and an off-curve point by EC_SMUL: 169055
 lib/lang/prims.mb: edwards25519: 3B and the order-2 point by EC_SMUL: 100297
 lib/lang/prims.mb: secp256k1: 2G + 1G, cancelling terms and an off-curve term by EC_MSM: 226833
 lib/lang/prims.mb: edwards25519: B + 2B and an order-2 term by EC_MSM: 79225
+lib/lang/result.mb: a result is a success or a failure: 1027
+lib/lang/result.mb: zero and an empty payload are successes: 1458
+lib/lang/result.mb: equal types do not mix a value with an error: 1759
+lib/lang/result.mb: a fallback replaces only an error: 739
+lib/lang/result.mb: an error keeps its reason: 1241
+lib/lang/result.mb: each helper on 4 bytes: 7885
+lib/lang/result.mb: each helper on 256 bytes: 395446
 lib/lang/sha256.mb: sha256: FIPS 180-4 examples: 235971
 lib/lang/sha256.mb: sha256: padding boundaries: 293569
 lib/lang/sha256.mb: sha256: streaming pieces match one-shot: 334980

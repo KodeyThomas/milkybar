@@ -1,0 +1,100 @@
+pub fn is_some<T>(value: Option<T>) -> bool {
+    return match value {
+        Option::Some(found) => true,
+        Option::None => false,
+    };
+}
+
+pub fn is_none<T>(value: Option<T>) -> bool {
+    return match value {
+        Option::Some(found) => false,
+        Option::None => true,
+    };
+}
+
+pub fn unwrap_or<T>(value: Option<T>, fallback: T) -> T {
+    return match value {
+        Option::Some(found) => found,
+        Option::None => fallback,
+    };
+}
+
+pub fn or<T>(first: Option<T>, second: Option<T>) -> Option<T> {
+    return match first {
+        Option::Some(found) => first,
+        Option::None => second,
+    };
+}
+
+pub fn ok_or<T, E>(value: Option<T>, error: E) -> Result<T, E> {
+    return match value {
+        Option::Some(found) => Result::Ok(found),
+        Option::None => Result::Err(error),
+    };
+}
+
+struct Row { cells: [u16; 3], open: bool }
+
+const ROW: Row = Row { cells: [1, 2, 3], open: true };
+
+test "an option holds a value or does not" {
+    let none: Option<u8> = Option::None;
+    assert is_some(Option::Some(7u8)) && !is_none(Option::Some(7u8));
+    assert !is_some(none) && is_none(none);
+}
+
+test "zero, false and an empty payload are values" {
+    let empty: [u8; 0] = [];
+    let nested: Option<Option<u8>> = Option::Some(Option::None);
+    assert is_some(Option::Some(0u8)) && unwrap_or(Option::Some(0u8), 7) == 0;
+    assert is_some(Option::Some(false)) && !unwrap_or(Option::Some(false), true);
+    assert is_some(Option::Some(empty)) && unwrap_or(Option::None, empty) == empty;
+    assert is_some(nested) && is_none(unwrap_or(nested, Option::Some(7)));
+}
+
+test "a fallback replaces only a missing value" {
+    let other = Row { cells: [4, 5, 6], open: false };
+    assert unwrap_or(Option::Some(7u8), 9) == 7;
+    assert unwrap_or(Option::None, 9u8) == 9;
+    assert unwrap_or(Option::Some(ROW), other) == ROW;
+    assert unwrap_or(Option::None, other) == other;
+}
+
+test "the first value wins" {
+    let none: Option<u8> = Option::None;
+    assert or(Option::Some(1u8), Option::Some(2)) == Option::Some(1);
+    assert or(Option::Some(1u8), none) == Option::Some(1);
+    assert or(none, Option::Some(2)) == Option::Some(2);
+    assert or(none, none) == none;
+}
+
+test "a missing value becomes the given error" {
+    let found: Result<u8, u16> = ok_or(Option::Some(7), 404);
+    let missing: Result<u8, u16> = ok_or(Option::None, 404);
+    assert found == Result::Ok(7);
+    assert missing == Result::Err(404);
+}
+
+test "each helper on 4 bytes" {
+    let value = Option::Some([1u8; 4]);
+    let none: Option<[u8; 4]> = Option::None;
+    assert is_some(value) && !is_none(value);
+    assert !is_some(none) && is_none(none);
+    assert unwrap_or(value, [2; 4]) == [1; 4];
+    assert unwrap_or(none, [2; 4]) == [2; 4];
+    assert or(value, none) == value && or(none, value) == value;
+    assert ok_or(value, 404u16) == Result::Ok([1; 4]);
+    assert ok_or(none, 404u16) == Result::Err(404);
+}
+
+test "each helper on 256 bytes" {
+    let value = Option::Some([1u8; 256]);
+    let none: Option<[u8; 256]> = Option::None;
+    assert is_some(value) && !is_none(value);
+    assert !is_some(none) && is_none(none);
+    assert unwrap_or(value, [2; 256]) == [1; 256];
+    assert unwrap_or(none, [2; 256]) == [2; 256];
+    assert or(value, none) == value && or(none, value) == value;
+    assert ok_or(value, 404u16) == Result::Ok([1; 256]);
+    assert ok_or(none, 404u16) == Result::Err(404);
+}

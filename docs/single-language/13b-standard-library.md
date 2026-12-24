@@ -14,7 +14,7 @@ An author should find an ordinary operation in `std/`, see its errors and cost, 
 
 ## What exists today
 
-The [manifest](../../lib/lang/manifest.txt) lists 36 modules. They export about 330 items, and half of those are in five low-level curve modules. "Suggested use" is this proposal's reading. No such classification exists yet.
+At the baseline the [manifest](../../lib/lang/manifest.txt) listed 36 modules. They export about 330 items, and half of those are in five low-level curve modules. "Suggested use" is this proposal's reading. No such classification exists yet.
 
 | Modules in `std/` | What they offer | Suggested use |
 |---|---|---|
@@ -23,6 +23,7 @@ The [manifest](../../lib/lang/manifest.txt) lists 36 modules. They export about 
 | `groups/ristretto255`, `groups/secp256k1` | `Scalar` and `Point` with operators and canonical bytes | Public |
 | `encoding` | `BigEndian`, `LittleEndian`, `decode_bytes` | Public |
 | `collections/count` | `count_true` and nothing else | Public |
+| `option`, `result` | Helpers for `Option` and `Result`, added by 2K2 | Public |
 | `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Public after 2K6 |
 | `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Schemes over `bytes` and arrays | Public after 2K6 |
 | `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | Signatures and key agreement, each with its own result types | Public after 2K6 |

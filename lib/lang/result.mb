@@ -1,0 +1,93 @@
+pub fn is_ok<T, E>(value: Result<T, E>) -> bool {
+    return match value {
+        Result::Ok(found) => true,
+        Result::Err(error) => false,
+    };
+}
+
+pub fn is_err<T, E>(value: Result<T, E>) -> bool {
+    return match value {
+        Result::Ok(found) => false,
+        Result::Err(error) => true,
+    };
+}
+
+pub fn unwrap_or<T, E>(value: Result<T, E>, fallback: T) -> T {
+    return match value {
+        Result::Ok(found) => found,
+        Result::Err(error) => fallback,
+    };
+}
+
+pub fn ok<T, E>(value: Result<T, E>) -> Option<T> {
+    return match value {
+        Result::Ok(found) => Option::Some(found),
+        Result::Err(error) => Option::None,
+    };
+}
+
+pub fn err<T, E>(value: Result<T, E>) -> Option<E> {
+    return match value {
+        Result::Ok(found) => Option::None,
+        Result::Err(error) => Option::Some(error),
+    };
+}
+
+enum Refusal { Closed, Taken(u8) }
+
+test "a result is a success or a failure" {
+    let kept: Result<u8, u16> = Result::Ok(7);
+    let failed: Result<u8, u16> = Result::Err(404);
+    assert is_ok(kept) && !is_err(kept);
+    assert !is_ok(failed) && is_err(failed);
+}
+
+test "zero and an empty payload are successes" {
+    let zero: Result<u8, u8> = Result::Ok(0);
+    let empty: Result<[u8; 0], u8> = Result::Ok([]);
+    assert is_ok(zero) && unwrap_or(zero, 7) == 0 && ok(zero) == Option::Some(0);
+    assert is_ok(empty) && ok(empty) == Option::Some([]);
+}
+
+test "equal types do not mix a value with an error" {
+    let kept: Result<u8, u8> = Result::Ok(7);
+    let failed: Result<u8, u8> = Result::Err(7);
+    assert ok(kept) == Option::Some(7) && err(kept) == Option::None;
+    assert ok(failed) == Option::None && err(failed) == Option::Some(7);
+}
+
+test "a fallback replaces only an error" {
+    let kept: Result<u8, Refusal> = Result::Ok(7);
+    let failed: Result<u8, Refusal> = Result::Err(Refusal::Closed);
+    assert unwrap_or(kept, 9) == 7;
+    assert unwrap_or(failed, 9) == 9;
+}
+
+test "an error keeps its reason" {
+    let closed: Result<u8, Refusal> = Result::Err(Refusal::Closed);
+    let taken: Result<u8, Refusal> = Result::Err(Refusal::Taken(3));
+    assert err(closed) == Option::Some(Refusal::Closed);
+    assert err(taken) == Option::Some(Refusal::Taken(3));
+}
+
+test "each helper on 4 bytes" {
+    let kept: Result<[u8; 4], u16> = Result::Ok([1; 4]);
+    let failed: Result<[u8; 4], u16> = Result::Err(404);
+    assert is_ok(kept) && !is_err(kept);
+    assert !is_ok(failed) && is_err(failed);
+    assert unwrap_or(kept, [2; 4]) == [1; 4];
+    assert unwrap_or(failed, [2; 4]) == [2; 4];
+    assert ok(kept) == Option::Some([1; 4]) && err(kept) == Option::None;
+    assert ok(failed) == Option::None && err(failed) == Option::Some(404);
+}
+
+test "each helper on 256 bytes" {
+    let kept: Result<[u8; 256], u16> = Result::Ok([1; 256]);
+    let failed: Result<[u8; 256], u16> = Result::Err(404);
+    assert is_ok(kept) && !is_err(kept);
+    assert !is_ok(failed) && is_err(failed);
+    assert unwrap_or(kept, [2; 256]) == [1; 256];
+    assert unwrap_or(failed, [2; 256]) == [2; 256];
+    assert ok(kept) == Option::Some([1; 256]) && err(kept) == Option::None;
+    assert ok(failed) == Option::None && err(failed) == Option::Some(404);
+}

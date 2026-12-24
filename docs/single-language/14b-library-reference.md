@@ -29,6 +29,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Use fractions, residues, vectors, polynomials or extension fields | `std/rational.mb` and [others](#mathematics) | [Mathematics](#mathematics) |
 | Use a prime-order group or your own curve | `std/groups/…`, `std/curve.mb` | [Groups, curves and encodings](#groups-curves-and-encodings) |
 | Count flags | `std/collections/count.mb` | [Collections](#collections) |
+| Test, replace or convert an `Option` or a `Result` | `std/option.mb`, `std/result.mb` | [Options and results](#options-and-results) |
 | Hash | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Authenticate, derive keys or encrypt | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
 | Agree on a key | `std/x25519.mb`, `std/dhkem_x25519_hkdf_sha256.mb`, `std/ecdh_secp256k1.mb` | [Key agreement](#key-agreement) |
@@ -43,12 +44,12 @@ Being able to import a module doesn't make it a supported interface. No module h
 | Kind | Modules | What to expect |
 |---|---|---|
 | Named by the specification | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1` | The [specification](SPEC.md#supported-mathematical-domains) describes their types and operations. |
-| General library | `collections/count`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
+| General library | `collections/count`, `option`, `result`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
 | Low-level arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You can call them, but you have to get encodings, subgroup checks and variable-time functions right yourself. |
 | Compiler and VM support | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs. |
 | Closed to your code | `counter`, `groups/none` | An import is refused as unsupported. Use `Counter` and `hash` directly. |
 
-`Option`, `Result`, `Vec` and `Checked` belong to the language. You don't import them.
+`Option`, `Result`, `Vec` and `Checked` belong to the language. You don't import them, only the [functions](#options-and-results) on the first two.
 
 Only items marked `pub` cross a module boundary. The tables below list every one.
 
@@ -116,8 +117,8 @@ There isn't one error convention. Look up the operation.
 
 | You get | Where | What to do |
 |---|---|---|
-| `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it. The variant says why. |
-| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `Polynomial::degree` | `match` on it. |
+| `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
+| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `Polynomial::degree` | `match` on it, or use a [helper](#options-and-results). |
 | A structure with `ok: bool` | Signatures, ECDH, DHKEM, low-level arithmetic | Test `ok` before you read any other field. |
 | `bool` | `…_verify` and `…_eq` functions | `false` doesn't say what was wrong. Assert it if the entry must reject. |
 | A trap or failed assertion | Checked integer overflow, `/` by an element with no inverse, `expand` above 8,160 bytes, `shake256` above 512 bytes | Check the bound first. You can't catch either. |
@@ -252,6 +253,39 @@ In a protocol with a `group` line you already have `Scalar` and `Point`. Elsewhe
 
 `std/collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`. It takes any length including zero, never traps and doesn't branch on a flag. It costs about 250 gas per flag, and a secret flag makes the count secret. You can't build it as an entry, since an array of `bool` has no entry layout.
 
+## Options and results
+
+These work for any `T` and `E`, except that the VM doesn't support an option or a result that holds a `bytes`. None of them traps.
+
+| `std/option.mb` | Result |
+|---|---|
+| `is_some(value: Option<T>) -> bool`, `is_none(value: Option<T>) -> bool` | Whether there is a value |
+| `unwrap_or(value: Option<T>, fallback: T) -> T` | The value, or `fallback` for `None` |
+| `or(first: Option<T>, second: Option<T>) -> Option<T>` | `first` if it has a value, otherwise `second` |
+| `ok_or(value: Option<T>, error: E) -> Result<T, E>` | `Ok` with the value, or `Err(error)` for `None` |
+
+| `std/result.mb` | Result |
+|---|---|
+| `is_ok(value: Result<T, E>) -> bool`, `is_err(value: Result<T, E>) -> bool` | Whether it is a success |
+| `unwrap_or(value: Result<T, E>, fallback: T) -> T` | The value, or `fallback` for an error |
+| `ok(value: Result<T, E>) -> Option<T>` | The value, without the reason of an error |
+| `err(value: Result<T, E>) -> Option<E>` | The error, or `None` for a success |
+
+```milkybar
+import "std/option.mb" as option;
+
+test "a guest without a wish gets table 1" {
+    let wish: Option<u8> = Option::None;
+    assert option::unwrap_or(wish, 1) == 1;
+    assert option::unwrap_or(Option::Some(3u8), 1) == 3;
+}
+```
+
+- **Fallbacks.** Pass one that is right for a missing value. After `unwrap_or(value, 0)` you can't tell a missing value from a zero.
+- **Secrets.** The first argument must be public, because the function branches on it. The second may be secret, and then so is the result.
+- **Evaluation.** Both arguments are evaluated, so a trap in the fallback always happens.
+- **Cost.** It grows with the size of `T` and `E`. With a two-byte error, a call takes about 260 to 850 gas for 4 bytes and 8,300 to 45,000 for 256. `ok_or` of `None` and `ok` of an error cost the most. With 256 bytes in both `T` and `E`, `ok_or` takes about 75,000. On the `default` profile `unwrap_or` and `or` take an array of about 500 bytes and the others one of about 1,000.
+
 ## Hashes
 
 | Module | Exports |
@@ -359,6 +393,6 @@ The VM runs these tests without extra options. On the interpreter, some tests of
 
 ## Proposed, not available
 
-[13b](13b-standard-library.md) proposes option and result helpers, byte readers, more collection functions, a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
+[13b](13b-standard-library.md) proposes byte readers, more collection functions, a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
 
 If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page in the same pull request.
