@@ -28,7 +28,7 @@ No flag chooses a language revision for a single source file. The compiler reads
 | `build FILE --out DIR` | `--entry NAME`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 and a [build directory](#publish-and-load-a-build) |
 | `run FILE` or `run BUILD` | `--seed HEX`, `--tamper VAR`, `--drop VAR`, `--trace`, `--full-values`, `--events FILE`, `--event-limit N`, `--policy P`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `debug FILE` | None | Local debugger page opened in the default browser |
-| `debug FILE --out TRACE.json` | None | [`milkybar-debug-1`](../../crates/milkybar-cli/README.md#milkybar-debug) in `TRACE.json` |
+| `debug FILE --out TRACE.json` | None | [`milkybar-debug-2`](../../crates/milkybar-cli/README.md#milkybar-debug) in `TRACE.json` |
 | `scan FILE` | `--json`, `--engine ast\|vm\|both`, `--budget N`, `--seed HEX`, `--no-confirm-vm`, `--full-values`, `--gas-detail`, `--profile P`, `--gas N` | [One object for each goal](#read-scan-results) |
 | `audit FILE` | `--stdin-filename PATH`, `--project FILE` | None |
 | `inspect FILE --ir` | `--stdin-filename PATH`, `--project FILE` | None |

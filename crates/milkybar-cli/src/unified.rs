@@ -49,14 +49,14 @@ use crate::timing::{phase, work_counts};
 use crate::tty::print_gas;
 pub use bundle::LANGUAGE_NAMES;
 pub use fuzz::fuzz;
-pub use scan::scan;
+pub use scan::{described, scan, unsupported as not_analysed};
+pub use session::Faults;
 
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
-use scan::described;
-use session::{Entries, Entry, Faults, Runnable, describe_stop, own_rejections};
+use session::{Entries, Entry, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
     Stage::Parse,

@@ -20,10 +20,21 @@ const ENGINE_CONFLICT: i32 = 5;
 pub struct Request<'a> {
     args: &'a Args,
     started: Instant,
-    vm: Option<ConfirmVm>,
-    budget: Option<usize>,
     seed: Option<[u8; 32]>,
-    engine: Engine,
+    search: Search,
+}
+
+pub struct Search {
+    pub vm: Option<ConfirmVm>,
+    pub budget: Option<usize>,
+    pub engine: Engine,
+}
+
+/// The verdict on every goal, with the replay of each attack.
+pub struct Found {
+    pub report: AttackReport,
+    pub replays: Vec<Option<(Replay, u16)>>,
+    disagreements: Vec<Option<Disagreement>>,
 }
 
 impl<'a> Request<'a> {
@@ -45,10 +56,8 @@ impl<'a> Request<'a> {
         Self {
             args,
             started,
-            vm,
-            budget,
             seed,
-            engine,
+            search: Search { vm, budget, engine },
         }
     }
 }
@@ -73,9 +82,8 @@ struct Row<'a> {
     differ: Option<&'a Disagreement>,
 }
 
-impl Request<'_> {
-    pub fn fulfil(mut self, subject: &Subject) -> ! {
-        let (protocol, engine) = (subject.protocol, self.engine);
+impl Search {
+    pub fn options(&self, protocol: &Protocol) -> AttackOptions {
         let mut options = AttackOptions::default();
         if let Some(budget) = self.budget {
             options.budget = budget;
@@ -86,19 +94,27 @@ impl Request<'_> {
                 Err(e) => eprintln!("warning: the lib/lang schemes do not compile ({e})"),
             }
         }
-        let seed = crate::resolve_seed(self.seed);
-        let (mut report, mut disagreements) = if let Some(why) = &subject.unsupported {
+        options
+    }
+
+    /// Searches for an attack on every goal and replays those it finds, under the names of
+    /// `Subject::protocol`. An error is why the engine cannot read the protocol.
+    pub fn run(
+        &mut self,
+        subject: &Subject,
+        options: &AttackOptions,
+        seed: [u8; 32],
+    ) -> Result<Found, Vec<Diagnostic>> {
+        let (mut report, disagreements) = if let Some(why) = &subject.unsupported {
             let verdict = Verdict::Unsupported(why.clone());
-            let report = AttackReport::unsearched(protocol, &verdict);
+            let report = AttackReport::unsearched(subject.protocol, &verdict);
             let none = report.results.iter().map(|_| None).collect();
             (report, none)
         } else {
-            self.search(subject, &options, seed)
+            self.search(subject, options, seed)?
         };
-        let conflicts = engine::conflicts(&disagreements);
-
         let vm = &mut self.vm;
-        let mut replays: Vec<_> = (report.results.iter())
+        let replays: Vec<_> = (report.results.iter())
             .map(|r| match (&r.verdict, vm.as_mut()) {
                 (Verdict::Violated { attack_trace, .. }, Some(vm)) => {
                     let replay = vm.confirm(subject.compile, subject.source, attack_trace);
@@ -112,19 +128,91 @@ impl Request<'_> {
                 confirm_vm::require_replay(&mut r.verdict, replay.as_ref());
             }
         }
-        let as_written = subject.as_written;
-        report.notes.iter_mut().for_each(as_written);
-        for result in &mut report.results {
+        Ok(Found {
+            report,
+            replays,
+            disagreements,
+        })
+    }
+
+    fn search(
+        &self,
+        subject: &Subject,
+        options: &AttackOptions,
+        seed: [u8; 32],
+    ) -> Result<(AttackReport, Vec<Option<Disagreement>>), Vec<Diagnostic>> {
+        let (protocol, engine) = (subject.protocol, self.engine);
+        let profile = (self.vm.as_ref()).map_or_else(milkybar_vm::Profile::default_profile, |vm| {
+            vm.profile().clone()
+        });
+        let rng = || Sha256CtrDrbg::new(seed);
+        let on_vm = || engine::vm_report(protocol, subject.compile, &profile, options, &mut rng());
+        let searched = {
+            let goals = protocol.goals.len();
+            let _progress = tty::Progress::start(format!(
+                "searching {goals} goal(s), budget {}",
+                options.budget
+            ));
+            if engine == Engine::Vm {
+                on_vm()
+            } else {
+                attack::attack(protocol, options, &mut rng())
+            }
+        };
+        let report = match searched {
+            Ok(report) => report,
+            Err(_) if !subject.errors.is_empty() => return Err(subject.errors.clone()),
+            Err(d) => return Err(vec![d]),
+        };
+        if engine != Engine::Both {
+            let none = report.results.iter().map(|_| None).collect();
+            return Ok((report, none));
+        }
+        match on_vm() {
+            Ok(other) if engine::same_goals(&report.results, &other.results) => {
+                Ok(engine::merge(report, &other))
+            }
+            Ok(_) => {
+                eprintln!("error: the engines report different goals");
+                process::exit(1);
+            }
+            Err(d) => Err(vec![d]),
+        }
+    }
+}
+
+impl Found {
+    /// Gives every name the spelling of the source.
+    pub fn rename(&mut self, as_written: fn(&mut String)) {
+        self.report.notes.iter_mut().for_each(as_written);
+        for result in &mut self.report.results {
             as_written(&mut result.goal);
             result.verdict.rename(as_written);
         }
-        for (replay, _) in replays.iter_mut().flatten() {
+        for (replay, _) in self.replays.iter_mut().flatten() {
             replay.rename(as_written);
         }
-        for differ in disagreements.iter_mut().flatten() {
+        for differ in self.disagreements.iter_mut().flatten() {
             differ.ast.rename(as_written);
             differ.vm.rename(as_written);
         }
+    }
+}
+
+impl Request<'_> {
+    pub fn fulfil(mut self, subject: &Subject) -> ! {
+        let options = self.search.options(subject.protocol);
+        let seed = crate::resolve_seed(self.seed);
+        let mut found = (self.search.run(subject, &options, seed))
+            .unwrap_or_else(|errors| crate::exit_with(&errors, subject.path, subject.source));
+        found.rename(subject.as_written);
+        let Found {
+            report,
+            replays,
+            disagreements,
+        } = found;
+        let engine = self.search.engine;
+        let conflicts = engine::conflicts(&disagreements);
         let rows: Vec<_> = (report.results.iter().zip(&replays))
             .zip(&disagreements)
             .map(|((result, replay), differ)| Row {
@@ -140,7 +228,7 @@ impl Request<'_> {
         } else {
             print_text(subject, &report, &rows, engine);
         }
-        if let Some(vm) = &self.vm {
+        if let Some(vm) = &self.search.vm {
             vm.exit_if_not_reproduced();
         }
         if conflicts > 0 {
@@ -169,7 +257,7 @@ impl Request<'_> {
             })
             .collect();
         let note = results.is_empty().then_some(why);
-        let engine = (self.engine != Engine::Ast).then(|| self.engine.name());
+        let engine = (self.search.engine != Engine::Ast).then(|| self.search.engine.name());
         let rows = results.iter().map(|result| Row {
             result,
             replay: None,
@@ -179,7 +267,7 @@ impl Request<'_> {
             if let Some(note) = note {
                 eprintln!("note: {note}");
             }
-            rows.for_each(|row| print_json_row(source, &row, self.engine));
+            rows.for_each(|row| print_json_row(source, &row, self.search.engine));
         } else if tty::stdout_is_tty() {
             let rerun: Vec<String> = env::args().skip(1).collect();
             let rows: Vec<attack_view::Row<'_>> =
@@ -211,60 +299,13 @@ impl Request<'_> {
         process::exit(UNDECIDED)
     }
 
-    fn search(
-        &self,
-        subject: &Subject,
-        options: &AttackOptions,
-        seed: [u8; 32],
-    ) -> (AttackReport, Vec<Option<Disagreement>>) {
-        let (protocol, engine) = (subject.protocol, self.engine);
-        let profile = (self.vm.as_ref()).map_or_else(milkybar_vm::Profile::default_profile, |vm| {
-            vm.profile().clone()
-        });
-        let rng = || Sha256CtrDrbg::new(seed);
-        let on_vm = || engine::vm_report(protocol, subject.compile, &profile, options, &mut rng());
-        let refuse =
-            |errors: &[Diagnostic]| -> ! { crate::exit_with(errors, subject.path, subject.source) };
-        let searched = {
-            let goals = protocol.goals.len();
-            let _progress = tty::Progress::start(format!(
-                "searching {goals} goal(s), budget {}",
-                options.budget
-            ));
-            if engine == Engine::Vm {
-                on_vm()
-            } else {
-                attack::attack(protocol, options, &mut rng())
-            }
-        };
-        let report = match searched {
-            Ok(report) => report,
-            Err(_) if !subject.errors.is_empty() => refuse(&subject.errors),
-            Err(d) => refuse(&[d]),
-        };
-        if engine != Engine::Both {
-            let none = report.results.iter().map(|_| None).collect();
-            return (report, none);
-        }
-        match on_vm() {
-            Ok(other) if engine::same_goals(&report.results, &other.results) => {
-                engine::merge(report, &other)
-            }
-            Ok(_) => {
-                eprintln!("error: the engines report different goals");
-                process::exit(1);
-            }
-            Err(d) => refuse(&[d]),
-        }
-    }
-
     fn print_view(&self, subject: &Subject, report: &AttackReport, rows: &[Row], seed: [u8; 32]) {
         let mut fields = attack_header::fields(subject.protocol, report.sessions);
         for (_, field) in &mut fields {
             (subject.as_written)(field);
         }
-        if self.engine != Engine::Ast {
-            fields.push(("engine", self.engine.name().to_string()));
+        if self.search.engine != Engine::Ast {
+            fields.push(("engine", self.search.engine.name().to_string()));
         }
         let mut rerun: Vec<String> = env::args().skip(1).collect();
         if self.seed.is_none() {

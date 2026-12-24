@@ -307,16 +307,33 @@ const COMMANDS: &[Command] = &[
     Command {
         group: Group::Programs,
         path: &["debug"],
-        summary: "Open one session in the debugger or export its trace",
+        summary: "Open the runs of a protocol in the debugger or export them",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
-        flags: &[opt(
-            "--out",
-            "TRACE.json",
-            "export JSON instead of opening the debugger; never replace an existing file",
-        )],
+        flags: &[
+            opt(
+                "--out",
+                "TRACE.json",
+                "export JSON instead of opening the debugger; never replace an existing file",
+            ),
+            opt(
+                "--seed",
+                "HEX",
+                "0x plus 64 lowercase hex digits, which fix every value",
+            ),
+            rep_opt(
+                "--tamper",
+                "VAR",
+                "also record a run in which VAR is altered",
+            ),
+            rep_opt("--drop", "VAR", "also record a run in which VAR is dropped"),
+            switch(
+                "--dangerously-allow-secrets",
+                "put every secret of the runs in the export",
+            ),
+        ],
         shared: &[],
-        notes: "Run one VM session under the default profile and open a local page in your browser.\nThe printed path stays in temporary storage. No server is started. Use --out on headless\nmachines to write milkybar-debug-1 JSON instead. The trace contains names, opcodes,\nsource positions and message sizes, not values, stack words, seed or source text.\nA failed entry is still recorded. Launch or export errors exit 1.",
+        notes: "Run the protocol on the VM under the default profile: once unchanged, with messages\naltered or dropped, and with each attack that `scan` finds. Then open a local page in your\nbrowser. No server is started. The page shows every secret of these runs; only you can read\nit, and the seed is not printed. With --out write milkybar-debug-2 JSON instead. That file\nhas names, types and outcomes, but no values except those that the unchanged run sent, no\nseed and no source. --dangerously-allow-secrets adds the values and the source. A failed run\nis still recorded. Launch or export errors exit 1.",
     },
     Command {
         group: Group::Programs,

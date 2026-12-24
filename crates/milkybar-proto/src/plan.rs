@@ -54,6 +54,16 @@ pub struct Unrepresented {
     pub span: Span,
 }
 
+/// An `assert` of a role, or of the check of the protocol as a whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assertion {
+    /// The transition that evaluates it, or none for the check of the whole.
+    pub transition: Option<usize>,
+    pub span: Span,
+    /// The bindings that it names, in the order of the source.
+    pub uses: Vec<usize>,
+}
+
 #[derive(Debug)]
 pub struct Program {
     sources: SourceMap,
@@ -385,6 +395,25 @@ impl Plan {
         })
     }
 
+    /// Every `assert` in the blocks of the roles and in the check of the whole, nested ones
+    /// included, in the order in which they run.
+    pub fn assertions(&self) -> Vec<Assertion> {
+        let s = &self.sequence;
+        let mut found = Vec::new();
+        for (id, transition) in s.transitions.iter().enumerate() {
+            for action in &transition.body {
+                if let Action::Compute(computation) = action {
+                    let (at, role) = (Some(id), Some(transition.role));
+                    asserted(s, at, role, &s.computations[*computation], &mut found);
+                }
+            }
+        }
+        for stmt in self.global.iter().flat_map(|global| &global.asserts) {
+            asserted(s, None, None, stmt, &mut found);
+        }
+        found
+    }
+
     fn drawn_repr<'a>(&'a self, drawn: &'a Drawn) -> &'a Repr {
         match drawn {
             Drawn::Binding(binding) => &self.reprs[*binding],
@@ -553,6 +582,37 @@ fn compute(
     }
     builder.compute(entry, stmt.clone());
     Ok(())
+}
+
+fn asserted(
+    sequence: &Sequence<Stmt>,
+    transition: Option<usize>,
+    role: Option<usize>,
+    stmt: &Stmt,
+    found: &mut Vec<Assertion>,
+) {
+    let mut uses = Vec::new();
+    let walked = walk_stmt(stmt, &mut Vec::new(), &mut |part, locals| {
+        match part {
+            Part::Expr(Expr::Local { name, .. }) if local(locals, name).is_none() => {
+                let binding = sequence.resolve(role, name);
+                uses.extend(binding.filter(|binding| !uses.contains(binding)));
+            }
+            Part::Expr(_) => {}
+            Part::Stmt(stmt) => {
+                let uses = std::mem::take(&mut uses);
+                if let Stmt::Assert { span, .. } = stmt {
+                    found.push(Assertion {
+                        transition,
+                        span: *span,
+                        uses,
+                    });
+                }
+            }
+        }
+        Ok(())
+    });
+    walked.expect("a plan holds only statements that can be walked");
 }
 
 fn examine(

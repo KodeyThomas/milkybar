@@ -123,7 +123,7 @@ pub fn described(claim: &Claim) -> String {
     }
 }
 
-fn unsupported(plan: &Plan, sources: &SourceMap) -> Option<String> {
+pub fn unsupported(plan: &Plan, sources: &SourceMap) -> Option<String> {
     let (first, others) = plan.unrepresented.split_first()?;
     let line = crate::root::site(sources, first.span).line();
     let mut why = format!("no analysis exists for {} at line {line}", first.construct);

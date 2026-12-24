@@ -10,7 +10,6 @@ mod chart;
 mod confirm_vm;
 mod ct;
 mod debug;
-mod debug_trace;
 mod diag;
 mod engine;
 mod exec;
@@ -28,6 +27,7 @@ mod style;
 mod timing;
 mod tty;
 mod unified;
+mod viewer;
 
 fn main() {
     let argv: Vec<String> = env::args().collect();

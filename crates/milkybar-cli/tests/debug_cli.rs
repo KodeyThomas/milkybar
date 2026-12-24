@@ -10,6 +10,8 @@ mod json;
 
 use common::{repo_root, run_in, temp_path, text};
 use json::Json;
+use milkybar_core::group::{Fq, GroupId};
+use milkybar_lang::integer::Integer;
 
 struct Directory(PathBuf);
 
@@ -42,14 +44,6 @@ impl Directory {
 
     fn debug(&self, source: &str, out: &str) -> Output {
         run_in(&self.0, &["debug", source, "--out", out])
-    }
-
-    fn records(&self, source: &str, out: &str) -> String {
-        let output = self.debug(source, out);
-        assert_eq!(output.status.code(), Some(0), "{}", text(&output));
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(stdout, format!("wrote {out}\n"));
-        self.read(out)
     }
 
     fn refuses(&self, source: &str, out: &str, message: &str) {
@@ -98,15 +92,27 @@ fn debug_opens_the_recorded_session_unless_exporting() {
             .output()
             .unwrap()
     };
-    let exported = run(&["debug", "schnorr.mb", "--out", "session.json"]);
+    let allowed = [
+        "debug",
+        "schnorr.mb",
+        "--seed",
+        SEED,
+        "--out",
+        "session.json",
+        ALLOW,
+    ];
+    let exported = run(&allowed);
     assert!(exported.status.success(), "{}", text(&exported));
     assert!(!dir.0.join("opened").exists());
-    let launched = run(&["debug", "schnorr.mb"]);
+    let launched = run(&["debug", "schnorr.mb", "--seed", SEED]);
     assert!(launched.status.success(), "{}", text(&launched));
     let path = dir.read("opened");
     let html = fs::read_to_string(&path).unwrap();
-    assert!(html.contains(dir.read("session.json").trim()));
-    assert!(html.contains("MilkybarTrace.open("));
+    let trace = dir.read("session.json").replace('<', "\\u003c");
+    assert!(html.contains(trace.trim()));
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(Path::new(&path)), 0o600);
+    assert_eq!(mode(Path::new(&path).parent().unwrap()), 0o700);
     assert!(String::from_utf8(launched.stdout).unwrap().contains(&path));
     dir.write(opener, "#!/bin/sh\nexit 1\n");
     let failed = run(&["debug", "schnorr.mb"]);
@@ -118,176 +124,571 @@ fn debug_opens_the_recorded_session_unless_exporting() {
     );
 }
 
-struct Message {
-    role: String,
-    direction: String,
-    name: String,
-    peer: String,
-    bytes: u64,
+const SEED: &str = "0x5a17c0de9b3e4f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8";
+const ALLOW: &str = "--dangerously-allow-secrets";
+
+fn example(name: &str) -> String {
+    fs::read_to_string(repo_root().join("examples").join(name)).unwrap()
 }
 
-struct Entry {
-    failure: Option<(String, String)>,
-    messages: Vec<Message>,
+fn list<'a>(value: &'a Json, key: &str) -> &'a [Json] {
+    value.get(key).unwrap().arr().unwrap()
 }
 
-fn object<const N: usize>(value: &Json, keys: [&str; N]) -> [Json; N] {
-    let Json::Obj(fields) = value else {
-        panic!("expected an object, got {value}");
-    };
-    assert_eq!(fields.len(), N, "expected only {keys:?}, got {value}");
-    keys.map(|key| value.get(key).unwrap().clone())
+fn string<'a>(value: &'a Json, key: &str) -> &'a str {
+    value.get(key).unwrap().str().unwrap()
 }
 
-fn string(value: &Json) -> String {
-    value.str().unwrap().to_string()
+fn index(value: &Json, key: &str) -> usize {
+    value.get(key).unwrap().num().unwrap() as usize
 }
 
-fn nullable<T>(value: &Json, read: impl Fn(&Json) -> T) -> Option<T> {
-    (*value != Json::Null).then(|| read(value))
-}
-
-fn entries_in_schema(trace: &str, file: &str, source: &str) -> Vec<Entry> {
-    assert!(trace.len() <= 8 << 20);
-    assert_eq!(trace.find('\n'), Some(trace.len() - 1));
-    let trace = Json::parse(trace).unwrap();
-    let [version, protocol, files, entries] =
-        object(&trace, ["version", "protocol", "files", "entries"]);
-    assert_eq!(version.str(), Ok("milkybar-debug-1"));
-    assert_eq!(protocol.str(), Ok("Schnorr"));
-    let files = files.arr().unwrap();
-    assert_eq!(files[0].str(), Ok(file));
-
-    let span = |value: &Json| {
-        let numbers = object(value, ["file", "start", "end"]);
-        let [index, start, end] =
-            numbers.map(|number| usize::try_from(number.num().unwrap()).unwrap());
-        assert!(index < files.len() && start <= end, "{value}");
-        if index == 0 {
-            source.get(start..end).expect("a span in the root")
-        } else {
-            ""
+/// Checks `value` with the part of JSON Schema that `trace.schema.json` uses, except patterns.
+fn conforms(value: &Json, schema: &Json) -> Result<(), String> {
+    for key in ["oneOf", "anyOf"] {
+        if let Ok(choices) = schema.get(key) {
+            let mut choices = choices.arr()?.iter();
+            let fits = choices.any(|choice| conforms(value, choice).is_ok());
+            return fits
+                .then_some(())
+                .ok_or(format!("no choice fits {value:.200}"));
         }
-    };
-    let mut captured = 0;
-    let read = |entry: &Json| {
-        let keys = [
-            "role",
-            "entry",
-            "status",
-            "failure",
-            "span",
-            "messages",
-            "instruction_count",
-            "instructions",
-        ];
-        let [
-            role,
-            name,
-            status,
-            failure,
-            at,
-            messages,
-            count,
-            instructions,
-        ] = object(entry, keys);
-        assert!(!string(&name).is_empty());
-        nullable(&at, span);
-        let role = nullable(&role, string).unwrap_or_default();
-        let failure = nullable(&failure, |failure| {
-            let [kind, at] = object(failure, ["kind", "span"]);
-            let kind = string(&kind);
-            assert!(["rejected", "trapped", "exhausted"].contains(&kind.as_str()));
-            (
-                kind,
-                nullable(&at, span).unwrap_or_default().trim().to_string(),
-            )
-        });
-        let expected = if failure.is_some() { "failed" } else { "ok" };
-        assert_eq!(status.str(), Ok(expected));
-
-        let instructions = instructions.arr().unwrap();
-        assert!(instructions.len() as u64 <= count.num().unwrap());
-        captured += instructions.len();
-        for instruction in instructions {
-            let [pc, op, at] = object(instruction, ["pc", "op", "span"]);
-            pc.num().unwrap();
-            let op = string(&op);
-            let bare = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
-            assert!(!op.is_empty() && op.bytes().all(bare), "{op}");
-            nullable(&at, span);
-        }
-        let read = |message: &Json| {
-            let [direction, name, peer, bytes] =
-                object(message, ["direction", "name", "peer", "bytes"]);
-            Message {
-                role: role.clone(),
-                direction: string(&direction),
-                name: string(&name),
-                peer: string(&peer),
-                bytes: bytes.num().unwrap(),
+    }
+    if let Ok(allowed) = schema.get("enum") {
+        let fits = allowed.arr()?.contains(value);
+        return fits
+            .then_some(())
+            .ok_or(format!("{value} is not in {allowed}"));
+    }
+    let bound = |key: &str, none: u64| schema.get(key).map_or(Ok(none), Json::num);
+    match (schema.get("type")?.str()?, value) {
+        ("object", Json::Obj(fields)) => {
+            let Json::Obj(known) = schema.get("properties")? else {
+                return Err("bad schema".into());
+            };
+            if !fields.keys().eq(known.keys()) {
+                return Err(format!("{:?} are not {:?}", fields.keys(), known.keys()));
             }
-        };
-        Entry {
-            failure,
-            messages: messages.arr().unwrap().iter().map(read).collect(),
+            for (key, field) in fields {
+                conforms(field, &known[key]).map_err(|e| format!(".{key}{e}"))?;
+            }
+            Ok(())
         }
-    };
-    let entries: Vec<_> = entries.arr().unwrap().iter().map(read).collect();
-    assert!((1..=4096).contains(&entries.len()));
-    assert!((1..=65_536).contains(&captured));
-    entries
+        ("array", Json::Arr(items)) => {
+            if items.len() as u64 > bound("maxItems", u64::MAX)? {
+                return Err("too long".into());
+            }
+            for (at, item) in items.iter().enumerate() {
+                conforms(item, schema.get("items")?).map_err(|e| format!("[{at}]{e}"))?;
+            }
+            Ok(())
+        }
+        ("string", Json::Str(text)) => {
+            let len = text.encode_utf16().count() as u64;
+            let fits = (bound("minLength", 0)?..=bound("maxLength", u64::MAX)?).contains(&len);
+            fits.then_some(()).ok_or(format!(" has {len} units"))
+        }
+        ("integer", Json::Num(n))
+            if (bound("minimum", 0)?..=bound("maximum", u64::MAX)?).contains(n) =>
+        {
+            Ok(())
+        }
+        ("boolean", Json::Bool(_)) | ("null", Json::Null) => Ok(()),
+        (kind, _) => Err(format!(" is no {kind}: {value:.200}")),
+    }
+}
+
+/// Exports the runs of `source`, checks the file against the schema and reads it.
+fn exported(dir: &Directory, source: &str, out: &str, flags: &[&str]) -> (String, Json) {
+    let output = run_in(&dir.0, &[&["debug", source, "--out", out], flags].concat());
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let trace = dir.read(out);
+    assert_eq!(trace.find('\n'), Some(trace.len() - 1));
+    let schema = fs::read_to_string(repo_root().join("gui/trace.schema.json")).unwrap();
+    let json = Json::parse_any(&trace).unwrap();
+    conforms(&json, &Json::parse_any(&schema).unwrap()).unwrap_or_else(|e| panic!("{source}{e}"));
+    assert_eq!(
+        json.get("secrets").unwrap(),
+        &Json::Bool(flags.contains(&ALLOW))
+    );
+    (trace, json)
+}
+
+/// The run in which these messages change, such as `alter c`.
+fn case<'a>(trace: &'a Json, moves: &[&str]) -> &'a Json {
+    let found = list(trace, "cases").iter().find(|case| {
+        case.get("moves").unwrap().arr().is_ok_and(|changes| {
+            let changes = (changes.iter())
+                .map(|change| format!("{} {}", string(change, "move"), string(change, "name")));
+            changes.eq(moves.iter().copied())
+        })
+    });
+    let found = found.unwrap_or_else(|| panic!("no case {moves:?}"));
+    &list(trace, "runs")[index(found, "run")]
+}
+
+fn outcomes(run: &Json) -> Vec<&str> {
+    let ends = list(&list(run, "sessions")[0], "outcomes").iter();
+    ends.map(|end| string(end, "result")).collect()
+}
+
+fn hexes<'a>(value: &'a Json, found: &mut Vec<&'a str>) {
+    match value {
+        Json::Obj(fields) => {
+            for (key, field) in fields {
+                match field {
+                    Json::Str(hex) if key == "hex" => found.push(hex),
+                    _ => hexes(field, found),
+                }
+            }
+        }
+        Json::Arr(items) => items.iter().for_each(|item| hexes(item, found)),
+        _ => {}
+    }
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    let digits = hex.trim_start_matches("0x").as_bytes().chunks(2);
+    let byte = |pair: &[u8]| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+    digits.map(byte).collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = (0..3).fold(0, |word, at| {
+            word << 8 | u32::from(*chunk.get(at).unwrap_or(&0))
+        });
+        for at in 0..=chunk.len() {
+            text.push(DIGITS[(word >> (18 - 6 * at)) as usize & 63].into());
+        }
+    }
+    text
+}
+
+/// How a value of at least eight bytes could appear in text: whole, reversed, as a number, in
+/// base64, as a list, by a prefix or by its hash.
+fn forms(value: &[u8]) -> Vec<String> {
+    let reversed: Vec<u8> = value.iter().rev().copied().collect();
+    let mut forms = vec![hex(&milkybar_vm::sha256(value))];
+    for order in [value, &reversed[..]] {
+        let list: Vec<_> = order.iter().map(u8::to_string).collect();
+        forms.extend([
+            hex(&order[..8]),
+            Integer::from_be_bytes(order).to_string(),
+            base64(order),
+            list.join(","),
+            list.join(", "),
+        ]);
+    }
+    forms
+}
+
+/// The secrets of a trace that holds them: every value but those that the untouched run sent.
+fn planted(full: &Json) -> Vec<Vec<u8>> {
+    let mut open = Vec::new();
+    for transfer in list(&list(&list(full, "runs")[0], "sessions")[0], "transfers") {
+        let known = &list(full, "messages")[index(transfer, "message")];
+        if *known.get("alter").unwrap() != Json::Null {
+            hexes(transfer, &mut open);
+        }
+    }
+    let mut all = Vec::new();
+    hexes(full, &mut all);
+    all.retain(|hex| hex.len() >= 16 && !open.contains(hex));
+    all.sort_unstable();
+    all.dedup();
+    all.into_iter().chain([SEED]).map(bytes).collect()
+}
+
+fn holds_none(export: &str, secrets: &[Vec<u8>], what: &str) {
+    let export = export.to_lowercase();
+    for secret in secrets {
+        for form in forms(secret) {
+            assert!(
+                !export.contains(&form.to_lowercase()),
+                "{what} holds {form}"
+            );
+        }
+    }
+}
+
+const GROUP: GroupId = GroupId::Ristretto255;
+
+fn scalars(hexes: &[&str]) -> Vec<Fq> {
+    let mut found: Vec<Fq> = Vec::new();
+    for scalar in hexes
+        .iter()
+        .filter_map(|hex| Fq::from_canonical(GROUP, &bytes(hex)))
+    {
+        if !found.contains(&scalar) {
+            found.push(scalar);
+        }
+    }
+    found
+}
+
+/// Whether sums, products, quotients or the slope of two answers of these scalars give `secret`.
+fn solves(known: &[Fq], secret: Fq) -> bool {
+    let mut terms = known.to_vec();
+    for &a in known {
+        for &b in known.iter().filter(|b| **b != a) {
+            terms.extend([a - b, a + b, a * b]);
+        }
+    }
+    terms
+        .iter()
+        .any(|&a| a == secret || (terms.iter()).any(|&b| !b.is_zero() && secret * b == a))
+}
+
+/// The secret scalars that no role sent. An answer such as `s = k + c * x` has a secret label too.
+fn secret_scalars(full: &Json) -> Vec<Fq> {
+    let run = &list(full, "runs")[0];
+    let entries = list(run, "setup")
+        .iter()
+        .chain(list(&list(run, "sessions")[0], "entries"));
+    let binds = entries.flat_map(|entry| list(entry, "binds"));
+    let secrets = binds.filter(|bind| {
+        let binding = &list(full, "bindings")[index(bind, "binding")];
+        *binding.get("secret").unwrap() == Json::Bool(true) && string(binding, "type") == "Scalar"
+    });
+    let mut found = Vec::new();
+    secrets.for_each(|bind| hexes(bind, &mut found));
+    let unsent = planted(full);
+    found.retain(|hex| unsent.contains(&bytes(hex)));
+    scalars(&found)
 }
 
 #[test]
-fn an_honest_session_is_recorded_in_the_schema() {
-    let dir = Directory::with_schnorr("honest");
-    let trace = dir.records("schnorr.mb", "trace.json");
-    assert_eq!(dir.names(), ["schnorr.mb", "trace.json"]);
-    assert_eq!(dir.read("schnorr.mb"), schnorr());
-
-    let entries = entries_in_schema(&trace, "schnorr.mb", &schnorr());
-    assert!(entries.iter().all(|entry| entry.failure.is_none()));
-    let messages: Vec<_> = entries.iter().flat_map(|entry| &entry.messages).collect();
-    for (name, from, to) in [
-        ("R", "Prover", "Verifier"),
-        ("c", "Verifier", "Prover"),
-        ("s", "Prover", "Verifier"),
+fn an_export_holds_no_secret_in_any_form_and_none_can_be_solved() {
+    let literal = "protocol Pin { role A { secret pin: u64 = 8123499127734401; } role B {}
+        step s { A { let half = pin ^ 5; let on = true; } A -> B: on; } verify B { assert on; } }";
+    for (name, source) in [
+        ("schnorr", schnorr()),
+        ("okamoto", example("corpus/okamoto.mb")),
+        ("signed_dh", example("primitives/signed_dh.mb")),
+        ("pin", literal.to_string()),
     ] {
-        let moves: Vec<_> = messages
-            .iter()
-            .filter(|message| message.name == name)
-            .map(|m| (&*m.role, &*m.direction, &*m.peer, m.bytes))
+        let dir = Directory::new(name);
+        dir.write("p.mb", &source);
+        let (_, full) = exported(&dir, "p.mb", "full.json", &["--seed", SEED, ALLOW]);
+        let secrets = planted(&full);
+        assert!(secrets.len() > 1, "{name}");
+
+        let sent: Vec<String> = (list(&full, "messages").iter())
+            .filter(|message| *message.get("alter").unwrap() != Json::Null)
+            .map(|m| string(&list(&full, "bindings")[index(m, "sender")], "name").to_string())
             .collect();
-        assert_eq!(
-            moves,
-            [(from, "send", to, 32), (to, "receive", from, 32)],
-            "{name}"
+        let last = sent.last().unwrap().as_str();
+        let mut together = Vec::new();
+        for (at, flags) in [
+            vec![],
+            vec!["--tamper", last],
+            vec!["--tamper", &sent[0], "--drop", last],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let flags = [&["--seed", SEED][..], &flags].concat();
+            let (export, json) = exported(&dir, "p.mb", &format!("{at}.json"), &flags);
+            holds_none(&export, &secrets, name);
+            assert!(!export.contains("8123499127734401"));
+            let mut shown = Vec::new();
+            hexes(&json, &mut shown);
+            assert!(
+                !shown.is_empty(),
+                "{name} shows what the untouched run sent"
+            );
+            together.extend(shown.into_iter().map(str::to_string));
+        }
+        let together: Vec<_> = together.iter().map(String::as_str).collect();
+        let known = scalars(&together);
+        let unsent = secret_scalars(&full);
+        assert!(name == "pin" || !unsent.is_empty(), "{name}");
+        for secret in unsent {
+            assert!(!solves(&known, secret), "{name}");
+        }
+    }
+}
+
+#[test]
+fn the_search_for_secrets_finds_them_where_they_are() {
+    let dir = Directory::with_schnorr("control");
+    let (trace, full) = exported(&dir, "schnorr.mb", "full.json", &["--seed", SEED, ALLOW]);
+    let secrets = planted(&full);
+    assert!(
+        secrets
+            .iter()
+            .any(|secret| trace.contains(&hex(&secret[..8])))
+    );
+    let mut answers = Vec::new();
+    for run in [case(&full, &[]), case(&full, &["alter c"])] {
+        for transfer in &list(&list(run, "sessions")[0], "transfers")[2..] {
+            hexes(transfer.get("delivered").unwrap(), &mut answers);
+        }
+    }
+    let known = scalars(&answers);
+    let x = secret_scalars(&full)[0];
+    assert!(solves(&known, x), "two answers with one nonce give x");
+}
+
+#[test]
+fn schnorr_is_recorded_with_every_mix_and_its_attack() {
+    let dir = Directory::with_schnorr("mixes");
+    let (_, trace) = exported(&dir, "schnorr.mb", "t.json", &["--seed", SEED, ALLOW]);
+    assert_eq!(outcomes(case(&trace, &[])), ["finished", "accepted"]);
+    assert_eq!(
+        outcomes(case(&trace, &["alter c"])),
+        ["finished", "rejected"]
+    );
+    assert_eq!(outcomes(case(&trace, &["drop c"])), ["waiting", "waiting"]);
+    assert_eq!(
+        outcomes(case(&trace, &["alter R", "alter c"])),
+        ["finished", "rejected"]
+    );
+    let changes = |case: &Json| case.get("moves").unwrap().arr().map(<[Json]>::len);
+    let mixes = list(&trace, "cases")
+        .iter()
+        .filter(|case| changes(case).is_ok());
+    assert_eq!(
+        mixes.count(),
+        15,
+        "a change of a message that is never sent is no case"
+    );
+
+    let checks = |run: &Json| list(&list(run, "sessions")[0], "checks").to_vec();
+    assert_eq!(checks(case(&trace, &[])), ["holds".into()]);
+    assert_eq!(checks(case(&trace, &["alter s"])), ["fails".into()]);
+    assert_eq!(checks(case(&trace, &["drop s"])), ["not_run".into()]);
+
+    let attack = list(&trace, "cases")
+        .iter()
+        .find(|case| changes(case).is_err())
+        .unwrap();
+    let goal = &list(&trace, "goals")[list(attack, "goals")[0].num().unwrap() as usize];
+    assert_eq!(string(goal, "verdict"), "violated");
+    assert_eq!(string(goal.get("replay").unwrap(), "status"), "confirmed");
+    let runs = list(&trace, "runs");
+    let attacked = &runs[index(attack, "run")];
+    let sessions = list(attacked, "sessions");
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(
+        string(&list(&sessions[0], "outcomes")[1], "result"),
+        "accepted"
+    );
+    let kinds: Vec<_> = (list(&sessions[0], "transfers").iter())
+        .map(|transfer| string(transfer.get("action").unwrap(), "kind"))
+        .collect();
+    assert_eq!(kinds, ["deliver", "alter", "deliver", "alter"]);
+    let honest = &runs[index(attack, "honest")];
+    assert_eq!(outcomes(honest), ["finished", "accepted"]);
+
+    let values = |run: &Json| {
+        let mut found = Vec::new();
+        for session in list(run, "sessions") {
+            let sent = list(session, "transfers")
+                .iter()
+                .map(|t| t.get("sent").unwrap());
+            found.push(sent.cloned().collect::<Vec<_>>());
+        }
+        found
+    };
+    assert!(
+        values(honest).contains(&values(&runs[0])[0]),
+        "the mixes share its draws"
+    );
+}
+
+#[test]
+fn the_fixtures_of_the_page_are_what_debug_writes() {
+    let bless = std::env::var_os("MILKYBAR_BLESS").is_some();
+    let seed = format!("0x{}", "11".repeat(32));
+    for (name, path) in [
+        ("schnorr", "goals/schnorr.mb"),
+        ("signed_dh", "primitives/signed_dh.mb"),
+    ] {
+        let dir = Directory::new(name);
+        let source = format!("{name}.mb");
+        dir.write(&source, &example(path));
+        let (trace, _) = exported(&dir, &source, "t.json", &["--seed", &seed, ALLOW]);
+        let fixture = repo_root().join(format!("gui/fixtures/{name}.json"));
+        if bless {
+            fs::write(&fixture, &trace).unwrap();
+        }
+        assert!(
+            fs::read_to_string(&fixture).unwrap() == trace,
+            "{} is not what `debug` writes; if that is intended, rerun with MILKYBAR_BLESS=1",
+            fixture.display()
         );
     }
 }
 
 #[test]
-fn a_trace_does_not_depend_on_the_values_drawn() {
-    let dir = Directory::with_schnorr("values");
-    let first = dir.records("schnorr.mb", "first.json");
-    assert_eq!(first, dir.records("schnorr.mb", "second.json"));
+fn a_dropped_message_does_not_move_the_draws_of_the_others() {
+    let source = "protocol P { role A {} role B {} role C {}
+        step s { A { let a = random(u64); } A -> B: a; B { let b = random(u64); } B -> C: b; }
+        step t { C { let c = random(u64); } C -> A: c; } verify A { assert c == c; } }";
+    let dir = Directory::new("draws");
+    dir.write("p.mb", source);
+    let (_, trace) = exported(&dir, "p.mb", "t.json", &["--seed", SEED, ALLOW]);
+    let sent = |run: &Json, at: usize| {
+        let transfer = &list(&list(run, "sessions")[0], "transfers")[at];
+        transfer.get("sent").unwrap().clone()
+    };
+    let honest = case(&trace, &[]);
+    let altered = case(&trace, &["alter a"]);
+    assert_eq!(sent(altered, 1), sent(honest, 1));
+    assert_eq!(sent(altered, 2), sent(honest, 2));
+    let run = run_in(&dir.0, &["run", "p.mb", "--seed", SEED]);
+    let transcript = String::from_utf8(run.stdout).unwrap();
+    for at in 0..3 {
+        assert!(
+            transcript.contains(string(&sent(honest, at), "hex")),
+            "{transcript}"
+        );
+    }
 }
 
 #[test]
-fn a_failed_entry_is_recorded_where_it_failed() {
-    let source = schnorr().replace("s * G == R + c * X", "s * G == R");
-    assert_ne!(source, schnorr());
-    let dir = Directory::new("failed");
-    dir.write("broken.mb", &source);
-    let trace = dir.records("broken.mb", "trace.json");
+fn a_requested_mix_is_recorded_beside_the_others() {
+    let dir = Directory::new("requested");
+    dir.write("p.mb", &example("corpus/dh_mac_hash.mb"));
+    let flags = ["--seed", SEED, "--tamper", "EB", "--drop", "tag_b"];
+    let (_, trace) = exported(&dir, "p.mb", "t.json", &flags);
+    case(&trace, &["alter EB", "drop tag_b"]);
+    assert_eq!(list(&trace, "cases").len(), 10);
+    let output = run_in(
+        &dir.0,
+        &["debug", "p.mb", "--out", "u.json", "--drop", "nope"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output).contains("no step sends a message `nope`"));
+}
 
-    let entries = entries_in_schema(&trace, "broken.mb", &source);
-    let (last, before) = entries.split_last().unwrap();
-    assert!(before.iter().all(|entry| entry.failure.is_none()));
-    let (kind, at) = last.failure.as_ref().expect("the last entry fails");
-    assert_eq!(kind, "rejected");
-    assert!(at.contains("s * G == R"), "{at}");
+#[test]
+fn a_trap_stops_the_other_roles_and_a_trapped_run_is_recorded() {
+    let source = "protocol P { role A {} role B {}
+        step s { A { let zero = 0u8; } A -> B: zero; B { let q = 1u8 / zero; let on = true; }
+            B -> A: on; } verify A { assert on; } }";
+    let dir = Directory::new("trap");
+    dir.write("p.mb", source);
+    let (_, trace) = exported(&dir, "p.mb", "t.json", &[]);
+    let honest = case(&trace, &[]);
+    assert_eq!(outcomes(honest), ["stopped", "trapped"]);
+    let end = &list(&list(honest, "sessions")[0], "outcomes")[1];
+    let span = end.get("span").unwrap();
+    assert_eq!(
+        &source[index(span, "start")..index(span, "end")],
+        "1u8 / zero"
+    );
+}
+
+#[test]
+fn every_protocol_that_runs_can_be_recorded() {
+    let dir = Directory::new("examples");
+    for name in [
+        "goals/musig_2of2.mb",
+        "goals/two_signers.mb",
+        "corpus/reflection_tag_confirmation.mb",
+        "corpus/interleaving_dual_confirmation.mb",
+        "corpus/kex_identity_point_attack.mb",
+        "primitives/kdf_confusion.mb",
+        "primitives/psk_channel.mb",
+        "unified/packed.mb",
+        "unified/checkout.mb",
+        "unified/transfer.mb",
+        "unified/schnorr.mb",
+    ] {
+        let path = repo_root().join("examples").join(name);
+        let path = path.to_str().unwrap();
+        let checked = run_in(&dir.0, &["check", path]);
+        if !checked.status.success() {
+            continue;
+        }
+        let out = format!("{}.json", name.replace('/', "-"));
+        let (_, trace) = exported(&dir, path, &out, &["--seed", SEED, ALLOW]);
+        let found = list(&trace, "goals").iter();
+        let confirmed = found.filter(|goal| {
+            let replay = goal.get("replay").unwrap();
+            replay
+                .get("status")
+                .is_ok_and(|status| status.str() == Ok("confirmed"))
+        });
+        let cases = list(&trace, "cases").iter();
+        let attacks = cases.filter(|case| *case.get("moves").unwrap() == Json::Null);
+        assert_eq!(attacks.count(), confirmed.count(), "{name}");
+    }
+}
+
+#[test]
+fn paths_do_not_tell_where_the_root_is() {
+    let dir = Directory::new("whereabouts");
+    fs::create_dir(dir.0.join("app")).unwrap();
+    dir.write(
+        "rules.mb",
+        "// Größe\npub fn small(n: u8) -> bool { assert n < 9; return true; }\n",
+    );
+    dir.write(
+        "app/root.mb",
+        "import \"../rules.mb\" as rules;
+        protocol P { role A {} role B {} step s { A { let n = 9u8; } A -> B: n;
+            B { let ok = rules::small(n); } } verify B { assert ok; } }",
+    );
+    let root = dir.0.join("app/root.mb");
+    let (export, trace) = exported(&dir, root.to_str().unwrap(), "t.json", &[]);
+    let files: Vec<_> = list(&trace, "files")
+        .iter()
+        .map(|file| string(file, "path"))
+        .collect();
+    assert_eq!(files, ["root.mb", "../rules.mb"]);
+    assert!(!export.contains(dir.0.file_name().unwrap().to_str().unwrap()));
+    let end = &list(&list(case(&trace, &[]), "sessions")[0], "outcomes")[1];
+    let span = end.get("span").unwrap();
+    assert_eq!((index(span, "file"), index(span, "line")), (1, 2));
+    let rules = dir.read("rules.mb");
+    assert_eq!(
+        &rules[index(span, "start")..index(span, "end")],
+        "assert n < 9"
+    );
+}
+
+#[test]
+fn an_export_with_secrets_warns_and_needs_a_file() {
+    let dir = Directory::with_schnorr("warning");
+    let output = run_in(&dir.0, &["debug", "schnorr.mb", ALLOW]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output).contains("needs --out"));
+    let output = run_in(&dir.0, &["debug", "schnorr.mb", "--out", "t.json", ALLOW]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("warning: t.json holds the secrets"),
+        "{stderr}"
+    );
+    let output = run_in(&dir.0, &["debug", "schnorr.mb", "--out", "u.json"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(ALLOW) && !stderr.contains("seed:"),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_user_can_read_an_export_with_secrets() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Directory::with_schnorr("modes");
+    exported(&dir, "schnorr.mb", "t.json", &[ALLOW]);
+    let mode = fs::metadata(dir.0.join("t.json"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
 }
 
 #[test]

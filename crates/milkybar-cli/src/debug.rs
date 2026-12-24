@@ -1,14 +1,42 @@
-use std::fs::{self, File};
-use std::io::{ErrorKind, Write as _};
+mod cases;
+mod trace;
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufWriter, ErrorKind, Write as _};
 use std::path::Path;
 use std::process::{self, Command};
 
-use milkybar_core::runtime::OsRng;
+use milkybar_core::codes;
+use milkybar_core::drbg::parse_seed_arg;
+use milkybar_core::runtime::{Fault, OsRng};
+use milkybar_lang::{Diagnostic, preview};
+use milkybar_proto::plan::{Program, as_written};
+use milkybar_vm::Profile;
 use rand_core::RngCore;
 
-use crate::debug_trace;
+use crate::confirm_vm::ConfirmVm;
+use crate::diag::render_lang;
+use crate::engine::Engine;
 use crate::flags::{Args, usage};
-use crate::options::fail;
+use crate::options::{fail, faults};
+use crate::root::{logical_root, module_text};
+use crate::scan::{Found, Search, Subject as Scanned};
+use crate::unified::{not_analysed, plain_check};
+use crate::viewer;
+
+use cases::{Subject, changed};
+use trace::Trace;
+
+const ALLOW_SECRETS: &str = "--dangerously-allow-secrets";
+const MAX_BYTES: usize = 32 << 20;
+const DIR_MODE: u32 = 0o700;
+const FILE_MODE: u32 = 0o600;
+
+struct Options {
+    seed: Option<[u8; 32]>,
+    changes: Vec<Fault>,
+    secrets: bool,
+}
 
 pub fn main(args: &Args) -> ! {
     let refuse = |message: &str| -> ! { usage("debug", message) };
@@ -20,14 +48,190 @@ pub fn main(args: &Args) -> ! {
     if out == Some("-") {
         refuse("--out needs a file, not standard output (use `./-` for a file named `-`)");
     }
-    let trace = debug_trace::record(Path::new(source)).unwrap_or_else(|message| fail(&message, 1));
+    let allows_secrets = args.has(ALLOW_SECRETS);
+    if allows_secrets && out.is_none() {
+        refuse("`--dangerously-allow-secrets` needs --out; the page always shows every value");
+    }
+    let seed = args.value("--seed").map(|raw| {
+        parse_seed_arg(raw)
+            .unwrap_or_else(|_| refuse("--seed needs 0x plus 64 lowercase hex digits"))
+    });
+    let options = Options {
+        seed,
+        changes: faults(args),
+        secrets: allows_secrets || out.is_none(),
+    };
+    let stop = |message: String| -> ! { fail(&message, 1) };
+    let trace = record(Path::new(source), &options).unwrap_or_else(|message| stop(message));
     if let Some(out) = out {
-        write_new(out, &trace).unwrap_or_else(|message| fail(&message, 1));
+        export(out, trace.as_bytes(), allows_secrets).unwrap_or_else(|message| stop(message));
         println!("wrote {out}");
     } else {
-        launch(&trace).unwrap_or_else(|message| fail(&message, 1));
+        launch(trace.as_bytes()).unwrap_or_else(|message| stop(message));
     }
     process::exit(0)
+}
+
+/// Runs the protocol in `path` and the attacks that a scan finds, and returns the trace. Without
+/// the secrets it holds no value but those that the untouched run sent. Diagnostics go to stderr.
+fn record(path: &Path, options: &Options) -> Result<String, String> {
+    let shown = path.display();
+    let failed = |why: &str| format!("cannot record {shown}: {why}");
+    let text = fs::read_to_string(path).map_err(|e| format!("failed to read {shown}: {e}"))?;
+    let root = logical_root(shown.to_string());
+    let profile = Profile::default_profile();
+    let loaded = preview::check_within(&root, profile.max_integer_bits(), |module| {
+        module_text(&root, &text, module)
+    });
+    let (program, findings) = plain_check(&root, loaded);
+    let sources = (program.as_ref()).map_or_else(|sources| sources, Program::sources);
+    for (_, finding) in &findings {
+        finding.print(sources);
+    }
+    let has_errors = findings.iter().any(|(_, finding)| finding.is_error());
+    let program = (program.ok().filter(|_| !has_errors))
+        .ok_or_else(|| failed("it does not pass `milkybar check`"))?;
+
+    let protocol = (program.checked().protocol.as_ref())
+        .ok_or_else(|| failed("the root module has no protocol"))?;
+    let direct = (program.direct()).map_err(|errors| {
+        let messages: Vec<_> = errors.iter().map(|error| error.message.as_str()).collect();
+        failed(&messages.join("; "))
+    })?;
+    let (Some(direct), Some(plan)) = (direct, program.plan()) else {
+        let name = &protocol.name;
+        return Err(failed(&format!(
+            "the protocol `{name}` has handlers, and only one with steps can be recorded"
+        )));
+    };
+    let artifacts = direct.lower(&profile).map_err(|errors| {
+        for error in &errors {
+            let at = error.source_span().unwrap_or(protocol.span);
+            let error = Diagnostic::error(codes::NOT_LOWERED, error.kind.to_string(), at);
+            eprint!("{}", render_lang(&error, program.sources()));
+        }
+        failed("it does not compile for the `default` profile")
+    })?;
+    let subject = Subject {
+        plan,
+        direct: &direct,
+        artifacts: &artifacts,
+        profile: profile.clone(),
+        assertions: plan.assertions(),
+    };
+    let changes = ordered(&subject, &options.changes);
+    subject.faults(&changes).map_err(|why| failed(&why))?;
+
+    let seed = options.seed.unwrap_or_else(|| {
+        let mut seed = [0; 32];
+        OsRng.fill_bytes(&mut seed);
+        seed
+    });
+    let compile = |profile: &Profile| program.for_replay(profile);
+    let scanned = Scanned {
+        path: &root,
+        source: &text,
+        protocol: &plan.engine_input,
+        errors: Vec::new(),
+        unsupported: not_analysed(plan, program.sources()),
+        as_written,
+        compile: &compile,
+    };
+    let mut search = Search {
+        vm: Some(ConfirmVm::new(profile)),
+        budget: None,
+        engine: Engine::Ast,
+    };
+    let search_options = search.options(scanned.protocol);
+    let mut found = search
+        .run(&scanned, &search_options, seed)
+        .map_err(|errors| {
+            let messages: Vec<_> = errors.iter().map(|error| error.message.as_str()).collect();
+            failed(&format!("`scan` cannot read it: {}", messages.join("; ")))
+        })?;
+    let compiled = search.vm.as_ref().and_then(ConfirmVm::compiled);
+    let (runs, cases) =
+        cases::record(&subject, &found, compiled, seed, &changes).map_err(|why| failed(&why))?;
+    if runs[0].setup.is_empty() && runs[0].sessions.iter().all(|s| s.entries.is_empty()) {
+        return Err(failed("the protocol has nothing to run"));
+    }
+    found.rename(as_written);
+    let Found {
+        report, replays, ..
+    } = &found;
+    let goals = (report.results.iter().zip(replays))
+        .map(|(result, replay)| (result, replay.as_ref().map(|(replay, _)| replay)))
+        .collect();
+    let trace = Trace::new(
+        &subject,
+        (protocol, program.sources()),
+        (&runs, &cases),
+        (goals, report.sessions),
+        options.secrets,
+    );
+    let json = trace.json().map_err(|why| failed(&why))?;
+    if json.len() > MAX_BYTES {
+        let len = json.len();
+        return Err(failed(&format!(
+            "the recording has {len} bytes, and at most {MAX_BYTES} are allowed"
+        )));
+    }
+    Ok(json)
+}
+
+/// Each message that changes once, in the order in which they are sent. A dropped message cannot
+/// be altered too.
+fn ordered(subject: &Subject, changes: &[Fault]) -> Vec<Fault> {
+    let names = subject.sent_names();
+    let mut unique: Vec<Fault> = Vec::new();
+    for change in changes {
+        match unique
+            .iter_mut()
+            .find(|known| changed(known) == changed(change))
+        {
+            Some(known) if matches!(change, Fault::Drop(_)) => *known = change.clone(),
+            Some(_) => {}
+            None => unique.push(change.clone()),
+        }
+    }
+    unique.sort_by_key(|change| names.iter().position(|name| *name == changed(change)));
+    unique
+}
+
+/// Fails unless only the user can open `path`.
+#[cfg(unix)]
+fn is_private(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let found = fs::symlink_metadata(path)?.permissions().mode() & 0o7777;
+    if found == mode {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "{} has mode {found:o} and needs {mode:o}, since it holds secrets",
+        path.display()
+    )))
+}
+
+#[cfg(not(unix))]
+fn is_private(_: &Path, _: u32) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Creates a file that only the user can open.
+fn create_private(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(FILE_MODE);
+    }
+    let file = options.open(path)?;
+    if let Err(e) = is_private(path, FILE_MODE) {
+        let _ = fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(file)
 }
 
 fn launch(trace: &[u8]) -> Result<(), String> {
@@ -36,13 +240,13 @@ fn launch(trace: &[u8]) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        builder.mode(DIR_MODE);
     }
     builder
         .create(&dir)
         .map_err(|e| format!("cannot create debugger directory {}: {e}", dir.display()))?;
     let page = dir.join("debugger.html");
-    if let Err(e) = write_viewer(&dir, &page, trace) {
+    if let Err(e) = write_page(&dir, &page, trace) {
         let _ = fs::remove_dir_all(&dir);
         return Err(format!("cannot write debugger page: {e}"));
     }
@@ -72,57 +276,21 @@ fn launch(trace: &[u8]) -> Result<(), String> {
     }
 }
 
-fn write_viewer(dir: &Path, page: &Path, trace: &[u8]) -> std::io::Result<()> {
-    macro_rules! asset {
-        ($name:literal) => {
-            fs::write(
-                dir.join($name),
-                include_bytes!(concat!("../../../gui/", $name)),
-            )?
-        };
-    }
-    asset!("GeistVariable.woff2");
-    asset!("IoskeleyMonoTerm-Regular.woff2");
-    asset!("IoskeleyMonoTerm-Medium.woff2");
-    asset!("Geist-OFL.txt");
-    asset!("IoskeleyMono-OFL.txt");
-    let mut html = std::io::BufWriter::new(File::create_new(page)?);
-    html.write_all(concat!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">",
-        "<title>Milkybar debugger</title><style>",
-        include_str!("../../../gui/gui.css"),
-        "\n",
-        include_str!("../../../gui/trace.css"),
-        "</style><body><button class=\"btn\" id=\"replay\">Replay session</button>",
-        "<script type=\"application/json\" id=\"trace\">",
-    ).as_bytes())?;
-    for chunk in trace.split_inclusive(|byte| *byte == b'<') {
-        if let Some(prefix) = chunk.strip_suffix(b"<") {
-            html.write_all(prefix)?;
-            html.write_all(br"\u003c")?;
-        } else {
-            html.write_all(chunk)?;
-        }
-    }
-    html.write_all(
-        concat!(
-            "</script><script>",
-            include_str!("../../../gui/icons.js"),
-            "\n",
-            include_str!("../../../gui/light.js"),
-            "\n",
-            include_str!("../../../gui/trace.js"),
-            "\n",
-            include_str!("../../../gui/launch.js"),
-            "\n</script>",
-        )
-        .as_bytes(),
-    )?;
+fn write_page(dir: &Path, page: &Path, trace: &[u8]) -> std::io::Result<()> {
+    is_private(dir, DIR_MODE)?;
+    let mut html = BufWriter::new(create_private(page)?);
+    viewer::write(&mut html, trace)?;
     html.flush()
 }
 
-fn write_new(out: &str, trace: &[u8]) -> Result<(), String> {
-    let mut file = File::create_new(out).map_err(|e| {
+fn export(out: &str, trace: &[u8], secrets: bool) -> Result<(), String> {
+    let path = Path::new(out);
+    let created = if secrets {
+        create_private(path)
+    } else {
+        File::create_new(path)
+    };
+    let mut file = created.map_err(|e| {
         if e.kind() == ErrorKind::AlreadyExists {
             format!("{out} already exists and stays unchanged; remove it or choose another --out")
         } else {
@@ -132,5 +300,18 @@ fn write_new(out: &str, trace: &[u8]) -> Result<(), String> {
     file.write_all(trace).map_err(|e| {
         let _ = fs::remove_file(out);
         format!("failed to write {out}: {e}")
-    })
+    })?;
+    if secrets {
+        eprintln!(
+            "warning: {out} holds the secrets of these runs: every secret and nonce, every value \
+             that a role computed or received, what `scan` derived, and the source. Anyone with \
+             the file has them."
+        );
+    } else {
+        eprintln!(
+            "note: {out} holds no values but those that the unchanged run sent, and neither the \
+             seed nor the source; {ALLOW_SECRETS} adds the values and the source"
+        );
+    }
+    Ok(())
 }

@@ -358,23 +358,34 @@ impl<'p> Direct<'p> {
         role: usize,
         state: &[u8],
     ) -> Vec<(&str, Result<Vec<u8>, &'static str>)> {
-        const UNENCODED: &str = "a value without an encoding";
-        let (role, reprs) = (&self.roles[role], &self.state[role]);
-        (role.state.iter().zip(reprs))
-            .map(|(var, repr)| {
+        (self.roles[role].state.iter().enumerate())
+            .map(|(slot, var)| {
                 let raw = &state[var.offset..][..self.backend.state_len(var.ty)];
-                let bytes = match repr {
-                    Repr::Point(curve) => curve.encode_stored(raw).ok_or("the identity point"),
-                    _ if repr.holds_codec() => {
-                        let name = conversion_name(role, var);
-                        let converted = interpret(&self.program, &UNLIMITED, &name, &[raw]).ok();
-                        (converted.and_then(|wire| repr.encoding().pack(&wire))).ok_or(UNENCODED)
-                    }
-                    _ => repr.encoding().pack(raw).ok_or(UNENCODED),
-                };
-                (var.name.as_str(), bytes)
+                (var.name.as_str(), self.shown(role, slot, raw))
             })
             .collect()
+    }
+
+    /// The bytes that a message would have for the value that a role stores as `raw` in the slot,
+    /// or what the value is if it has none.
+    pub fn shown(&self, role: usize, slot: usize, raw: &[u8]) -> Result<Vec<u8>, &'static str> {
+        const UNENCODED: &str = "a value without an encoding";
+        let repr = &self.state[role][slot];
+        match repr {
+            Repr::Point(curve) => curve.encode_stored(raw).ok_or("the identity point"),
+            _ if repr.holds_codec() => {
+                let role = &self.roles[role];
+                let name = conversion_name(role, &role.state[slot]);
+                let converted = interpret(&self.program, &UNLIMITED, &name, &[raw]).ok();
+                (converted.and_then(|wire| repr.encoding().pack(&wire))).ok_or(UNENCODED)
+            }
+            _ => repr.encoding().pack(raw).ok_or(UNENCODED),
+        }
+    }
+
+    /// The type of the value in a slot of a role, as the source names it.
+    pub fn type_name(&self, role: usize, slot: usize) -> String {
+        group::without_module(&self.state[role][slot].source_name())
     }
 
     pub fn message_span(&self, message: usize) -> Span {

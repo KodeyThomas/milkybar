@@ -112,7 +112,7 @@ impl Faults {
         Ok(Self(faults))
     }
 
-    fn deliver(&self, message: usize, sent: &[u8]) -> Option<Vec<u8>> {
+    pub fn deliver(&self, message: usize, sent: &[u8]) -> Option<Vec<u8>> {
         match self.0.get(&message) {
             None => Some(sent.to_vec()),
             Some(Interference::Drop) => None,

@@ -88,12 +88,21 @@ impl ConfirmVm {
             }
             return None;
         }
-        let profile = crate::options::named_profile("scan", args);
-        Some(Self {
+        Some(Self::new(crate::options::named_profile("scan", args)))
+    }
+
+    pub fn new(profile: Profile) -> Self {
+        Self {
             profile,
             lowered: None,
             not_reproduced: 0,
-        })
+        }
+    }
+
+    /// The code on which attacks were replayed, if there was one and it compiles.
+    pub fn compiled(&self) -> Option<(&Generated, &Artifacts)> {
+        let lowered = self.lowered.as_ref()?.as_ref().ok()?;
+        Some((&lowered.g, &lowered.artifacts))
     }
 
     pub fn profile(&self) -> &Profile {

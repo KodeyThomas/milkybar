@@ -11,6 +11,7 @@ use milkybar_lang::U256;
 use milkybar_lang::value::Value;
 use milkybar_lower::{LoweredSet, Manifest};
 use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::debug::Calls;
 use milkybar_proto::drive::{Abort, Session};
 use milkybar_proto::{AssertSite, Call, Channel, EntryKind, Generated};
 use milkybar_vm::{Outcome, Profile};
@@ -87,6 +88,7 @@ pub struct Host<'a> {
     pub sessions: usize,
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
     memo: Option<Memo>,
+    calls: Option<Mutex<Calls>>,
 }
 
 impl<'a> Host<'a> {
@@ -106,7 +108,19 @@ impl<'a> Host<'a> {
             sessions: 1,
             entries,
             memo: None,
+            calls: None,
         }
+    }
+
+    /// Watches every entry that runs from now on, in the order of `Run::steps`.
+    pub fn watched(mut self, calls: Calls) -> Self {
+        self.calls = Some(Mutex::new(calls));
+        self
+    }
+
+    /// What `watched` saw.
+    pub fn into_calls(self) -> Option<Calls> {
+        self.calls.and_then(|calls| calls.into_inner().ok())
     }
 
     pub fn memoized(mut self) -> Self {
@@ -320,10 +334,15 @@ impl<'a> Host<'a> {
         step.outcome = if let Some(outcome) = cached {
             outcome
         } else {
-            let outcome = set
-                .artifact
-                .execute(manifest.function_index, &words, &self.profile)
-                .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
+            let (entry, profile) = (manifest.function_index, &self.profile);
+            let calls = self.calls.as_ref().and_then(|calls| calls.lock().ok());
+            let outcome = if let Some(mut calls) = calls {
+                calls.begin(symbol);
+                (set.artifact).execute_observed(entry, &words, profile, &mut *calls)
+            } else {
+                set.artifact.execute(entry, &words, profile)
+            };
+            let outcome = outcome.map_err(|e| self.unknown(&step, format!("{e:?}")))?;
             if let Some((m, key)) = memo {
                 m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
             }

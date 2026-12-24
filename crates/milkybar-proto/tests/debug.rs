@@ -1,12 +1,13 @@
 mod common;
 
 use common::session::{Script, program, text};
+use milkybar_lang::Span;
 use milkybar_proto::artifact::Artifacts;
-use milkybar_proto::debug::{Direction, Entry, Failure, MAX_STEPS, record};
+use milkybar_proto::debug::{Entry, Failure, Recording, record};
+use milkybar_proto::drive::Abort;
 use milkybar_proto::plan::{Direct, Program};
 use milkybar_proto::slots_len;
 use milkybar_vm::Profile;
-use milkybar_vm::opcode::{RETURN, REVERT, STOP, TRAP};
 
 fn direct(program: &Program) -> (Direct<'_>, Artifacts) {
     let direct = program.direct().unwrap().unwrap();
@@ -14,12 +15,13 @@ fn direct(program: &Program) -> (Direct<'_>, Artifacts) {
     (direct, artifacts)
 }
 
-/// Records a session and checks each step against the code of its artifact.
-fn recorded(
-    (direct, artifacts): &(Direct, Artifacts),
-    gas_limit: u64,
-    script: Script,
-) -> Vec<Entry> {
+fn spans(program: &Program) -> Vec<Span> {
+    let assertions = program.plan().unwrap().assertions();
+    assertions.iter().map(|assertion| assertion.span).collect()
+}
+
+fn recorded(program: &Program, gas_limit: u64, script: Script) -> Recording {
+    let (direct, artifacts) = direct(program);
     let profile = Profile {
         gas_limit,
         ..Profile::default_profile()
@@ -29,19 +31,16 @@ fn recorded(
         let changed = script.iter().find(|(m, _)| *m == message);
         Some(changed.map_or(sent, |(_, bytes)| bytes).to_vec())
     };
-    let entries = record(direct, artifacts, profile, &mut draws, &mut network).unwrap();
-    for entry in &entries {
-        let (set, manifest) = artifacts.get(&entry.symbol).unwrap();
-        let code = set.artifact.code();
-        let start = set.artifact.funcs()[manifest.function_index].entry_pc;
-        assert_eq!(entry.steps[0].pc, start, "{}", entry.symbol);
-        for step in &entry.steps {
-            assert_eq!(code[step.pc as usize], step.opcode, "{}", entry.symbol);
-        }
-        let role = entry.role.map(|role| &direct.roles[role]);
-        assert!(role.is_none_or(|role| role.entries.iter().any(|e| e.symbol == entry.symbol)));
-    }
-    entries
+    let spans = spans(program);
+    record(
+        &direct,
+        &artifacts,
+        profile,
+        &spans,
+        &mut draws,
+        &mut network,
+    )
+    .unwrap()
 }
 
 fn gas() -> u64 {
@@ -49,12 +48,8 @@ fn gas() -> u64 {
 }
 
 fn symbols(entries: &[Entry]) -> Vec<&str> {
-    entries.iter().map(|entry| entry.symbol.as_str()).collect()
-}
-
-fn last_opcode(entry: &Entry) -> u8 {
-    assert_eq!(entry.steps.len() as u64, entry.executed);
-    entry.steps.last().unwrap().opcode
+    let symbols = entries.iter().map(|entry| entry.call.symbol.as_str());
+    symbols.collect()
 }
 
 #[test]
@@ -71,53 +66,84 @@ fn entries_run_in_the_order_of_the_schedule_with_their_messages() {
             verify { assert A.n == B.n; }
         }",
     );
-    let protocol = direct(&program);
-    let (direct, _) = &protocol;
-    let entries = recorded(&protocol, gas(), &[]);
-
+    let (direct, _) = direct(&program);
+    let run = recorded(&program, gas(), &[]);
     let scheduled = (direct.schedule.iter())
         .map(|call| direct.roles[call.role].entries[call.entry].symbol.as_str());
     let expected: Vec<_> = scheduled.chain(["verify_global"]).collect();
-    assert_eq!(symbols(&entries), expected);
-    let (global, of_roles) = entries.split_last().unwrap();
-    assert_eq!(global.role, None);
-    assert!(of_roles.iter().all(|entry| entry.role.is_some()));
-    for entry in &entries {
-        assert_eq!(entry.failure, None, "{}", entry.symbol);
-        assert!([RETURN, STOP].contains(&last_opcode(entry)));
+    assert_eq!(symbols(&run.entries), expected);
+    for entry in &run.entries {
+        assert!(entry.outcome.is_ok() && entry.call.instructions > 0 && entry.gas > 0);
     }
-
-    let moved = |direction: Direction| -> Vec<_> {
-        (entries.iter().flat_map(|entry| &entry.messages))
-            .filter(|transfer| transfer.direction == direction)
-            .map(|transfer| {
-                let name = direct.messages[transfer.message].var.as_str();
-                (name, transfer.len)
-            })
-            .collect()
+    let sent = |name: &str| {
+        let message = direct.messages.iter().position(|m| m.var == name).unwrap();
+        run.messages[message].sent.clone().unwrap()
     };
-    let wire = [("q", 2), ("r", 8), ("ok", 1)];
-    assert_eq!(moved(Direction::Send), wire, "a known value is not sent");
-    assert_eq!(moved(Direction::Receive), wire);
+    assert_eq!(sent("n"), 7u64.to_be_bytes());
+    assert_eq!(sent("q"), 3u16.to_be_bytes());
+    assert_eq!(sent("r"), 8u64.to_be_bytes());
+    let reached = |symbol: &str| {
+        let entry = run.entries.iter().find(|e| e.call.symbol == symbol);
+        entry.unwrap().call.reached.clone()
+    };
+    assert_eq!(reached("B_verify"), [0]);
+    assert_eq!(reached("verify_global"), [1]);
+    let session = run.session.unwrap();
+    assert_eq!(
+        (session.accepted, session.global),
+        (vec![false, true], Some(Ok(())))
+    );
 }
 
 #[test]
 fn a_rejection_sends_nothing_and_an_entry_that_waits_for_it_is_absent() {
     let source = "protocol P { role A {} role B {}
-        step s { A { let x = 1u8; } A -> B: x; B { assert x == 1; let y = 2u8; } B -> A: y; }
+        step s { A { let x = 1u8; } A -> B: x;
+            B { assert x > 0; assert x == 1; let y = 2u8; assert y == 2; } B -> A: y; }
         step t { A { let z = y; } } }";
+    let run = recorded(&program(source), gas(), &[(0, &[9])]);
+    assert_eq!(symbols(&run.entries), ["A_step_s_0", "B_step_s_0"]);
+    let (failure, at) = *run.entries[1].outcome.as_ref().unwrap_err();
+    assert_eq!(
+        (failure, text(source, at)),
+        (Failure::Rejected, "assert x == 1")
+    );
+    let call = &run.entries[1].call;
+    assert_eq!((&call.reached[..], call.last), (&[0, 1][..], Some(1)));
+    assert_eq!(run.messages[0].sent.as_deref(), Some(&[1][..]));
+    assert_eq!(run.messages[0].delivered.as_deref(), Some(&[9][..]));
+    assert_eq!(run.messages[1].sent, None);
+    let session = run.session.unwrap();
+    assert_eq!(session.aborted[0], Some(Abort::Blocked(1)));
+}
+
+#[test]
+fn an_assertion_that_no_branch_comes_to_is_not_reached() {
+    let source = "fn holds(x: u8) -> bool { assert x < 5; return true; }
+        protocol P { role A {} role B {}
+        step s { A { let x = 1u8; } A -> B: x;
+            B { if x == 2 { assert x == 3; } assert holds(x); let y = x; } } }";
     let program = program(source);
-    let entries = recorded(&direct(&program), gas(), &[(0, &[9])]);
-    assert_eq!(symbols(&entries), ["A_step_s_0", "B_step_s_0"]);
-    assert_eq!(entries[0].failure, None);
-    let (failure, at) = entries[1].failure.unwrap();
-    assert_eq!(failure, Failure::Rejected);
-    assert_eq!(text(source, at), "assert x == 1");
-    assert_eq!(last_opcode(&entries[1]), REVERT);
-    let directions: Vec<_> = (entries[1].messages.iter())
-        .map(|transfer| (transfer.direction, transfer.len))
-        .collect();
-    assert_eq!(directions, [(Direction::Receive, 1)]);
+    let assertions = program.plan().unwrap().assertions();
+    let shown: Vec<_> = assertions.iter().map(|a| text(source, a.span)).collect();
+    assert_eq!(shown, ["assert x == 3", "assert holds(x)"]);
+    let bindings = &program.plan().unwrap().sequence.bindings;
+    let uses = &assertions[1].uses;
+    assert_eq!((uses.len(), bindings[uses[0]].name.as_str()), (1, "x"));
+
+    let entry = |script: Script| recorded(&program, gas(), script).entries.pop().unwrap();
+    assert_eq!(entry(&[]).call.reached, [1]);
+    let inside = entry(&[(0, &[9])]);
+    let (failure, at) = *inside.outcome.as_ref().unwrap_err();
+    assert_eq!(
+        (failure, text(source, at)),
+        (Failure::Rejected, "assert x < 5")
+    );
+    assert_eq!(
+        inside.call.last,
+        Some(1),
+        "it stopped while it evaluated the second"
+    );
 }
 
 #[test]
@@ -127,20 +153,16 @@ fn a_trap_and_exhausted_gas_end_the_session_where_they_happen() {
         step t { A { let mut n = 0u64; for i in 0..1000000 { n = n + i; } } }
         step u { B { let on = true; } } }";
     let program = program(source);
-    let protocol = direct(&program);
-
-    let entries = recorded(&protocol, gas(), &[(0, &[0])]);
-    assert_eq!(symbols(&entries), ["A_step_s_0", "B_step_s_0"]);
-    let (failure, at) = entries[1].failure.unwrap();
+    let run = recorded(&program, gas(), &[(0, &[0])]);
+    assert_eq!(symbols(&run.entries), ["A_step_s_0", "B_step_s_0"]);
+    let (failure, at) = *run.entries[1].outcome.as_ref().unwrap_err();
     assert_eq!((failure, text(source, at)), (Failure::Trapped, "1u8 / x"));
-    assert_eq!(last_opcode(&entries[1]), TRAP);
+    assert_eq!(run.session, None);
 
-    let entries = recorded(&protocol, 100_000, &[]);
-    assert_eq!(
-        symbols(&entries),
-        ["A_step_s_0", "B_step_s_0", "A_step_t_0"]
-    );
-    let (failure, at) = entries[2].failure.unwrap();
+    let run = recorded(&program, 100_000, &[]);
+    let entries = ["A_step_s_0", "B_step_s_0", "A_step_t_0"];
+    assert_eq!(symbols(&run.entries), entries);
+    let (failure, at) = *run.entries[2].outcome.as_ref().unwrap_err();
     assert_eq!(failure, Failure::Exhausted);
     let looped = source.find("for i").unwrap()..source.find("step u").unwrap();
     assert!(looped.contains(&at.start), "{}", text(source, at));
@@ -153,8 +175,7 @@ fn an_entry_that_draws_on_demand_is_recorded_once() {
             step s { A { let on = true; } A -> B: on;
                 B { if on { let y = random(u8); let z = random(u8); } } } }",
     );
-    let protocol = direct(&program);
-    let (direct, artifacts) = &protocol;
+    let (direct, artifacts) = direct(&program);
     assert!(direct.roles[1].entries[0].on_demand.is_some());
     let mut drawn = 0;
     let mut draws = |draw: usize| {
@@ -163,30 +184,8 @@ fn an_entry_that_draws_on_demand_is_recorded_once() {
     };
     let mut network = |_: usize, sent: &[u8]| Some(sent.to_vec());
     let profile = Profile::default_profile();
-    let entries = record(direct, artifacts, profile, &mut draws, &mut network).unwrap();
+    let run = record(&direct, &artifacts, profile, &[], &mut draws, &mut network).unwrap();
     assert_eq!(drawn, 2);
-    assert_eq!(symbols(&entries), ["A_step_s_0", "B_step_s_0"]);
-    assert_eq!(entries[1].failure, None);
-    assert!([RETURN, STOP].contains(&last_opcode(&entries[1])));
-}
-
-#[test]
-fn long_entries_share_the_steps_that_short_ones_leave() {
-    let count = "let mut n = 0u64; for i in 0..20000 { n = n + i; }";
-    let program = program(&format!(
-        "protocol P {{ role A {{}} role B {{}}
-            step s {{ A {{ {count} let on = true; }} A -> B: on; B {{ {count} }} }}
-            step t {{ A {{ let off = false; }} }} }}"
-    ));
-    let entries = recorded(&direct(&program), gas(), &[]);
-    let [first, second, short] = &entries[..] else {
-        panic!("{:?}", symbols(&entries));
-    };
-    assert_eq!(short.steps.len() as u64, short.executed);
-    assert_eq!(first.steps.len(), second.steps.len());
-    for long in [first, second] {
-        assert!(long.executed > long.steps.len() as u64);
-    }
-    let kept: usize = entries.iter().map(|entry| entry.steps.len()).sum();
-    assert!((MAX_STEPS - 1..=MAX_STEPS).contains(&kept), "{kept}");
+    assert_eq!(symbols(&run.entries), ["A_step_s_0", "B_step_s_0"]);
+    assert!(run.entries[1].outcome.is_ok());
 }

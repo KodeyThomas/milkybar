@@ -1084,59 +1084,53 @@ milkybar debug examples/goals/schnorr.mb
 milkybar debug examples/goals/schnorr.mb --out trace.json
 ```
 
-`debug` checks and lowers the protocol as `run` does, runs one honest session on the VM under the
-default profile, and opens the [debugger](../../gui/README.md) in your default browser. It prints
-the path to the local page. No server or separate GUI build is needed. The page and its fonts
-stay in a temporary directory; remove that directory when done. If the browser cannot launch,
-open the printed path manually. The command takes no seed, profile or fault.
+`debug` checks and lowers the protocol as `run` does, runs it on the VM under the default profile
+and searches for attacks as `scan` does. Then it opens the [debugger](../../gui/README.md) in your
+default browser and prints the path to the page. No server is started.
 
-`--out` writes JSON instead, prints `wrote trace.json` and opens no browser.
-It names a file that does not exist yet. An existing file or symlink is an
-error and stays as it is, and a missing directory is not created. The file is created only after
-the session has been recorded, and is removed if it cannot be written in full. Neither the source
-nor `--out` can be `-`.
+It records these runs:
 
-| Code | Meaning |
-|---|---|
-| 0 | The browser launcher succeeded or the trace was exported. An entry can still have failed. |
-| 1 | Usage, read, check, write or launch error, or nothing to record. |
+- the protocol with nothing changed;
+- with up to three messages, every mix in which messages are altered or dropped as `--tamper` and
+  `--drop` do. With more, each message altered and each dropped. A change of a message that is then
+  never sent is no run;
+- the mix that `--tamper` and `--drop` ask for, if it is none of these;
+- each attack that `scan` finds and the VM confirms, beside the same sessions without an attacker.
+
+All mixes draw the same values, also where a role stops before it draws. If `scan` finds an attack,
+they are those of the session that the first one breaks. `--seed` fixes everything, but a mix does
+not have the values that `run --seed` gives it.
 
 A root without a protocol, a protocol with [handlers](#handlers-and-events), one that does not fit
 the default profile and a build directory cannot be recorded.
 
-The trace holds no values. It has no message contents, stack words, seed or source text, and no
-flag adds them. It does show names, message sizes and the order of the instructions, so treat the
-trace of an unpublished protocol like its source.
+| Code | Meaning |
+|---|---|
+| 0 | The browser launcher succeeded or the trace was exported. A run can still have failed. |
+| 1 | Usage, read, check, write or launch error, or nothing to record. |
 
-The file is one JSON object on one line. Every field is always present:
+#### Secrets
 
-| Object | Field | Type | |
-|---|---|---|---|
-| trace | `version` | string | `milkybar-debug-1` |
-| | `protocol` | string | its name |
-| | `files` | array of strings | the file name of the root, then the modules, relative to its directory or as `std/..` |
-| | `entries` | array | the entries that ran, in order |
-| entry | `role` | string or `null` | `null` for a `verify` without a role |
-| | `entry` | string | its symbol, such as `Prover_step_commit_0` |
-| | `status` | string | `ok` or `failed` |
-| | `failure` | object or `null` | not `null` exactly if `status` is `failed` |
-| | `span` | span or `null` | its place in the source |
-| | `messages` | array | the messages it receives and sends |
-| | `instruction_count` | number | the instructions that ran |
-| | `instructions` | array | the first of them, in order |
-| failure | `kind` | string | `rejected`, `trapped` or `exhausted` |
-| | `span` | span or `null` | where it stopped |
-| message | `direction` | string | `receive` or `send` |
-| | `name`, `peer` | string | the value sent and the other role |
-| | `bytes` | number | its size |
-| instruction | `pc` | number | its offset in the code |
-| | `op` | string | its assembler name, such as `MSTORE`, without an operand |
-| | `span` | span or `null` | the source it was generated from |
-| span | `file` | number | an index into `files` |
-| | `start`, `end` | number | 0-based half-open UTF-8 byte offsets in that file |
+The page shows every value, secrets included. On Unix it has mode 0600 in a directory of mode 0700,
+and `debug` fails if either cannot be set. It stays in the temporary directory until you delete it.
+The seed is never printed or written.
 
-A trace has at most 4,096 entries and 8 MiB, and a longer one is an error. It keeps the first
-65,536 instructions of the session. After that `instructions` is shorter than `instruction_count`.
+`--out` writes the trace as JSON to a file that does not exist yet, and opens no browser. The file
+holds names, types, outcomes, verdicts and places in the source. Of the values it holds only those
+that the unchanged run sent. All others are marked as left out, without a length or a hash, and so
+are the source, the text of `scan`, gas and instruction counts. What other runs sent is left out
+since all runs draw the same values: two answers of a Schnorr prover to different challenges give
+its key. An outcome can still depend on a secret, so an export tells as much about one as the
+success or failure of each run does.
+
+`--dangerously-allow-secrets` puts the values and the source in the file. It warns on stderr, marks
+the file and gives it mode 0600.
+
+#### Format
+
+The file is one line of JSON, `milkybar-debug-2`. [`gui/trace.schema.json`](../../gui/trace.schema.json)
+is its schema, and [`format.ts`](../../gui/src/trace/format.ts) explains the fields. It has at most
+32 MiB.
 
 ### `milkybar fmt`
 
