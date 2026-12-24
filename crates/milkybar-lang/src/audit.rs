@@ -1,16 +1,23 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 
 use crate::span::{Diagnostic, Severity, SourceMap, Span};
 use crate::{ir, secrecy};
 
-/// Lists the releases and flows of `programs`, which share `map`, each site once.
-pub fn report(map: &SourceMap, programs: &[&ir::Program], secrets: &[(String, String)]) -> String {
+/// Lists the releases and flows of `programs`, which share `map`, each site once. The releases in
+/// `imported`, from `Checked::imported_releases`, are only counted.
+pub fn report(
+    map: &SourceMap,
+    programs: &[&ir::Program],
+    imported: &HashSet<Span>,
+    secrets: &[(String, String)],
+) -> String {
     let mut declassified = BTreeMap::new();
     let mut diagnostics: Vec<(Diagnostic, String)> = Vec::new();
     for prog in programs {
         let audit = secrecy::audit(prog);
-        for d in audit.declassified {
+        let listed = audit.declassified.into_iter();
+        for d in listed.filter(|d| !imported.contains(&d.span)) {
             let site = (d.span.start, d.span.end, d.reason);
             declassified.entry(site).or_insert_with(|| {
                 let named = d.function.map(|f| format!("`{f}`"));
@@ -68,6 +75,14 @@ pub fn report(map: &SourceMap, programs: &[&ir::Program], secrets: &[(String, St
         declassified.len(),
         diagnostics.len() - errors
     );
+    if !imported.is_empty() {
+        let _ = writeln!(
+            out,
+            "{} release(s) in tests and properties of imported modules not listed; to see them, \
+             run `milkybar audit <module>` on the file of the module",
+            imported.len()
+        );
+    }
     out
 }
 

@@ -1550,7 +1550,8 @@ test \"t\" {{
     let files = [("main.mb", source.as_str())];
     let loaded = check("main.mb", |path| find(&files, path));
     let checked = loaded.checked.unwrap();
-    let report = audit::report(&loaded.sources, &[&*checked.audited()], &[]);
+    let imported = checked.imported_releases();
+    let report = audit::report(&loaded.sources, &[&*checked.audited()], &imported, &[]);
     for release in [
         "in `unused`: \"never called\"",
         "in `twice`: \"called twice\"",

@@ -573,7 +573,8 @@ fn e3_an_operation_on_public_operands_has_a_public_result() {
         let direct = program.direct();
         let direct = direct.unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
         let direct = direct.unwrap();
-        let report = audit::report(direct.sources(), &[direct.program()], &[]);
+        let imported = program.checked().imported_releases();
+        let report = audit::report(direct.sources(), &[direct.program()], &imported, &[]);
         let name = call.split_once('(').unwrap().0;
         let reason = format!("\"every operand of `{name}` is public, so its result is (E3)\"");
         assert!(report.contains(&reason), "{source}: {report}");

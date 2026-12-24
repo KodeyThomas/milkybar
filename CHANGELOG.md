@@ -33,3 +33,4 @@ These bring a rule in line with the compiler. No program is accepted or refused 
 
 - M14: the limit of 64 levels counts generic types only.
 - E10: past 127 parts in the parameters of a function, a public part may be refused as if it were secret.
+- E11: `audit` counts the releases in tests and properties of imported modules instead of listing them. Errors and warnings there are still shown.

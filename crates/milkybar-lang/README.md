@@ -528,7 +528,9 @@ then come:
   secret reaches (or `warning[L0412]` for a `declassify` of a public value),
   as `check` reports it, followed by a `flow:` line giving the call path
   when the sink is in a callee;
-- a count of each.
+- a count of each;
+- if there are any, the number of releases in tests and properties of imported
+  modules, which are not listed.
 
 Both lists are in source order. The golden lists in `tests/audit/` hold this
 output for every `lib/lang` bundle: the nine of §4, with their entry

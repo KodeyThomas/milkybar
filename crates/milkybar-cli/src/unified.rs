@@ -749,7 +749,8 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
     let print_audit = |direct: Option<&Roles>| {
         let mut programs = vec![&*audited];
         programs.extend(direct.map(Roles::program));
-        print!("{}", audit::report(sources, &programs, &[]));
+        let imported = checked.imported_releases();
+        print!("{}", audit::report(sources, &programs, &imported, &[]));
     };
     if !settle_analysis(report, findings, sources) {
         if matches!(action, Action::Audit) {

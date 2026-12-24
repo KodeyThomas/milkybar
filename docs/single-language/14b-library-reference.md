@@ -184,7 +184,7 @@ A library function's result is secret when a secret argument reaches it, unless 
 
 The length of a `bytes` is public, so you can test whether `aead::dec` returned something without a release.
 
-To publish a secret result, write `declassify(value, "reason")` ([E11](SPEC.md#secrecy-labels)). `milkybar audit` lists your releases and the ones in imported modules, including those in their tests, which have the reason `a test vector is public`.
+To publish a secret result, write `declassify(value, "reason")` ([E11](SPEC.md#secrecy-labels)). `milkybar audit` lists your releases and the ones in functions of imported modules. It counts those in the tests of imported modules without listing them.
 
 A function that branches on an argument refuses a secret one at the call. That includes `Field::inverse`, `multiply` and `power` for the scalar `k`, `Modular` operations, `Polynomial::degree` and decoders of the encoding wrappers. The secrecy check looks at what a secret can influence inside a program. It isn't a statement about your hardware or your protocol.
 

@@ -6,5 +6,5 @@ declassify ecdsa_secp256k1.mb:150:16 in `ecdsa_sign`: "an out-of-range RFC 6979 
 declassify ecdsa_secp256k1.mb:152:29 in `ecdsa_sign`: "r is published in the signature"
 declassify ecdsa_secp256k1.mb:161:24 in `ecdsa_sign`: "s = 0 has probability < 2^-128"
 declassify ecdsa_secp256k1.mb:164:33 in `ecdsa_sign`: "s is published in the signature"
-declassify sha256.mb:295:24 in test "sha256: HMAC-SHA-256 32-byte key": "a test vector is public"
-8 declassification(s), 0 secrecy error(s), 0 warning(s)
+7 declassification(s), 0 secrecy error(s), 0 warning(s)
+1 release(s) in tests and properties of imported modules not listed; to see them, run `milkybar audit <module>` on the file of the module

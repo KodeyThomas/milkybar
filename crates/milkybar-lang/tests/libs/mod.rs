@@ -1,14 +1,18 @@
+use std::collections::HashSet;
+
 use milkybar_lang::ir::Program;
-use milkybar_lang::{Label, SourceMap, module, preview};
+use milkybar_lang::{Label, SourceMap, Span, module, preview};
 
 pub type Seeds = &'static [(&'static str, &'static [&'static str])];
 
 /// What the unified frontend reads for a bundle: the module of its last file with everything that
-/// it imports, the tests included. The parameters named in `seeds` are secret.
-pub fn unified(files: &[&str], seeds: Seeds) -> (SourceMap, Program) {
+/// it imports, the tests included, and the releases in the tests and properties of the imported
+/// modules. The parameters named in `seeds` are secret.
+pub fn unified(files: &[&str], seeds: Seeds) -> (SourceMap, Program, HashSet<Span>) {
     let root = format!("std/{}.mb", files.last().unwrap());
     let loaded = preview::check(&root, module::std_file);
     let checked = (loaded.checked).unwrap_or_else(|errors| panic!("{root}: {errors:?}"));
+    let imported = checked.imported_releases();
     let mut program = checked.audited().into_owned();
     for (entry, secret) in seeds {
         let at = (program.funcs.iter().position(|f| f.name == *entry))
@@ -24,7 +28,7 @@ pub fn unified(files: &[&str], seeds: Seeds) -> (SourceMap, Program) {
             f.labels.params[at].get_or_insert(Label::Secret);
         }
     }
-    (loaded.sources, program)
+    (loaded.sources, program, imported)
 }
 
 pub const BUNDLES: &[(&[&str], Seeds)] = &[

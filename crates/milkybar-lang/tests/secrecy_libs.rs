@@ -10,7 +10,7 @@ use libs::{BUNDLES, unified};
 fn no_secret_reaches_a_lib_sink() {
     let mut sites = BTreeSet::new();
     for (files, seeds) in BUNDLES {
-        let (sources, program) = unified(files, seeds);
+        let (sources, program, _) = unified(files, seeds);
         for d in secrecy::check(&program) {
             let sink = d.notes.iter().find_map(|n| n.1).unwrap_or(d.span);
             sites.insert(sources.locate(sink));
