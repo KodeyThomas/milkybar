@@ -20,9 +20,9 @@ impl Parser<'_> {
             ExprKind::Bool(value) => Ok(Expr::Bool { value, span: at }),
             ExprKind::Int { .. } | ExprKind::Hex { .. } => self.integer_expr(at),
             ExprKind::Name(name) => Ok(Expr::Local { name, span: at }),
-            ExprKind::Unary { op, operand } => self.unary_expr(op, operand, at),
-            ExprKind::Binary { op, left, right } => self.binary_expr(op, left, right, at),
-            ExprKind::Cast { value, .. } => self.cast_expr(value, at),
+            ExprKind::Unary { op, operand } => self.unary_expr(op, *operand, at),
+            ExprKind::Binary { op, left, right } => self.binary_expr(op, *left, *right, at),
+            ExprKind::Cast { value, .. } => self.cast_expr(*value, at),
             ExprKind::Call {
                 name,
                 type_args,
@@ -33,17 +33,17 @@ impl Parser<'_> {
                 type_args,
                 args,
             } => self.call_expr(name, type_args, args, at),
-            ExprKind::Field { base, field } => self.field_expr(base, field, at),
-            ExprKind::Index { base, index } => self.index_expr(base, index, at),
+            ExprKind::Field { base, field } => self.field_expr(*base, field, at),
+            ExprKind::Index { base, index } => self.index_expr(*base, *index, at),
             ExprKind::ArrayLit { elements } => self.array_expr(elements, at),
-            ExprKind::ArrayRepeat { element, count } => self.repeat_expr(element, count, at),
+            ExprKind::ArrayRepeat { element, count } => self.repeat_expr(*element, *count, at),
             ExprKind::StructLit { name, fields } => self.struct_expr(name, fields, at),
-            ExprKind::Match { subject, arms } => self.match_expr(subject, arms, at),
+            ExprKind::Match { subject, arms } => self.match_expr(*subject, arms, at),
             ExprKind::Slice {
                 base,
                 lo: Some(lo),
                 hi: Some(hi),
-            } => self.slice_expr(base, lo, hi, at),
+            } => self.slice_expr(*base, *lo, *hi, at),
             ExprKind::Slice { .. } => {
                 Err(
                     Diagnostic::error(codes::SYNTAX, "expected both bounds of the slice", at)
@@ -77,8 +77,8 @@ impl Parser<'_> {
         None
     }
 
-    fn boxed(&mut self, e: Box<scan::Expr>) -> Result<Box<Expr>, Diagnostic> {
-        self.expression(*e).map(Box::new)
+    fn boxed(&mut self, e: scan::Expr) -> Result<Box<Expr>, Diagnostic> {
+        self.expression(e).map(Box::new)
     }
 
     fn integer_expr(&mut self, at: Span) -> Result<Expr, Diagnostic> {
@@ -93,7 +93,7 @@ impl Parser<'_> {
     fn unary_expr(
         &mut self,
         op: scan::UnOp,
-        operand: Box<scan::Expr>,
+        operand: scan::Expr,
         at: Span,
     ) -> Result<Expr, Diagnostic> {
         Ok(Expr::Unary {
@@ -110,12 +110,12 @@ impl Parser<'_> {
     fn binary_expr(
         &mut self,
         op: scan::BinOp,
-        left: Box<scan::Expr>,
-        right: Box<scan::Expr>,
+        left: scan::Expr,
+        right: scan::Expr,
         at: Span,
     ) -> Result<Expr, Diagnostic> {
         let Some(op) = binary_operator(op) else {
-            return self.join_expr(*left, *right, at);
+            return self.join_expr(left, right, at);
         };
         Ok(Expr::Binary {
             op,
@@ -139,7 +139,7 @@ impl Parser<'_> {
         })
     }
 
-    fn cast_expr(&mut self, value: Box<scan::Expr>, at: Span) -> Result<Expr, Diagnostic> {
+    fn cast_expr(&mut self, value: scan::Expr, at: Span) -> Result<Expr, Diagnostic> {
         let word = (self.tokens).partition_point(|t| t.span.start < value.span.end);
         let value = self.boxed(value)?;
         let (ty, _) = self.type_at(word + 1)?;
@@ -175,7 +175,7 @@ impl Parser<'_> {
 
     fn field_expr(
         &mut self,
-        base: Box<scan::Expr>,
+        base: scan::Expr,
         field: String,
         at: Span,
     ) -> Result<Expr, Diagnostic> {
@@ -188,8 +188,8 @@ impl Parser<'_> {
 
     fn index_expr(
         &mut self,
-        base: Box<scan::Expr>,
-        index: Box<scan::Expr>,
+        base: scan::Expr,
+        index: scan::Expr,
         at: Span,
     ) -> Result<Expr, Diagnostic> {
         Ok(Expr::Index {
@@ -201,9 +201,9 @@ impl Parser<'_> {
 
     fn slice_expr(
         &mut self,
-        base: Box<scan::Expr>,
-        lo: Box<scan::Expr>,
-        hi: Box<scan::Expr>,
+        base: scan::Expr,
+        lo: scan::Expr,
+        hi: scan::Expr,
         at: Span,
     ) -> Result<Expr, Diagnostic> {
         Ok(Expr::Slice {
@@ -225,12 +225,12 @@ impl Parser<'_> {
 
     fn repeat_expr(
         &mut self,
-        element: Box<scan::Expr>,
-        count: Box<scan::Expr>,
+        element: scan::Expr,
+        count: scan::Expr,
         at: Span,
     ) -> Result<Expr, Diagnostic> {
         let element = self.boxed(element)?;
-        let count = self.expression(*count)?;
+        let count = self.expression(count)?;
         let literal = match &count {
             Expr::Int { value, .. } => value.to_u64(),
             _ => None,
@@ -259,7 +259,7 @@ impl Parser<'_> {
 
     fn match_expr(
         &mut self,
-        subject: Box<scan::Expr>,
+        subject: scan::Expr,
         arms: Vec<scan::Arm>,
         at: Span,
     ) -> Result<Expr, Diagnostic> {
