@@ -1,5 +1,6 @@
 mod curve;
 mod event;
+mod expr;
 mod recorded;
 mod replay;
 mod repr;
@@ -10,19 +11,17 @@ use std::collections::HashSet;
 use std::fmt;
 
 use milkybar_lang::ast::{
-    Arm, BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
+    BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type,
 };
-use milkybar_lang::integer::Integer;
-use milkybar_lang::ir::{Builtin, FieldFn};
 use milkybar_lang::preview::{
-    Checked, Curve, DECODED, GroupLine, Operation, PrimitiveLine, Suite, encodes_operand, expand,
-    failing_operation, group, text_operand,
+    Checked, Curve, DECODED, GroupLine, PrimitiveLine, Suite, encodes_operand, expand,
+    failing_operation, group,
 };
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
-    Bits, Diagnostic, HASH, HASH_SCALAR, IntType, InterpOptions, Label, Severity, SourceMap, Span,
-    U256, call_function, codes, contract, ir, secrecy,
+    Bits, Diagnostic, IntType, InterpOptions, Label, Severity, SourceMap, Span, U256,
+    call_function, codes, contract, ir, secrecy,
 };
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
@@ -38,6 +37,7 @@ use crate::{
 };
 
 pub use event::Events;
+use expr::on_state;
 use recorded::Recorded;
 pub use repr::Repr;
 use repr::{Offset, Source, Target};
@@ -45,10 +45,6 @@ pub use size::Oversized;
 use stmt::Lowering;
 
 const CHECKED: &str = "the outcome of a protocol check is public";
-const PRODUCT: &str = "the product of a generator with a scalar is public";
-const INVERSE: &str = "`inv` shows only whether its operand is zero";
-const OPERATION: &str = "this operation of a declared primitive releases its result";
-const VERIFIED: &str = "the time to check a signature depends on what was signed";
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 const ROLE_STATE: &str = "state_";
 const GIVEN: &str = "given";
@@ -1060,310 +1056,10 @@ impl EntryItem<'_> {
     }
 }
 
-fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, Diagnostic> {
-    let program = lowering.types.program;
-    let on_state = |e| on_state(e, lowering, locals);
-    let released = lowering.flow.released.contains(&e.span());
-    Ok(match e {
-        ir::Expr::Call {
-            name, args, span, ..
-        } if released => {
-            let product = Expr::Call {
-                name: name.to_string(),
-                type_args: Vec::new(),
-                args: args.iter().map(on_state).collect::<Result<_, _>>()?,
-                span: *span,
-            };
-            At(*span).declassify(product, PRODUCT)
-        }
-        ir::Expr::Builtin {
-            builtin: builtin @ Builtin::Field(id, FieldFn::Inv),
-            args,
-            span,
-            ..
-        } if released => {
-            let Some((curve, _)) = group::split_item(&program.fields[*id].name) else {
-                return invalid("only the inverse of a `Scalar` is released", *span);
-            };
-            let at = At(*span);
-            let operand = at.declassify(on_state(&args[0])?, INVERSE);
-            at.call(
-                curve.item("conceal"),
-                at.call(builtin.name().into(), operand),
-            )
-        }
-        ir::Expr::Int {
-            value,
-            ty: ir::Type::Field(id),
-            span,
-        } if group::member(&program.fields[*id].name).is_some() => At(*span).call(
-            format!("{}::reduce", program.fields[*id].name),
-            literal((*value).into(), Some(IntType::unsigned(Bits::B256)), *span),
-        ),
-        ir::Expr::Int { value, ty, span } => {
-            let int = ty.int();
-            let value = int.map_or_else(|| (*value).into(), |int| int.value(*value));
-            literal(value, int, *span)
-        }
-        ir::Expr::Wide { value, span, .. } => literal(value.clone(), None, *span),
-        ir::Expr::Builtin {
-            builtin: Builtin::Field(id, function),
-            args,
-            span,
-            ..
-        } => Expr::Call {
-            name: if function.is_associated() {
-                format!("{}::{}", program.fields[*id].name, function.name())
-            } else {
-                function.name().into()
-            },
-            type_args: Vec::new(),
-            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
-            span: *span,
-        },
-        ir::Expr::Builtin {
-            builtin: builtin @ (Builtin::Select | Builtin::Int(_) | Builtin::Join),
-            args,
-            span,
-            ..
-        } => Expr::Call {
-            name: builtin.name().into(),
-            type_args: Vec::new(),
-            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
-            span: *span,
-        },
-        ir::Expr::Builtin {
-            builtin: Builtin::Hash,
-            args,
-            ty,
-            span,
-        } => {
-            let scalar = match ty {
-                ir::Type::Field(id) => group::split_item(&program.fields[*id].name),
-                _ => None,
-            };
-            Expr::Call {
-                name: scalar.map_or_else(|| HASH.into(), |(curve, _)| curve.item(HASH_SCALAR)),
-                type_args: Vec::new(),
-                args: args.iter().map(on_state).collect::<Result<_, _>>()?,
-                span: *span,
-            }
-        }
-        ir::Expr::Builtin {
-            builtin: Builtin::Primitive(primitive),
-            args,
-            span,
-            ..
-        } => {
-            let verifies = primitive.operation == Operation::Verify;
-            let verified = |e: &ir::Expr| verifies && lowering.flow.verified.contains(&e.span());
-            let operand = |e| match e {
-                &ir::Expr::Bytes { ref value, span } => Ok(text_operand(value.clone(), span)),
-                e if verified(e) => Ok(At(e.span()).declassify(on_state(e)?, VERIFIED)),
-                e => on_state(e),
-            };
-            let result = Expr::Call {
-                name: primitive.linked_name(&program.structs),
-                type_args: Vec::new(),
-                args: args.iter().map(operand).collect::<Result<_, _>>()?,
-                span: *span,
-            };
-            if released {
-                At(*span).declassify(result, OPERATION)
-            } else {
-                result
-            }
-        }
-        ir::Expr::Builtin {
-            builtin: Builtin::Slice,
-            args,
-            span,
-            ..
-        } => {
-            let [target, lo, hi] = &args[..] else {
-                return invalid("a slice has two bounds", *span);
-            };
-            Expr::Slice {
-                target: Box::new(on_state(target)?),
-                lo: Box::new(on_state(lo)?),
-                hi: Box::new(on_state(hi)?),
-                span: *span,
-            }
-        }
-        ir::Expr::Cast {
-            value,
-            ty: ir::Type::Wide(int),
-            span,
-            ..
-        } => At(*span).cast(on_state(value)?, sized(*int)),
-        ir::Expr::Cast {
-            value,
-            ty: ir::Type::U(bits),
-            span,
-            ..
-        } => At(*span).cast(on_state(value)?, IntType::unsigned(*bits)),
-        ir::Expr::Cast {
-            value,
-            ty: ir::Type::I(bits),
-            span,
-            ..
-        } => At(*span).cast(on_state(value)?, IntType::signed(*bits)),
-        ir::Expr::Bytes { value, span } => Expr::Bytes {
-            value: value.clone(),
-            span: *span,
-        },
-        ir::Expr::Bool { value, span } => Expr::Bool {
-            value: *value,
-            span: *span,
-        },
-        ir::Expr::Local { name, span, .. } if locals.contains(&name.as_str()) => Expr::Local {
-            name: nested(name),
-            span: *span,
-        },
-        ir::Expr::Local { name, span, .. } => At(*span).var(name),
-        ir::Expr::Const { name, span, .. } => Expr::Local {
-            name: name.clone(),
-            span: *span,
-        },
-        ir::Expr::Unary {
-            op, operand, span, ..
-        } => Expr::Unary {
-            op: *op,
-            operand: Box::new(on_state(operand)?),
-            span: *span,
-        },
-        ir::Expr::Binary {
-            op, lhs, rhs, span, ..
-        } => At(*span).binary(*op, on_state(lhs)?, on_state(rhs)?),
-        ir::Expr::Call {
-            name, args, span, ..
-        } => Expr::Call {
-            name: name.to_string(),
-            type_args: Vec::new(),
-            args: (args.iter()).map(on_state).collect::<Result<_, _>>()?,
-            span: *span,
-        },
-        ir::Expr::Field {
-            base,
-            field_name,
-            span,
-            ..
-        } => Expr::Field {
-            base: Box::new(on_state(base)?),
-            field: field_name.clone(),
-            span: *span,
-        },
-        ir::Expr::Index {
-            base, index, span, ..
-        } => Expr::Index {
-            base: Box::new(on_state(base)?),
-            index: Box::new(on_state(index)?),
-            span: *span,
-        },
-        ir::Expr::Slice {
-            target,
-            lo,
-            hi,
-            span,
-        } => Expr::Slice {
-            target: Box::new(on_state(target)?),
-            lo: Box::new(on_state(lo)?),
-            hi: Box::new(on_state(hi)?),
-            span: *span,
-        },
-        ir::Expr::Len { target, span } => Expr::Len {
-            target: Box::new(on_state(target)?),
-            span: *span,
-        },
-        ir::Expr::ArrayLit { elements, span, .. } => Expr::ArrayLit {
-            elements: (elements.iter()).map(on_state).collect::<Result<_, _>>()?,
-            span: *span,
-        },
-        ir::Expr::ArrayRepeat {
-            element,
-            count,
-            span,
-            ..
-        } => Expr::ArrayRepeat {
-            element: Box::new(on_state(element)?),
-            count: (*count).into(),
-            span: *span,
-        },
-        ir::Expr::StructLit {
-            name, fields, span, ..
-        } => Expr::StructLit {
-            name: name.clone(),
-            fields: (fields.iter())
-                .map(|(_, field, value)| Ok((field.clone(), on_state(value)?)))
-                .collect::<Result<_, _>>()?,
-            span: *span,
-        },
-        ir::Expr::Match {
-            subject,
-            arms,
-            span,
-            ..
-        } => {
-            let ir::Type::Struct(id) = ir::expr_type(subject) else {
-                return invalid("a `match` is over no `enum`", *span);
-            };
-            let def = &program.structs[id];
-            Expr::Match {
-                subject: Box::new(on_state(subject)?),
-                arms: (arms.iter())
-                    .map(|arm| self::arm(def, arm, lowering, locals))
-                    .collect::<Result<_, _>>()?,
-                span: *span,
-            }
-        }
-        ir::Expr::Declassify {
-            value,
-            reason,
-            span,
-        } => At(*span).declassify(on_state(value)?, reason),
-        other => return invalid("this expression has no lowering", other.span()),
-    })
-}
-
 fn sized(int: WideInt) -> Type {
     Type::Sized {
         signed: int.signed,
         bits: int.bits.into(),
-    }
-}
-
-fn arm(
-    def: &ir::StructDef,
-    arm: &ir::Arm,
-    lowering: &Lowering,
-    locals: &[&str],
-) -> Result<Arm, Diagnostic> {
-    let names = arm.bindings.iter().map(|(name, _)| name.as_str());
-    let visible: Vec<_> = locals.iter().copied().chain(names.clone()).collect();
-    let bindings: Vec<_> = names.map(|name| (nested(name), arm.span)).collect();
-    Ok(Arm {
-        ty: def.name.clone(),
-        variant: def.variants[arm.variant].name.clone(),
-        bindings: (!bindings.is_empty()).then_some(bindings),
-        value: on_state(&arm.value, lowering, &visible)?,
-        span: arm.span,
-    })
-}
-
-fn literal(value: Integer, int: Option<IntType>, span: Span) -> Expr {
-    let negative = value.is_negative();
-    let magnitude = Expr::Int {
-        value: if negative { -value } else { value },
-        ty: int,
-        span,
-    };
-    if !negative {
-        return magnitude;
-    }
-    Expr::Unary {
-        op: UnOp::Neg,
-        operand: Box::new(magnitude),
-        span,
     }
 }
 
@@ -1570,6 +1266,7 @@ impl At {
 #[cfg(test)]
 mod tests {
     use milkybar_lang::InterpOptions;
+    use milkybar_lang::ast::Arm;
     use milkybar_lang::ir::Variant;
 
     use super::*;
