@@ -36,6 +36,32 @@ This needs Python 3 and writes two self-contained pages to `target/gui/`:
 - `debugger.html` is the debugger. Press `?` in it for the keys.
 - `components.html` shows every component in all its states, with a place to leave feedback on each.
 
+## The page in React
+
+`src/` is the page that replaces the demo. It is built with Node, whose version is in `.nvmrc`:
+
+```sh
+cd gui
+npm ci --ignore-scripts
+npm run check      # types, of the page and of the tests
+npm test           # the format and the state, without a browser
+npm run build      # writes dist/debugger.html
+npm run browser    # Playwright
+```
+
+`dist/debugger.html` is committed, because the CLI embeds it and `cargo build` needs neither Node nor a network. CI builds it again and fails if a byte differs, so commit it with every change of `src/`, `gui.css`, a font or a package.
+
+`src/trace/format.ts` describes the trace. After a change, write `trace.schema.json` again with `schemaFile()` in `write-schema.ts`; a test compares them.
+
+| Package | For | Licence |
+|---|---|---|
+| `react`, `react-dom`, with `scheduler` | the page, and the only packages in it | MIT |
+| `esbuild` | the build | MIT |
+| `typescript` | the type check | Apache-2.0 |
+| `@types/react`, `@types/react-dom`, with `csstype` | types of React | MIT |
+| `@types/node`, with `undici-types` | types for the tests, which the page's code cannot see | MIT |
+| `@playwright/test`, with `playwright` and `playwright-core` | the tests in browsers | Apache-2.0 |
+
 ## Files
 
 | File | Contents |
