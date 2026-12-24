@@ -1,0 +1,102 @@
+name: Scratch parsers proof
+
+on:
+  push:
+    branches: [scratch/r7-parsers-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  compiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+  tests:
+    needs: compiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - env:
+          FILTER: '(binary_id(milkybar-cli::nesting) & (test(=a_condition_nests_to_the_limit) | test(=a_value_nests_to_the_limit_in_a_function) | test(=a_value_nests_to_the_limit_in_a_protocol))) | (binary_id(milkybar-cli::frontend_smoke) & (test(=trees_at_the_depth_limit_pass_later_stages))) | (binary_id(milkybar-lang) & (test(=preview::parse::types::tests::kept::every_fixed_text_reads_as_kept_from_the_legacy_parser) | test(=preview::parse::types::tests::nesting_has_a_limit_in_every_part_of_a_type))) | (binary_id(milkybar-lang::generics) & (test(=a_generic_call_nests_without_repeating_its_operands))) | (binary_id(milkybar-lang::preview_syntax) & (test(=an_expression_nests_to_the_limit_in_every_place))) | (binary_id(milkybar-proto::expansion) & (test(=a_value_at_the_nesting_limit_passes_every_later_stage))) | (binary_id(milkybar-proto::typed) & (test(=a_message_without_a_bounded_layout_is_refused))) | (binary_id(milkybar-source) & (test(=scan::tests::malformed_expressions_report_one_diagnostic))) | (binary_id(milkybar-lang::deep_types) & (test(=a_secret_deep_in_a_structure_does_not_taint_the_field_beside_it)))'
+        run: |
+          ulimit -s 8192
+          cargo nextest run --status-level all --workspace --locked --no-fail-fast --color never -E "$FILTER"
+      - name: The rest of the nightly run
+        if: ${{ !cancelled() }}
+        run: |
+          ulimit -s 8192
+          time cargo nextest run --status-level fail --locked --no-fail-fast --color never -p milkybar-source -p milkybar-lang --lib --test deep_types
+          time cargo nextest run --status-level fail --locked --no-fail-fast --color never -p milkybar-proto --test typed
+      - if: ${{ !cancelled() }}
+        run: python3 .scratch-stack/need.py
+  release:
+    needs: compiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: 434e36044ff946ea6e282f3affdf5a879682ba8e
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          for p in release:release dev:debug; do
+            (cd old && cargo build --profile ${p%:*} --locked -p milkybar-cli --target-dir /tmp/target-old) && cp /tmp/target-old/${p#*:}/milkybar /tmp/old-${p#*:}
+            cargo build --profile ${p%:*} --locked -p milkybar-cli --target-dir /tmp/target-new && cp /tmp/target-new/${p#*:}/milkybar /tmp/new-${p#*:}
+          done
+          sha256sum /tmp/old-* /tmp/new-*
+      - run: python3 .scratch-stack/timing.py /tmp/old-release /tmp/new-release
+      - run: python3 .scratch-stack/least.py
+  differential:
+    needs: compiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: 434e36044ff946ea6e282f3affdf5a879682ba8e
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          for tree in old .; do mkdir -p $tree/crates/milkybar-proto/examples && cp .scratch-stack/scratch_plan.rs $tree/crates/milkybar-proto/examples/; done
+          build() { # tree, target folder, name
+            (cd $1 && cargo build --release --locked -p milkybar-cli --target-dir $2 && cargo build --release --locked -p milkybar-proto --example scratch_plan --target-dir $2)
+            cp $2/release/milkybar /tmp/$3 && cp $2/release/examples/scratch_plan /tmp/$3-plan
+          }
+          build old /tmp/target-old old
+          build . /tmp/target-new new
+          for fault in scanner expression types order; do
+            python3 .scratch-stack/plant.py $fault
+            build . /tmp/target-new fault-$fault
+            git checkout crates
+          done
+          rm -rf old && sha256sum /tmp/old* /tmp/new* /tmp/fault-*
+      - name: The comparison finds a planted fault in each part
+        run: |
+          for fault in scanner expression types order; do
+            python3 .scratch-stack/differential.py /tmp/old /tmp/fault-$fault ${{ matrix.shard }} 2 1 > /tmp/fault.txt 2>&1 || true
+            found=$(grep -c '^DIFFERENT' /tmp/fault.txt || true)
+            echo "$fault: $found shown"
+            if [ "$found" = 0 ] && [ $fault != order ]; then tail -40 /tmp/fault.txt; exit 1; fi
+          done
+      - run: python3 .scratch-stack/differential.py /tmp/old /tmp/new ${{ matrix.shard }} 2 25
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: differences-${{ matrix.shard }}
+          path: differences-*.jsonl
