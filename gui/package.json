@@ -1,0 +1,27 @@
+{
+  "name": "milkybar-debugger",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": "24.24.0"
+  },
+  "scripts": {
+    "check": "tsc && tsc -p tsconfig.test.json",
+    "test": "node --test 'src/**/*.test.ts'",
+    "build": "node build.mjs",
+    "browser": "playwright test"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}
