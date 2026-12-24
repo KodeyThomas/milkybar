@@ -50,6 +50,7 @@ def mutate(rng, text):
 
 def run(binary, args, path, out):
     shutil.rmtree(out, ignore_errors=True)
+    if args[0] == "plan": binary, args = binary + "-plan", args[1:]
     try: p = subprocess.run([binary] + [a.replace("FILE", path).replace("OUT", out) for a in args], capture_output=True, timeout=600)
     except subprocess.TimeoutExpired: return "timeout", "", "", {}
     files = {}
@@ -97,9 +98,9 @@ def compare(path, label, commands, few=False):
                 SAMPLES[kind].append((label, args[0], open(path).read(), old, new))
                 if kind == "DIFFERENT": print("DIFFERENT", label, args, old[0], new[0], flush=True)
 
-ALL = [["check", "--json", "FILE"], ["check", "FILE"], ["inspect", "--ir", "FILE"], ["audit", "FILE"], ["test", "FILE"], ["build", "--out", "OUT", "FILE"],
+ALL = [["check", "--json", "FILE"], ["plan", "FILE"], ["check", "FILE"], ["inspect", "--ir", "FILE"], ["audit", "FILE"], ["test", "FILE"], ["build", "--out", "OUT", "FILE"],
        ["run", "--seed", "0x" + "07" * 32, "FILE"], ["scan", "--budget", "200", "--seed", "0x" + "07" * 32, "FILE"]]
-FEW = [["check", "--json", "FILE"], ["inspect", "--ir", "FILE"], ["audit", "FILE"], ["scan", "--budget", "20", "--seed", "0x" + "07" * 32, "FILE"]]
+FEW = [["check", "--json", "FILE"], ["plan", "FILE"], ["build", "--out", "OUT", "FILE"], ["inspect", "--ir", "FILE"], ["audit", "FILE"], ["scan", "--budget", "20", "--seed", "0x" + "07" * 32, "FILE"]]
 started = time.time()
 if open(OLD, "rb").read() == open(NEW, "rb").read(): sys.exit("the two binaries are the same")
 def mutant(i):
