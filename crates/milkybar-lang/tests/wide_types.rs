@@ -79,6 +79,21 @@ fn is_full(h: Held) -> bool {{ return match h {{ Held::Full(s) => true, Held::Em
     }
 }
 
+/// The language supplies one function for each structure, however many places it is in.
+#[test]
+fn a_wide_type_with_opaque_parts_is_compared() {
+    let source = String::from(
+        "import \"std/algebra.mb\" as algebra;
+opaque struct O { v: u8 }
+impl algebra::Equal for O { fn equal(a: Self, b: Self) -> bool { return a.v == b.v; } }\n",
+    ) + &doubling(500, "x: O", ONE)
+        + "fn g(a: S500, b: S500) -> bool { return a == b; }";
+    let program = compile(&source).unwrap();
+    assert!(secrecy::check(&program).is_empty());
+    let supplied = program.funcs.iter().filter(|f| f.name.starts_with("<S"));
+    assert_eq!(supplied.count(), 501);
+}
+
 #[test]
 fn a_finding_names_a_part_that_holds_the_secret() {
     let sink = " -> the `if` condition in `reads`";
