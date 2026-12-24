@@ -1,5 +1,4 @@
 #root { display: contents; }
-.app.only .head { grid-template-columns: minmax(0,1fr) auto; }
 .goal[aria-pressed=true] { background: var(--plate); box-shadow: var(--plate-edge); }
 .goal .why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setn { flex: 1; } .setv { padding-right: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

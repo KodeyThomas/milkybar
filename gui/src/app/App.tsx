@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../trace/format.ts';
 import { capital, commandOf, goalKind, listed, sessionsOf, titleOf, verdictOf } from '../state/model.ts';
-import type { Act, Store } from '../state/store.ts';
+import type { Act, Store, View } from '../state/store.ts';
 import { Explain } from '../explain/Explain.tsx';
+import { CodeView, Instruction } from '../code/Code.tsx';
+import { Compare } from '../compare/Compare.tsx';
 import { Messages } from '../messages/Messages.tsx';
 import { hit } from '../light/light.ts';
 import { Dock } from './Dock.tsx';
 import { Over } from './Over.tsx';
-import { copy, factsOf, IconButton, useNow, WorldContext } from './parts.tsx';
+import { copy, factsOf, IconButton, Seg, useNow, WorldContext } from './parts.tsx';
 
+const VIEWS: [View, string][] = [['messages', 'Messages'], ['code', 'Code'], ['compare', 'Compare']];
 const narrow = () => innerWidth <= 1040;
 const TONE = { holds: 'ok', violated: 'bad', unknown: 'warn', unsupported: 'warn', vacuous: '' } as const;
 
@@ -16,6 +19,7 @@ function Head() {
   const { trace, state, send } = useNow(), verdict = verdictOf(trace, state.case);
   return <header className="head">
     <div><IconButton icon="side" keys="b" label="Show or hide the sidebar (b)" onClick={() => send({ do: 'side', narrow: narrow() })} /><span className="file">{trace.files[0]!.path}</span><span className="slash">/</span><button className="btn quiet casename" title="Choose a case (j, k)" onClick={() => send({ do: 'over', what: 'palette' })}><span>{titleOf(trace, state.case)}</span></button></div>
+    <Seg label="View">{VIEWS.map(([view, name], n) => <button key={view} data-key={n + 1} aria-pressed={state.view === view} onClick={() => send({ do: 'view', view })}>{name} <kbd>{n + 1}</kbd></button>)}</Seg>
     <div className="end"><span className={`oc ${verdict.tone}`} aria-live="polite">{verdict.text}</span><button className="btn" data-key="⌘k /" aria-label="Commands" onClick={() => send({ do: 'over', what: 'palette' })}><span className="cmdt">Commands</span><kbd>⌘K</kbd></button><IconButton icon="theme" keys="t" label="Light or dark (t)" onClick={() => send({ do: 'theme' })} /><IconButton icon="explain" keys="i" label="Show or hide the explanation (i)" onClick={() => send({ do: 'explain' })} /></div>
   </header>;
 }
@@ -31,12 +35,12 @@ function Side() {
   </nav>;
 }
 
-const PACE = 1300;
+const PACE = { message: 1300, line: 1000, operation: 750, instruction: 90 };
 
 function Window() {
   const { trace, state, keys, send, store, tell } = useNow(), back = useRef<Element | null>(null);
   useEffect(() => { document.documentElement.dataset['theme'] = state.theme; }, [state.theme]);
-  useEffect(() => { if (!state.playing) return; const timer = setInterval(() => send({ do: 'tick' }), PACE); return () => clearInterval(timer); }, [state.playing, send]);
+  useEffect(() => { if (!state.playing) return; const timer = setInterval(() => send({ do: 'tick' }), PACE[state.unit]); return () => clearInterval(timer); }, [state.playing, state.unit, send]);
   useEffect(() => {
     if (state.over) { back.current ??= document.activeElement; return; }
     if (back.current instanceof HTMLElement) back.current.focus();
@@ -52,8 +56,10 @@ function Window() {
       const target = ev.target as Element;
       // A button reached with Tab keeps Enter and space for itself.
       if (target.matches('button:focus-visible') && (ev.key === 'Enter' || ev.key === ' ')) return;
+      if (target.matches('input')) return;
+      if (ev.key === 'g' && now.view === 'code') { ev.preventDefault(); document.getElementById('find')?.focus(); return; }
       if (ev.key === 'y') { ev.preventDefault(); void copy(commandOf(trace, now.case), 'Command copied', tell); hit('y'); return; }
-      const acts: { [key: string]: Act } = { ArrowRight: { do: 'step', by: 1 }, ArrowLeft: { do: 'step', by: -1 }, ' ': { do: now.playing ? 'pause' : 'play' }, f: { do: 'last' }, End: { do: 'last' }, Home: { do: 'first' }, j: { do: 'neighbour', by: 1 }, k: { do: 'neighbour', by: -1 }, i: { do: 'explain' }, b: { do: 'side', narrow: narrow() }, t: { do: 'theme' }, '?': { do: 'over', what: 'help' }, '/': { do: 'over', what: 'palette' } };
+      const acts: { [key: string]: Act } = { 1: { do: 'view', view: 'messages' }, 2: { do: 'view', view: 'code' }, 3: { do: 'view', view: 'compare' }, ArrowDown: { do: 'resize', by: 1 }, ArrowUp: { do: 'resize', by: -1 }, ArrowRight: { do: 'step', by: 1 }, ArrowLeft: { do: 'step', by: -1 }, ' ': { do: now.playing ? 'pause' : 'play' }, f: { do: 'last' }, End: { do: 'last' }, Home: { do: 'first' }, j: { do: 'neighbour', by: 1 }, k: { do: 'neighbour', by: -1 }, i: { do: 'explain' }, b: { do: 'side', narrow: narrow() }, t: { do: 'theme' }, '?': { do: 'over', what: 'help' }, '/': { do: 'over', what: 'palette' } };
       const name = named.get(ev.key), act = name === undefined ? Object.hasOwn(acts, ev.key) ? acts[ev.key] : undefined : { do: 'cycle' as const, name };
       if (!act) return;
       ev.preventDefault();
@@ -65,9 +71,9 @@ function Window() {
     return () => removeEventListener('keydown', onKey);
   }, [keys, send, store, trace, tell]);
   return <>
-    <div className={`app only${state.side ? '' : ' noside'}${state.pin ? ' pinside' : ''}`} data-view="messages" inert={state.over !== null} onClick={ev => { if (ev.detail) (ev.target as Element).closest('button')?.blur(); }}>
+    <div className={`app${state.side ? '' : ' noside'}${state.pin ? ' pinside' : ''}`} data-view={state.view} inert={state.over !== null} onClick={ev => { if (ev.detail) (ev.target as Element).closest('button')?.blur(); }}>
       <Head /><Side />
-      <main className={state.explain ? 'panel' : 'panel noinsp'}><div className="view"><Messages /></div><aside className="insp" aria-label="Explanation"><Explain /></aside></main>
+      <main className={state.explain && state.view !== 'compare' ? 'panel' : 'panel noinsp'}><div className="view">{state.view === 'messages' ? <Messages /> : state.view === 'code' ? <CodeView /> : <Compare />}</div><aside className="insp" aria-label="Explanation">{state.view === 'code' && state.goal === null && !state.missing ? <Instruction /> : <Explain />}</aside></main>
       <Dock />
     </div>
     <p className="secrets">{trace.secrets ? <><b>This page holds the secrets of this run.</b> Do not share it. For a file without them, use <span className="mono">milkybar debug {trace.files[0]!.path} --out trace.json</span></> : 'This file leaves out secrets, and the values of every run but the honest one.'}</p>

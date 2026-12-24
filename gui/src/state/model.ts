@@ -213,7 +213,7 @@ export function listed(t: Trace): { group: Group; title: string; cases: number[]
   return (['attack', 'unnoticed', 'rejected', 'waiting', 'stopped', 'honest'] as const).flatMap(group => by.has(group) ? [{ group, title: titles[group], cases: by.get(group)! }] : []);
 }
 
-const TAKEN = new Set('bfijkty');
+const TAKEN = new Set('bfgijkty');
 /** A key for each name on the wire: a letter of the name that no other control uses, or else any free one. */
 export function keysOf(t: Trace): Map<string, string> {
   const keys = new Map<string, string>(), used = new Set(TAKEN);
