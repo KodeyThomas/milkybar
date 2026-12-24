@@ -18,10 +18,12 @@ jobs:
       - run: cargo build --release --locked -p milkybar-cli
       - run: python3 scripts/readme-shots.py 2>&1 | tee shots.log
         shell: bash -euo pipefail {0}
+      - run: python3 .scratch/check_readme.py
+      - run: scripts/check-examples.sh
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: readme-shots
           path: |
             docs/*.svg
-            docs/debugger.png
             shots.log

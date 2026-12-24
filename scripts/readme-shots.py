@@ -4,20 +4,17 @@
     cargo build --release --locked -p milkybar-cli
     python3 scripts/readme-shots.py
 
-Each terminal picture is one command run on a pseudo-terminal, saved as SVG.
-The debugger picture is a Chrome screenshot of the page that `milkybar debug`
-opens. Set MILKYBAR or CHROME to use another binary or browser.
+Each picture is one command run on a pseudo-terminal, saved as SVG. Set
+MILKYBAR to use another binary.
 """
 
 import fcntl
 import os
 import pty
 import re
-import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -30,7 +27,7 @@ EXAMPLE = "examples/goals/unsound_no_challenge.mb"
 
 # name, title bar, arguments, terminal columns, expected exit status
 TERMINALS = [
-    ("scan", f"milkybar scan {EXAMPLE}", ["scan", EXAMPLE, "--seed", SEED], 100, 2),
+    ("scan", f"milkybar scan {EXAMPLE}", ["scan", EXAMPLE, "--seed", SEED], 112, 2),
     ("run", "milkybar run --tamper s", ["run", EXAMPLE, "--tamper", "s", "--seed", SEED], 92, 1),
     ("test", "milkybar test", ["test", "examples/unified/small_cap.mb"], 92, 0),
 ]
@@ -215,43 +212,6 @@ def terminal(name, title, args, columns, status):
     print(f"docs/{name}.svg: {command} (exit {status}, {columns} columns)")
 
 
-def chrome():
-    candidates = [
-        os.environ.get("CHROME"), "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    ]
-    found = next((path for c in candidates if c and (path := shutil.which(c))), None)
-    return found or sys.exit("no Chrome or Chromium found; set CHROME")
-
-
-def debugger():
-    """Open the debugger as a user would, then photograph the page it wrote."""
-    with tempfile.TemporaryDirectory() as temporary:
-        opener = Path(temporary) / "xdg-open"
-        opener.write_text("#!/bin/sh\nexit 0\n")
-        opener.chmod(0o755)
-        shutil.copy(opener, Path(temporary) / "open")
-        env = dict(os.environ, PATH=f"{temporary}{os.pathsep}{os.environ['PATH']}", TMPDIR=temporary)
-        printed = subprocess.run(
-            [BINARY, "debug", EXAMPLE], cwd=ROOT, env=env, check=True, capture_output=True, text=True
-        ).stdout
-        page = re.search(r"^Debugger: (.+)$", printed, re.M)
-        if not page:
-            sys.exit(f"debug printed no page: {printed!r}")
-        picture = ROOT / "docs/debugger.png"
-        picture.unlink(missing_ok=True)
-        subprocess.run(
-            [chrome(), "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
-             f"--user-data-dir={temporary}/profile", "--window-size=1180,760",
-             "--force-device-scale-factor=2", "--virtual-time-budget=10000",
-             f"--screenshot={picture}", Path(page[1]).as_uri()],
-            check=True, timeout=120,
-        )
-        if not picture.is_file():
-            sys.exit("Chrome wrote no screenshot")
-    print(f"docs/debugger.png: milkybar debug {EXAMPLE}")
-
-
 def main():
     if not BINARY.is_file():
         sys.exit(f"{BINARY} is missing; run `cargo build --release --locked -p milkybar-cli`")
@@ -261,7 +221,6 @@ def main():
     print(f"commit: {commit}")
     for shot in TERMINALS:
         terminal(*shot)
-    debugger()
 
 
 if __name__ == "__main__":
