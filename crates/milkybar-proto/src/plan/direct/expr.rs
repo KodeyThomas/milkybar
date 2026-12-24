@@ -1,7 +1,7 @@
 use milkybar_lang::ast::{Arm, BinOp, Expr, Type, UnOp};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
-use milkybar_lang::preview::{Operation, group, text_operand};
+use milkybar_lang::preview::{Operation, Primitive, group, text_operand};
 use milkybar_lang::{Bits, Diagnostic, HASH, HASH_SCALAR, IntType, Span, ir};
 
 use super::stmt::Lowering;
@@ -185,9 +185,7 @@ impl OnState<'_> {
                 scalar.map_or_else(|| HASH.into(), |(curve, _)| curve.item(HASH_SCALAR))
             }
             Builtin::Primitive(primitive) => {
-                let verifies = primitive.operation == Operation::Verify;
-                let name = primitive.linked_name(&program.structs);
-                return self.primitive(name, verifies, args, span, released);
+                return self.primitive(*primitive, args, span, released);
             }
             Builtin::Slice => {
                 let [target, lo, hi] = args else {
@@ -220,26 +218,31 @@ impl OnState<'_> {
 
     fn primitive(
         self,
-        name: String,
-        verifies: bool,
+        primitive: Primitive,
         args: &[ir::Expr],
         span: Span,
         released: bool,
     ) -> Result<Expr, Diagnostic> {
-        let verified = |e: &ir::Expr| verifies && self.lowering.flow.verified.contains(&e.span());
+        let (flow, structs) = (self.lowering.flow, &self.lowering.types.program.structs);
+        let verifies = primitive.operation == Operation::Verify;
+        let verified = |e: &ir::Expr| verifies && flow.verified.contains(&e.span());
         let operand = |e: &ir::Expr| match e {
             ir::Expr::Bytes { value, span } => Ok(text_operand(value.clone(), *span)),
             e if verified(e) => Ok(At(e.span()).declassify(self.expr(e)?, VERIFIED)),
             e => self.expr(e),
         };
         let result = Expr::Call {
-            name,
+            name: primitive.linked_name(structs),
             type_args: Vec::new(),
             args: args.iter().map(operand).collect::<Result<_, _>>()?,
             span,
         };
         Ok(if released {
             At(span).declassify(result, OPERATION)
+        } else if flow.public_operations.contains(&span) {
+            let name = primitive.written_name(structs);
+            let reason = format!("every operand of `{name}` is public, so its result is (E3)");
+            At(span).declassify(result, &reason)
         } else {
             result
         })

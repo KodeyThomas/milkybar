@@ -18,6 +18,8 @@ pub struct Flow {
     /// The assertions over a secret, nested ones included.
     pub secret_checks: Vec<Span>,
     pub released: Vec<Span>,
+    /// The operations whose operands are all public although the library labels the result.
+    pub public_operations: Vec<Span>,
     /// The secret operands of the signature checks, whose time depends on them.
     pub verified: Vec<Span>,
     pub(super) assignments: Assignments,
@@ -205,6 +207,9 @@ struct Tracker<'a> {
     stored: HashMap<Span, BTreeMap<usize, Roots>>,
     secret_checks: Vec<Span>,
     released: Vec<Span>,
+    /// Whether all operands of an operation were public each time that it was read. A later round
+    /// of a loop can make one secret.
+    operations: Vec<(Span, bool)>,
     verified: Vec<Span>,
     scalar: Option<Type>,
     releases: bool,
@@ -245,6 +250,7 @@ pub(super) fn track(
         stored: HashMap::new(),
         secret_checks: Vec::new(),
         released: Vec::new(),
+        operations: Vec::new(),
         verified: Vec::new(),
         releases: scalar.is_some()
             || algebra.has_groups()
@@ -265,6 +271,7 @@ impl Tracker<'_> {
         self.relabelled = false;
         self.secret_checks.clear();
         self.released.clear();
+        self.operations.clear();
         self.verified.clear();
         let (sequence, global) = (self.sequence, self.global);
         for t in &sequence.transitions {
@@ -287,6 +294,9 @@ impl Tracker<'_> {
     }
 
     fn finish(self) -> Flow {
+        let public_operations = (self.operations.into_iter())
+            .filter_map(|(at, all_public)| all_public.then_some(at))
+            .collect();
         let labels = (self.origins.iter().zip(self.secret))
             .map(|(&origin, secret)| Label {
                 origin,
@@ -297,6 +307,7 @@ impl Tracker<'_> {
             labels,
             secret_checks: self.secret_checks,
             released: self.released,
+            public_operations,
             verified: self.verified,
             assignments: Assignments::new(self.stored),
         }
@@ -446,6 +457,13 @@ impl Tracker<'_> {
         Ok(())
     }
 
+    fn note_operands(&mut self, at: Span, all_public: bool) {
+        match self.operations.iter_mut().find(|(seen, _)| *seen == at) {
+            Some((_, public)) => *public &= all_public,
+            None => self.operations.push((at, all_public)),
+        }
+    }
+
     /// Drops the operands of an operation whose result is public although one of them is secret.
     fn settle_operation(
         &mut self,
@@ -474,6 +492,9 @@ impl Tracker<'_> {
             }
             args.clear();
             return Ok(());
+        }
+        if primitive.operation.has_labelled_result() {
+            self.note_operands(*span, !secret.contains(&true));
         }
         let is_public = match primitive.operation {
             Operation::Sign => !secret[1..].contains(&true),
