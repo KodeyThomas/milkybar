@@ -5,8 +5,8 @@ import { parse } from '../trace/format.ts';
 import { plain } from '../state/model.ts';
 import { comparePlaces, placeAt, placesOf, ranOf, stepFrom, type Place } from '../state/place.ts';
 import { initial, playNow, reduce } from '../state/store.ts';
-import { wordsOf } from '../timeline/blocks.ts';
-import { beside, find, noteOf, partName, replayFor, takesOf, wordOf } from './read.ts';
+import { changedNames, wordsOf } from '../timeline/blocks.ts';
+import { beside, find, KNOWN, noteOf, partName, replayFor, takesOf, wordOf } from './read.ts';
 
 const t = parse(readFileSync('fixtures/schnorr_path.json', 'utf8')), start = initial(t), attack = playNow(t, start), honest = playNow(t, { ...start, case: 0, session: 0 });
 const named = (p: Place, play = attack) => { const ran = ranOf(t, play, p.entry)!; return plain(wordsOf(t, ran.code, ran.path.blocks[p.block]!)); };
@@ -56,4 +56,17 @@ test('the smallest step opens a folded block, and the next size closes it', () =
   assert.equal(s.place!.inside, true);
   s = reduce(t, s, { do: 'resize', by: -1 });
   assert.deepEqual([s.place!.inside, s.unit], [false, 'instruction']);
+});
+
+test('a value that differs keeps its prime in the operations and on the stack', () => {
+  const names = changedNames(t, attack, honest, 1), ran = ranOf(t, attack, 8)!, first = placesOf(t, attack, 'operation').find(p => p.entry === 8)!;
+  assert.deepEqual([...names].sort(), ['R', 's']);
+  assert.equal(plain(wordsOf(t, ran.code, ran.path.blocks[first.block]!, names)), 's′·G');
+  assert.equal(changedNames(t, honest, honest, 1).size, 0);
+});
+
+test('the known constants are those of the compiler', () => {
+  const rust = readFileSync('../crates/milkybar-core/src/group/mod.rs', 'utf8'), table = [...rust.matchAll(/name: "(\w+)",\s+order: hex32\("(\w+)"\),\s+field: hex32\("(\w+)"\)/g)];
+  assert.equal(table.length, 2);
+  for (const [, name, order, field] of table) assert.deepEqual([KNOWN[order!], KNOWN[field!]], [`${name} order`, `${name} field`]);
 });

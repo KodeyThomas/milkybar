@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { groupOf, verdictOf } from '../state/model.ts';
-import { wordsOf } from '../timeline/blocks.ts';
+import { changedNames, wordsOf } from '../timeline/blocks.ts';
 import { hasCode, ranOf, type Unit } from '../state/place.ts';
 import { placeNow } from '../state/store.ts';
 import { placeSpan } from '../code/Code.tsx';
@@ -31,13 +31,13 @@ export function StepSize() {
 
 /** Where the run is, in words, and how many instructions ran before. */
 function usePosition() {
-  const { trace, state, play } = useNow(), { place } = state, counts = play.entries.map(e => e.instructions), total = counts.every(n => n !== null) ? counts.reduce((a, b) => a + b, 0) : null;
+  const { trace, state, play, reference } = useNow(), { place } = state, counts = play.entries.map(e => e.instructions), total = counts.every(n => n !== null) ? counts.reduce((a, b) => a + b, 0) : null;
   const before = (entry: number) => counts.slice(0, entry).reduce<number>((a, b) => a + (b ?? 0), 0), stop = play.stops[state.at]!;
   const at = placeNow(trace, state), found = at && ranOf(trace, play, at.entry), span = found && at ? placeSpan(found, at) : null, line = span ? linesOf(trace, span.file)?.[span.line - 1]?.text.trim() : undefined;
   const source = state.unit !== 'message' && span && line ? { n: span.line, line } : null;
   if (place && found) {
     const block = found.path.blocks[place.block]!, done = found.path.blocks.slice(0, place.block).reduce((a, b) => a + b.ran, 0) + place.step - found.starts[place.block]! + 1, role = play.entries[place.entry]!.role;
-    return { text: `${role === null ? 'All roles' : trace.roles[role]}: ${wordsOf(trace, found.code, block)}`, count: total === null ? '' : `Instruction ${(before(place.entry) + done).toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`, source };
+    return { text: `${role === null ? 'All roles' : trace.roles[role]}: ${wordsOf(trace, found.code, block, changedNames(trace, play, reference, role))}`, count: total === null ? '' : `Instruction ${(before(place.entry) + done).toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`, source };
   }
   return { text: doing(trace, play, stop), count: state.at === 0 ? 'At the start' : total === null ? `Step ${state.at} of ${play.stops.length - 1}` : `${before(play.ran[state.at]!).toLocaleString('en-US')} of ${total.toLocaleString('en-US')} instructions`, source };
 }

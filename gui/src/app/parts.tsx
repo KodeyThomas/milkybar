@@ -29,7 +29,7 @@ export const short = (hex: string) => hex.length > 14 ? `${hex.slice(0, 6)}…${
 export function Prose({ text }: { text: string }) {
   const { named } = useWorld();
   return text.split('\u0001').map((piece, n) => n % 2
-    ? <span key={n} className={`mono ${inkClass(named.get(piece))}`}>{piece}</span>
+    ? <span key={n} className={`mono ${inkClass(named.get(piece.replace('′', '')))}`}>{piece}</span>
     : piece.split(/([0-9a-f]{16,})/).map((bit, k) => k % 2 ? <span key={`${n}.${k}`} className="mono" title={bit}>{short(bit)}</span> : bit));
 }
 

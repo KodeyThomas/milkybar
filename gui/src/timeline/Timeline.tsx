@@ -6,12 +6,12 @@ import { doing } from '../explain/story.ts';
 import { track, type Track } from '../light/light.ts';
 import { inkVar, useNow } from '../app/parts.tsx';
 import { Blocks } from './Blocks.tsx';
-import { grainOf, shareOf } from './blocks.ts';
+import { changedNames, grainOf, shareOf } from './blocks.ts';
 import { phasesOf, sizesOf, stopAfter, turn } from './phases.ts';
 import './timeline.css';
 
 export function Timeline() {
-  const { trace, state, play, inks, send } = useNow(), box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), light = useRef<Track>(null);
+  const { trace, state, play, reference, inks, send } = useNow(), box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), light = useRef<Track>(null);
   const [held, setHeld] = useState(false), phases = phasesOf(play), sizes = sizesOf(play), ran = play.ran[state.at]!, { place } = state;
   const now = place ? place.entry : ran - 1, share = place ? shareOf(ranOf(trace, play, place.entry)!, place) : 1;
   useEffect(() => {
@@ -55,6 +55,6 @@ export function Timeline() {
       {entries.map(n => { const { symbol, instructions } = play.entries[n]!; return <div key={n} className={n === now ? 'half on' : 'half'} style={{ flex: sizes[n] }} title={instructions === null ? symbol : `${symbol}: ${instructions.toLocaleString('en-US')} instructions`} />; })}<span className="lb">{trace.phases[phase]!.name}</span></div>)}
     <canvas ref={canvas} /><div className="head2" ref={head} />
   </div>
-    {what && <Blocks who={`${entry.role === null ? 'All roles' : trace.roles[entry.role]}, ${trace.phases[entry.phase]!.name}`} code={what.code} blocks={what.path.blocks} against={what.detail.against} now={at?.block ?? null} pick={block => send({ do: 'goto', place: land(what, shown, block) })} />}
+    {what && <Blocks who={`${entry.role === null ? 'All roles' : trace.roles[entry.role]}, ${trace.phases[entry.phase]!.name}`} code={what.code} blocks={what.path.blocks} against={what.detail.against} now={at?.block ?? null} changed={changedNames(trace, play, reference, entry.role)} pick={block => send({ do: 'goto', place: land(what, shown, block) })} />}
   </>;
 }

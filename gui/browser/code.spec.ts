@@ -47,13 +47,27 @@ test('the stack, its names and its differences show at a point multiplication', 
   await expect(tab.locator('.find [role=status]')).toHaveText('1 of 2');
   await expect(tab.locator('.insp .opname')).toContainText('EC_SMUL');
   await expect(tab.locator('.insp .sw.take')).toHaveCount(4);
-  await expect(tab.locator('.insp .sw.take').nth(1)).toContainText('→ s');
+  await expect(tab.locator('.insp .sw.take').nth(1)).toContainText('→ s′');
+  await expect(tab.locator('.insp .sw.take').nth(3)).toContainText('Ristretto255 field');
+  await expect(tab.locator('.tseg.on .lb')).toHaveText('verify');
+  await expect(tab.locator('.blk.on')).toHaveText('s′·G');
   await expect(tab.locator('.insp .sw.take').nth(1)).toContainText('≠');
   // The call before it, whose last argument is s.
   await tab.locator('#find').fill('622e');
   await tab.keyboard.press('Enter');
   await expect(tab.locator('.insp .opname')).toContainText('CALL');
   await expect(tab.locator('.insp .sw').filter({ has: tab.locator('.ink-s') })).toContainText('≠');
+});
+
+test('the instructions speak to a reader', async ({ page: tab }) => {
+  await open(tab, 'words', fixture());
+  const list = tab.locator('.list');
+  await expect(list).toContainText('all ones');
+  await expect(list).toContainText('→ true');
+  await expect(list).toContainText('back to the entry');
+  await expect(tab.locator('.code')).not.toContainText('<entry');
+  await tab.keyboard.press('3');
+  await expect(tab.locator('.view table')).toBeVisible();
 });
 
 test('on a phone the panes keep their height, so only visible rows exist', async ({ page: tab }) => {
@@ -65,7 +79,7 @@ test('on a phone the panes keep their height, so only visible rows exist', async
   await expect.poll(() => tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 
-test('100,000 instructions step, play, search and scroll without a stutter', async ({ page: tab }) => {
+test('100,000 instructions step, play, search and scroll without a stutter', async ({ page: tab, browserName }) => {
   const trace = fixture(), SIZE = 100_000, detail = trace.runs[trace.cases.at(-1).run].sessions[0].entries.at(-1).detail, code = trace.codes[detail.code], path = JSON.parse(trace.paths[detail.path]);
   // A loop: push, push, add, pop.
   const op = (name: string, kind: string, pops: number, gives: number) => code.operations.push({ name, kind, pops, gives, gas: 3 }) - 1, first = code.pc.length;
@@ -77,26 +91,31 @@ test('100,000 instructions step, play, search and scroll without a stutter', asy
   path.writes = []; path.extra = [];
   trace.paths[detail.path] = JSON.stringify(path);
   detail.against = null;
-  await open(tab, 'large', trace);
-  await tab.getByRole('button', { name: 'Instruction', exact: true }).click();
-  expect(await tab.locator('.list .ir').count()).toBeLessThan(80);
-  await tab.evaluate(() => {
-    const w = window as unknown as { slow: number[] };
-    w.slow = [];
-    let last = performance.now();
-    const frame = (now: number) => { w.slow.push(now - last); last = now; requestAnimationFrame(frame); };
-    requestAnimationFrame(frame);
-  });
-  for (let n = 0; n < 60; n++) await tab.keyboard.press(n % 3 ? 'ArrowRight' : 'ArrowLeft');
-  await tab.locator('.list').evaluate(async el => { for (let n = 0; n < 60; n++) { el.scrollTop = el.scrollHeight * n / 60; await new Promise(requestAnimationFrame); } });
-  await tab.keyboard.press('g');
-  await tab.keyboard.type('xadd');
-  for (let n = 0; n < 10; n++) await tab.keyboard.press('Enter');
-  await expect(tab.locator('.find [role=status]')).toContainText('of 25,000');
-  const frames = await tab.evaluate(() => (window as unknown as { slow: number[] }).slow.toSorted((a, b) => a - b)), worst = frames.at(-1)!, usual = frames[Math.floor(frames.length * .95)]!;
-  console.log(`95% of frames within ${usual.toFixed(0)} ms, the slowest ${worst.toFixed(0)} ms, ${frames.length} frames`);
-  expect(usual).toBeLessThan(34);
-  expect(worst).toBeLessThan(200);
+  const frames = async (name: string, data: unknown, found: string) => {
+    await open(tab, name, data);
+    await tab.getByRole('button', { name: 'Instruction', exact: true }).click();
+    expect(await tab.locator('.list .ir').count()).toBeLessThan(80);
+    await tab.evaluate(() => {
+      const w = window as unknown as { slow: number[] };
+      w.slow = [];
+      let last = performance.now();
+      const frame = (now: number) => { w.slow.push(now - last); last = now; requestAnimationFrame(frame); };
+      requestAnimationFrame(frame);
+    });
+    for (let n = 0; n < 60; n++) await tab.keyboard.press(n % 3 ? 'ArrowRight' : 'ArrowLeft');
+    await tab.locator('.list').evaluate(async el => { for (let n = 0; n < 60; n++) { el.scrollTop = el.scrollHeight * n / 60; await new Promise(requestAnimationFrame); } });
+    await tab.keyboard.press('g');
+    await tab.keyboard.type('add');
+    for (let n = 0; n < 10; n++) await tab.keyboard.press('Enter');
+    await expect(tab.locator('.find [role=status]')).toContainText(found);
+    const all = await tab.evaluate(() => (window as unknown as { slow: number[] }).slow.toSorted((a, b) => a - b)), usual = all[Math.floor(all.length * .95)]!, worst = all.at(-1)!;
+    console.log(`${browserName}, ${name}: 95% of ${all.length} frames within ${usual.toFixed(0)} ms, the slowest ${worst.toFixed(0)} ms`);
+    return { usual, worst };
+  };
+  // The machine of a CI run can draw slowly by itself. The size of the code must not add to that.
+  const small = await frames('small', fixture(), 'of'), large = await frames('large', trace, 'of 25,000');
+  expect(large.usual).toBeLessThan(Math.max(34, small.usual * 1.5));
+  expect(large.worst).toBeLessThan(Math.max(200, small.worst * 2));
 });
 
 test('an export without paths says so in the code view', async ({ page: tab }) => {

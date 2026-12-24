@@ -1,7 +1,7 @@
 import type { Trace } from '../trace/format.ts';
 import type { Block, Code, Detail } from '../trace/path.ts';
 import type { Place, Ran } from '../state/place.ts';
-import { marked, nameOf, sourceOf } from '../state/model.ts';
+import { marked, nameOf, sameValue, sourceOf, type Play } from '../state/model.ts';
 
 /** The 24 parts of a block in which the format gives the share of stacks that differ. */
 const PARTS = 24, COLUMN = 3;
@@ -34,9 +34,23 @@ export function grainOf(blocks: Pick<Block, 'ran'>[], against: Detail['against']
 /** How a block is drawn: an operation, a value on its way in or out, or the moving of bytes. */
 export const styleOf = ({ kind }: Pick<Block, 'kind'>) => kind === 'compute' || kind === 'check' ? 'math' : kind === 'encode' || kind === 'decode' ? 'wire' : kind === 'draw' ? 'draw' : 'glue';
 
-/** What a block does, in the words of the source where there are any. */
-export function wordsOf(t: Trace, code: Code, block: Block): string {
-  const name = block.binding === null ? '' : ` ${marked(nameOf(t, block.binding))}`;
+const NONE: ReadonlySet<string> = new Set();
+/** The names whose value for this role differs from the honest run. Without a role, those that differ for every role that has them. */
+export function changedNames(t: Trace, play: Play, reference: Play, role: number | null): ReadonlySet<string> {
+  if (play === reference) return NONE;
+  const changed = new Set<string>(), same = new Set<string>();
+  t.bindings.forEach((b, n) => {
+    if (role !== null && b.role !== role) return;
+    const equal = sameValue(play.held.get(n)?.value, reference.held.get(n)?.value);
+    if (equal !== null) (equal ? same : changed).add(b.name);
+  });
+  for (const name of same) changed.delete(name);
+  return changed;
+}
+
+/** What a block does, in the words of the source where there are any. Names in `changed` get a prime. */
+export function wordsOf(t: Trace, code: Code, block: Block, changed = NONE): string {
+  const prime = (name: string) => marked(changed.has(name) ? `${name}′` : name), name = block.binding === null ? '' : ` ${prime(nameOf(t, block.binding))}`;
   switch (block.kind) {
     case 'enter': return 'enter';
     case 'load': return `load${name || ' saved state'}`;
@@ -47,7 +61,7 @@ export function wordsOf(t: Trace, code: Code, block: Block): string {
       const place = block.place === null ? null : code.places[block.place]!, text = place && sourceOf(t, place)?.replace(/^assert\s+/, '').replace(/;$/, '').replace(/\s+/g, ' ');
       if (!text) return block.kind + name;
       const names = new Set(t.bindings.map(b => b.name));
-      return text.split(/("[^"]*"|[A-Za-z_]\w*)/).map((word, n) => n % 2 && names.has(word) ? marked(word) : word).join('').replaceAll(' * ', '·');
+      return text.split(/("[^"]*"|[A-Za-z_]\w*)/).map((word, n) => n % 2 && names.has(word) ? prime(word) : word).join('').replaceAll(' * ', '·');
     }
   }
 }

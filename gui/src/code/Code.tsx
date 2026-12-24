@@ -3,11 +3,11 @@ import type { Span, Trace } from '../trace/format.ts';
 import { sameValue, type Play } from '../state/model.ts';
 import { comparePlaces, land, placesOf, ranOf, speaks, type Place, type Ran } from '../state/place.ts';
 import { placeNow } from '../state/store.ts';
-import { styleOf, wordsOf } from '../timeline/blocks.ts';
+import { changedNames, styleOf, wordsOf } from '../timeline/blocks.ts';
 import { Sessions, shown } from '../messages/Messages.tsx';
 import { endStory } from '../explain/story.ts';
 import { inkClass, Prose, Seg, useNow, useWorld } from '../app/parts.tsx';
-import { beside, branched, columnOf, doesOf, find, FOLDED, linesOf, noteOf, partName, pointedAt, replayFor, takesOf, wordOf, type Named, type Note } from './read.ts';
+import { beside, branched, columnOf, COMPARES, doesOf, find, FOLDED, KNOWN, linesOf, noteOf, partName, pointedAt, replayFor, routineName, takesOf, wordOf, type Named, type Note } from './read.ts';
 import './code.css';
 
 const nf = (n: number) => n.toLocaleString('en-US');
@@ -89,17 +89,18 @@ const nothing = (t: Trace) => t.paths.length ? 'The instructions of this session
 
 const ROW = 22;
 const rank = (kind: string) => kind === 'crypto' ? 3 : kind === 'call' || kind === 'return' || kind === 'branch' || kind === 'end' ? 2 : kind === 'arithmetic' ? 1 : 0;
-const Word = ({ word }: { word: Named }) => { const { trace, inks } = useWorld(); return word.binding === null ? word.text : <span className={inkClass(inks[word.binding])}>{partName(trace, word)}</span>; };
-const NoteText = ({ note }: { note: Note }) => !note ? null : note.kind === 'word' ? <>{note.before} <Word word={note.word} /></> : note.kind === 'words' ? <Prose text={note.text} /> : <span className={note.kind === 'strong' ? 't1' : note.kind === 'bad' ? 'bad' : undefined}>{note.text}</span>;
+type Changed = ReadonlySet<string>;
+const Word = ({ word, changed }: { word: Named; changed?: Changed | undefined }) => { const { trace, inks } = useWorld(); return word.binding === null ? KNOWN[word.hex] ?? word.text : <span className={inkClass(inks[word.binding])}>{partName(trace, word, changed)}</span>; };
+const NoteText = ({ note, changed }: { note: Note; changed?: Changed | undefined }) => !note ? null : note.kind === 'word' ? <>{note.before} <Word word={note.word} changed={changed} /></> : note.kind === 'words' ? <Prose text={note.text} /> : <span className={note.kind === 'strong' ? 't1' : note.kind === 'bad' ? 'bad' : undefined}>{note.text}</span>;
 
-export function InstructionRow({ pc, name, kind, depth, note, current, past, top, pick }: { pc: number; name: string; kind: string; depth: number; note: Note; current: boolean; past: boolean; top: number; pick(): void }) {
+export function InstructionRow({ pc, name, kind, depth, note, current, past, top, changed, pick }: { pc: number; name: string; kind: string; depth: number; note: Note; current: boolean; past: boolean; top: number; changed?: Changed | undefined; pick(): void }) {
   return <div className={`ir${current ? ' cur' : ''}${past ? ' past' : ''}`} style={{ top }} role="listitem" aria-current={current ? 'step' : undefined} onClick={pick}>
-    <span className="pc">{pc.toString(16).padStart(4, '0')}</span><span className={`op c${rank(kind)}`} style={{ paddingLeft: Math.min(3, Math.max(0, depth - 1)) * 7 }}>{name}</span><span className="nt"><NoteText note={note} /></span></div>;
+    <span className="pc">{pc.toString(16).padStart(4, '0')}</span><span className={`op c${rank(kind)}`} style={{ paddingLeft: Math.min(3, Math.max(0, depth - 1)) * 7 }}>{name}</span><span className="nt"><NoteText note={note} changed={changed} /></span></div>;
 }
 
 /** What an entry ran: a row for each block, and the instructions of the open one. Only rows on screen exist. */
 export function Instructions({ play, place, pick }: { play: Play; place: Place | null; pick(place: Place): void }) {
-  const { trace, state } = useNow(), honest = honestWords(trace, state.case), box = useRef<HTMLDivElement>(null), [view, setView] = useState({ top: 0, height: 600 });
+  const { trace, state, reference } = useNow(), honest = honestWords(trace, state.case), changed = changedNames(trace, play, reference, place ? play.entries[place.entry]!.role : null), box = useRef<HTMLDivElement>(null), [view, setView] = useState({ top: 0, height: 600 });
   const ran = place && ranOf(trace, play, place.entry), open = place?.inside ? place.block : -1, inner = ran && open >= 0 ? ran.path.blocks[open]!.kept : 0, cut = ran && open >= 0 && ran.path.blocks[open]!.ran > inner ? 1 : 0;
   const parts = ran?.detail.against?.parts ?? null, split = ran && open >= 0 && parts !== null && parts > ran.starts[open]! && parts < ran.starts[open + 1]! ? parts - ran.starts[open]! : -1, rows = ran ? ran.path.blocks.length + inner + cut + (split >= 0 ? 1 : 0) : 0;
   const line = !place || !ran ? -1 : place.block + (place.inside ? 1 + place.step - ran.starts[place.block]! + (split >= 0 && place.step >= parts! ? 1 : 0) : 0);
@@ -122,14 +123,14 @@ export function Instructions({ play, place, pick }: { play: Play; place: Place |
       const nth = after - (split >= 0 && after > split ? 1 : 0), step = ran.starts[open]! + nth;
       if (nth >= inner) { out.push(<div key={k} className="ir t3" style={{ top }}>{nf(ran.path.blocks[open]!.ran - inner)} more ran, and are not in this file</div>); continue; }
       const r = replayFor(ran), op = r.operation(step), b = ran.path.blocks[open]!;
-      let note = noteOf(trace, ran, open, step, step > place.step);
+      let note = noteOf(trace, ran, open, step, step > place.step, changed);
       if (op.kind === 'branch' && b.kind === 'check' && step <= place.step && step === land(ran, place.entry, open).step) note = branched(ran, step) ? { kind: 'strong', text: 'true, so it goes on' } : { kind: 'bad', text: 'false, so it rejects' };
-      out.push(<InstructionRow key={k} top={top} pc={ran.code.pc[r.row(step)]!} name={op.name} kind={op.kind} depth={depth(step)} note={note} current={step === place.step} past={step < place.step} pick={() => pick({ ...place, step })} />);
+      out.push(<InstructionRow key={k} top={top} pc={ran.code.pc[r.row(step)]!} name={op.name} kind={op.kind} depth={depth(step)} note={note} changed={changed} current={step === place.step} past={step < place.step} pick={() => pick({ ...place, step })} />);
       continue;
     }
     const n = open >= 0 && k > open ? k - inner - cut - (split >= 0 ? 1 : 0) : k, b = ran.path.blocks[n]!, other = ran.detail.against?.differs.find(d => d.block === n);
     out.push(<div key={k} role="listitem" className={`ir h${styleOf(b) === 'math' ? ' m' : ''}${n === place.block && !place.inside ? ' cur' : ''}${n < place.block ? ' past' : ''}`} style={{ top }} onClick={() => pick(n === place.block ? { ...place, step: ran.starts[n]!, inside: !place.inside && b.kept > 0 } : land(ran, place.entry, n))}>
-      <span className={n === open ? 'tri op' : 'tri'} /><span className={styleOf(b) === 'math' ? 'mono' : undefined}><Prose text={wordsOf(trace, ran.code, b)} /></span><span className="cnt num">{nf(b.ran)}</span><span className={other ? 'ne bad' : 'ne'} title={other ? `${nf(other.instructions)} instructions see a different stack than in ${honest}` : undefined}>{other ? '≠' : ''}</span></div>);
+      <span className={n === open ? 'tri op' : 'tri'} /><span className={styleOf(b) === 'math' ? 'mono' : undefined}><Prose text={wordsOf(trace, ran.code, b, changed)} /></span><span className="cnt num">{nf(b.ran)}</span><span className={other ? 'ne bad' : 'ne'} title={other ? `${nf(other.instructions)} instructions see a different stack than in ${honest}` : undefined}>{other ? '≠' : ''}</span></div>);
   }
   return <div className="list" ref={box} tabIndex={0} role="list" aria-label="Instructions" onScroll={ev => setView({ top: ev.currentTarget.scrollTop, height: ev.currentTarget.clientHeight })}>
     {!ran && !play.entries.some(e => e.detail) ? <div className="empty"><p>{nothing(trace)}</p></div> : <div className="pad" style={{ height: rows * ROW + 16 }}>{out}</div>}</div>;
@@ -137,15 +138,15 @@ export function Instructions({ play, place, pick }: { play: Play; place: Place |
 
 /* ---------- stack ---------- */
 
-export function StackRow({ index, word, points = null, taken, last, only, differs }: { index: number; word: Named; points?: Named | null; taken: boolean; last: boolean; only: boolean; differs: boolean }) {
-  const { trace, inks } = useWorld(), shown = points ?? word, own = partName(trace, shown), name = points ? `→ ${own || points.text}` : own;
-  return <div className={`sw${taken ? ' take' : ''}${last ? ' lastt' : ''}${only ? ' only' : ''}`} title={`0x${word.hex}${points ? `\npoints to 0x${points.hex}` : ''}${own ? `\nsame as ${own}` : ''}`}><span className="i">{index || 'top'}</span><span className="h">{word.text}</span><span className={`l ${shown.binding === null ? 't3' : inkClass(inks[shown.binding])}`}>{name}</span><span className="bad">{differs && <><span aria-hidden="true">≠</span><span className="sr">differs</span></>}</span></div>;
+export function StackRow({ index, word, points = null, condition = false, changed, taken, last, only, differs }: { index: number; word: Named; points?: Named | null; condition?: boolean; changed?: Changed | undefined; taken: boolean; last: boolean; only: boolean; differs: boolean }) {
+  const { trace, inks } = useWorld(), shown = points ?? word, own = partName(trace, shown, changed) || (KNOWN[shown.hex] ?? (condition ? String(word.hex === '1') : '')), name = points ? `→ ${own || points.text}` : own;
+  return <div className={`sw${taken ? ' take' : ''}${last ? ' lastt' : ''}${only ? ' only' : ''}`} title={`0x${word.hex}${points ? `\npoints to 0x${points.hex}` : ''}${own ? `\n${shown.binding === null ? '' : 'same as '}${own}` : ''}`}><span className="i">{index || 'top'}</span><span className="h">{word.text}</span><span className={`l ${shown.binding === null ? 't3' : inkClass(inks[shown.binding])}`}>{name}</span><span className="bad">{differs && <><span aria-hidden="true">≠</span><span className="sr">differs</span></>}</span></div>;
 }
 
 const MANY = 8, MOST = 64;
 /** The stack of the current call at a place, from its top. `other` is the run to mark differences from. */
 export function Stack({ play, place, other, after = false }: { play: Play; place: Place; other: Play | null; after?: boolean }) {
-  const { trace, state } = useNow(), [wide, setWide] = useState(false), ran = ranOf(trace, play, place.entry);
+  const { trace, state, reference } = useNow(), changed = changedNames(trace, play, reference, play.entries[place.entry]!.role), [wide, setWide] = useState(false), ran = ranOf(trace, play, place.entry);
   if (!ran) return <p className="small">This file leaves out the stack.</p>;
   const r = replayFor(ran);
   if (place.step >= r.size) return null;
@@ -163,7 +164,7 @@ export function Stack({ play, place, other, after = false }: { play: Play; place
     const target = points && partner ? pointedAt(partner.ran, place.block, partner.step, replayFor(partner.ran).stack(partner.step).words.at(-1 - n)!) : null;
     const differs = !!theirs && (theirs[n] !== stack[n]!.hex || (!!points && !!target && points.hex !== target.hex));
     if (differs) apart++;
-    rows.push(<StackRow key={n} index={n} word={stack[n]!} points={points} taken={n < takes} last={n === takes - 1} only={takes === 1 && n === 0} differs={differs} />);
+    rows.push(<StackRow key={n} index={n} word={stack[n]!} points={points} changed={changed} condition={n === 0 && ((r.operation(step).kind === 'branch' && takes === 1) || (step > ran.starts[place.block]! && COMPARES.test(r.operation(step - 1).name)))} taken={n < takes} last={n === takes - 1} only={takes === 1 && n === 0} differs={differs} />);
   }
   return <><div className="stk">{rows}</div>{apart > 0 && <p className="small"><span className="bad">≠</span> differs from {honestWords(trace, state.case)}</p>}{wide && <button className="btn quiet" onClick={() => setWide(false)}>Fold single bytes</button>}</>;
 }
@@ -173,17 +174,17 @@ export function Stack({ play, place, other, after = false }: { play: Play; place
 export function Instruction() {
   const { trace, state, play, reference, place, send } = usePlaceNow(), [after, setAfter] = useState(false), ran = place && ranOf(trace, play, place.entry);
   if (!place || !ran) return <p>{play.entries.some(e => e.detail) ? 'Nothing has run yet. Step forward to begin.' : nothing(trace)}</p>;
-  const block = ran.path.blocks[place.block]!, end = !state.place && state.at === play.stops.length - 1 ? endStory(trace, state.case, play) : null, other = play === reference ? null : reference;
+  const block = ran.path.blocks[place.block]!, changed = changedNames(trace, play, reference, play.entries[place.entry]!.role), end = !state.place && state.at === play.stops.length - 1 ? endStory(trace, state.case, play) : null, other = play === reference ? null : reference;
   const ending = end && <div className="part ending"><h3><Prose text={end.head} /></h3>{end.parts[0]!.text.map((t, n) => <p key={n}><Prose text={t} /></p>)}<button className="btn" onClick={() => send({ do: 'view', view: 'messages' })}>The whole story <kbd>1</kbd></button></div>;
-  if (!place.inside) return <><div className="opname words"><span><Prose text={wordsOf(trace, ran.code, block)} /></span><span className="g num">{nf(block.gas)} gas</span></div><p>{nf(block.ran)} instructions, folded. {FOLDED[block.kind]}</p>
+  if (!place.inside) return <><div className="opname words"><span><Prose text={wordsOf(trace, ran.code, block, changed)} /></span><span className="g num">{nf(block.gas)} gas</span></div><p>{nf(block.ran)} instructions, folded. {FOLDED[block.kind]}</p>
     {block.kept > 0 ? <><button className="btn" onClick={() => send({ do: 'goto', place: { ...place, inside: true } })}>Open them <kbd>↓</kbd></button><div className="sub"><span>Stack at the start</span></div><Stack play={play} place={place} other={other} /></> : <p>They and their stack are not in this file, to keep it small.</p>}{ending}</>;
   const r = replayFor(ran), row = r.row(place.step), op = r.operation(place.step), next = place.step + 1 < ran.starts[place.block + 1]! ? r.row(place.step + 1) : -1, extra = ran.path.extra;
   let gas = op.gas;
   for (let n = 0; n < extra.length; n += 2) if (extra[n] === place.step) gas += extra[n + 1]!;
-  const wrote = ran.path.writes.filter(w => w.at === place.step), does = doesOf(op, ran.code.arg[row]!, op.kind === 'call' ? ran.code.routines[ran.code.arg[row]!]!.name : '', op.kind === 'return' && next >= 0 ? ran.code.routines[ran.code.of[next]!]!.name : '');
+  const wrote = ran.path.writes.filter(w => w.at === place.step), does = doesOf(op, ran.code.arg[row]!, op.kind === 'call' ? ran.code.routines[ran.code.arg[row]!]!.name : '', op.kind === 'return' && next >= 0 ? routineName(ran.code.routines[ran.code.of[next]!]!.name) : '');
   return <><div className="opname"><span>{op.name}</span><span className="g num">{nf(gas)} gas</span></div>{does && <p>{does}</p>}
-    {speaks(block) && <p className="mono about"><Prose text={wordsOf(trace, ran.code, block)} /></p>}
-    {wrote.map((w, n) => <div key={n}><div className="sub"><span>Writes to memory at 0x{w.offset.toString(16)}</span></div><div className="stk">{w.words.slice(0, 8).map((x, k) => { const word = wordOf(ran, x); return <div key={k} className="sw wrote" title={`0x${word.hex}`}><span className="h">{word.text}</span><span className="l">{partName(trace, word)}</span></div>; })}</div></div>)}
+    {speaks(block) && <p className="mono about"><Prose text={wordsOf(trace, ran.code, block, changed)} /></p>}
+    {wrote.map((w, n) => <div key={n}><div className="sub"><span>Writes to memory at 0x{w.offset.toString(16)}</span></div><div className="stk">{w.words.slice(0, 8).map((x, k) => { const word = wordOf(ran, x); return <div key={k} className="sw wrote" title={`0x${word.hex}`}><span className="h">{word.text}</span><span className="l">{partName(trace, word, changed) || KNOWN[word.hex]}</span></div>; })}</div></div>)}
     <div className="sub"><span>Stack{after ? '' : `, it takes ${takesOf(ran, place.step, r.stack(place.step).words.length)}`}</span>{next >= 0 && <Seg small label="Stack"><button aria-pressed={!after} onClick={() => setAfter(false)}>Before</button><button aria-pressed={after} onClick={() => setAfter(true)}>After</button></Seg>}</div>
     <Stack play={play} place={place} other={other} after={after && next >= 0} />{ending}</>;
 }
@@ -206,6 +207,6 @@ function Find({ ran, place }: { ran: Ran; place: Place }) {
 export function CodeView() {
   const { trace, play, place, send } = usePlaceNow(), ran = place && ranOf(trace, play, place.entry), entry = place && play.entries[place.entry]!;
   const routine = ran && place.inside && place.step < replayFor(ran).size ? ran.code.routines[ran.code.of[replayFor(ran).row(place.step)]!]!.name : '';
-  return <div className="codes"><Sessions /><div className="code"><Source /><section className="pane"><div className="phead"><span className="fnh">{entry ? <>{entry.role === null ? 'All roles' : trace.roles[entry.role]} <span className="t3">›</span> {trace.phases[entry.phase]!.name}{routine && routine !== entry.symbol && <> <span className="t3">›</span> <span className="mono">{routine}</span></>}</> : 'Instructions'}</span>{ran && place && <Find ran={ran} place={place} />}</div>
+  return <div className="codes"><Sessions /><div className="code"><Source /><section className="pane"><div className="phead"><span className="fnh">{entry ? <>{entry.role === null ? 'All roles' : trace.roles[entry.role]} <span className="t3">›</span> {trace.phases[entry.phase]!.name}{routine && routine !== entry.symbol && !routine.startsWith('<entry ') && <> <span className="t3">›</span> <span className="mono">{routine}</span></>}</> : 'Instructions'}</span>{ran && place && <Find ran={ran} place={place} />}</div>
     <Instructions play={play} place={place} pick={p => send({ do: 'goto', place: p })} /></section></div></div>;
 }

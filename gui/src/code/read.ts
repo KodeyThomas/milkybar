@@ -14,6 +14,18 @@ export function replayFor(ran: Ran): Replay {
 
 export const shortWord = (hex: string) => hex.length > 10 ? `${hex.padStart(64, '0').slice(0, 6)}…${hex.slice(-4)}` : `0x${hex}`;
 
+/** Constants that say more by name. The groups are those of milkybar-core. */
+export const KNOWN: { [hex: string]: string } = {
+  ['f'.repeat(64)]: 'all ones',
+  '7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed': 'Ristretto255 field',
+  '1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed': 'Ristretto255 order',
+  'fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f': 'Secp256k1 field',
+  'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141': 'Secp256k1 order',
+};
+export const COMPARES = /^(EQ|S?LT|S?GT|ISZERO)$/;
+/** The name of a routine for a reader. The compiler wraps each entry in a routine of its own. */
+export const routineName = (name: string) => name.startsWith('<entry ') ? 'the entry' : name;
+
 export interface Named { hex: string; text: string; binding: number | null; part: string | null }
 const names = new WeakMap<Ran, Map<number, { binding: number; part: string | null }>>();
 /** A word and the binding of the role that it equals a part of, if there is one. */
@@ -59,13 +71,13 @@ export const branched = (ran: Ran, step: number) => { const r = replayFor(ran); 
 export type Note = { kind: 'text' | 'strong' | 'bad' | 'words'; text: string } | { kind: 'word'; before: string; word: Named } | null;
 
 /** What stands beside an instruction. A result is told only once it is there. */
-export function noteOf(t: Trace, ran: Ran, block: number, step: number, future: boolean): Note {
+export function noteOf(t: Trace, ran: Ran, block: number, step: number, future: boolean, changed?: ReadonlySet<string>): Note {
   const r = replayFor(ran), op = r.operation(step), row = r.row(step), b = ran.path.blocks[block]!, more = follows(ran, block, step);
   const hex = (index: number) => `0x${r.word(index)}`;
-  if (op.kind === 'push') return { kind: 'text', text: op.name === 'PUSH0' ? '0' : shortWord(r.word(ran.code.arg[row]!)) };
+  if (op.kind === 'push') return { kind: 'text', text: op.name === 'PUSH0' ? '0' : KNOWN[r.word(ran.code.arg[row]!)] ?? shortWord(r.word(ran.code.arg[row]!)) };
   if (op.kind === 'call') return { kind: 'strong', text: ran.code.routines[ran.code.arg[row]!]!.name };
-  if (op.kind === 'return') return { kind: 'text', text: more && step + 1 < r.size ? `to ${ran.code.routines[ran.code.of[r.row(step + 1)]!]!.name}` : 'done' };
-  if (op.kind === 'crypto') return speaks(b) ? { kind: 'words', text: wordsOf(t, ran.code, b) } : null;
+  if (op.kind === 'return') return !more && step + 1 < ran.starts.at(-1)! ? null : { kind: 'text', text: more && step + 1 < r.size ? `back to ${routineName(ran.code.routines[ran.code.of[r.row(step + 1)]!]!.name)}` : 'back to the host' };
+  if (op.kind === 'crypto') return speaks(b) ? { kind: 'words', text: wordsOf(t, ran.code, b, changed) } : null;
   if (future) return null;
   if (op.kind === 'branch') {
     if (!more) return null;
@@ -77,6 +89,7 @@ export function noteOf(t: Trace, ran: Ran, block: number, step: number, future: 
   if (op.name === 'MSTORE' || op.name === 'MSTORE8') return { kind: 'word', before: `${hex(top(0))} ←`, word: wordOf(ran, top(1)) };
   if (op.name === 'MCOPY') return { kind: 'text', text: `${hex(top(0))} ← ${hex(top(1))}, ${parseInt(r.word(top(2)), 16)} bytes` };
   if (!op.gives || !more) return null;
+  if (COMPARES.test(op.name)) return { kind: 'text', text: `→ ${result().hex === '1'}` };
   return { kind: 'word', before: op.name.startsWith('MLOAD') ? `${hex(top(0))} →` : '→', word: result() };
 }
 
@@ -142,4 +155,4 @@ export function columnOf(line: SourceLine, byte: number): number {
   if (want <= 0) return 0;
   return new TextDecoder().decode(new TextEncoder().encode(line.text).subarray(0, want)).length;
 }
-export const partName = (t: Trace, w: Named) => w.binding === null ? '' : `${nameOf(t, w.binding)}${w.part ? ` ${w.part}` : ''}`;
+export const partName = (t: Trace, w: Named, changed?: ReadonlySet<string>) => w.binding === null ? '' : `${nameOf(t, w.binding)}${changed?.has(nameOf(t, w.binding)) ? '′' : ''}${w.part ? ` ${w.part}` : ''}`;
