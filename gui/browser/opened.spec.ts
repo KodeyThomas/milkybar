@@ -35,19 +35,25 @@ function exported(): Trace {
   return t;
 }
 
-for (const [width, height] of [[1440, 900], [900, 600], [390, 844]] as const) test(`a file with secrets says so on top, at ${width}`, async ({ page: tab }) => {
+const UNCHECKED = 'Milkybar did not check this file. To check a protocol, run milkybar scan on its source.';
+
+for (const [width, height] of [[1440, 900], [900, 600], [390, 844]] as const) for (const [kind, trace, note] of [
+  ['with', schnorr, 'This file holds the secrets of its runs.'], ['without', exported, 'This file leaves out secrets'],
+] as const) test(`a file ${kind} secrets says on top what it is, at ${width}`, async ({ page: tab }) => {
   await tab.setViewportSize({ width, height });
-  await open(tab, 'secrets', schnorr(), 'file');
+  await open(tab, `${kind}_secrets`, trace(), 'file');
   await expect(tab.locator('.secrets')).toHaveCount(1);
-  await expect(tab.locator('.secrets')).toContainText('This file holds the secrets of its runs.');
+  await expect(tab.locator('.secrets')).toContainText(UNCHECKED);
+  await expect(tab.locator('.secrets')).toContainText(note);
   const [banner, app] = await Promise.all(['.secrets', '.app'].map(async part => (await tab.locator(part).boundingBox())!));
   expect(banner!.y).toBe(0);
   expect(app!.y).toBeGreaterThanOrEqual(banner!.height);
   if (width > 640 && height > 640) expect(app!.y + app!.height).toBeLessThanOrEqual(height + 1);
 });
 
-test('a run of this command keeps its note at the bottom', async ({ page: tab }) => {
+test('a run of this command keeps its note at the bottom, and is not called unchecked', async ({ page: tab }) => {
   await open(tab, 'run', schnorr(), 'run');
+  await expect(tab.getByText('did not check')).toHaveCount(0);
   await expect(tab.locator('.secrets')).toContainText('This page holds the secrets of this run.');
   expect((await tab.locator('.secrets').boundingBox())!.y).toBeGreaterThan(800);
 });

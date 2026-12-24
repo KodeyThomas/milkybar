@@ -97,15 +97,17 @@ function Window({ opened }: { opened: boolean }) {
     addEventListener('blur', release);
     return () => { release(); removeEventListener('keydown', onKey); removeEventListener('keyup', release); removeEventListener('blur', release); };
   }, [keys, send, store, trace, tell]);
-  const warns = opened && trace.secrets;
   return <>
-    {warns && <p className="secrets top" role="note"><b>This file holds the secrets of its runs.</b> Whoever has it can read every secret and nonce in it, so do not pass it on.</p>}
+    {opened && <div className="secrets top" role="note">
+      <p><b>Milkybar did not check this file.</b> To check a protocol, run <span className="mono">milkybar scan</span> on its source.</p>
+      <p>{trace.secrets ? <><b>This file holds the secrets of its runs.</b> Whoever has it can read every secret and nonce in it, so do not pass it on.</> : 'This file leaves out secrets, and the values of every run but the honest one.'}</p>
+    </div>}
     <div className={`app${state.side ? '' : ' noside'}${state.pin ? ' pinside' : ''}`} data-view={state.view} inert={state.over !== null} onClick={ev => { if (ev.detail) (ev.target as Element).closest('button')?.blur(); }}>
       <Head /><Side />
       <main className={state.explain && state.view !== 'compare' ? 'panel' : 'panel noinsp'}><div className="view">{state.view === 'messages' ? <Messages /> : state.view === 'code' ? <CodeView /> : <Compare />}</div><aside className="insp" aria-label="Explanation">{state.view === 'code' && state.goal === null && !state.missing ? <Instruction /> : <Explain />}</aside></main>
       <Dock />
     </div>
-    {warns || <p className="secrets">{trace.secrets ? <><b>This page holds the secrets of this run.</b> Do not share it. For a file without them, use <span className="mono">milkybar debug {fileWord(trace)} --out trace.json</span></> : 'This file leaves out secrets, and the values of every run but the honest one.'}</p>}
+    {!opened && <p className="secrets"><b>This page holds the secrets of this run.</b> Do not share it. For a file without them, use <span className="mono">milkybar debug {fileWord(trace)} --out trace.json</span></p>}
     <Over />
   </>;
 }
