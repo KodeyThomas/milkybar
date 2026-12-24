@@ -1,30 +1,18 @@
+import "std/option.mb" as option;
+
 const HOLDERS: usize = 5;
 const THRESHOLD: usize = 3;
 
 field F = 17u256;
 
-fn is_some<V>(slot: Option<V>) -> bool {
-    return match slot {
-        Option::Some(v) => true,
-        Option::None => false,
-    };
-}
-
 fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
     let mut n = 0u64;
     for i in 0..N {
-        if is_some(slots[i]) {
+        if option::is_some(slots[i]) {
             n = n + 1u64;
         }
     }
     return n;
-}
-
-fn share_or_zero(slot: Option<F>) -> F {
-    return match slot {
-        Option::Some(v) => v,
-        Option::None => 0,
-    };
 }
 
 fn point(i: u64) -> F {
@@ -39,16 +27,16 @@ fn dealt_share(i: u64) -> F {
 fn secret_at_zero<const N: usize>(shares: [Option<F>; N]) -> F {
     let mut total: F = 0;
     for i in 0..N {
-        if is_some(shares[i]) {
+        if option::is_some(shares[i]) {
             let mut num: F = 1;
             let mut den: F = 1;
             for j in 0..N {
-                if j != i && is_some(shares[j]) {
+                if j != i && option::is_some(shares[j]) {
                     num = num * point(j);
                     den = den * (point(j) - point(i));
                 }
             }
-            total = total + share_or_zero(shares[i]) * num / den;
+            total = total + option::unwrap_or(shares[i], 0) * num / den;
         }
     }
     return total;
@@ -71,7 +59,7 @@ pub role Collector<const N: usize, const T: usize>(peer holders[N])
     on receive(raw: u256) from holders[*] as j {
         let parsed = F::from_u256(raw);
         assert parsed.ok;
-        assert !is_some(shares[j]);
+        assert !option::is_some(shares[j]);
         set shares[j] = Option::Some(parsed.v);
         if filled(shares) == T {
             set opened = Option::Some(secret_at_zero(shares));
@@ -83,7 +71,7 @@ protocol Reconstruct {
     role Holder[HOLDERS] = ShareHolder(combiner = Combiner);
     role Combiner = Collector<HOLDERS, THRESHOLD>(holders = Holder);
 
-    verify Combiner { assert is_some(opened); }
+    verify Combiner { assert option::is_some(opened); }
 }
 
 test "any three shares open the secret" {

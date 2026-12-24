@@ -1,3 +1,4 @@
+import "std/option.mb" as option;
 import "std/sha256.mb" as sha;
 
 const PARTIES: usize = 3;
@@ -5,17 +6,10 @@ const PARTIES: usize = 3;
 type Commitment = distinct [u8; 32];
 struct Opening { value: u8, blind: [u8; 32] }
 
-fn is_some<V>(slot: Option<V>) -> bool {
-    return match slot {
-        Option::Some(v) => true,
-        Option::None => false,
-    };
-}
-
 fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
     let mut n = 0u64;
     for i in 0..N {
-        if is_some(slots[i]) {
+        if option::is_some(slots[i]) {
             n = n + 1u64;
         }
     }
@@ -61,7 +55,7 @@ pub role Member<const N: usize>(index me, peer group[N])
     state public values: [Option<u8>; N] = [Option::None; N];
 
     on timeout {
-        assert !is_some(commits[me]);
+        assert !option::is_some(commits[me]);
         let v = random(u8);
         let r = random([u8; 32]);
         let own = declassify(commit_to(me, v, r), "hiding commitment");
@@ -76,7 +70,7 @@ pub role Member<const N: usize>(index me, peer group[N])
     }
 
     on receive(c: Commitment) from group[*] as j {
-        assert !is_some(commits[j]);
+        assert !option::is_some(commits[j]);
         set commits[j] = Option::Some(c);
         if filled(commits) == N {
             set values[me] = Option::Some(open_value(mine));
@@ -86,7 +80,7 @@ pub role Member<const N: usize>(index me, peer group[N])
 
     on receive(o: Opening) from group[*] as j {
         assert filled(commits) == N;
-        assert !is_some(values[j]);
+        assert !option::is_some(values[j]);
         assert holds(commits[j], commit_to(j, o.value, o.blind));
         set values[j] = Option::Some(o.value);
     }

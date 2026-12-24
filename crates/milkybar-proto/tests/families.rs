@@ -289,7 +289,7 @@ fn c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run() {
         share(4, 4, 16),
     ];
     let run = replay(RECONSTRUCT, &twice);
-    rejected_at(RECONSTRUCT, &run, 3, "assert !is_some(shares[j])");
+    rejected_at(RECONSTRUCT, &run, 3, "assert !option::is_some(shares[j])");
     let two = shares([Some(14), None, Some(11), None, None]);
     assert_eq!(state(&run, 5)[..25], two);
     assert_eq!(opened(&run), None);
@@ -311,7 +311,7 @@ fn c80_a_forged_share_opens_a_wrong_secret_or_takes_the_slot() {
     assert_eq!(opened(&run), Some(4));
 
     let run = replay(RECONSTRUCT, &[share(1, 4, 0), share(2, 4, 16)]);
-    rejected_at(RECONSTRUCT, &run, 2, "assert !is_some(shares[j])");
+    rejected_at(RECONSTRUCT, &run, 2, "assert !option::is_some(shares[j])");
     let taken = shares([None, None, None, None, Some(0)]);
     assert_eq!(state(&run, 5)[..25], taken);
 }
@@ -354,10 +354,11 @@ fn signed() -> String {
         } to combiner;
     }
 "#;
-    const DEFINITIONS: &str = r#"import "std/mbs_ed25519.mb" as ed;
+    const IMPORTS: &str = r#"import "std/mbs_ed25519.mb" as ed;
 import "std/hmac_sha256.mb" as hmac;
 import "std/sha256.mb" as sha;
-
+"#;
+    const DEFINITIONS: &str = r#"
 struct SignedShare { raw: u256, sig: [u8; 64] }
 
 fn share_statement(member: u64, share: F) -> bytes {
@@ -370,7 +371,6 @@ fn share_statement(member: u64, share: F) -> bytes {
     s = sha::sha256_update_arr32(s, head);
     return hmac::bytes32(sha::sha256_final(s));
 }
-
 "#;
     let changes = [
         (HOLDER, SIGNER),
@@ -388,7 +388,7 @@ fn share_statement(member: u64, share: F) -> bytes {
 ",
         ),
     ];
-    let mut source = format!("{DEFINITIONS}{RECONSTRUCT}");
+    let mut source = format!("{IMPORTS}{RECONSTRUCT}{DEFINITIONS}");
     for (from, to) in changes {
         assert!(source.contains(from), "{from}");
         source = source.replace(from, to);

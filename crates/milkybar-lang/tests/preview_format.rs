@@ -194,21 +194,35 @@ fn modules() -> Vec<(String, String)> {
     found
 }
 
-#[test]
-fn m26_the_examples_hold_the_programs_of_the_specification() {
+fn holds_the_programs(heading: &str, names: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
     let specification = read("docs/single-language/SPEC.md");
-    let (_, section) = (specification.split_once("### Three complete programs\n")).unwrap();
+    let (_, section) = (specification.split_once(&format!("### {heading}\n"))).unwrap();
     let (section, _) = section.split_once("\n## ").unwrap();
     let blocks = section.split("```milkybar\n").skip(1);
     let programs: Vec<_> = blocks.map(|b| b.split_once("```").unwrap().0).collect();
-    let names = ["schnorr", "ring_lwe", "pairing"];
     assert_eq!(programs.len(), names.len());
     for (name, program) in names.iter().zip(programs) {
         let example = read(&format!("examples/unified/{name}.mb"));
         assert!(example.starts_with(program), "{name}");
     }
+}
+
+#[test]
+fn m26_the_examples_hold_the_programs_of_the_specification() {
+    holds_the_programs(
+        "Three complete programs",
+        &["schnorr", "ring_lwe", "pairing"],
+    );
+}
+
+#[test]
+fn h14_the_examples_hold_the_worked_programs_of_the_specification() {
+    holds_the_programs(
+        "Worked program: threshold reconstruction",
+        &["reconstruct", "commit_reveal"],
+    );
 }
 
 #[test]

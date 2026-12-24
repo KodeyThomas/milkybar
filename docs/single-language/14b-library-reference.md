@@ -286,6 +286,8 @@ test "a guest without a wish gets table 1" {
 - **Evaluation.** Both arguments are evaluated, so a trap in the fallback always happens.
 - **Cost.** It grows with the size of `T` and `E`. With a two-byte error, a call takes about 260 to 850 gas for 4 bytes and 8,300 to 45,000 for 256. `ok_or` of `None` and `ok` of an error cost the most. With 256 bytes in both `T` and `E`, `ok_or` takes about 75,000. On the `default` profile `unwrap_or` and `or` take an array of about 500 bytes and the others one of about 1,000.
 
+[booking.mb](../../examples/unified/booking.mb) uses both modules, and [reconstruct.mb](../../examples/unified/reconstruct.mb) looks at the shares it holds with `is_some`.
+
 ## Hashes
 
 | Module | Exports |
