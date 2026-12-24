@@ -1,0 +1,57 @@
+pub fn count_filled<T, const N: usize>(slots: [Option<T>; N]) -> u64 {
+    let mut total = 0u64;
+    for i in 0..N {
+        total = total + match slots[i] {
+            Option::Some(x) => 1,
+            Option::None => 0,
+        };
+    }
+    return total;
+}
+
+pub fn first_free<T, const N: usize>(slots: [Option<T>; N]) -> Option<u64> {
+    for i in 0..N {
+        let free = match slots[i] {
+            Option::Some(x) => false,
+            Option::None => true,
+        };
+        if free {
+            return Option::Some(i);
+        }
+    }
+    return Option::None;
+}
+
+pub fn all_filled<T, const N: usize>(slots: [Option<T>; N]) -> bool {
+    return count_filled(slots) == N;
+}
+
+test "slots: every length" {
+    let none: [Option<u8>; 0] = [];
+    assert(count_filled(none) == 0 && first_free(none) == Option::None && all_filled(none));
+    let free: [Option<u8>; 1] = [Option::None];
+    assert(count_filled(free) == 0 && first_free(free) == Option::Some(0) && !all_filled(free));
+    let taken = [Option::Some(0u8)];
+    assert(count_filled(taken) == 1 && first_free(taken) == Option::None && all_filled(taken));
+}
+
+test "slots: none to all of four" {
+    let mut slots: [Option<[u8; 2]>; 4] = [Option::None; 4];
+    let order = [2u64, 0, 3, 1];
+    for i in 0..4 {
+        assert(count_filled(slots) == i && !all_filled(slots));
+        slots[order[i]] = Option::Some([0, 0]);
+    }
+    assert(count_filled(slots) == 4 && all_filled(slots) && first_free(slots) == Option::None);
+}
+
+test "first_free: the first of several and the last" {
+    let mut slots: [Option<u8>; 3] = [Option::None; 3];
+    assert(first_free(slots) == Option::Some(0));
+    slots[0] = Option::Some(7);
+    assert(first_free(slots) == Option::Some(1));
+    slots[1] = Option::Some(7);
+    assert(first_free(slots) == Option::Some(2));
+    slots[0] = Option::None;
+    assert(first_free(slots) == Option::Some(0));
+}

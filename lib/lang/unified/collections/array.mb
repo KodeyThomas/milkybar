@@ -1,0 +1,129 @@
+import "../algebra.mb" as algebra;
+
+pub fn count<T: algebra::Equal, const N: usize>(xs: [T; N], x: T) -> u64 {
+    let mut total = 0u64;
+    for i in 0..N {
+        total = total +% ((xs[i] == x) as u64);
+    }
+    return total;
+}
+
+pub fn contains<T: algebra::Equal, const N: usize>(xs: [T; N], x: T) -> bool {
+    return count(xs, x) != 0;
+}
+
+pub fn find<T: algebra::Equal, const N: usize>(xs: [T; N], x: T) -> Option<u64> {
+    for i in 0..N {
+        if xs[i] == x {
+            return Option::Some(i);
+        }
+    }
+    return Option::None;
+}
+
+pub fn fill<T, const N: usize>(xs: [T; N], start: u64, end: u64, x: T) -> Option<[T; N]> {
+    if start > end || end > N {
+        return Option::None;
+    }
+    let mut filled = xs;
+    for i in start..end {
+        filled[i] = x;
+    }
+    return Option::Some(filled);
+}
+
+pub fn reverse<T, const N: usize>(xs: [T; N]) -> [T; N] {
+    let mut reversed = xs;
+    for i in 0..N {
+        reversed[i] = xs[N - 1 - i];
+    }
+    return reversed;
+}
+
+pub fn copy_part<T, const N: usize, const M: usize>(xs: [T; N], start: u64) -> Option<[T; M]>
+    where 1 <= M
+{
+    if start > N || M > N - start {
+        return Option::None;
+    }
+    let mut part = [xs[start]; M];
+    for i in 0..M {
+        part[i] = xs[start + i];
+    }
+    return Option::Some(part);
+}
+
+test "count and contains: every length" {
+    let none: [u8; 0] = [];
+    assert(count(none, 7) == 0 && !contains(none, 7));
+    assert(count([7u8], 7) == 1 && contains([7u8], 7));
+    assert(count([7u8], 8) == 0 && !contains([7u8], 8));
+    assert(count([7u8, 8, 7, 7], 7) == 3 && count([8u8, 8, 8, 7], 7) == 1);
+    assert(contains([8u8, 8, 8, 7], 7) && !contains([8u8, 8, 8, 7], 9));
+    assert(contains([7u8, 8, 7, 7], 7) && contains([7u8, 7], 7));
+    assert(count([7u8; 300], 7) == 300);
+}
+
+test "find: the first of several, the last and none" {
+    let none: [u16; 0] = [];
+    assert(find(none, 7) == Option::None);
+    assert(find([7u16], 7) == Option::Some(0) && find([7u16], 8) == Option::None);
+    assert(find([5u16, 7, 7, 9], 7) == Option::Some(1));
+    assert(find([5u16, 7, 7, 9], 5) == Option::Some(0));
+    assert(find([5u16, 7, 7, 9], 9) == Option::Some(3));
+    assert(find([5u16, 7, 7, 9], 6) == Option::None);
+}
+
+test "count, contains and find: elements with several parts" {
+    let rows = [[1u8, 2], [3, 4], [1, 2]];
+    assert(count(rows, [1, 2]) == 2 && find(rows, [3, 4]) == Option::Some(1));
+    let slots = [Option::Some(1u8), Option::None, Option::Some(3)];
+    assert(contains(slots, Option::None) && !contains(slots, Option::Some(2)));
+}
+
+test "fill: a range that fits" {
+    let xs = [1u8, 2, 3, 4];
+    assert(fill(xs, 0, 4, 9) == Option::Some([9, 9, 9, 9]));
+    assert(fill(xs, 1, 3, 9) == Option::Some([1, 9, 9, 4]));
+    assert(fill(xs, 3, 4, 9) == Option::Some([1, 2, 3, 9]));
+    assert(fill(xs, 0, 0, 9) == Option::Some(xs) && fill(xs, 4, 4, 9) == Option::Some(xs));
+    let none: [u8; 0] = [];
+    assert(fill(none, 0, 0, 9) == Option::Some(none));
+    assert(fill([1u8], 0, 1, 9) == Option::Some([9]));
+}
+
+test "fill: a range that does not fit" {
+    let xs = [1u8, 2, 3, 4];
+    assert(fill(xs, 0, 5, 9) == Option::None && fill(xs, 5, 5, 9) == Option::None);
+    assert(fill(xs, 3, 2, 9) == Option::None);
+    assert(fill(xs, 0, 18446744073709551615, 9) == Option::None);
+    let none: [u8; 0] = [];
+    assert(fill(none, 0, 1, 9) == Option::None);
+}
+
+test "reverse: every length" {
+    let none: [u8; 0] = [];
+    assert(reverse(none) == none && reverse([7u8]) == [7]);
+    assert(reverse([1u8, 2]) == [2, 1] && reverse([1u8, 2, 3]) == [3, 2, 1]);
+    assert(reverse([[1u8, 2], [3, 4]]) == [[3, 4], [1, 2]]);
+}
+
+test "copy_part: a range that fits" {
+    let xs = [1u8, 2, 3, 4];
+    assert(copy_part(xs, 0) == Option::Some([1u8]) && copy_part(xs, 3) == Option::Some([4u8]));
+    assert(copy_part(xs, 0) == Option::Some([1u8, 2, 3]));
+    assert(copy_part(xs, 1) == Option::Some([2u8, 3, 4]));
+    assert(copy_part(xs, 0) == Option::Some(xs));
+}
+
+test "copy_part: a range that does not fit" {
+    let xs = [1u8, 2, 3, 4];
+    let one: Option<[u8; 1]> = Option::None;
+    let four: Option<[u8; 4]> = Option::None;
+    let five: Option<[u8; 5]> = Option::None;
+    assert(copy_part(xs, 4) == one && copy_part(xs, 5) == one);
+    assert(copy_part(xs, 1) == four && copy_part(xs, 0) == five);
+    assert(copy_part(xs, 18446744073709551615) == four);
+    let none: [u8; 0] = [];
+    assert(copy_part(none, 0) == one);
+}

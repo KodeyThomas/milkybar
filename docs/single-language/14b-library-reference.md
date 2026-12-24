@@ -28,7 +28,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Write code that works over several number types | `std/algebra.mb` | [Mathematics](#mathematics) |
 | Use fractions, residues, vectors, polynomials or extension fields | `std/rational.mb` and [others](#mathematics) | [Mathematics](#mathematics) |
 | Use a prime-order group or your own curve | `std/groups/…`, `std/curve.mb` | [Groups, curves and encodings](#groups-curves-and-encodings) |
-| Count flags | `std/collections/count.mb` | [Collections](#collections) |
+| Count, find or copy elements, or fill a list up to a limit | `std/collections/…` | [Collections](#collections) |
 | Test, replace or convert an `Option` or a `Result` | `std/option.mb`, `std/result.mb` | [Options and results](#options-and-results) |
 | Hash | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Authenticate, derive keys or encrypt | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
@@ -44,7 +44,7 @@ Being able to import a module doesn't make it a supported interface. No module h
 | Kind | Modules | What to expect |
 |---|---|---|
 | Named by the specification | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1` | The [specification](SPEC.md#supported-mathematical-domains) describes their types and operations. |
-| General library | `collections/count`, `option`, `result`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
+| General library | `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `option`, `result`, `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). |
 | Low-level arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You can call them, but you have to get encodings, subgroup checks and variable-time functions right yourself. |
 | Compiler and VM support | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs. |
 | Closed to your code | `counter`, `groups/none` | An import is refused as unsupported. Use `Counter` and `hash` directly. |
@@ -118,7 +118,8 @@ There isn't one error convention. Look up the operation.
 | You get | Where | What to do |
 |---|---|---|
 | `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
-| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `Polynomial::degree` | `match` on it, or use a [helper](#options-and-results). |
+| `Result<T, CapacityError>` | `vec::append` | `match` on it. Nothing was added on `Full`. |
+| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `Polynomial::degree`, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
 | A structure with `ok: bool` | Signatures, ECDH, DHKEM, low-level arithmetic | Test `ok` before you read any other field. |
 | `bool` | `…_verify` and `…_eq` functions | `false` doesn't say what was wrong. Assert it if the entry must reject. |
 | A trap or failed assertion | Checked integer overflow, `/` by an element with no inverse, `expand` above 8,160 bytes, `shake256` above 512 bytes | Check the bound first. You can't catch either. |
@@ -253,6 +254,30 @@ In a protocol with a `group` line you already have `Scalar` and `Point`. Elsewhe
 
 `std/collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`. It takes any length including zero, never traps and doesn't branch on a flag. It costs about 250 gas per flag, and a secret flag makes the count secret. You can't build it as an entry, since an array of `bool` has no entry layout.
 
+The other three modules work for every element type `T` and every length N, including 0. If an element is or contains `bytes`, they run [only on the interpreter](12a-known-limitations.md#language). No function traps by itself.
+
+| Module | Exports | Failure and limits |
+|---|---|---|
+| `std/collections/array.mb`, for `[T; N]` | `count(xs, x)`, `contains(xs, x)`, `find(xs, x) -> Option<u64>`, `fill(xs, start, end, x) -> Option<[T; N]>`, `reverse(xs)`, `copy_part(xs, start) -> Option<[T; M]>` | `find` gives `None` if nothing equals `x`. `fill` and `copy_part` give `None` for a range that isn't inside the array. M must be at least 1. |
+| `std/collections/vec.mb`, for `Vec<T, N>` | `length(xs)`, `is_empty(xs)`, `last(xs) -> Option<T>`, `append(xs, ys) -> Result<Vec<T, N>, CapacityError>`, `from_array(items)`, `contains(xs, x)` | `append` adds every element of `ys` or none. An array longer than N is a compile error in `from_array`. |
+| `std/collections/slots.mb`, for `[Option<T>; N]` | `count_filled(slots)`, `first_free(slots) -> Option<u64>`, `all_filled(slots)` | `first_free` gives `None` if every slot is filled. |
+
+`array::count`, `contains`, `fill`, `reverse` and `copy_part` take secret elements, and `vec::contains` a secret `x`. The three that compare elements refuse a secret that is or contains `bytes`, as `==` does ([E10](SPEC.md#secrecy-labels)). Everything else is a branch on the elements, on the length or on which slots are filled, so a secret there is refused. The [library README](../../lib/lang/README.md) says so for each parameter and gives the gas. A list with twelve places:
+
+```milkybar
+import "std/collections/vec.mb" as vec;
+
+fn sign_up(sheet: Vec<u64, 12>, member: u64) -> Result<Vec<u64, 12>, CapacityError> {
+    return push(sheet, member);
+}
+
+test "the thirteenth is refused" {
+    let full: Vec<u64, 12> = vec::from_array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert(sign_up(full, 13) == Result::Err(CapacityError::Full));
+    assert(vec::length(full) == 12 && !vec::contains(full, 13));
+}
+```
+
 ## Options and results
 
 These work for any `T` and `E`, except that the VM doesn't support an option or a result that holds a `bytes`. None of them traps.
@@ -378,6 +403,7 @@ Agreement between the interpreter and the VM:
 | Modules | Evidence |
 |---|---|
 | `algebra`, `binary`, `curve`, `residue`, both group modules | Each module's tests [agree on both](../../crates/milkybar-proto/tests/curve.rs). |
+| `collections/array`, `collections/vec` | Each module's tests [agree on both](../../crates/milkybar-proto/tests/collections.rs), and the gas of each function is pinned. |
 | `linear`, `polynomial`, `quotient`, `rational`, `encoding` | Each module's tests run on the [interpreter](../../crates/milkybar-lang/tests/preview_library.rs). Separate tests compare both engines: [linear](../../crates/milkybar-proto/tests/linear.rs), [polynomial](../../crates/milkybar-proto/tests/polynomial.rs), [quotient](../../crates/milkybar-proto/tests/quotient.rs), [rational](../../crates/milkybar-proto/tests/rational.rs), [encoding](../../crates/milkybar-proto/tests/collections.rs). |
 | All other modules | Each module's tests [run on both](../../scripts/check-lower-libs.sh), with pinned gas. |
 
@@ -395,6 +421,6 @@ The VM runs these tests without extra options. On the interpreter, some tests of
 
 ## Proposed, not available
 
-[13b](13b-standard-library.md) proposes byte readers, more collection functions, a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
+[13b](13b-standard-library.md) proposes byte readers, a `std/crypto/` layer, Merkle trees and a public/internal policy. These are proposals. None of those paths exists, and an import of one fails.
 
 If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page in the same pull request.

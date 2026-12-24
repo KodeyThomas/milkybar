@@ -22,6 +22,7 @@ At the baseline the [manifest](../../lib/lang/manifest.txt) listed 36 modules. T
 | `rational`, `residue`, `linear`, `polynomial`, `quotient`, `binary`, `curve` | Exact fractions, modular values, vectors, matrices, polynomials, extension and binary fields, curves | Public |
 | `groups/ristretto255`, `groups/secp256k1` | `Scalar` and `Point` with operators and canonical bytes | Public |
 | `encoding` | `BigEndian`, `LittleEndian`, `decode_bytes` | Public |
+| `collections/array`, `collections/vec`, `collections/slots` | Helpers for arrays, `Vec` and option slots, added by 2K3 | Public |
 | `collections/count` | `count_true` and nothing else | Public |
 | `option`, `result` | Helpers for `Option` and `Result`, added by 2K2 | Public |
 | `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Public after 2K6 |

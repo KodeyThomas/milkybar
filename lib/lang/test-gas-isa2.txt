@@ -4,6 +4,9 @@ lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3203524
 lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12104024
 lib/lang/collections/count.mb: count_true: none to all of four flags: 4177
 lib/lang/collections/count.mb: count_true: every length: 76419
+lib/lang/collections/slots.mb: slots: every length: 3705
+lib/lang/collections/slots.mb: slots: none to all of four: 16965
+lib/lang/collections/slots.mb: first_free: the first of several and the last: 3515
 lib/lang/counter.mb: a counter is eight big-endian bytes: 16750
 lib/lang/counter.mb: a counter reaches its maximum: 282
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys: 843395

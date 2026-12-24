@@ -1,8 +1,10 @@
 mod common;
 
-use common::session::{blocked_or_rejected, on_both, program, text};
-use milkybar_lang::{InterpOptions, secrecy};
-use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
+use common::session::{blocked_or_rejected, load, on_both, program, text};
+use milkybar_lang::{InterpOptions, codes, module, preview, secrecy};
+use milkybar_lower::{
+    CompiledTestOutcome, DifferentialVerdict, InterpTestOutcome, run_tests_differential,
+};
 use milkybar_proto::AssertKind;
 use milkybar_vm::Profile;
 
@@ -17,7 +19,11 @@ struct Reply { s: Q, ok: bool }
 ";
 
 fn passes(tests: &str) {
-    let whole = program(&format!("{HEAD}{tests}"));
+    agrees(&format!("{HEAD}{tests}"));
+}
+
+fn agrees(source: &str) {
+    let whole = program(source);
     let report = run_tests_differential(
         &whole.checked().program,
         &Profile::default_profile(),
@@ -105,6 +111,214 @@ fn counting_secret_flags_does_not_branch_on_them() {
 fn f(flags: secret [bool; 5]) -> u64 { return count::count_true(flags); }";
     let program = program(source);
     assert!(secrecy::check(&program.checked().program).is_empty());
+}
+
+const HELPERS: &str = "import \"std/collections/array.mb\" as array;
+import \"std/collections/slots.mb\" as slots;
+import \"std/collections/vec.mb\" as vec;
+";
+
+#[test]
+fn each_collection_module_agrees_on_the_interpreter_and_the_vm() {
+    for (module, tests) in [("array", 8), ("count", 2), ("slots", 3), ("vec", 7)] {
+        let root = format!("std/collections/{module}.mb");
+        let checked = preview::check(&root, module::std_file);
+        let program = checked.checked.expect(module).program;
+        assert_eq!(secrecy::check(&program), [], "{module}");
+        let options = InterpOptions::default();
+        let report = run_tests_differential(&program, &Profile::default_profile(), &options);
+        assert_eq!(report.tests.len(), tests, "{module}");
+        assert_eq!(report.passed_count(), tests, "{report:?}");
+    }
+}
+
+#[test]
+fn the_collection_helpers_compare_opaque_elements_with_their_own_equality() {
+    agrees(&format!(
+        "import \"std/algebra.mb\" as algebra;
+{HELPERS}opaque struct Angle {{ turns: u8, quarters: u8 }}
+impl algebra::Equal for Angle {{
+    fn equal(a: Self, b: Self) -> bool {{ return a.quarters == b.quarters; }}
+}}
+fn angle(turns: u8, quarters: u8) -> Angle {{
+    return Angle {{ turns: turns, quarters: quarters }};
+}}
+test \"equal angles\" {{
+    let xs = [angle(0, 1), angle(5, 2), angle(7, 1)];
+    assert(array::count(xs, angle(9, 1)) == 2 && array::contains(xs, angle(0, 2)));
+    assert(array::find(xs, angle(0, 2)) == Option::Some(1));
+    assert(array::find(xs, angle(0, 3)) == Option::None);
+    let ys: Vec<Angle, 4> = vec::from_array(xs);
+    assert(vec::contains(ys, angle(0, 2)) && !vec::contains(ys, angle(0, 0)));
+    assert(vec::last(ys) == Option::Some(angle(0, 1)));
+}}"
+    ));
+}
+
+#[test]
+fn x10_elements_with_bytes_run_on_the_interpreter_only() {
+    let whole = program(&format!(
+        "{HELPERS}struct Note {{ text: bytes, page: u8 }}
+fn note(text: bytes) -> Note {{ return Note {{ text: text, page: 1 }}; }}
+test \"array\" {{
+    let xs: [bytes; 3] = [b\"ab\", b\"c\", b\"ab\"];
+    assert(array::count(xs, b\"ab\") == 2 && array::contains(xs, b\"ab\"));
+    assert(array::reverse(xs) == [b\"ab\", b\"c\", b\"ab\"]);
+}}
+test \"vec\" {{
+    let xs: Vec<Note, 3> = vec::from_array([note(b\"ab\"), note(b\"\")]);
+    assert(vec::length(xs) == 2 && vec::contains(xs, note(b\"\")));
+}}
+test \"slots\" {{
+    let xs: [Option<bytes>; 2] = [Option::Some(b\"\"), Option::None];
+    assert(slots::count_filled(xs) == 1 && slots::first_free(xs) == Option::Some(1));
+}}"
+    ));
+    let options = InterpOptions::default();
+    let report = run_tests_differential(
+        &whole.checked().program,
+        &Profile::default_profile(),
+        &options,
+    );
+    assert_eq!(report.tests.len(), 3);
+    for test in &report.tests {
+        let interpreter = test.interpreter.as_ref();
+        assert!(
+            matches!(interpreter, Some(InterpTestOutcome::Ok { .. })),
+            "{test:?}"
+        );
+        assert!(
+            matches!(test.compiled, CompiledTestOutcome::LowerRejected { .. }),
+            "{test:?}"
+        );
+    }
+}
+
+#[test]
+fn a_size_that_never_fits_is_a_compile_error() {
+    for (body, site) in [
+        (
+            "let xs: Vec<u8, 2> = vec::from_array([1, 2, 3]);",
+            "vec::from_array([1, 2, 3])",
+        ),
+        (
+            "let part: Option<[u8; 0]> = array::copy_part([1, 2, 3], 0);",
+            "array::copy_part([1, 2, 3], 0)",
+        ),
+    ] {
+        let source = format!("{HELPERS}test \"t\" {{ {body} assert true; }}");
+        let errors = load(&source).expect_err(body).diagnostics;
+        assert_eq!(errors[0].code, codes::UNSATISFIED, "{errors:?}");
+        assert_eq!(text(&source, errors[0].span), site, "{errors:?}");
+    }
+}
+
+#[test]
+fn e10_a_collection_helper_takes_a_secret_only_where_it_does_not_branch() {
+    let sinks = |body: &str| {
+        let source = format!(
+            "{HELPERS}fn f(xs: [u8; 3], sx: secret [u8; 3], x: u8, s: secret u8, i: u64, k: secret u64,
+    ys: Vec<u8, 4>, sy: secret Vec<u8, 4>, zs: secret [Option<u8>; 3],
+    bs: [bytes; 3], sb: secret [bytes; 3], b: bytes, t: secret bytes, by: Vec<bytes, 4>,
+    os: secret [Option<bytes>; 3], o: Option<bytes>) {{ {body} }}"
+        );
+        let program = load(&source).unwrap_or_else(|errors| panic!("{body}: {errors:?}"));
+        (secrecy::check(&program.checked().program).iter())
+            .map(|found| (found.code, text(&source, found.span).to_string()))
+            .collect::<Vec<_>>()
+    };
+    for (ty, call) in [
+        ("u64", "array::count(sx, s)"),
+        ("bool", "array::contains(sx, s)"),
+        ("Option<[u8; 3]>", "array::fill(sx, i, i, s)"),
+        ("[u8; 3]", "array::reverse(sx)"),
+        ("Option<[u8; 2]>", "array::copy_part(sx, i)"),
+        ("bool", "vec::contains(ys, s)"),
+        ("Option<[bytes; 3]>", "array::fill(sb, i, i, t)"),
+        ("[bytes; 3]", "array::reverse(sb)"),
+        ("Option<[bytes; 2]>", "array::copy_part(sb, i)"),
+    ] {
+        assert_eq!(sinks(&format!("let r: {ty} = {call};")), [], "{call}");
+        let released = [(codes::SECRET_TO_PUBLIC, call.to_string())];
+        assert_eq!(sinks(&format!("let r: public {ty} = {call};")), released);
+    }
+    for (ty, call) in [
+        ("Option<u64>", "array::find(sx, x)"),
+        ("Option<u64>", "array::find(xs, s)"),
+        ("Option<[u8; 3]>", "array::fill(xs, k, 3, x)"),
+        ("Option<[u8; 3]>", "array::fill(xs, 0, k, x)"),
+        ("Option<[u8; 2]>", "array::copy_part(xs, k)"),
+        ("Vec<u8, 4>", "vec::from_array(sx)"),
+        ("u64", "vec::length(sy)"),
+        ("bool", "vec::is_empty(sy)"),
+        ("Option<u8>", "vec::last(sy)"),
+        ("Result<Vec<u8, 4>, CapacityError>", "vec::append(ys, sy)"),
+        ("Result<Vec<u8, 4>, CapacityError>", "vec::append(sy, ys)"),
+        ("bool", "vec::contains(sy, x)"),
+        ("u64", "array::count(sb, b)"),
+        ("u64", "array::count(bs, t)"),
+        ("u64", "array::count(os, o)"),
+        ("bool", "array::contains(sb, b)"),
+        ("bool", "array::contains(bs, t)"),
+        ("bool", "vec::contains(by, t)"),
+        ("u64", "slots::count_filled(zs)"),
+        ("Option<u64>", "slots::first_free(zs)"),
+        ("bool", "slots::all_filled(zs)"),
+    ] {
+        let found = sinks(&format!("let r: {ty} = {call};"));
+        let refused = (codes::SECRET_IN_CALLEE, call.to_string());
+        assert!(!found.is_empty(), "{call}");
+        assert!(found.iter().all(|sink| *sink == refused), "{found:?}");
+    }
+}
+
+fn gas(setup: &str, call: &str) -> u64 {
+    let whole = program(&format!(
+        "{HELPERS}test \"without\" {{ {setup} assert true; }}
+test \"with\" {{ {setup} let result = {call}; assert true; }}"
+    ));
+    let options = InterpOptions {
+        mem_bytes: 1 << 30,
+        ..InterpOptions::default()
+    };
+    let report = run_tests_differential(
+        &whole.checked().program,
+        &Profile::default_profile(),
+        &options,
+    );
+    assert_eq!(report.passed_count(), 2, "{call}: {report:?}");
+    report.tests[1].gas_used - report.tests[0].gas_used
+}
+
+#[test]
+fn the_library_page_has_the_gas_of_each_collection_helper() {
+    let page = include_str!("../../../lib/lang/README.md").replace(',', "");
+    let array = "let xs = [7u64; N];";
+    let vec = "let xs = vec::from_array::<u64, N, N>([7; N]);";
+    let slots = "let xs = [Option::Some(7u64); N];";
+    let two = &format!("{vec} let none: Vec<u64, N> = Vec::empty();");
+    for (setup, function, arguments) in [
+        (array, "array::count", "(xs, 7)"),
+        (array, "array::contains", "(xs, 7)"),
+        (array, "array::find", "(xs, 8)"),
+        (array, "array::fill", "(xs, 0, N, 8)"),
+        (array, "array::reverse", "(xs)"),
+        (array, "array::copy_part", "::<u64, N, N>(xs, 0)"),
+        ("", "vec::from_array", "::<u64, N, N>([7; N])"),
+        (vec, "vec::length", "(xs)"),
+        (vec, "vec::is_empty", "(xs)"),
+        (vec, "vec::last", "(xs)"),
+        (vec, "vec::contains", "(xs, 8)"),
+        (two, "vec::append", "(none, xs)"),
+        (slots, "slots::count_filled", "(xs)"),
+        (slots, "slots::first_free", "(xs)"),
+        (slots, "slots::all_filled", "(xs)"),
+    ] {
+        let call = format!("{function}{arguments}");
+        let of = |n: &str| gas(&setup.replace('N', n), &call.replace('N', n));
+        let row = format!("| `{function}` | {} | {} |", of("12"), of("300"));
+        assert!(page.contains(&row), "{row}");
+    }
 }
 
 #[test]

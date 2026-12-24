@@ -33,7 +33,7 @@ None of these is evidence that a protocol is secure, and neither is a successful
 | A call of a helper that changes a field inside a larger expression | Bind its result with `let` first | [E5](SPEC.md#stateful-helpers) |
 | A helper that uses a field declared without its type | `state public n: u64 = 0;` | E5 |
 | A `Checked<T>`, a `bytes`, or a value that contains one, kept by a role | Read `.ok` and `.v` in the same expression. Convert bytes to `[u8; N]` or `Bytes<N>`. | [X7](SPEC.md#built-in-functions), [X10](SPEC.md#byte-buffers) |
-| A `bytes` in a structure or an array, on the VM | Separate values. The interpreter accepts it. | X10 |
+| A `bytes` in a structure, an array, a `Vec` or an `enum` such as `Option`, on the VM | Separate values. The interpreter accepts it. | X10 |
 | A `Point` of the `group` line in an array, a structure or a variant that a role holds | A binding for each point | [M21](SPEC.md#legacy-group-declarations) |
 | `random(T)` for an array other than `[u8; N]`, a structure, an `enum`, a `Vec`, a `Point`, more than 64 bytes or an integer above 512 bits | Draw the components separately | [H15](SPEC.md#draws-in-handlers) |
 | `K.expand` and `E.dec` into a `Bytes<N>` other than `Bytes<32>` | For `expand`, take 32 bytes and slice them | [Y7, Y8](SPEC.md#declared-primitives), C138 |

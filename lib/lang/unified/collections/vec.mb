@@ -1,0 +1,154 @@
+import "../algebra.mb" as algebra;
+
+fn is_present<T>(slot: Option<T>) -> bool {
+    return match slot {
+        Option::Some(x) => true,
+        Option::None => false,
+    };
+}
+
+pub fn length<T, const N: usize>(xs: Vec<T, N>) -> u64 {
+    let mut low = 0u64;
+    let mut high = N;
+    for step in 0..N {
+        if low == high {
+            return low;
+        }
+        let middle = low + (high - low) / 2;
+        if is_present(get(xs, middle)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+pub fn is_empty<T, const N: usize>(xs: Vec<T, N>) -> bool {
+    return !is_present(get(xs, 0));
+}
+
+pub fn last<T, const N: usize>(xs: Vec<T, N>) -> Option<T> {
+    let n = length(xs);
+    if n == 0 {
+        return Option::None;
+    }
+    return get(xs, n - 1);
+}
+
+pub fn append<T, const N: usize, const M: usize>(xs: Vec<T, N>, ys: Vec<T, M>) -> Result<Vec<T, N>, CapacityError> {
+    let added = length(ys);
+    if added > N - length(xs) {
+        return Result::Err(CapacityError::Full);
+    }
+    let mut joined = xs;
+    for i in 0..added {
+        joined = match push(joined, ys[i]) {
+            Result::Ok(longer) => longer,
+            Result::Err(full) => joined,
+        };
+    }
+    return Result::Ok(joined);
+}
+
+pub fn from_array<T, const M: usize, const N: usize>(items: [T; M]) -> Vec<T, N>
+    where M <= N
+{
+    let mut xs: Vec<T, N> = Vec::empty();
+    for i in 0..M {
+        xs = match push(xs, items[i]) {
+            Result::Ok(longer) => longer,
+            Result::Err(full) => xs,
+        };
+    }
+    return xs;
+}
+
+pub fn contains<T: algebra::Equal, const N: usize>(xs: Vec<T, N>, x: T) -> bool {
+    let mut found = false;
+    for i in 0..length(xs) {
+        found = select(xs[i] == x, true, found);
+    }
+    return found;
+}
+
+test "length: none to all of five" {
+    let mut xs: Vec<u8, 5> = Vec::empty();
+    for i in 0..5 {
+        assert(length(xs) == i && is_empty(xs) == (i == 0));
+        xs = match push(xs, 0) {
+            Result::Ok(longer) => longer,
+            Result::Err(full) => xs,
+        };
+    }
+    assert(length(xs) == 5 && !is_empty(xs));
+}
+
+test "length and last: capacities of 0, 1 and 300" {
+    let none: Vec<u8, 0> = Vec::empty();
+    assert(length(none) == 0 && is_empty(none) && last(none) == Option::None);
+    let empty: Vec<u8, 1> = Vec::empty();
+    assert(length(empty) == 0 && is_empty(empty) && last(empty) == Option::None);
+    let one: Vec<u8, 1> = from_array([7]);
+    assert(length(one) == 1 && !is_empty(one) && last(one) == Option::Some(7));
+    let some: Vec<u8, 300> = from_array([1, 2, 3]);
+    assert(length(some) == 3 && last(some) == Option::Some(3));
+}
+
+test "last: below and at the capacity" {
+    let mut xs: Vec<[u8; 2], 3> = from_array([[1, 2], [3, 4]]);
+    assert(last(xs) == Option::Some([3, 4]));
+    xs[1] = [5, 6];
+    assert(last(xs) == Option::Some([5, 6]));
+    let full: Vec<[u8; 2], 3> = from_array([[1, 2], [3, 4], [7, 8]]);
+    assert(last(full) == Option::Some([7, 8]));
+}
+
+test "from_array: fewer elements than the capacity and as many" {
+    let none: [u8; 0] = [];
+    let empty: Vec<u8, 2> = from_array(none);
+    let zero: Vec<u8, 0> = from_array(none);
+    assert(empty == Vec::empty() && zero == Vec::empty());
+    let xs: Vec<u8, 3> = from_array([1, 2]);
+    assert(xs[0] == 1 && xs[1] == 2 && get(xs, 2) == Option::None);
+    let full: Vec<u8, 2> = from_array([1, 2]);
+    assert(push(full, 3) == Result::Err(CapacityError::Full));
+}
+
+test "append: up to the capacity" {
+    let empty: Vec<u8, 4> = Vec::empty();
+    let two: Vec<u8, 4> = from_array([1, 2]);
+    let three: Vec<u8, 4> = from_array([1, 2, 3]);
+    let four: Vec<u8, 4> = from_array([1, 2, 3, 4]);
+    let none: Vec<u8, 0> = Vec::empty();
+    let one: Vec<u8, 1> = from_array([3]);
+    let more: Vec<u8, 9> = from_array([3, 4]);
+    assert(append(two, none) == Result::Ok(two) && append(four, none) == Result::Ok(four));
+    assert(append(empty, four) == Result::Ok(four) && append(four, empty) == Result::Ok(four));
+    assert(append(two, one) == Result::Ok(three) && append(two, more) == Result::Ok(four));
+    assert(append(none, empty) == Result::Ok(none));
+}
+
+test "append: beyond the capacity" {
+    let three: Vec<u8, 4> = from_array([1, 2, 3]);
+    let four: Vec<u8, 4> = from_array([1, 2, 3, 4]);
+    let none: Vec<u8, 0> = Vec::empty();
+    let one: Vec<u8, 1> = from_array([5]);
+    let two: Vec<u8, 2> = from_array([5, 6]);
+    assert(append(four, one) == Result::Err(CapacityError::Full));
+    assert(append(three, two) == Result::Err(CapacityError::Full));
+    assert(append(none, one) == Result::Err(CapacityError::Full));
+    assert(length(three) == 3 && last(three) == Option::Some(3) && length(four) == 4);
+}
+
+test "contains: only the elements up to the length" {
+    let none: Vec<u8, 0> = Vec::empty();
+    let empty: Vec<u8, 2> = Vec::empty();
+    assert(!contains(none, 0) && !contains(empty, 0));
+    let xs: Vec<u8, 3> = from_array([1, 2]);
+    assert(contains(xs, 1) && contains(xs, 2) && !contains(xs, 3) && !contains(xs, 0));
+    let full: Vec<u8, 3> = from_array([1, 2, 0]);
+    assert(contains(full, 0));
+    let twice: Vec<u8, 3> = from_array([1, 1]);
+    assert(contains(twice, 1));
+}

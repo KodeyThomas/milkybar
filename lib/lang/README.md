@@ -86,6 +86,56 @@ The compiled functions pass arrays on the stack, so on the default profile a pay
 
 **Collections.** `collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`, the number of true flags in an array of any length, 0 for an empty one. It accepts every input, never traps, and has no branch on a flag, so its control flow depends only on N. The cost grows linearly with N, about 250 gas for each flag. The result is secret if a flag is. An array of `bool` has no entry layout, so call it from a role, a function or a test; it cannot be built as an entry. [`examples/unified/quorum.mb`](../../examples/unified/quorum.mb) imports it.
 
+`collections/array.mb`, `collections/vec.mb` and `collections/slots.mb` hold the common loops over an array `[T; N]`, a `Vec<T, N>` ([T5](../../docs/single-language/SPEC.md#constructing-and-inspecting-values)) and an array of options. N may be 0 and an element may have any type, but elements that are or contain `bytes` run [only on the interpreter](../../docs/single-language/12a-known-limitations.md#language). `count`, `find` and `contains` need `T: algebra::Equal`, which every type with `==` has, and compare opaque elements with their own `equal`. No function traps by itself.
+
+| `std/collections/array.mb` | Result | Accepts a secret as |
+|---|---|---|
+| `count(xs: [T; N], x: T) -> u64` | How many elements equal `x` | `xs`, `x` |
+| `contains(xs: [T; N], x: T) -> bool` | Whether one does | `xs`, `x` |
+| `find(xs: [T; N], x: T) -> Option<u64>` | The index of the first one, `None` without one | — |
+| `fill(xs: [T; N], start: u64, end: u64, x: T) -> Option<[T; N]>` | `xs` with `x` from `start` up to but not including `end`, `None` if `start > end` or `end > N` | `xs`, `x` |
+| `reverse(xs: [T; N]) -> [T; N]` | The last element first | `xs` |
+| `copy_part(xs: [T; N], start: u64) -> Option<[T; M]>` | The M elements from `start` on, `None` if fewer are left. The expected type gives M. M = 0 is a compile error. | `xs` |
+
+| `std/collections/vec.mb` | Result | Accepts a secret as |
+|---|---|---|
+| `length(xs: Vec<T, N>) -> u64` | The number of elements | — |
+| `is_empty(xs: Vec<T, N>) -> bool` | Whether there are none | — |
+| `last(xs: Vec<T, N>) -> Option<T>` | The element that `push` added last, `None` if there are none | — |
+| `append(xs: Vec<T, N>, ys: Vec<T, M>) -> Result<Vec<T, N>, CapacityError>` | `xs`, then every element of `ys`. `CapacityError::Full` if not all of them fit, and then none is added. | — |
+| `from_array(items: [T; M]) -> Vec<T, N>` | All M elements in order. The expected type gives N. M > N is a compile error. | — |
+| `contains(xs: Vec<T, N>, x: T) -> bool` | Whether an element equals `x` | `x` |
+
+| `std/collections/slots.mb` | Result | Accepts a secret as |
+|---|---|---|
+| `count_filled(slots: [Option<T>; N]) -> u64` | How many slots are `Some` | — |
+| `first_free(slots: [Option<T>; N]) -> Option<u64>` | The index of the first `None`, `None` if every slot is filled | — |
+| `all_filled(slots: [Option<T>; N]) -> bool` | Whether every slot is filled, true for no slots | — |
+
+A secret in any other place is an error at the call (`L0402`), because the function branches on it. A result is secret if a secret reaches it. An option has one label for the whole, so nothing can `match` the result of `fill` or `copy_part` on secret elements without a release. `count` and both `contains` also refuse a secret where `==` does: on `bytes`, on a type that contains `bytes`, and with an `equal` that branches on its operands.
+
+Gas for `u64` elements in a full collection, with nothing found by `find` and `vec::contains`, the whole range for `fill` and `copy_part`, and N elements added to an empty collection by `append`:
+
+| Function | N = 12 | N = 300 |
+|---|---:|---:|
+| `array::count` | 2,147 | 50,140 |
+| `array::contains` | 2,521 | 57,604 |
+| `array::find` | 2,214 | 49,644 |
+| `array::fill` | 2,566 | 60,821 |
+| `array::reverse` | 3,485 | 86,083 |
+| `array::copy_part` | 4,532 | 111,316 |
+| `vec::from_array` | 19,306 | 7,045,720 |
+| `vec::length` | 3,327 | 71,877 |
+| `vec::is_empty` | 1,104 | 15,297 |
+| `vec::last` | 4,410 | 87,162 |
+| `vec::contains` | 5,521 | 122,925 |
+| `vec::append` | 25,314 | 7,162,105 |
+| `slots::count_filled` | 2,983 | 71,672 |
+| `slots::first_free` | 3,030 | 70,595 |
+| `slots::all_filled` | 3,629 | 86,846 |
+
+The cost grows with N times the size of an element. `length`, and with it `last`, `contains` and `append`, also calls `get` once for each bit of N, and each call copies the collection. `from_array` and `append` copy it once for each element that they add, so theirs grows with the square of N. On the `default` profile one frame has 1,024 stack words, which is room for about 1,000 `u64` elements in an array or a `Vec`, 510 in each argument of `append` and 511 slots of `Option<u64>`. In the default 64 MiB, the interpreter runs `from_array` for up to 372 of them.
+
 **Options and results.** `option.mb` and `result.mb` work on the built-in `Option<T>` and `Result<T, E>`, for any `T` and `E`. The VM doesn't support an option or a result that holds a `bytes`; the interpreter does. No function rejects an input or traps.
 
 - `option.mb` exports `is_some<T>(value: Option<T>) -> bool`, `is_none<T>(value: Option<T>) -> bool`, `unwrap_or<T>(value: Option<T>, fallback: T) -> T`, `or<T>(first: Option<T>, second: Option<T>) -> Option<T>` and `ok_or<T, E>(value: Option<T>, error: E) -> Result<T, E>`.
@@ -108,7 +158,7 @@ milkybar test lib/lang/ed25519.mb --interpreter --fuel 2000000000 --mem 26843545
 
 No Rust file changes.
 
-1. Write the source file in this directory or a subdirectory. A file that declares a `trait` goes into `unified/`, which the scripts for implementation files skip. Its tests run with `cargo test -p milkybar-lang --test preview_library`. Give a local that starts from a byte literal the type of a buffer, if it is one: `let b: bytes = b"..";`. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
+1. Write the source file in this directory or a subdirectory. A file that declares a `trait`, or imports one that does, goes into `unified/`, which the scripts for implementation files skip. Its tests run with `cargo test -p milkybar-lang --test preview_library`. Give a local that starts from a byte literal the type of a buffer, if it is one: `let b: bytes = b"..";`. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
 2. Add a line to `manifest.txt`: the path programs import, then the source file relative to this directory.
 
    ```text

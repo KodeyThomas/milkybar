@@ -5,7 +5,10 @@ std/algebra.mb                    unified/algebra.mb
 std/binary.mb                     unified/binary.mb
 std/bip340.mb                     bip340.mb
 std/chacha20_poly1305.mb          chacha20_poly1305.mb
+std/collections/array.mb          unified/collections/array.mb
 std/collections/count.mb          collections/count.mb
+std/collections/slots.mb          collections/slots.mb
+std/collections/vec.mb            unified/collections/vec.mb
 std/counter.mb                    counter.mb
 std/curve.mb                      unified/curve.mb
 std/dhkem_x25519_hkdf_sha256.mb   dhkem_x25519_hkdf_sha256.mb
