@@ -1,8 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { groupOf, verdictOf } from '../state/model.ts';
+import { wordsOf } from '../timeline/blocks.ts';
+import { hasCode, ranOf, type Unit } from '../state/place.ts';
+import { placeNow } from '../state/store.ts';
+import { placeSpan } from '../code/Code.tsx';
+import { linesOf } from '../code/read.ts';
 import { doing } from '../explain/story.ts';
-import { hit, rim, track, wake, type Rim, type Track } from '../light/light.ts';
-import { Icon, IconButton, inkVar, Prose, useNow } from './parts.tsx';
+import { hit, rim, wake, type Rim } from '../light/light.ts';
+import { Timeline } from '../timeline/Timeline.tsx';
+import { Icon, IconButton, inkVar, Prose, Seg, useNow } from './parts.tsx';
 
 function PlayKey() {
   const { trace, state, play, inks, send } = useNow(), button = useRef<HTMLButtonElement>(null), light = useRef<Rim>(null);
@@ -17,40 +23,27 @@ function PlayKey() {
   return <button className="prism" data-key="space" ref={button} onClick={() => send({ do: state.playing ? 'pause' : 'play' })}><span className="ic"><Icon name={state.playing ? 'pause' : 'play'} /></span><span className="lb">{state.playing ? 'Pause' : 'Play'}</span><kbd>space</kbd></button>;
 }
 
-function Timeline() {
-  const { trace, state, play, inks, send } = useNow(), box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), light = useRef<Track>(null);
-  const counted = play.entries.every(e => e.instructions !== null), priced = play.entries.every(e => e.gas !== null), size = (n: number) => counted ? play.entries[n]!.instructions! : priced ? play.entries[n]!.gas! : 1;
-  const groups: { phase: number; entries: number[] }[] = [];
-  play.entries.forEach((e, n) => { const last = groups.at(-1); if (last?.phase === e.phase) last.entries.push(n); else groups.push({ phase: e.phase, entries: [n] }); });
-  const ran = play.ran[state.at]!, now = Math.max(0, ran - 1);
-  useEffect(() => {
-    const draw = () => {
-      const el = box.current!, left = el.getBoundingClientRect().left, halves = [...el.querySelectorAll<HTMLElement>('.half')].map(h => h.getBoundingClientRect());
-      const x = ran === 0 ? 1 : ran >= halves.length ? el.clientWidth - 1 : halves[ran - 1]!.right - left;
-      head.current!.style.left = `${x}px`;
-      const segs = halves.map((h, n) => { const sent = trace.messages.find(m => m.phase === play.entries[n]!.phase); return { x: h.left - left, w: h.width, ink: sent ? inkVar(inks[sent.sender]!) : 't1' }; });
-      if (light.current?.el !== canvas.current) light.current = track(canvas.current!);
-      light.current!.set({ segs, at: ran ? x : 0 });
-    };
-    draw();
-    const watch = new ResizeObserver(draw);
-    watch.observe(box.current!);
-    return () => watch.disconnect();
-  }, [trace, play, inks, ran]);
-  const seek = (clientX: number) => {
-    const halves = [...box.current!.querySelectorAll<HTMLElement>('.half')], entry = halves.findIndex(h => clientX <= h.getBoundingClientRect().right), stop = play.ran.findLastIndex(r => r <= (entry < 0 ? halves.length : entry + 1));
-    send({ do: 'go', at: clientX <= box.current!.getBoundingClientRect().left + 4 ? 0 : Math.max(0, stop) });
-  };
-  return <div className="track" ref={box} onPointerDown={ev => { ev.currentTarget.setPointerCapture(ev.pointerId); seek(ev.clientX); }} onPointerMove={ev => { if (ev.currentTarget.hasPointerCapture(ev.pointerId)) seek(ev.clientX); }}>
-    {groups.map(({ phase, entries }, g) => <div key={g} className={ran && entries.includes(now) ? 'tseg on' : 'tseg'} style={{ flex: `${entries.reduce((sum, n) => sum + size(n), 0)} 1 0`, minWidth: trace.phases[phase]!.name.length * 7 + 20 }}>
-      {entries.map(n => <div key={n} className={ran && n === now ? 'half on' : 'half'} style={{ flex: size(n) }} title={`${play.entries[n]!.symbol}${play.entries[n]!.instructions === null ? '' : `: ${play.entries[n]!.instructions!.toLocaleString('en-US')} instructions`}`} />)}<span className="lb">{trace.phases[phase]!.name}</span></div>)}
-    <canvas ref={canvas} /><div className="head2" ref={head} />
-  </div>;
+const UNITS: [Unit, string][] = [['message', 'Message'], ['line', 'Line'], ['operation', 'Operation'], ['instruction', 'Instruction']];
+export function StepSize() {
+  const { trace, state, send } = useNow(), fine = hasCode(trace);
+  return <Seg small label="Step by">{UNITS.map(([unit, name]) => <button key={unit} aria-pressed={state.unit === unit} disabled={unit !== 'message' && !fine} title={fine || unit === 'message' ? undefined : 'This file leaves out what ran'} onClick={() => send({ do: 'unit', unit })}>{name}</button>)}</Seg>;
+}
+
+/** Where the run is, in words, and how many instructions ran before. */
+function usePosition() {
+  const { trace, state, play } = useNow(), { place } = state, counts = play.entries.map(e => e.instructions), total = counts.every(n => n !== null) ? counts.reduce((a, b) => a + b, 0) : null;
+  const before = (entry: number) => counts.slice(0, entry).reduce<number>((a, b) => a + (b ?? 0), 0), stop = play.stops[state.at]!;
+  const at = placeNow(trace, state), found = at && ranOf(trace, play, at.entry), span = found && at ? placeSpan(found, at) : null, line = span ? linesOf(trace, span.file)?.[span.line - 1]?.text.trim() : undefined;
+  const source = state.unit !== 'message' && span && line ? { n: span.line, line } : null;
+  if (place && found) {
+    const block = found.path.blocks[place.block]!, done = found.path.blocks.slice(0, place.block).reduce((a, b) => a + b.ran, 0) + place.step - found.starts[place.block]! + 1, role = play.entries[place.entry]!.role;
+    return { text: `${role === null ? 'All roles' : trace.roles[role]}: ${wordsOf(trace, found.code, block)}`, count: total === null ? '' : `Instruction ${(before(place.entry) + done).toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`, source };
+  }
+  return { text: doing(trace, play, stop), count: state.at === 0 ? 'At the start' : total === null ? `Step ${state.at} of ${play.stops.length - 1}` : `${before(play.ran[state.at]!).toLocaleString('en-US')} of ${total.toLocaleString('en-US')} instructions`, source };
 }
 
 export function Dock() {
-  const { trace, state, play, send } = useNow(), ran = play.entries.slice(0, play.ran[state.at]), counts = play.entries.map(e => e.instructions), counted = counts.every(n => n !== null);
-  const sum = (all: (number | null)[]) => all.reduce<number>((a, b) => a + (b ?? 0), 0).toLocaleString('en-US');
+  const { state, send } = useNow(), { text, count, source } = usePosition();
   return <footer className="dock">
     <div className="ctl">
       <div className="play">
@@ -59,8 +52,10 @@ export function Dock() {
         <IconButton icon="next" keys="ArrowRight" label="Step forward (→)" onClick={() => send({ do: 'step', by: 1 })} /><IconButton icon="last" keys="f End" label="Go to where it ends (f)" onClick={() => send({ do: 'last' })} />
       </div>
       <span className="keys"><kbd data-key="ArrowLeft">←</kbd><kbd data-key="ArrowRight">→</kbd></span>
-      <span className="where" aria-live={state.playing ? 'off' : 'polite'}><Prose text={doing(trace, play, play.stops[state.at]!)} /></span>
-      <span className="pos num">{state.at === 0 ? 'At the start' : counted ? `${sum(ran.map(e => e.instructions))} of ${sum(counts)} instructions` : `Step ${state.at} of ${play.stops.length - 1}`}</span>
+      <StepSize />
+      <span className="keys"><kbd data-key="ArrowUp">↑</kbd><kbd data-key="ArrowDown">↓</kbd></span>
+      <span className="where" aria-live={state.playing ? 'off' : 'polite'}><Prose text={text} />{source && <span className="srcl mono"><span className="t4">{source.n}</span> {source.line}</span>}</span>
+      <span className="pos num">{count}</span>
       <button className="btn quiet" data-key="?" data-act="help" onClick={() => { hit('?'); send({ do: 'over', what: 'help' }); }}>Keys <kbd>?</kbd></button>
     </div>
     <Timeline />

@@ -1,4 +1,4 @@
-import { code, detail } from './path.ts';
+import { code, detail, path, type Path } from './path.ts';
 import { count, either, flag, hex, list, nullable, one, record, source, text, type Of } from './shape.ts';
 
 export const VERSION = 'milkybar-debug-2';
@@ -81,7 +81,8 @@ const action = either(
 /** `sent` is null if the sender never sent it. `delivered` is null if nothing arrived. */
 const transfer = record({ message: count, action, sent: nullable(value), delivered: nullable(value) });
 
-const operand = record({ span, type: name, secret: flag, value });
+/** An operation of a role's own statements. `round` counts from 0 how often it ran before, as in a loop. */
+const operation = record({ span, type: name, secret: flag, round: count, value });
 
 /**
  * A condition in parts: the whole first, and each before the parts in it, whose indices are in `of`.
@@ -111,8 +112,8 @@ const entry = record({
   receives: list(count, MANY),
   sends: list(count, MANY),
   binds: list(record({ binding: count, value }), MANY),
-  /** Every operation of the role's statements that ran, in order, or null if it is not known. */
-  computed: nullable(list(operand, MANY)),
+  /** The operations that ran, in order, or null if they are not known. There are fewer than `total` if some were left out for size. */
+  computed: nullable(record({ total: count, operations: list(operation, MANY) })),
   /** How it ran on the VM. Null if the file leaves values out. */
   detail: nullable(detail),
 });
@@ -137,8 +138,11 @@ const session = record({
   entries: list(entry, MANY),
   outcomes: list(outcome, MANY),
   checks: list(one('holds', 'fails', 'not_run'), MANY),
-  /** By assertion, how often it ran and its parts at the last time. Null if it did not run or they are not known. */
-  sides: list(nullable(record({ times: count, parts: list(part, MANY) })), MANY),
+  /**
+   * By assertion, each time it was evaluated, in order. There are fewer than `total` if some were left
+   * out for size, but never the last. Null if it did not run or its parts are not known.
+   */
+  sides: list(nullable(record({ total: count, evaluations: list(record({ round: count, parts: list(part, MANY) }), MANY) })), MANY),
   verify: nullable(record({ result: one('passed', 'rejected', 'trapped', 'exhausted', 'not_run'), span: nullable(span) })),
 });
 
@@ -189,6 +193,7 @@ export type Binding = Of<typeof binding>;
 export type Message = Of<typeof message>;
 export type Alter = Of<typeof alter>;
 export type Part = Of<typeof part>;
+export type Computed = Of<typeof operation>;
 export type Check = Of<typeof check>;
 export type Goal = Of<typeof goal>;
 export type Action = Of<typeof action>;
@@ -206,6 +211,16 @@ export function parse(json: string): Trace {
   const read = trace.read(value, 'trace');
   references(read);
   return read;
+}
+
+const read = new WeakMap<Trace, Map<number, Path>>();
+/** A path of the trace. It is parsed the first time it is asked for. */
+export function parsePath(t: Trace, n: number): Path {
+  let known = read.get(t);
+  if (!known) read.set(t, known = new Map());
+  let found = known.get(n);
+  if (!found) known.set(n, found = path.read(JSON.parse(t.paths[n]!), `path[${n}]`));
+  return found;
 }
 
 function references(t: Trace) {
@@ -228,7 +243,7 @@ function references(t: Trace) {
     check(s.outcomes.length === t.roles.length, `${at}.outcomes`, 'must have every role');
     check(s.checks.length === t.checks.length && s.sides.length === t.checks.length, `${at}.checks`, 'must have every check');
     place(s.verify?.span ?? null, `${at}.verify`);
-    s.sides.forEach((c, i) => c?.parts.forEach((p, k) => p.of.forEach(n => check(n > k && n < c.parts.length, `${at}.sides[${i}]`, 'must have each part before the parts in it'))));
+    s.sides.forEach((c, i) => c?.evaluations.forEach(({ parts }) => parts.forEach((p, k) => p.of.forEach(n => check(n > k && n < parts.length, `${at}.sides[${i}]`, 'must have each part before the parts in it')))));
     for (const o of s.outcomes) { within(o.message, t.messages, `${at}.outcomes`); place(o.span, `${at}.outcomes`); }
     for (const e of [...r.setup, ...s.entries]) {
       within(e.role, t.roles, `${at}.entries`); within(e.phase, t.phases, `${at}.entries`);

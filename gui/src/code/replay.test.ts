@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { parse, parsePath } from '../trace/format.ts';
 import type { Code, Path } from '../trace/path.ts';
 import { replayOf } from './replay.ts';
 
@@ -22,4 +24,23 @@ test('a call takes its arguments without the buffer, and a return gives its resu
 test('a stack is the same whichever way it is reached', () => {
   const r = replayOf(code, path), forward = Array.from({ length: r.size }, (_, n) => seen(n, r));
   for (let n = r.size - 1; n >= 0; n--) assert.deepEqual(seen(n, r), forward[n]);
+});
+
+test('replaying a recorded path arrives at every stack that it recorded', () => {
+  const t = parse(readFileSync('fixtures/schnorr_path.json', 'utf8'));
+  let marks = 0;
+  for (const run of t.runs) for (const { detail } of [...run.setup, ...run.sessions.flatMap(s => s.entries)]) {
+    if (!detail) continue;
+    const path = parsePath(t, detail.path);
+    for (const [n, mark] of path.marks.entries()) {
+      // Only what one block leads to the next of can be replayed: not a block that was cut.
+      const before = path.blocks[n - 1];
+      if (!before || before.kept < before.ran) continue;
+      const r = replayOf(t.codes[detail.code]!, { ...path, marks: path.marks.slice(0, n) }), { words, depth } = r.stack(mark.at);
+      if (depth !== mark.frames.length - 1) continue;
+      assert.deepEqual(words, mark.frames.at(-1), `path ${detail.path}, block ${n}`);
+      marks++;
+    }
+  }
+  assert.ok(marks > 100, String(marks));
 });

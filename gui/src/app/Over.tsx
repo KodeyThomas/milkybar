@@ -17,6 +17,7 @@ function useItems(): Item[] {
     }),
     ...play.stops.map((stop, at) => ({ group: 'Go to', text: at ? doing(trace, play, stop) : 'The start', note: null, words: 'step', act: { do: 'go' as const, at } })),
     ...trace.goals.map((goal, n) => ({ group: 'Goals', text: goal.text, note: goal.verdict, words: 'goal scan', act: { do: 'goal' as const, goal: n } })),
+    ...([['messages', 'Messages'], ['code', 'Code, instructions and stack'], ['compare', 'Compare with the honest run']] as const).map(([view, text], n) => ({ group: 'Views', text, note: <kbd>{n + 1}</kbd>, words: 'view vm trace', act: { do: 'view' as const, view } })),
     { group: 'Window', text: 'Light or dark', note: <kbd>t</kbd>, words: 'theme', act: { do: 'theme' } }, { group: 'Window', text: 'Keys', note: <kbd>?</kbd>, words: 'help shortcuts', act: { do: 'over', what: 'help' } },
   ];
 }
@@ -44,9 +45,9 @@ function Help() {
   useEffect(() => card.current?.focus(), []);
   const rows = (...all: [string[], string][]) => <dl>{all.map(([caps, text]) => [<dt key={text}>{caps.map(c => <kbd key={c}>{c}</kbd>)}</dt>, <dd key={`${text}.`}>{text}</dd>])}</dl>;
   return <div className="card" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabIndex={-1} ref={card}><div className="sheet">
-    <h2>Step through</h2>{rows([['←', '→'], 'Step back or forward'], [['space'], 'Play or pause'], [['f', 'Home'], 'Where it ends, or the start'])}
+    <h2>Step through</h2>{rows([['←', '→'], 'Step back or forward'], [['↑', '↓'], 'Bigger or smaller steps. ↓ also opens a fold'], [['space'], 'Play or pause'], [['f', 'Home'], 'Where it ends, or the start'])}
     <h2>Change the attack</h2>{rows([[...keys.values()].slice(0, 6), 'Change what the attacker does to that message'], [['j', 'k'], 'Next or previous case'])}
-    <h2>Look around</h2>{rows([['⌘K', '/'], 'Search cases, steps and commands'], [['b', 'i'], 'Sidebar, explanation'], [['y'], 'Copy the command for this case'], [['t'], 'Light or dark'])}
+    <h2>Look around</h2>{rows([['1', '2', '3'], 'Messages, Code, Compare'], [['g'], 'Find in the instructions'], [['⌘K', '/'], 'Search cases, steps and commands'], [['b', 'i'], 'Sidebar, explanation'], [['y'], 'Copy the command for this case'], [['t'], 'Light or dark'])}
     <h2>Marks</h2><dl><dt className="mono">′</dt><dd>A value that differs from the honest run</dd></dl>
   </div></div>;
 }
