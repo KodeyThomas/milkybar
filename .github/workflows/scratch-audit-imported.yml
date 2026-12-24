@@ -1,0 +1,76 @@
+name: Scratch audit imported tests
+
+on:
+  push:
+    branches: [scratch/gap170-audit-imported]
+
+permissions:
+  contents: read
+
+jobs:
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        args:
+          - "-p milkybar-lang -p milkybar-lower"
+          - "-p milkybar-cli"
+          - "-p milkybar-proto --test secrecy_messages --test declared_labels --test symmetric --test asymmetric"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --release --locked --no-fail-fast ${{ matrix.args }}
+      - run: git diff --exit-code
+
+  faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Plant one fault at a time
+        shell: bash -uo pipefail {0}
+        run: |
+          preview=crates/milkybar-lang/src/preview.rs
+          audit=crates/milkybar-lang/src/audit.rs
+          failures=0
+          suite() {
+              cargo test --locked --no-fail-fast -p milkybar-cli --test unified_cli -- e11_ labels_pass a_leak_stops 2>&1
+              cargo test --locked --no-fail-fast -p milkybar-lang --test audit_libs --test preview_labels -- audit 2>&1
+          }
+          plant() {
+              local label=$1 file=$2 from=$3 to=$4 found
+              F="$from" T="$to" perl -0pi -e 's/\Q$ENV{F}\E/$ENV{T}/' "$file"
+              if git diff --quiet; then echo "FAIL $label: nothing planted"; failures=$((failures + 1)); return; fi
+              suite >"$RUNNER_TEMP/log"
+              grep -E '^error(\[|: could not compile)' "$RUNNER_TEMP/log" | head -5
+              found=$(grep -E '^test .* FAILED$' "$RUNNER_TEMP/log" | awk '{print $2}' | xargs)
+              if [ -n "$found" ]; then echo "ok $label: found by $found"; else echo "FAIL $label: no test fails"; failures=$((failures + 1)); fi
+              git checkout --quiet -- "$file"
+          }
+          suite >"$RUNNER_TEMP/log"; grep -E '^test ' "$RUNNER_TEMP/log"
+          grep -q FAILED "$RUNNER_TEMP/log" && { echo "FAIL without a fault"; tail -60 "$RUNNER_TEMP/log"; failures=$((failures + 1)); }
+          plant "list the imported properties" "$preview" 'for body in tests.chain(properties) {' 'for body in tests.chain(properties.take(0)) {'
+          plant "list the imported tests" "$preview" 'for body in tests.chain(properties) {' 'for body in tests.take(0).chain(properties) {'
+          plant "hide the tests of the root" "$preview" 'let tests = self.imported_tests.iter()' 'let tests = self.imported_tests.iter().chain(&self.program.tests)'
+          plant "hide the properties of the root" "$preview" 'let properties = (self.imported_properties.iter())' 'let properties = (self.imported_properties.iter().chain(&self.properties))'
+          plant "hide the functions of every module" "$preview" 'let properties = (self.imported_properties.iter())' 'let properties = (self.imported_properties.iter().chain(&self.program.funcs))'
+          plant "drop the imported tests from the analysis" "$preview" 'all.tests.extend_from_slice(&self.imported_tests);' ''
+          plant "print the line for no release" "$audit" 'if !imported.is_empty()' 'if true'
+          [ "$failures" = 0 ]
