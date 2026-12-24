@@ -102,6 +102,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines), cli `c16_a_false_postcondition_reports_its_input_and_return` (both engines, with and without contracts) | |
 | C17 | state `c17_the_third_session_of_quota_gets_nothing`, cli `c17_quota_passes_its_test_and_its_property_for_every_input` | |
 | C18 | counters `c18_a_module_function_reads_no_field_of_a_role` | |
+| C177 | cli `f3_every_value_of_a_small_array_runs_once_in_order`, cli `f3_an_input_type_runs_on_every_value_or_on_none`, cli `f3_structures_and_payloads_are_enumerated_on_both_engines`, cli `f3_a_type_with_too_many_cases_is_incomplete_and_never_sampled` (all on both engines) | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
 | C20 | helpers `c20_the_third_ticket_is_not_issued` | |
 | C21 | helpers `c21_a_helper_without_the_permission_names_no_field` | |

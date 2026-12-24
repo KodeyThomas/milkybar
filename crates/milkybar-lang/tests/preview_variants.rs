@@ -626,7 +626,10 @@ fn f6_an_enum_without_payloads_is_enumerated_and_sampled_in_order() {
         drawn,
         ["s = Suit::Clubs, b = false", "s = Suit::Hearts, b = true"]
     );
-    assert!(Domain::new(&checked.program, &q.params).is_err());
+    assert_eq!(
+        Domain::new(&checked.program, &q.params).unwrap().size(),
+        Some(3)
+    );
     assert!(Sampler::new(&checked.program, &q.params).is_err());
     let held = Value::Struct(vec![Value::Int(U256::ONE), Value::Bool(true)].into());
     assert_eq!(

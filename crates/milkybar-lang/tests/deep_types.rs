@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::ops::RangeInclusive;
 
 use frontends::compile;
-use milkybar_lang::property::{Case, End, Sampler, describe};
+use milkybar_lang::property::{Case, Domain, End, Sampler, describe};
 use milkybar_lang::value::{Items, Value};
 use milkybar_lang::{
     Bits, Diagnostic, InterpOptions, Type, U256, call_function, codes, pretty_type, secrecy,
@@ -356,6 +356,40 @@ fn a_deep_value_is_drawn_copied_compared_and_shown() {
     assert!(end.starts_with("x: 1 }, y: 0 }, y: 1 }, y: 0 }"));
     assert!(end.ends_with(", y: 0 }, y: 1 }"));
     assert_eq!(end.matches(", y: ").count(), STRUCTURES);
+}
+
+#[test]
+fn a_deep_value_is_counted_and_enumerated() {
+    let source = structures(STRUCTURES, "x: bool, y: bool", "")
+        + &format!(
+            "enum Held {{ Empty, Full([S{STRUCTURES}; 1]) }}
+fn same(a: Held) -> Held {{ let b = a; return b; }}"
+        );
+    let program = compile(&source).unwrap();
+    let params = &program.function("same").unwrap().params;
+    let domain = Domain::new(&program, params).unwrap();
+    assert_eq!(domain.size(), Some(5));
+    let mut seen = Vec::new();
+    let coverage = domain.enumerate(5, |input| {
+        seen.push(describe(params, &[], &program.structs, input));
+        Ok::<_, ()>(Case::Completed)
+    });
+    assert_eq!(coverage.end, End::Exhaustive);
+    let full = "a = Held::Full([S20000 { x: S19999 { x: S19998 { x: ";
+    assert_eq!(seen[0], "a = Held::Empty");
+    for (shown, last) in seen[1..].iter().zip([
+        "x: false, y: false",
+        "x: false, y: true",
+        "x: true, y: false",
+        "x: true, y: true",
+    ]) {
+        assert!(shown.starts_with(full) && shown.contains(last));
+    }
+    assert!(
+        domain
+            .bounds()
+            .all(|[_, last]| seen[4] == format!("a = {last}"))
+    );
 }
 
 #[test]

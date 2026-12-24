@@ -3099,7 +3099,7 @@ property small_cap(x: u8) {
 
 **F2. Target.** A function may have boolean `requires` clauses followed by `ensures` clauses. Type-check contracts even when runtime contract evaluation is disabled. In contract mode evaluate preconditions before entering the body and postconditions on every normal return, in declaration order. Only a postcondition can name `result`. A false contract fails the invocation. Record the evaluation mode. Disabled contracts grant no evidence.
 
-**F3. Target.** Enumerate bounded integer domains in increasing order, booleans false then true, and tuples in declaration order with the last input varying fastest. Count attempted and completed cases. A property-level input restriction excludes inadmissible inputs before execution. A failed function precondition inside the body is a failure, never a skipped case. A nonempty finite domain is exhaustive only after every admissible input completes successfully. Record the exact bounds. Sampling must report count and seed separately. A counterexample records the input and failing site.
+**F3. Target.** Enumerate bounded integer domains in increasing order, booleans false then true, and tuples in declaration order with the last input varying fastest. Enumerate a fixed array in index order and a structure in declaration order, each with its last component varying fastest, and an enum in the declaration order of its alternatives and then by payload. An empty array has one value. `Bytes<N>` is enumerated as the array of its N bytes. Report any other type as unsupported before the first attempt, also inside one of these. This covers `bytes`, `Vec`, `Checked`, distinct types and opaque structures. Count the cases before starting. A domain above the case budget runs up to it and is incomplete. Count attempted and completed cases. A property-level input restriction excludes inadmissible inputs before execution. A failed function precondition inside the body is a failure, never a skipped case. A nonempty finite domain is exhaustive only after every admissible input completes successfully. Record the exact bounds. Sampling must report count and seed separately. A counterexample records the input and failing site.
 
 ### Choose the scope of a claim
 
@@ -3354,6 +3354,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C16 | Target · F2 | Return 11 for input 11 in cap | Input 11 fails at the postcondition in contract mode, otherwise at the property assertion |
 | C17 | Target · Q1, Q2 | Execute Quota for three sessions, then run the test and property independently | The trace matches Q2, one test passes and all 256 inputs satisfy the property |
 | C18 | Target · E2, N3 | Replace the body of `available` with a call to a new zero-argument helper that reads `Desk.used` directly | Reject the free role-state reference in the helper even when called by Desk |
+| C177 | Target · F3 | Run a property over `[bool; 4]`, `Option<bool>`, `Bytes<1>` and `[u256; 0]` in turn. Then run one over `[u8; 4]` with case limit 1000. Then give one an input `Vec<bool, 1>`. | Exhaustive for 16, 3, 256 and 1 cases, the first from all false to all true with the last element fastest. Incomplete after 1000 cases. Unsupported before the first attempt. |
 
 ### Permissions and messages
 

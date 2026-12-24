@@ -322,9 +322,21 @@ property bounded_square(x: u8) where x <= 15u8 {
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
 upwards from the least value, `field` values upwards from 0, `false` before `true`, variants in
-declaration order, and the last input fastest. A property takes any number of `bool`, integer and
-`field` inputs and of `enum` inputs whose variants have no payload; any other input type is
-`unsupported`. Every root property runs, even after a failed test.
+declaration order and then by payload, and the last input, array element or structure field
+fastest. A property takes any number of `bool`, integer, `field` and `Bytes<N>` inputs, and
+arrays, structures and `enum`s of them:
+
+```text
+property twice_reversed(xs: [bool; 4]) {
+    assert reversed(reversed(xs)) == xs;
+}
+```
+
+This completes 16 cases, from `[false, false, false, false]` and `[false, false, false, true]` to
+`[true, true, true, true]`. Any other input type, such as `bytes`, `Vec`, `Checked<T>`, a `distinct`
+type or an `opaque struct`, and a type of more than 65536 words are `unsupported`, also inside
+another type. On the VM an input can also be too large for the stack of the profile, which is
+`limited`. Every root property runs, even after a failed test.
 
 An `impl` of a trait asserts no law. State each law as a property of the type that implements it:
 
@@ -347,17 +359,19 @@ field or another implementation.
 | `incomplete` | the case limit, or a gas, memory, stack or call-depth limit, ended the run | the counts, such as 255 of 256 |
 
 Without `--samples`, only `exhaustive` passes. `--max-cases N` sets the case limit of each property, 65536 by
-default, which covers a `u16` or two `u8` inputs. Excluded inputs count towards it. A
-larger domain runs up to the limit and is `incomplete`, even if every input so far was
+default, which covers a `u16`, two `u8` inputs or a `[bool; 16]`. Excluded inputs count
+towards it. A larger domain runs up to the limit and is `incomplete`, even if every input so far was
 excluded; it is never sampled instead. The JSON `property` record gives the counts of
 attempted, excluded and completed cases, the reason, and `failure_attempt`, the position
 of the failing input counted from 1. Its `domain` holds the `name`, `type`, `first` and
-`last` value of each input, such as `x`, `u8`, `0` and `255`, and is absent if the inputs
-cannot be enumerated or are sampled. The VM and `--interpreter` report the same outcome.
+`last` value of each input, such as `x`, `u8`, `0` and `255`, also for a part labelled `secret`,
+and is absent if the inputs cannot be enumerated or are sampled. The VM and `--interpreter`
+report the same outcome.
 
 A report shows `<secret>` in place of the value of an input or a structure field labelled
-`secret`, as in `for x = Key { k: <secret>, id: 52 }`. `failure_attempt` still identifies
-the case.
+`secret`, as in `for x = Key { k: <secret>, id: 52 }`. It also hides the whole value of an `enum`
+that can hold such a field, since its variant is as secret as its payload (E10). `failure_attempt`
+still identifies the case.
 
 `--samples N` runs each property on `N` inputs drawn at random instead of on every input:
 

@@ -120,7 +120,7 @@ A build never drops what its format can't record. It reports the declaration as 
 | `--profile custom` | `lower` commands only | You set each limit |
 | `test --interpreter` | `test` | Runs on the reference interpreter instead of the VM. It takes `--fuel`, `--mem` and `--depth`. |
 
-A property runs on every input by default. That works for `bool`, integers, fields and payload-free `enum` inputs. `--samples N` draws inputs instead, and also takes arrays and structures of those types. A result then reads `sampled`, not `exhaustive` ([F3, F6](SPEC.md#properties)). Contracts are only type-checked unless you pass `--contracts`.
+A property runs on every input by default. That works for `bool`, integers, fields and `Bytes<N>`, and for arrays, structures and `enum`s of them. `--samples N` draws inputs instead, but not of an `enum` with a payload. A result then reads `sampled`, not `exhaustive` ([F3, F6](SPEC.md#properties)). Contracts are only type-checked unless you pass `--contracts`.
 
 ## When you hit a limit
 

@@ -2927,8 +2927,13 @@ prints that form.
 callback on them, so the interpreter and the VM share the order, the counts and the case
 limit. It steps through the tuples in place rather than indexing them, since a domain can
 have more inputs than fit an integer. `End::Exhaustive` is reached only by completing the
-last tuple; it is not derived from a count. `Domain::new` refuses an input type without an
-enumeration. A named field runs through its canonical representatives from 0, so a property
+last tuple; it is not derived from a count. A value of an array, a structure or an `enum` is a
+list of choices, one for each scalar and one for the index of each variant, which comes before
+its payload. The next value raises the last choice that can be raised and starts the later ones
+again, so the payload of another variant is never a choice. It holds zeros, as it does in a value
+that a program makes. `Domain::new` refuses an input type without an enumeration, with a part
+that only its module may construct or of more than 65536 words. `Domain::size` counts the inputs
+from the types. A named field runs through its canonical representatives from 0, so a property
 over it checks the laws of an interface for that implementation alone (F5); nothing derives a
 fact about the trait from the result. `Domain::bounds` gives the first and last value of each
 input, which a report states because a complete run says nothing beyond them. `describe`

@@ -2987,35 +2987,41 @@ test \"other\" { assert K::X != K::Y; }
 #[test]
 fn only_an_input_without_an_enumeration_is_blamed() {
     let ws = Workspace::new("mixed-property");
-    let types =
-        "field Q = 17u256; struct Row { q: Q }\nenum Side { L, R }\nenum Held { One(u8), None }\n";
-    for (inputs, stage, code, message) in [
+    let types = "field Q = 17u256; type Id = distinct Q; struct Row { q: Id }
+enum Side { L, R }
+enum Held { One(Id), None }
+";
+    let unchecked = |input: &str| {
+        let reason = format!("inputs like `{input}` cannot be enumerated");
+        let message = format!("property `mixed` is unchecked: {reason}");
+        ("property", "L0460", message)
+    };
+    let unlowered = |ty: &str| {
+        let message = format!("unsupported parameter type `{ty}`");
+        ("lower", "L0462", message)
+    };
+    for (inputs, blamed, on_the_vm) in [
+        ("o: Side, r: Row", "r: Row", unlowered("Row")),
+        ("h: Held, o: Side, q: Q", "h: Held", unlowered("Held")),
         (
-            "o: Side, r: Row",
-            "lower",
-            "L0462",
-            "unsupported parameter type `Row`",
-        ),
-        (
-            "h: Held, o: Side, q: Q",
-            "lower",
-            "L0462",
-            "unsupported parameter type `Held`",
-        ),
-        (
-            "o: Side, b: [u8; 4]",
-            "property",
-            "L0460",
-            "property `mixed` is unchecked: inputs like `b: [u8; 4]` cannot be enumerated",
+            "o: Side, b: [u8; 65537]",
+            "b: [u8; 65537]",
+            unchecked("b: [u8; 65537]"),
         ),
     ] {
         ws.write(
             "p.mb",
             &format!("{types}property mixed({inputs}) {{ assert o == o; }}\n"),
         );
-        let stream = ws.stream("test p.mb");
-        assert_eq!(stream.sites(), [(stage, code, 4, 10)], "{inputs}");
-        assert_eq!(stream.diagnostics[0].message, message);
+        for (engine, expected) in [
+            (" --profile researcher --gas 10000000", on_the_vm),
+            (" --interpreter", unchecked(blamed)),
+        ] {
+            let (stage, code, message) = expected;
+            let stream = ws.stream(&format!("test p.mb{engine}"));
+            assert_eq!(stream.sites(), [(stage, code, 4, 10)], "{inputs}");
+            assert_eq!(stream.diagnostics[0].message, message);
+        }
     }
 }
 
@@ -4082,7 +4088,7 @@ property over(x: [F; 1]) { assert x == x; }
     let last = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
     let wide = [format!("x: u256 from 0 to {last}")];
     let stream = ws.stream("test p.mb --interpreter --max-cases 512");
-    let [two, none, unfinished, unchecked] = &stream.properties[..] else {
+    let [two, none, unfinished, over] = &stream.properties[..] else {
         panic!("{stream:?}")
     };
     assert_eq!(counts(two), ("exhaustive", 512, 256, None));
@@ -4091,8 +4097,9 @@ property over(x: [F; 1]) { assert x == x; }
     assert_eq!(none.domain.as_deref(), Some(&[][..]));
     assert_eq!(counts(unfinished), ("incomplete", 512, 512, None));
     assert_eq!(unfinished.domain.as_ref().unwrap(), &wide);
-    assert_eq!(counts(unchecked), ("unchecked", 0, 0, None));
-    assert_eq!(unchecked.domain, None);
+    assert_eq!(counts(over), ("exhaustive", 17, 17, None));
+    let array = ["x: [F; 1] from [0] to [16]"];
+    assert_eq!(over.domain.as_ref().unwrap(), &array);
     let out = ws.run("test p.mb --interpreter --max-cases 512");
     let stdout = String::from_utf8(out.stdout).unwrap();
     let passed = "ok: two (all 256 admissible case(s) of `x: i8, b: bool`, 256 excluded)
@@ -4103,6 +4110,175 @@ incomplete: property wide";
     let stream = ws.stream(&format!("test p.mb{}", samples(4)));
     assert!(stream.ok, "{stream:?}");
     assert!(stream.properties.iter().all(|p| p.domain.is_none()));
+}
+
+#[test]
+fn f3_every_value_of_a_small_array_runs_once_in_order() {
+    let ws = Workspace::new("small_arrays");
+    let values: Vec<_> = (0..16u32)
+        .map(|x| {
+            [8, 4, 2, 1]
+                .map(|bit| (x & bit != 0).to_string())
+                .join(", ")
+        })
+        .collect();
+    let mut source = String::from("property all(xs: [bool; 4]) { assert xs == xs; }\n");
+    for (at, value) in values.iter().enumerate() {
+        source += &format!("property p{at}(xs: [bool; 4]) {{ assert xs != [{value}]; }}\n");
+    }
+    ws.write("p.mb", &source);
+    ws.passes("check p.mb --all --profile default");
+    for engine in ["", " --interpreter"] {
+        let stream = ws.stream(&format!("test p.mb{engine}"));
+        let (all, failed) = stream.properties.split_first().unwrap();
+        assert_eq!(counts(all), ("exhaustive", 16, 16, None));
+        let ends = "xs: [bool; 4] from [false, false, false, false] to [true, true, true, true]";
+        assert_eq!(all.domain.as_deref(), Some(&[ends.to_string()][..]));
+        assert_eq!(failed.len(), 16);
+        for ((property, value), at) in failed.iter().zip(&values).zip(0..) {
+            assert_eq!(counts(property), ("failed", at + 1, at, Some(at + 1)));
+            let reason =
+                format!("for xs = [{value}], the assertion is false; {at} of 16 case(s) completed");
+            assert_eq!(property.reason, Some(reason));
+        }
+    }
+    let out = ws.run("test p.mb --max-cases 16");
+    let line = "ok: all (all 16 case(s) of `xs: [bool; 4]`)\n";
+    assert!(text(&out).contains(line), "{}", text(&out));
+}
+
+#[test]
+fn f3_structures_and_payloads_are_enumerated_on_both_engines() {
+    let ws = Workspace::new("enumerated_aggregates");
+    ws.write(
+        "lib.mb",
+        "pub field F = 3u256;\npub struct Row { on: [bool; 1], f: F, id: bool }\n",
+    );
+    let types = "import \"lib.mb\" as lib;
+enum Shape { Dot, Line(i8, bool), In(Option<lib::Row>) }
+struct Pair { shape: Shape, none: [u256; 0] }
+fn weight(s: Shape) -> u64 {
+    return match s {
+        Shape::Dot => 0,
+        Shape::Line(x, up) => 1 + ((x as i64 + 128) as u64) * 2 + select(up, 1, 0),
+        Shape::In(row) => 513 + match row { Option::None => 0, Option::Some(r) => 1 },
+    };
+}
+";
+    // One dot, 256 * 2 lines, no row, and 2 * 3 * 2 rows.
+    for (property, counted, shown) in [
+        (
+            "p(p: Pair) { assert weight(p.shape) < 515; }",
+            ("exhaustive", 526, 526, None),
+            None,
+        ),
+        (
+            "p(p: Pair) { assert weight(p.shape) != 0; }",
+            ("failed", 1, 0, Some(1)),
+            Some("Shape::Dot"),
+        ),
+        (
+            "p(p: Pair) { assert weight(p.shape) != 1; }",
+            ("failed", 2, 1, Some(2)),
+            Some("Shape::Line(-128, false)"),
+        ),
+        (
+            "p(p: Pair) { assert weight(p.shape) != 512; }",
+            ("failed", 513, 512, Some(513)),
+            Some("Shape::Line(127, true)"),
+        ),
+        (
+            "p(p: Pair) { assert weight(p.shape) != 513; }",
+            ("failed", 514, 513, Some(514)),
+            Some("Shape::In(Option<lib.mb::Row>::None)"),
+        ),
+        (
+            "p(p: Pair) { assert weight(p.shape) != 514; }",
+            ("failed", 515, 514, Some(515)),
+            Some(
+                "Shape::In(Option<lib.mb::Row>::Some(lib.mb::Row { on: [false], f: 0, id: false }))",
+            ),
+        ),
+    ] {
+        ws.write("p.mb", &format!("{types}property {property}\n"));
+        let (stream, result) = ws.property("");
+        assert_eq!(counts(&result), counted, "{property}: {stream:?}");
+        let last = "Option<lib.mb::Row>::Some(lib.mb::Row { on: [true], f: 2, id: true })";
+        let ends = format!(
+            "p: Pair from Pair {{ shape: Shape::Dot, none: [] }} \
+             to Pair {{ shape: Shape::In({last}), none: [] }}"
+        );
+        assert_eq!(result.domain, Some(vec![ends]));
+        if let Some(shown) = shown {
+            let first = format!("for p = Pair {{ shape: {shown}, none: [] }}, the assertion");
+            let reason = result.reason.unwrap();
+            assert!(reason.starts_with(&first), "{reason}");
+        }
+    }
+    ws.write(
+        "p.mb",
+        "property p(x: Option<bool>, on: [bool; 2]) where on[1] {
+    assert match x { Option::Some(b) => b == b, Option::None => true };
+}
+",
+    );
+    let (stream, result) = ws.property("");
+    assert!(stream.ok, "{stream:?}");
+    assert_eq!(counts(&result), ("exhaustive", 12, 6, None));
+    assert_eq!(result.excluded, 6);
+}
+
+#[test]
+fn f3_an_input_type_runs_on_every_value_or_on_none() {
+    let ws = Workspace::new("every_value");
+    for (ty, cases, ends) in [
+        (
+            "Option<bool>",
+            3,
+            "Option<bool>::None to Option<bool>::Some(true)",
+        ),
+        ("Bytes<1>", 256, r#"b"\x00" to b"\xff""#),
+        ("[u256; 0]", 1, "[] to []"),
+    ] {
+        ws.write("p.mb", &format!("property p(x: {ty}) {{ assert true; }}\n"));
+        let (stream, property) = ws.property(&format!(" --max-cases {cases}"));
+        assert!(stream.ok, "{stream:?}");
+        assert_eq!(counts(&property), ("exhaustive", cases, cases, None));
+        assert_eq!(property.domain, Some(vec![format!("x: {ty} from {ends}")]));
+    }
+    ws.write("p.mb", "property p(x: Vec<bool, 1>) { assert true; }\n");
+    let refused = ws.stream("test p.mb");
+    assert_eq!(refused.sites(), [("lower", "L0462", 1, 10)]);
+    assert!(refused.properties.is_empty(), "{refused:?}");
+    let unchecked = ws.stream("test p.mb --interpreter");
+    assert_eq!(unchecked.status("property"), "unsupported");
+    assert_eq!(counts(&unchecked.properties[0]), ("unchecked", 0, 0, None));
+}
+
+#[test]
+fn f3_a_type_with_too_many_cases_is_incomplete_and_never_sampled() {
+    let ws = Workspace::new("many_cases");
+    let types = "struct Row { a: u8, b: [u8; 3] }\nenum Held { No, One(Row) }\n";
+    for (ty, total) in [
+        ("[bool; 11]", "2048"),
+        ("[u8; 4]", "4294967296"),
+        ("Row", "4294967296"),
+        ("Held", "4294967297"),
+        ("[bool; 128]", "at least 2^128"),
+        ("[Held; 9]", "at least 2^128"),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!("{types}property p(x: {ty}) {{ assert x == x; }}\n"),
+        );
+        let (stream, property) = ws.property(" --max-cases 1000");
+        assert_eq!(counts(&property), ("incomplete", 1000, 1000, None), "{ty}");
+        let reason = format!("the case limit was reached; 1000 of {total} case(s) completed");
+        assert_eq!(property.reason, Some(reason));
+        assert_eq!(property.sampling, None);
+        assert_eq!(stream.status("property"), "incomplete");
+        assert_eq!(stream.sites(), [("property", "V0006", 3, 10)]);
+    }
 }
 
 #[test]
@@ -4136,6 +4312,30 @@ fn is(x: secret u8, y: u8) -> bool { return declassify(x == y, \"the test may te
             let bounds = ["b: bool from false to true", "x: secret u8 from 0 to 255"];
             assert_eq!(domain, bounds);
         }
+    }
+}
+
+#[test]
+fn o3_a_failure_never_shows_the_variant_of_an_enum_with_a_secret_payload() {
+    let ws = Workspace::new("secret_payload");
+    ws.write(
+        "p.mb",
+        "struct Key { k: secret bool, id: bool }
+enum Slot { Empty, Full(Key) }
+property p(id: bool, s: Slot) { assert id; }
+property q(s: Slot, id: bool) { assert !id; }
+",
+    );
+    for engine in ["", " --interpreter"] {
+        let stream = ws.stream(&format!("test p.mb{engine}"));
+        let reasons: Vec<_> = (stream.properties.iter())
+            .map(|property| property.reason.as_deref().unwrap())
+            .collect();
+        let expected = [
+            "for id = false, s = <secret>, the assertion is false; 0 of 10 case(s) completed",
+            "for s = <secret>, id = true, the assertion is false; 1 of 10 case(s) completed",
+        ];
+        assert_eq!(reasons, expected);
     }
 }
 
@@ -4203,14 +4403,15 @@ fn a_filter_that_stops_is_a_failure_and_not_an_exclusion() {
 }
 
 #[test]
-fn a_property_over_a_structure_is_never_a_pass() {
+fn a_property_over_a_structure_without_an_enumeration_is_never_a_pass() {
     let ws = Workspace::new("aggregate_property");
     ws.write(
         "p.mb",
-        "struct S { a: u8 }\nproperty p(s: [S; 2]) { assert s[0].a >= 0; }\n",
+        "type Id = distinct u8;\nstruct S { a: Id }\nproperty p(s: [S; 2]) { assert s[0].a.value >= 0; }\n",
     );
     let stream = ws.stream("test p.mb --interpreter");
     assert_eq!(counts(&stream.properties[0]), ("unchecked", 0, 0, None));
+    assert_eq!(stream.properties[0].domain, None);
     assert_eq!(stream.status("property"), "unsupported");
     let message = &stream.diagnostics[0].message;
     assert!(message.contains("inputs like `s: [S; 2]`"), "{message}");

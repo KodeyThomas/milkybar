@@ -1,11 +1,10 @@
 use std::fmt::Write;
 
-use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, Modulus};
 use crate::nested::{Nested, fold};
 use crate::pretty::bytes_str;
-use crate::types::{Label, StructDef, Type, inside_out};
+use crate::types::{FieldDef, Label, StructDef, Type, inside_out};
 use crate::u256::U256;
 use crate::value::{Items, Value};
 use crate::wide::Wide;
@@ -15,7 +14,166 @@ use crate::wide::Wide;
 pub struct Domain<'p> {
     program: &'p ir::Program,
     params: &'p [(String, Type)],
-    first: Vec<Value>,
+}
+
+#[derive(Debug, Clone)]
+struct Choice<'p> {
+    ty: &'p Type,
+    value: Value,
+    number: Integer,
+    last: Integer,
+}
+
+fn number_range(ty: &Type, program: &ir::Program) -> [Integer; 2] {
+    let below = |count: Integer| [Integer::ZERO, &count - &Integer::from(1)];
+    match ty {
+        Type::Bool => below(2.into()),
+        Type::Field(id) => below(program.fields[*id].modulus()),
+        Type::Struct(id) => below((program.structs[*id].variants.len() as u64).into()),
+        &Type::Wide(int) => [int.min(), int.max()],
+        _ => {
+            let int = ty.int().expect("a scalar");
+            [int.min(), int.max()].map(|end| int.value(end))
+        }
+    }
+}
+
+fn scalar_from_number(ty: &Type, program: &ir::Program, number: &Integer) -> Value {
+    let words = match ty {
+        Type::Bool => return Value::Bool(!number.is_zero()),
+        Type::Wide(int) => Some(int.words()),
+        Type::Field(id) => Some(&program.fields[*id])
+            .filter(|field| field.is_wide())
+            .map(FieldDef::words),
+        _ => None,
+    };
+    if let Some(words) = words {
+        let value = number.clone();
+        return Value::Wide(Wide { value, words });
+    }
+    let word = match ty.int() {
+        Some(int) => int.word(number),
+        None => number.to_u256(),
+    };
+    Value::Int(word.expect("a number of the type"))
+}
+
+enum Part<'a> {
+    Chosen(&'a Type),
+    Zero(&'a Type),
+    Index(Value),
+}
+
+fn build_value<'a>(
+    ty: &'a Type,
+    program: &'a ir::Program,
+    mut choose: impl FnMut(&'a Type) -> Value,
+) -> Value {
+    let whole: [fn(Items) -> Value; 2] = [Value::Array, Value::Struct];
+    let open = |part| {
+        let (ty, is_chosen) = match part {
+            Part::Index(index) => return Nested::Leaf(index),
+            Part::Chosen(ty) => (ty, true),
+            Part::Zero(ty) => (ty, false),
+        };
+        let part = if is_chosen { Part::Chosen } else { Part::Zero };
+        match ty {
+            Type::Array(elem, len) => {
+                Nested::Node(whole[0], (0..*len).map(|_| part(elem)).collect())
+            }
+            Type::Struct(id) => {
+                let def = &program.structs[*id];
+                let fields = def.fields.iter().map(|(_, ty)| ty);
+                if !is_chosen || !def.is_enum() {
+                    return Nested::Node(whole[1], fields.map(part).collect());
+                }
+                let index = choose(ty);
+                let Value::Int(variant) = index else {
+                    unreachable!("the index of a variant is a word")
+                };
+                let payload = &def.variants[variant.as_u64() as usize].fields;
+                let mut parts = vec![Part::Index(index)];
+                parts.extend(fields.enumerate().skip(1).map(|(at, ty)| {
+                    if payload.contains(&at) {
+                        Part::Chosen(ty)
+                    } else {
+                        Part::Zero(ty)
+                    }
+                }));
+                Nested::Node(whole[1], parts)
+            }
+            _ if is_chosen => Nested::Leaf(choose(ty)),
+            _ => Nested::Leaf(scalar_from_number(ty, program, &Integer::ZERO)),
+        }
+    };
+    fold(Part::Chosen(ty), open, |whole, items| whole(items.into()))
+}
+
+fn value_from_choices<'p>(
+    ty: &'p Type,
+    program: &'p ir::Program,
+    choices: &mut Vec<Choice<'p>>,
+) -> Value {
+    let mut made = 0;
+    build_value(ty, program, |ty| {
+        if made == choices.len() {
+            let [number, last] = number_range(ty, program);
+            choices.push(Choice {
+                ty,
+                value: scalar_from_number(ty, program, &number),
+                number,
+                last,
+            });
+        }
+        made += 1;
+        choices[made - 1].value.clone()
+    })
+}
+
+fn advance_choices(choices: &mut Vec<Choice>, program: &ir::Program) -> bool {
+    while let Some(choice) = choices.last_mut() {
+        if choice.number < choice.last {
+            choice.number = &choice.number + &1.into();
+            choice.value = scalar_from_number(choice.ty, program, &choice.number);
+            return true;
+        }
+        choices.pop();
+    }
+    false
+}
+
+fn innermost_and_lengths(ty: &Type) -> (&Type, Vec<u64>) {
+    let mut lens = Vec::new();
+    let mut elem = ty;
+    while let Type::Array(inner, len) = elem {
+        lens.push(*len);
+        elem = inner;
+    }
+    (elem, lens)
+}
+
+fn count_tuples(
+    fields: &[(String, Type)],
+    program: &ir::Program,
+    structs: &[Option<u128>],
+) -> Option<u128> {
+    let mut counts = fields.iter().map(|(_, ty)| {
+        let (elem, lens) = innermost_and_lengths(ty);
+        let one = match elem {
+            Type::Struct(id) => structs[*id],
+            Type::Array(..) | Type::Bytes | Type::Unit | Type::Param(_) => None,
+            scalar => {
+                let [first, last] = number_range(scalar, program);
+                let count = &(&last - &first) + &1.into();
+                count.to_u256().and_then(U256::to_u128)
+            }
+        };
+        lens.into_iter().rev().fold(one, |count, len| match len {
+            0 => Some(1),
+            _ => count?.checked_pow(len.try_into().ok()?),
+        })
+    });
+    counts.try_fold(1u128, |product, count| product.checked_mul(count?))
 }
 
 /// The number of values of an enum whose variants have no payload.
@@ -73,66 +231,46 @@ pub enum End<E> {
 }
 
 impl<'p> Domain<'p> {
-    /// Fails with the first parameter whose type has no enumeration.
+    /// Fails with the first parameter whose type has no enumeration or is too large to make.
     pub fn new(
         program: &'p ir::Program,
         params: &'p [(String, Type)],
     ) -> Result<Self, &'p (String, Type)> {
-        let first = |param: &'p (String, Type)| match param.1 {
-            Type::Bool => Ok(Value::Bool(false)),
-            Type::Field(id) => {
-                let field = &program.fields[id];
-                Ok(match field.modulus {
-                    Modulus::Word(_) => Value::Int(U256::ZERO),
-                    Modulus::Wide { .. } => Value::Wide(Wide {
-                        value: Integer::from(0),
-                        words: field.words(),
-                    }),
-                })
-            }
-            Type::Wide(int) => Ok(Value::Wide(Wide {
-                value: int.min(),
-                words: int.words(),
-            })),
-            _ if alternatives(&param.1, &program.structs).is_some() => Ok(alternative(U256::ZERO)),
-            _ => (param.1.int()).map_or(Err(param), |int| Ok(Value::Int(int.min()))),
-        };
-        Ok(Self {
-            program,
-            params,
-            first: params.iter().map(first).collect::<Result<_, _>>()?,
-        })
+        first_refused(program, params, true).map_or(Ok(Self { program, params }), Err)
     }
 
     /// The number of input tuples, if it is below 2^128.
     pub fn size(&self) -> Option<u128> {
-        self.params.iter().try_fold(1u128, |size, (_, ty)| {
-            size.checked_mul(match (alternatives(ty, &self.program.structs), ty) {
-                (Some(count), _) => count as u128,
-                (None, Type::Wide(_)) => return None,
-                (None, Type::Field(id)) => {
-                    let modulus = self.program.fields[*id].modulus();
-                    modulus.to_u256()?.to_u128()?
-                }
-                (None, _) => 1u128.checked_shl(ty.int().map_or(1, IntType::width))?,
-            })
-        })
+        let structs = &self.program.structs;
+        let mut counts = vec![None; structs.len()];
+        for id in inside_out(structs) {
+            let def = &structs[id];
+            counts[id] = if def.is_enum() {
+                let mut variants = def.variants.iter();
+                variants.try_fold(0u128, |sum, variant| {
+                    let payload = &def.fields[variant.fields.clone()];
+                    sum.checked_add(count_tuples(payload, self.program, &counts)?)
+                })
+            } else {
+                count_tuples(&def.fields, self.program, &counts)
+            };
+        }
+        count_tuples(self.params, self.program, &counts)
     }
 
-    /// The first and the last value of each input, in declaration order.
+    /// The first and the last value of each input, in declaration order. No label hides a part of
+    /// them, since they follow from the type.
     pub fn bounds(&self) -> impl Iterator<Item = [String; 2]> {
-        self.params.iter().map(|(_, ty)| match (ty, ty.int()) {
-            (_, Some(int)) => [int.min(), int.max()].map(|end| int.value(end).to_string()),
-            (Type::Field(id), _) => {
-                let modulus = self.program.fields[*id].modulus();
-                [Integer::from(0), &modulus - &Integer::from(1)].map(|end| end.to_string())
-            }
-            (Type::Struct(id), _) => {
-                let def = &self.program.structs[*id];
-                [0, def.variants.len() - 1]
-                    .map(|end| format!("{}::{}", def.name, def.variants[end].name))
-            }
-            _ => [false, true].map(|end| end.to_string()),
+        let program = self.program;
+        self.params.iter().map(|(_, ty)| {
+            [0, 1].map(|end| {
+                let value = build_value(ty, program, |ty| {
+                    scalar_from_number(ty, program, &number_range(ty, program)[end])
+                });
+                let mut out = String::new();
+                show(&mut out, None, ty, &program.structs, &value, None);
+                out
+            })
         })
     }
 
@@ -142,7 +280,10 @@ impl<'p> Domain<'p> {
         max_cases: u64,
         mut run: impl FnMut(&[Value]) -> Result<Case, E>,
     ) -> Coverage<E> {
-        let mut input = self.first.clone();
+        let mut choices = vec![Vec::new(); self.params.len()];
+        let mut input: Vec<_> = (self.params.iter().zip(&mut choices))
+            .map(|((_, ty), choices)| value_from_choices(ty, self.program, choices))
+            .collect();
         let (mut attempted, mut excluded, mut completed) = (0, 0, 0);
         let end = loop {
             if attempted == max_cases {
@@ -154,7 +295,7 @@ impl<'p> Domain<'p> {
                 Ok(Case::Excluded) => excluded += 1,
                 Err(error) => break End::Stopped { input, error },
             }
-            if !self.advance(&mut input) {
+            if !self.advance(&mut choices, &mut input) {
                 break if completed == 0 {
                     End::Empty
                 } else {
@@ -170,14 +311,34 @@ impl<'p> Domain<'p> {
         }
     }
 
-    fn advance(&self, input: &mut [Value]) -> bool {
-        (input.iter_mut().zip(self.params).rev())
-            .any(|(value, (_, ty))| advance(value, ty, self.program))
+    fn advance(&self, choices: &mut [Vec<Choice<'p>>], input: &mut [Value]) -> bool {
+        let params = self.params.iter().zip(choices).zip(input);
+        params.rev().any(|(((_, ty), choices), value)| {
+            let has_next = advance_choices(choices, self.program);
+            *value = value_from_choices(ty, self.program, choices);
+            has_next
+        })
     }
 }
 
+fn holding_secrets(structs: &[StructDef]) -> Vec<bool> {
+    let mut holding = vec![false; structs.len()];
+    for id in inside_out(structs) {
+        let def = &structs[id];
+        let mut fields = def.fields.iter();
+        holding[id] = def.labels.contains(&Some(Label::Secret))
+            || fields.any(|(_, ty)| holds_secret(ty, &holding));
+    }
+    holding
+}
+
+fn holds_secret(ty: &Type, holding: &[bool]) -> bool {
+    matches!(ty.innermost(), Type::Struct(id) if holding[*id])
+}
+
 /// Names each input with its value, as in `x = 11, b = true`, or with `<secret>` in place of
-/// every value labelled `secret`.
+/// every value labelled `secret`. This covers an enum with a secret in a payload, since its
+/// variant has the same label (E10).
 pub fn describe(
     params: &[(String, Type)],
     labels: &[Option<Label>],
@@ -185,12 +346,13 @@ pub fn describe(
     input: &[Value],
 ) -> String {
     let labels = labels.iter().copied().chain(std::iter::repeat(None));
+    let holding = holding_secrets(structs);
     let mut out = String::new();
     for (at, (((name, ty), value), label)) in params.iter().zip(input).zip(labels).enumerate() {
         out.push_str(if at > 0 { ", " } else { "" });
         out.push_str(name);
         out.push_str(" = ");
-        show(&mut out, label, ty, structs, value);
+        show(&mut out, label, ty, structs, value, Some(&holding));
     }
     out
 }
@@ -200,12 +362,25 @@ enum Shown<'a> {
     Value(Option<Label>, &'a Type, &'a Value),
 }
 
-fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef], value: &Value) {
+fn show(
+    out: &mut String,
+    label: Option<Label>,
+    ty: &Type,
+    structs: &[StructDef],
+    value: &Value,
+    hidden: Option<&[bool]>,
+) {
+    let is_hidden = |label, ty: &Type| {
+        hidden.is_some_and(|holding| {
+            let has_one_label = matches!(ty, Type::Struct(id) if structs[*id].has_one_label());
+            label == Some(Label::Secret) || has_one_label && holds_secret(ty, holding)
+        })
+    };
     let mut open = vec![Shown::Value(label, ty, value)];
     while let Some(next) = open.pop() {
         match next {
             Shown::Text(text) => out.push_str(text),
-            Shown::Value(Some(Label::Secret), ..) => out.push_str("<secret>"),
+            Shown::Value(label, ty, _) if is_hidden(label, ty) => out.push_str("<secret>"),
             Shown::Value(_, ty, value) => {
                 let mut parts = show_whole(out, ty, structs, value);
                 parts.reverse();
@@ -308,14 +483,7 @@ impl<'p> Sampler<'p> {
         program: &'p ir::Program,
         params: &'p [(String, Type)],
     ) -> Result<Self, &'p (String, Type)> {
-        let mut words = vec![None; program.structs.len()];
-        for id in inside_out(&program.structs) {
-            words[id] = struct_words(id, program, &words);
-        }
-        let refused = params
-            .iter()
-            .find(|(_, ty)| sampled_words(ty, program, &words).is_none());
-        refused.map_or(Ok(Self { program, params }), Err)
+        first_refused(program, params, false).map_or(Ok(Self { program, params }), Err)
     }
 
     /// Attempts `requested` tuples made from the bytes that `fill` gives, until one fails.
@@ -411,14 +579,21 @@ impl<'p> Sampler<'p> {
     }
 }
 
-/// `structs` are the words of the structures that `ty` holds.
-fn sampled_words(ty: &Type, program: &ir::Program, structs: &[Option<u64>]) -> Option<u64> {
-    let mut lens = Vec::new();
-    let mut elem = ty;
-    while let Type::Array(inner, len) = elem {
-        lens.push(*len);
-        elem = inner;
+fn first_refused<'p>(
+    program: &ir::Program,
+    params: &'p [(String, Type)],
+    takes_payloads: bool,
+) -> Option<&'p (String, Type)> {
+    let mut words = vec![None; program.structs.len()];
+    for id in inside_out(&program.structs) {
+        words[id] = struct_words(id, program, &words, takes_payloads);
     }
+    let mut params = params.iter();
+    params.find(|(_, ty)| input_words(ty, program, &words).is_none())
+}
+
+fn input_words(ty: &Type, program: &ir::Program, structs: &[Option<u64>]) -> Option<u64> {
+    let (elem, lens) = innermost_and_lengths(ty);
     let words = match elem {
         Type::U(_) | Type::I(_) | Type::Bool => 1,
         Type::Wide(int) => int.words(),
@@ -432,16 +607,22 @@ fn sampled_words(ty: &Type, program: &ir::Program, structs: &[Option<u64>]) -> O
     })
 }
 
-fn struct_words(id: usize, program: &ir::Program, structs: &[Option<u64>]) -> Option<u64> {
+fn struct_words(
+    id: usize,
+    program: &ir::Program,
+    structs: &[Option<u64>],
+    takes_payloads: bool,
+) -> Option<u64> {
     let def = &program.structs[id];
     if alternatives(&Type::Struct(id), &program.structs).is_some() {
         return Some(2);
     }
-    if def.is_checked() || def.distinct || def.opaque || def.has_one_label() {
+    let has_payload = def.is_enum() && !takes_payloads;
+    if has_payload || def.is_checked() || def.distinct || def.opaque || def.vector().is_some() {
         return None;
     }
     def.fields.iter().try_fold(1, |sum, (_, ty)| {
-        Some(sum + sampled_words(ty, program, structs)?).filter(|sum| *sum <= MAX_INPUT_WORDS)
+        Some(sum + input_words(ty, program, structs)?).filter(|sum| *sum <= MAX_INPUT_WORDS)
     })
 }
 
@@ -474,57 +655,5 @@ fn draw_wide(last: &Integer, fill: &mut impl FnMut(&mut [u8])) -> Integer {
         if index <= *last {
             return index;
         }
-    }
-}
-
-fn advance_field(value: &mut Value, modulus: &Modulus) -> bool {
-    match (value, modulus) {
-        (Value::Int(x), Modulus::Word(word)) => {
-            let next = x.wrapping_add(U256::ONE);
-            let is_last = next == word.m;
-            *x = if is_last { U256::ZERO } else { next };
-            !is_last
-        }
-        (Value::Wide(x), Modulus::Wide { m, .. }) => {
-            let next = &x.value + &Integer::from(1);
-            let is_last = next == *m;
-            x.value = if is_last { Integer::from(0) } else { next };
-            !is_last
-        }
-        _ => false,
-    }
-}
-
-fn advance(value: &mut Value, ty: &Type, program: &ir::Program) -> bool {
-    if let Type::Field(id) = ty {
-        return advance_field(value, &program.fields[*id].modulus);
-    }
-    if let (Value::Wide(x), &Type::Wide(int)) = (&mut *value, ty) {
-        let next = &x.value + &Integer::from(1);
-        let is_last = !int.contains(&next);
-        x.value = if is_last { int.min() } else { next };
-        return !is_last;
-    }
-    match (value, ty.int()) {
-        (Value::Struct(fields), _) => {
-            let (Some(Value::Int(tag)), Some(count)) =
-                (fields.first_mut(), alternatives(ty, &program.structs))
-            else {
-                return false;
-            };
-            let next = tag.wrapping_add(U256::ONE);
-            let ends = next == U256::from_u64(count as u64);
-            *tag = if ends { U256::ZERO } else { next };
-            !ends
-        }
-        (Value::Bool(b), _) => {
-            *b = !*b;
-            *b
-        }
-        (Value::Int(x), Some(int)) => {
-            *x = int.wrap(x.wrapping_add(U256::ONE));
-            *x != int.min()
-        }
-        _ => false,
     }
 }

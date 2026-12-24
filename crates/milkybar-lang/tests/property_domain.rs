@@ -222,12 +222,264 @@ fn f(ring: Ring) -> bool { return true; }",
     assert_eq!(shown(Some(Label::Secret)), "ring = <secret>");
 }
 
+fn domain(source: &str) -> (Vec<String>, Vec<[String; 2]>, Option<u128>, End<()>) {
+    let program = compile(source).unwrap();
+    let params = &program.function("p").unwrap().params;
+    let domain = Domain::new(&program, params).unwrap();
+    let mut seen = Vec::new();
+    let run = domain.enumerate(1_000, |input| {
+        seen.push(describe(params, &[], &program.structs, input));
+        Ok(Case::Completed)
+    });
+    (seen, domain.bounds().collect(), domain.size(), run.end)
+}
+
+fn assert_domain(source: &str, expected: &[&str], ends: [&str; 2]) {
+    let (seen, bounds, size, end) = domain(source);
+    assert_eq!(seen, expected, "{source}");
+    assert_eq!(bounds, [ends], "{source}");
+    assert_eq!(size, Some(seen.len() as u128), "{source}");
+    assert_eq!(end, End::Exhaustive, "{source}");
+}
+
+#[test]
+fn f3_an_array_and_a_structure_run_with_the_last_component_fastest() {
+    let bits: Vec<_> = (0..16u32)
+        .map(|x| {
+            [8, 4, 2, 1]
+                .map(|bit| (x & bit != 0).to_string())
+                .join(", ")
+        })
+        .map(|bits| format!("xs = [{bits}]"))
+        .collect();
+    assert_domain(
+        "fn p(xs: [bool; 4]) {}",
+        &bits.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["[false, false, false, false]", "[true, true, true, true]"],
+    );
+    assert_domain(
+        "field F = 3u256; enum Side { L, R }
+struct Leaf { side: Side, x: F }
+struct Tree { on: bool, leaf: Leaf }
+fn p(t: Tree) {}",
+        &[
+            "t = Tree { on: false, leaf: Leaf { side: Side::L, x: 0 } }",
+            "t = Tree { on: false, leaf: Leaf { side: Side::L, x: 1 } }",
+            "t = Tree { on: false, leaf: Leaf { side: Side::L, x: 2 } }",
+            "t = Tree { on: false, leaf: Leaf { side: Side::R, x: 0 } }",
+            "t = Tree { on: false, leaf: Leaf { side: Side::R, x: 1 } }",
+            "t = Tree { on: false, leaf: Leaf { side: Side::R, x: 2 } }",
+            "t = Tree { on: true, leaf: Leaf { side: Side::L, x: 0 } }",
+            "t = Tree { on: true, leaf: Leaf { side: Side::L, x: 1 } }",
+            "t = Tree { on: true, leaf: Leaf { side: Side::L, x: 2 } }",
+            "t = Tree { on: true, leaf: Leaf { side: Side::R, x: 0 } }",
+            "t = Tree { on: true, leaf: Leaf { side: Side::R, x: 1 } }",
+            "t = Tree { on: true, leaf: Leaf { side: Side::R, x: 2 } }",
+        ],
+        [
+            "Tree { on: false, leaf: Leaf { side: Side::L, x: 0 } }",
+            "Tree { on: true, leaf: Leaf { side: Side::R, x: 2 } }",
+        ],
+    );
+    assert_domain(
+        "struct Two { a: bool, b: bool } fn p(xs: [Two; 1]) {}",
+        &[
+            "xs = [Two { a: false, b: false }]",
+            "xs = [Two { a: false, b: true }]",
+            "xs = [Two { a: true, b: false }]",
+            "xs = [Two { a: true, b: true }]",
+        ],
+        ["[Two { a: false, b: false }]", "[Two { a: true, b: true }]"],
+    );
+}
+
+#[test]
+fn f3_an_enum_runs_in_the_order_of_its_alternatives_and_then_of_the_payload() {
+    let source = "enum Shape { Dot, Line(bool, bool), Tall(i8) } fn p(s: Shape) {}";
+    let lines = [
+        "s = Shape::Dot",
+        "s = Shape::Line(false, false)",
+        "s = Shape::Line(false, true)",
+        "s = Shape::Line(true, false)",
+        "s = Shape::Line(true, true)",
+    ];
+    let tall = (-128..128).map(|x| format!("s = Shape::Tall({x})"));
+    let expected: Vec<_> = lines.map(String::from).into_iter().chain(tall).collect();
+    assert_domain(
+        source,
+        &expected.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["Shape::Dot", "Shape::Tall(127)"],
+    );
+
+    let program = compile(source).unwrap();
+    let domain = Domain::new(&program, &program.funcs[0].params).unwrap();
+    let mut seen = Vec::new();
+    let run = domain.enumerate(6, |input| {
+        seen.push(input[0].clone());
+        Ok::<_, ()>(Case::Completed)
+    });
+    assert_eq!(run.end, End::CaseLimit);
+    let int = |x| Value::Int(U256::from_u64(x));
+    let shape =
+        |index, a, b, x| Value::Struct(vec![int(index), Value::Bool(a), Value::Bool(b), x].into());
+    let least = Value::Int(U256::from_u64(128).wrapping_neg());
+    assert_eq!(seen[0], shape(0, false, false, int(0)));
+    assert_eq!(seen[4], shape(1, true, true, int(0)));
+    assert_eq!(seen[5], shape(2, false, false, least));
+}
+
+#[test]
+fn f3_a_payload_can_hold_what_an_input_can() {
+    assert_domain(
+        "enum Held { No, One([bool; 1]) } enum Outer { In(Held), Out }
+struct Pair { left: Outer, right: bool }
+fn p(p: Pair) {}",
+        &[
+            "p = Pair { left: Outer::In(Held::No), right: false }",
+            "p = Pair { left: Outer::In(Held::No), right: true }",
+            "p = Pair { left: Outer::In(Held::One([false])), right: false }",
+            "p = Pair { left: Outer::In(Held::One([false])), right: true }",
+            "p = Pair { left: Outer::In(Held::One([true])), right: false }",
+            "p = Pair { left: Outer::In(Held::One([true])), right: true }",
+            "p = Pair { left: Outer::Out, right: false }",
+            "p = Pair { left: Outer::Out, right: true }",
+        ],
+        [
+            "Pair { left: Outer::In(Held::No), right: false }",
+            "Pair { left: Outer::Out, right: true }",
+        ],
+    );
+}
+
+#[test]
+fn f3_an_empty_array_has_one_value() {
+    assert_domain("fn p(xs: [u256; 0]) {}", &["xs = []"], ["[]", "[]"]);
+    assert_domain(
+        "fn p(xs: [[bool; 0]; 2]) {}",
+        &["xs = [[], []]"],
+        ["[[], []]"; 2],
+    );
+    let (seen, bounds, size, end) = domain("fn p(a: bool, xs: [u8; 0], b: bool) {}");
+    assert_eq!(
+        seen[1..3],
+        [
+            "a = false, xs = [], b = true",
+            "a = true, xs = [], b = false"
+        ]
+    );
+    assert_eq!((bounds.len(), size, end), (3, Some(4), End::Exhaustive));
+}
+
+#[test]
+fn f3_protocol_bytes_run_as_an_array_of_bytes() {
+    let (seen, bounds, size, end) = domain("fn p(b: Bytes<1>, last: bool) {}");
+    assert_eq!(seen[0], r#"b = b"\x00", last = false"#);
+    assert_eq!(seen[1], r#"b = b"\x00", last = true"#);
+    assert_eq!(seen[2], r#"b = b"\x01", last = false"#);
+    assert_eq!(seen[511], r#"b = b"\xff", last = true"#);
+    assert_eq!(bounds[0], [r#"b"\x00""#, r#"b"\xff""#]);
+    assert_eq!((size, end), (Some(512), End::Exhaustive));
+    let program = compile("fn p(b: Bytes<2>) {}").unwrap();
+    let two = Domain::new(&program, &program.funcs[0].params).unwrap();
+    assert_eq!(two.size(), Some(1 << 16));
+}
+
+#[test]
+fn f3_the_size_of_a_domain_is_counted_before_it_runs() {
+    for (ty, size) in [
+        ("[u16; 2]", Some(1 << 32)),
+        ("[u8; 15]", Some(1 << 120)),
+        ("[u8; 16]", None),
+        ("[[bool; 127]; 1]", Some(1 << 127)),
+        ("[[bool; 64]; 2]", None),
+        ("[u256; 0]", Some(1)),
+        ("[[u256; 0]; 60000]", Some(1)),
+        ("[bool; 65535]", None),
+        ("Half", Some(1 << 127)),
+        ("Full", None),
+        ("Row", Some((1 << 64) * 17)),
+    ] {
+        let source = format!(
+            "field F = 17u256;
+enum Half {{ A([bool; 126]), B([bool; 126]) }}
+enum Full {{ A([bool; 127]), B([bool; 127]) }}
+struct Row {{ x: u64, f: F, none: [Half; 0] }}
+fn p(x: {ty}) {{}}"
+        );
+        let program = compile(&source).unwrap();
+        let domain = Domain::new(&program, &program.funcs[0].params).unwrap();
+        assert_eq!(domain.size(), size, "{ty}");
+        let run = domain.enumerate(2, |_| Ok::<_, ()>(Case::Completed));
+        let end = if size == Some(1) {
+            End::Exhaustive
+        } else {
+            End::CaseLimit
+        };
+        assert_eq!(run.end, end, "{ty}");
+    }
+}
+
+#[test]
+fn the_bounds_of_a_secret_part_are_shown_and_its_value_is_not() {
+    let source = "struct Key { k: secret bool, id: bool } fn p(k: Key) {}";
+    let (seen, bounds, size, _) = domain(source);
+    let ends = ["Key { k: false, id: false }", "Key { k: true, id: true }"];
+    assert_eq!((bounds, size), (vec![ends.map(String::from)], Some(4)));
+    assert_eq!(seen[3], "k = Key { k: <secret>, id: true }");
+}
+
+#[test]
+fn e10_an_enum_with_a_secret_payload_hides_its_variant() {
+    let types = "struct Key { k: secret bool, id: bool }
+enum Slot { Empty, Full([Key; 1]) } enum Side { L, R(bool) }
+struct Pair { slot: Slot, side: Side, id: bool }";
+    let (seen, bounds, size, _) = domain(&format!("{types} fn p(p: Pair) {{}}"));
+    assert_eq!(size, Some(5 * 3 * 2));
+    let shown = |side, id| format!("p = Pair {{ slot: <secret>, side: {side}, id: {id} }}");
+    for slot in seen.chunks(6) {
+        assert_eq!(slot[0], shown("Side::L", false));
+        assert_eq!(slot[5], shown("Side::R(true)", true));
+    }
+    let ends = [
+        "Pair { slot: Slot::Empty, side: Side::L, id: false }",
+        "Pair { slot: Slot::Full([Key { k: true, id: true }]), side: Side::R(true), id: true }",
+    ];
+    assert_eq!(bounds, [ends]);
+    let (seen, ..) = domain(&format!("{types} fn p(s: [Option<Slot>; 1]) {{}}"));
+    assert!(seen.iter().all(|shown| shown == "s = [<secret>]"));
+}
+
 #[test]
 fn a_type_without_an_enumeration_is_refused() {
     let program = compile(FIELDS).unwrap();
-    for ty in [Type::Bytes, Type::array(SMALL, 2)] {
+    for ty in [Type::Bytes, Type::Unit, Type::array(Type::Bytes, 2)] {
         let params = params(&[SMALL, ty]);
         assert_eq!(Domain::new(&program, &params).unwrap_err(), &params[1]);
+    }
+    for ty in [
+        "Id",
+        "[Id; 1]",
+        "Order",
+        "Maybe",
+        "Key",
+        "[Key; 1]",
+        "Option<Key>",
+        "Vec<bool, 1>",
+        "Option<Vec<bool, 1>>",
+        "Checked<u8>",
+        "[bool; 65537]",
+        "[[bool; 0]; 65537]",
+        "[u256; 0], y: Id",
+    ] {
+        let source = format!(
+            "type Id = distinct bool; opaque struct Key {{ v: bool }}
+struct Order {{ id: Id }} enum Maybe {{ No, Yes(Id) }}
+fn p(x: {ty}) {{}}"
+        );
+        let program = compile(&source).unwrap();
+        let params = &program.funcs[0].params;
+        let refused = Domain::new(&program, params).unwrap_err();
+        assert_eq!(refused, params.last().unwrap(), "{ty}");
     }
 }
 

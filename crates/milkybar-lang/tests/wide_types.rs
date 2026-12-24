@@ -7,7 +7,7 @@ mod frontends;
 use std::fmt::Write;
 
 use frontends::compile;
-use milkybar_lang::property::Sampler;
+use milkybar_lang::property::{Domain, Sampler};
 use milkybar_lang::{Diagnostic, codes, secrecy};
 
 const POSSIBLE: &str =
@@ -274,14 +274,16 @@ fn caller(s: S64, h: H, k: u8) -> u8 {{ return reads({args}); }}"
 }
 
 #[test]
-fn a_sampler_draws_empty_arrays_of_a_wide_type_and_refuses_the_type() {
+fn a_property_takes_empty_arrays_of_a_wide_type_and_refuses_the_type() {
     let source = doubling(64, "x: u8", ("[", "; 0]")) + "fn f(s: S64) -> S64 { return s; }";
     let program = compile(&source).unwrap();
     let params = &program.function("f").unwrap().params;
     assert!(Sampler::new(&program, params).is_ok());
+    assert_eq!(Domain::new(&program, params).unwrap().size(), Some(1));
 
     let source = doubling(64, "x: u8", ONE) + "fn f(s: S64) -> S64 { return s; }";
     let program = compile(&source).unwrap();
     let params = &program.function("f").unwrap().params;
     assert!(Sampler::new(&program, params).is_err());
+    assert!(Domain::new(&program, params).is_err());
 }

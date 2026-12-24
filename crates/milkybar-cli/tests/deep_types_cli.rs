@@ -75,3 +75,9 @@ fn a_property_draws_a_deep_value_for_both_engines() {
     ];
     passes("deep_property.mb", &source, samples);
 }
+
+#[test]
+fn a_property_covers_a_deep_type_on_both_engines() {
+    let source = structures(2_000, "") + "property p(a: S2000) { let b = a; assert a == b; }\n";
+    passes("deep_domain.mb", &source, COMMANDS);
+}
