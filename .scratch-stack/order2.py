@@ -86,6 +86,11 @@ TRANSLATED |= {
 }
 SIGNED = {"sign": 'let q = Q.sign(sk, "m", @K, @K);', "verify": 'let y = Q.sign(sk, "m", k, k); assert Q.verify(vk, "m", @K, @K, y);', "sign and verify": 'let y = Q.sign(sk, "m", @K); let q = Q.verify(vk, "m", @K, y);'}
 
+CALLS = {"U": "dbl(w)", "S": "tw(s)", "P": "tp(p)", "K": "pick(k, k)", "B": "(trap(w) == x)"}
+GROUPED = re.compile(r"\b(s|z|p|G|tw|tp|Scalar|inv|hash_scalar)\b")
+# Only a program that names a value of a group loads one, since its library takes a second to analyse.
+PARTS = [" group G = Ristretto255;", "        fn tw(v: Scalar) -> Scalar { let u = v + v; return u; }\n", "        fn tp(v: Point) -> Point { let u = v + v; return u; }\n", " let p = s * G;", " let s = random(Scalar); let z = random(Scalar);", " state public s: Scalar = 2; state public z: Scalar = 3;"]
+OTHERS = PARTS[-2:]
 def fill(form, chosen):
     """The text of the form, and where each chosen place is in it."""
     out, at, k = "", {}, 0
@@ -109,10 +114,13 @@ def programs():
         for name, form in forms.items():
             kinds = slots(form)
             for i, j in itertools.combinations(range(len(kinds)), 2):
-                pairs = list(itertools.product(EFFECTS[kinds[i]], EFFECTS[kinds[j]])); pairs = rng.sample(pairs, min({"translated": 14, "handled": 5, "signed": 9}[kind], len(pairs))); sample = range(3 if kind == "translated" else 1)
+                pairs = list(itertools.product(EFFECTS[kinds[i]], EFFECTS[kinds[j]])); calls = (CALLS.get(kinds[i], EFFECTS[kinds[i]][-1]), CALLS.get(kinds[j], EFFECTS[kinds[j]][-1])); pairs.remove(calls)
+                pairs = [calls] + rng.sample(pairs, min({"translated": 14, "handled": 5, "signed": 9}[kind] - 1, len(pairs))); sample = range(2)
                 for n, (a, b) in enumerate(pairs):
                     text, _ = fill(form, lambda k, kind: {i: a, j: b}.get(k, EFFECTS[kind][0]))
                     role = (HANDLER if kind == "handled" else ROLE).replace("SIG", SIG if kind == "signed" else "").replace("KEYS", KEYS if kind == "signed" else "")
+                    if kind != "signed" and not GROUPED.search(text):
+                        for part in PARTS: assert part in role or part in OTHERS, part; role = role.replace(part, "")
                     yield kind, name, role.replace("@", text), None, n in sample
 
 def once(binary, args, path, env=()):
@@ -139,7 +147,7 @@ def sites(result): return [((d["site"]["line"], d["site"]["column"]), d["code"])
 def steps(log): return collections.Counter((l.split(b" ")[0].decode(), l.split(b"(")[1].split(b")")[0].decode()) for l in log.splitlines() if l.startswith(b"@"))
 
 def case(c):
-    if time.time() - STARTED > 40 * 60: return None
+    if time.time() - STARTED > 70 * 60: return None
     kind, name, text, where, is_sample = c
     path = place(); open(path, "w").write(text)
     commands = COMMANDS[kind][:4 if is_sample else 3]
@@ -151,6 +159,10 @@ def case(c):
     if is_sample:
         for swap in SWAPS[kind]:
             env = {"SWAP": swap}
+            if swap.startswith("engine"):
+                env["ENGINE_ONLY"] = "1"; (_, out, _, _), (_, logged, visits, _) = (once(NEWT, ["plan", "FILE"], path, {**env, **e}) for e in ({}, {"TRACE": "1"}))
+                found[swap] = (not old[1][1].startswith(out), not (log[0][1].startswith(logged) and log[0][2].startswith(visits)))
+                continue
             shown = [once(NEWT, a, path, env) for a in COMMANDS[kind][:3]] != old[:3]
             found[swap] = (shown, [once(NEWT, a, path, {**env, "TRACE": "1"}) for a in LOGGED[kind]] != log)
     first = None
@@ -206,7 +218,7 @@ def tracked():
         for path, out in pool.map(one, files):
             for same, s in out: visits += s
             if not all(same for same, _ in out): bad.append(path)
-    print("tracked programs:", len(files), "visits:", {part: sum(n for (p, _), n in visits.items() if p == part) for part in ("@check", "@engine", "@direct")}, "kinds:", {part: sorted(int(k) for (p, k) in visits if p == part) for part in ("@check", "@engine", "@direct")})
+    print("tracked programs:", len(files), "with ed25519.mb and secp256k1.mb:", {"lib/lang/ed25519.mb", "lib/lang/secp256k1.mb"} <= set(files), "visits:", {part: sum(n for (p, _), n in visits.items() if p == part) for part in ("@check", "@engine", "@direct")}, "kinds:", {part: sorted(int(k) for (p, k) in visits if p == part) for part in ("@check", "@engine", "@direct")})
     print("tracked programs with a difference:", len(bad), bad[:10])
 
 if "--list" in sys.argv:

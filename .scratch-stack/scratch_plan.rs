@@ -27,6 +27,14 @@ fn main() {
         Err(rejected) => println!("rejected: {:#?}", rejected.diagnostics),
         Ok(program) => {
             println!("{program}");
+            if let Some(plan) = program.plan() {
+                println!("{:#?}", plan.engine_input);
+                println!("{:#?}", plan.unrepresented);
+                println!("{:#?} {:#?}", plan.leaks, plan.warnings);
+            }
+            if std::env::var_os("ENGINE_ONLY").is_some() {
+                return;
+            }
             match program.direct() {
                 Ok(direct) => {
                     if let Some(direct) = direct {
@@ -43,12 +51,6 @@ fn main() {
                 }
                 Err(errors) => println!("no handlers: {errors:#?}"),
             }
-            let Some(plan) = program.plan() else {
-                return println!("no protocol");
-            };
-            println!("{:#?}", plan.engine_input);
-            println!("{:#?}", plan.unrepresented);
-            println!("{:#?} {:#?}", plan.leaks, plan.warnings);
         }
     }
 }
