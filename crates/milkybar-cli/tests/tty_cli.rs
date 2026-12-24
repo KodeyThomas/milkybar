@@ -477,6 +477,13 @@ fn terminal_run_and_test_draw_values_and_gas() {
         "mulmod matches reference (p-1)^2 mod p = 1"
     ));
     assert!(is_bar(bars[1], "  ", "mulmod identity and small cases"));
+    assert!(tests.contains("  ok mulmod matches"), "{tests}");
+    let color = [TTY, ("LC_ALL", "en_US.UTF-8")];
+    let color = text(&milkybar(&["test", MODMUL], &color).stdout);
+    assert!(
+        color.contains("  \x1b[32m✓\x1b[0m mulmod is not constant  \x1b[2mgas "),
+        "{color}"
+    );
 }
 
 #[test]

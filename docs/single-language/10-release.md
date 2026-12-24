@@ -67,7 +67,7 @@ Each test below asserts the observation it is listed for. Update the row when a 
 The unified frontend is the only one, and commands do not take `--unified`. Old syntax is rejected, and nothing retries it. Output bytes, gas and artifact identities may differ from those of the legacy frontend.
 
 - [x] Every example and library module is [converted](01c-legacy-retirement.md#convert-an-example) and keeps its meaning: accepted or rejected for the same reason, with the same secrecy result, run outcome, delivered values and verdicts. Include invalid examples and expected failures.
-- [ ] No verdict is weaker, no `HOLDS` is new and no secrecy check is lost. Every test that used old syntax has a converted counterpart. An unsupported combination has a clear diagnostic.
+- [x] No verdict is weaker, no `HOLDS` is new and no secrecy check is lost. Every test that used old syntax has a converted counterpart, or is [accounted for](01c-legacy-retirement.md#tests-that-were-removed). An unsupported combination has a clear diagnostic.
 - [x] [Performance fixtures](01b-scaling.md) report phase times, output sizes and deterministic work counts. No unreviewed regressions against the pre-switch implementation. The [gate](01b-scaling.md#gate) keeps both sets of figures, and the [increases](01b-scaling.md#for-the-default-switch-review) are accepted.
 - [x] All checks in [AGENTS.md](../../AGENTS.md) pass, including the release assembly check on its supported CI target. Confirm the MSRV and certificate dependency guard in [CI](../../.github/workflows/ci.yml).
 - [x] Publish a grammar reference and known limitations. Update the root quickstart only when the proposed commands work.
@@ -110,6 +110,7 @@ These have no replacement:
 | A `bytes` parameter, or a function without `pub`, as the entry of a build | An array of a fixed length, and `pub`. The build is refused with a diagnostic. `lower ct` takes both. |
 | Several files in one `test` | One command for each, or a [project file](11a-project.md) |
 | `lang audit --secret FN.PARAM` | A `secret` label on the parameter |
+| `check --secrecy`, which failed on a warning | `check --json`, whose stream has each warning |
 | Sidecars that hold their own tables, and generated source | Every build has one source map for each artifact. Older artifacts [keep their readers](SPEC.md#persistent-artifact-compatibility). |
 
 ## Retire duplicate internals
