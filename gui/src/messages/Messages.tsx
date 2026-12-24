@@ -147,8 +147,15 @@ function Lanes({ layout }: { layout: Layout }) {
 export function Messages() {
   const { trace, state, rows } = useNow(), box = useRef<HTMLDivElement>(null), room = useRoom(box);
   const layout: Layout = trace.roles.length === 2 ? 'sides' : trace.roles.length === 3 && room ? 'columns' : 'rows';
-  // What happens now must be in sight, also when it is further down.
-  useEffect(() => { box.current!.querySelector(state.at ? '[data-now]' : '.sessions, .lane + .lane')?.scrollIntoView({ block: 'nearest' }); }, [state.case, state.session, state.at, layout]);
+  // What happens now must be in sight, also when it is further down. The page itself stays where it is
+  // when the view opens, so that a phone starts at the top.
+  const opened = useRef(false);
+  useEffect(() => {
+    const top = scrollY;
+    box.current!.querySelector(state.at ? '[data-now]' : '.sessions, .lane + .lane')?.scrollIntoView({ block: 'nearest' });
+    if (!opened.current) scrollTo(0, top);
+    opened.current = true;
+  }, [state.case, state.session, state.at, layout]);
   return <div className="msgs" ref={box}>
     <Sessions />
     <div className={`grid ${layout}`}><Lanes layout={layout} />{rows.map((row, n) => <Line key={n} row={row} layout={layout} first={rows[n - 1]?.phase !== row.phase} />)}</div>

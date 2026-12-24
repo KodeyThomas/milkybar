@@ -74,6 +74,16 @@ test('a session that nobody touched is not shown as the attack', async ({ page }
   await expect(page.locator('.insp')).toContainText('Nothing in this session. The attack is in session 0.');
 });
 
+test('a phone opens the page at its top, and a larger window at the check that decides', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'schnorr');
+  await expect(page.locator('.oc')).toBeInViewport();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await page.reload();
+  await expect.poll(() => seen(page, '.check')).toBeGreaterThan(.95);
+});
+
 test('an attack is compared with the same run without the attacker, and says if its values are its own', async ({ page }) => {
   await open(page, 'diffie_hellman');
   await titled(page, 'No message changed');
