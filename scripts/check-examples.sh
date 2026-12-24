@@ -76,8 +76,8 @@ for dir in examples/goals examples/concurrent examples/timed examples/primitives
             echo "FAIL scan exited $code on $file"
             failures=$((failures + 1))
         fi
-        # README quickstart expects exit 2 for examples/goals/schnorr.mb.
-        if [ "$file" = examples/goals/schnorr.mb ] && [ "$code" -ne 2 ]; then
+        # README quickstart expects exit 2 for examples/goals/unsound_no_challenge.mb.
+        if [ "$file" = examples/goals/unsound_no_challenge.mb ] && [ "$code" -ne 2 ]; then
             echo "FAIL scan exited $code on $file; README quickstart expects exit 2"
             failures=$((failures + 1))
         fi

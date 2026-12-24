@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="226" viewBox="0 0 740 226" role="img" aria-labelledby="title desc">
+<title id="title">Terminal: milkybar test examples/unified/small_cap.mb --color always</title>
+<desc id="desc">$ milkybar test examples/unified/small_cap.mb --color always
+  ✓ larger values become ten  gas 474
+compiled gas:
+  larger values become ten ▕████████████████████████▏ 474
+  ✓ small_cap  all 256 case(s) of `x: u8`
+summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive</desc>
+<rect x="0" y="0" width="740" height="226" fill="#0d1117"/>
+<rect x="16" y="16" width="708" height="194" fill="#161b22" rx="10" stroke="#30363d"/>
+<path d="M16 54V26q0-10 10-10h688q10 0 10 10v28z" fill="#21262d"/>
+<circle cx="34" cy="35" r="6" fill="#ff5f57"/>
+<circle cx="54" cy="35" r="6" fill="#febc2e"/>
+<circle cx="74" cy="35" r="6" fill="#28c840"/>
+<text x="98" y="39.5" fill="#8b949e" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13">milkybar test</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace" font-size="14" aria-hidden="true">
+<text x="34" y="86.5" fill="#3fb950" textLength="8.4" lengthAdjust="spacingAndGlyphs">$</text>
+<text x="50.8" y="86.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">milkybar</text>
+<text x="126.4" y="86.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">test</text>
+<text x="168.4" y="86.5" fill="#e6edf3" textLength="243.6" lengthAdjust="spacingAndGlyphs">examples/unified/small_cap.mb</text>
+<text x="420.4" y="86.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">--color</text>
+<text x="487.6" y="86.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">always</text>
+<text x="55" y="106.5" fill="#3fb950" text-anchor="middle">✓</text>
+<text x="67.6" y="106.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">larger</text>
+<text x="126.4" y="106.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">values</text>
+<text x="185.2" y="106.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">become</text>
+<text x="244" y="106.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">ten</text>
+<text x="286" y="106.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">gas</text>
+<text x="319.6" y="106.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">474</text>
+<text x="34" y="126.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">compiled</text>
+<text x="109.6" y="126.5" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">gas:</text>
+<rect x="268.2" y="136" width="1.1" height="12" fill="#e6edf3"/>
+<rect x="269.2" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="277.6" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="286" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="294.4" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="302.8" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="311.2" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="319.6" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="328" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="336.4" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="344.8" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="353.2" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="361.6" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="370" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="378.4" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="386.8" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="395.2" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="403.6" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="412" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="420.4" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="428.8" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="437.2" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="445.6" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="454" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="462.4" y="136" width="8.7" height="12" fill="#56d4dd"/>
+<rect x="470.8" y="136" width="1.4" height="12" fill="#e6edf3"/>
+<text x="50.8" y="146.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">larger</text>
+<text x="109.6" y="146.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">values</text>
+<text x="168.4" y="146.5" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">become</text>
+<text x="227.2" y="146.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">ten</text>
+<text x="487.6" y="146.5" fill="#e6edf3" textLength="25.2" lengthAdjust="spacingAndGlyphs">474</text>
+<text x="55" y="166.5" fill="#3fb950" text-anchor="middle">✓</text>
+<text x="67.6" y="166.5" fill="#e6edf3" textLength="75.6" lengthAdjust="spacingAndGlyphs">small_cap</text>
+<text x="160" y="166.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">all</text>
+<text x="193.6" y="166.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">256</text>
+<text x="227.2" y="166.5" fill="#8b949e" textLength="58.8" lengthAdjust="spacingAndGlyphs">case(s)</text>
+<text x="294.4" y="166.5" fill="#8b949e" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="319.6" y="166.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">`x:</text>
+<text x="353.2" y="166.5" fill="#8b949e" textLength="25.2" lengthAdjust="spacingAndGlyphs">u8`</text>
+<text x="34" y="186.5" fill="#e6edf3" textLength="67.2" lengthAdjust="spacingAndGlyphs">summary:</text>
+<text x="109.6" y="186.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="126.4" y="186.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">test(s)</text>
+<text x="193.6" y="186.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">passed,</text>
+<text x="260.8" y="186.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="277.6" y="186.5" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">failed;</text>
+<text x="344.8" y="186.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="361.6" y="186.5" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">of</text>
+<text x="386.8" y="186.5" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="403.6" y="186.5" fill="#e6edf3" textLength="92.4" lengthAdjust="spacingAndGlyphs">property(s)</text>
+<text x="504.4" y="186.5" fill="#e6edf3" textLength="84" lengthAdjust="spacingAndGlyphs">exhaustive</text>
+</g>
+</svg>
