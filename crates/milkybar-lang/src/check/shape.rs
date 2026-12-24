@@ -1,4 +1,5 @@
 use super::counter::LEN as BE_BYTES_LEN;
+use super::group::Group;
 use super::{Checker, Choice, Resolved, Scope, joins_literal};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
@@ -12,6 +13,12 @@ pub(super) enum Shape<N> {
     Known(Type<N>),
     /// An array whose elements are not `Known`.
     Array(Box<Self>, N),
+}
+
+/// What is known of an operand, and whether it denotes a point of the group around it.
+struct Operand<N> {
+    ty: Option<Type<N>>,
+    is_point: bool,
 }
 
 impl<N> Shape<N> {
@@ -62,12 +69,75 @@ impl<N: Size> Checker<'_, N> {
         self.shape(e, scope).known()
     }
 
-    fn own_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
-        if matches!(e, Expr::Unary { .. } | Expr::Binary { .. })
-            && let Some(group) = self.point_group(e, scope)
-        {
-            return Some(group.point());
+    /// Looks at each operand once, since that can take as long as checking it. A second look at
+    /// every level doubles the work with each of them.
+    fn operand(&mut self, e: &Expr, group: Option<Group>, scope: &Scope<N>) -> Operand<N> {
+        let plain = |ty| Operand {
+            ty,
+            is_point: false,
+        };
+        let (op, lhs, rhs, span) = match e {
+            Expr::Unary { op: UnOp::Not, .. } => return plain(Some(Type::Bool)),
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ..
+            } => return self.operand(operand, group, scope),
+            Expr::Unary { operand, .. } => return plain(self.operand(operand, group, scope).ty),
+            Expr::Binary { op, lhs, rhs, span } => (*op, lhs, rhs, *span),
+            _ => {
+                let ty = self.known_type(e, scope);
+                let is_point = group.is_some_and(|group| ty == Some(group.point()));
+                return Operand { ty, is_point };
+            }
+        };
+        if matches!(op, BinOp::And | BinOp::Or) || op.is_comparison() {
+            return plain(Some(Type::Bool));
         }
+        let gives_points = group.is_some() && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul);
+        let joins = op == BinOp::Add && joins_literal(lhs, rhs);
+        if joins && !gives_points {
+            return plain(Some(Type::Bytes));
+        }
+        let left = self.operand(lhs, group, scope);
+        let mut right = None;
+        if gives_points {
+            if left.is_point {
+                return left;
+            }
+            let operand = self.operand(rhs, group, scope);
+            if operand.is_point {
+                return operand;
+            }
+            right = Some(operand.ty);
+        }
+        if joins {
+            return plain(Some(Type::Bytes));
+        }
+        let counts = op == BinOp::Add && left.ty.as_ref().is_some_and(|ty| self.is_counter(ty));
+        if counts || matches!(op, BinOp::Shl | BinOp::Shr) {
+            return plain(left.ty);
+        }
+        let is_unsuffixed = self.is_unsuffixed(lhs, scope);
+        let has_interfaces = self.has_interfaces();
+        if !is_unsuffixed && !has_interfaces {
+            return plain(left.ty);
+        }
+        let right = right.unwrap_or_else(|| self.operand(rhs, group, scope).ty);
+        if !has_interfaces {
+            return plain(right);
+        }
+        plain(
+            match self.choose(op, (lhs, left.ty), (rhs, right), None, scope, span) {
+                Choice::Interface(_, ty) => Some(ty),
+                Choice::BuiltIn(_, right) if is_unsuffixed => right,
+                Choice::BuiltIn(left, _) => left,
+                Choice::Refused(..) => None,
+            },
+        )
+    }
+
+    fn own_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
         Some(match e {
             Expr::Int { ty, .. } => (*ty)?.into(),
             Expr::Bool { .. } => Type::Bool,
@@ -91,25 +161,10 @@ impl<N: Size> Checker<'_, N> {
                 None if self.binding(name).is_some() => Type::U(Bits::B64),
                 None => self.constant(name)?.ty.clone(),
             },
-            Expr::Unary { op: UnOp::Not, .. } => Type::Bool,
-            Expr::Unary { operand, .. } => self.known_type(operand, scope)?,
-            Expr::Binary { op, lhs, rhs, span } => match op {
-                BinOp::And | BinOp::Or => Type::Bool,
-                _ if op.is_comparison() => Type::Bool,
-                BinOp::Add if joins_literal(lhs, rhs) => Type::Bytes,
-                BinOp::Shl | BinOp::Shr => self.known_type(lhs, scope)?,
-                BinOp::Add if self.denotes_counter(lhs, scope) => Type::Struct(self.counter?),
-                _ if self.has_interfaces() => {
-                    match self.choose(*op, (lhs, rhs), None, scope, *span) {
-                        Choice::Interface(_, ty) => ty,
-                        Choice::BuiltIn(_, right) if self.is_unsuffixed(lhs, scope) => right?,
-                        Choice::BuiltIn(left, _) => left?,
-                        Choice::Refused(..) => return None,
-                    }
-                }
-                _ if self.is_unsuffixed(lhs, scope) => self.known_type(rhs, scope)?,
-                _ => self.known_type(lhs, scope)?,
-            },
+            Expr::Unary { .. } | Expr::Binary { .. } => {
+                let group = self.line_group(e.span());
+                self.operand(e, group, scope).ty?
+            }
             Expr::Cast { ty, span, .. } => self.quietly(|this| this.resolve_type(ty, *span))?,
             Expr::Field { base, field, .. } => {
                 let Type::Struct(id) = self.known_type(base, scope)? else {

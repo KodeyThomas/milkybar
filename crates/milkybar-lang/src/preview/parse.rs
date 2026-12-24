@@ -294,10 +294,15 @@ fn admitted(filter: Expr, mut body: Block) -> Block {
     }
 }
 
+/// The words that a declared name follows.
+const DECLARING: [&str; 6] = ["fn", "role", "let", "mut", "const", "table"];
+
 struct Parser<'s> {
     source: &'s str,
     base: usize,
     tokens: Vec<Token<'s>>,
+    /// Each word of `DECLARING` in the module, with the name after it.
+    declared: HashSet<(&'s str, &'s str)>,
     pos: usize,
     names: HashSet<String>,
     errors: Vec<Diagnostic>,
@@ -314,10 +319,16 @@ struct Parser<'s> {
 impl<'s> Parser<'s> {
     fn new(source: &'s str, base: usize, tokens: Vec<Token<'s>>) -> Self {
         let roles = vec![TokenRole::default(); tokens.len()];
+        let is_word = |token: &Token<'_>| matches!(token.kind, TokenKind::Ident(_));
+        let declared = (tokens.windows(2))
+            .filter(|pair| pair.iter().all(is_word) && DECLARING.contains(&pair[0].text))
+            .map(|pair| (pair[0].text, pair[1].text))
+            .collect();
         Self {
             source,
             base,
             tokens,
+            declared,
             pos: 0,
             names: HashSet::new(),
             errors: Vec::new(),
@@ -1218,9 +1229,9 @@ impl Parser<'_> {
         open
     }
 
+    /// Whether `name` follows `word`, one of `DECLARING`, anywhere in the module.
     fn declares(&self, word: &str, name: &str) -> bool {
-        let is = |at: usize, text: &str| matches!(&self.tokens[at].kind, TokenKind::Ident(i) if i == text);
-        (1..self.tokens.len()).any(|at| is(at - 1, word) && is(at, name))
+        self.declared.contains(&(word, name))
     }
 
     fn forbidden_effects(&self, body: Range<usize>, params: &[Param]) -> Vec<Diagnostic> {
