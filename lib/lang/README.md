@@ -231,7 +231,7 @@ No Rust file changes.
 3. Document the module in this file: what it rejects and any resource limits. Add it to the class table of the [library reference](../../docs/single-language/14b-library-reference.md).
 4. Put `test` blocks in the source file, covering accepted and rejected inputs, and run them with `milkybar test lib/lang/FILE.mb`. `scripts/check-lower-libs.sh` also compares the interpreter with the VM and pins each test's gas in `test-gas-isa2.txt`; add the new lines with `MILKYBAR_BLESS=1`. `scripts/check-lang-libs.sh` fails on a secrecy diagnostic.
 5. Format it with `milkybar fmt lib/lang/FILE.mb`. CI checks the layout of every module here and of `examples/unified`.
-6. Run `cargo test -p milkybar-lang --test stdlib_manifest`. It fails if a `.mb` file here is missing from the manifest.
+6. Run `MILKYBAR_BLESS=1 cargo test -p milkybar-lang --test stdlib_manifest`. It adds the module to the [library signatures](../../docs/single-language/14d-library-api.md), and fails if a `.mb` file here is missing from the manifest or a module from a table of step 3. CI runs it without `MILKYBAR_BLESS`.
 
 ## Integer semantics
 

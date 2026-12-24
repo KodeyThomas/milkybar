@@ -74,7 +74,7 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | **2K8** Persistent state | P1 | Quotas and replay checks are rewritten each time | Pure update functions for counters, quotas and replay windows | 2K2. 2H1 to show them. |
 | **2K9** Testing | P1 | No shared laws or fixtures | Functions that state the laws of each trait, and fixed test inputs | 2K1. 2G6 for wider inputs. |
 | **2K10** Iterators | P2 | Loops use an index | Perhaps a bounded iterator trait, if it beats `for` in two real programs | 2K3, [blockers](#language-blockers) |
-| **2K11** API reference | P1 | Signatures and limits are prose in one long file | A page generated from the exported items, each with an example that CI runs | 2K1 |
+| **2K11** API reference | P1 | [Signatures](14d-library-api.md) are generated. Limits are still prose in one long file. | A description and an example that CI runs for each item of that page | 2K1 |
 | **2K12** Conformance suite | P0 | Modules are checked by different scripts and tests, or by their own tests only | One table and one run for every public module | 2K1 |
 
 ### Examples and acceptance

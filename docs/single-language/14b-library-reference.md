@@ -52,7 +52,7 @@ Being able to import a module doesn't make it a supported interface. Each one ha
 
 `Option`, `Result`, `Vec` and `Checked` belong to the language. You don't import them, only the [functions](#options-and-results) on the first two.
 
-Only items marked `pub` cross a module boundary. The tables below list every one.
+Only items marked `pub` cross a module boundary. The tables below list every one. [Library signatures](14d-library-api.md) has the full declarations of the public and advanced modules.
 
 ### Library policy
 
@@ -493,4 +493,4 @@ The VM runs these tests without extra options. On the interpreter, some tests of
 
 [13b](13b-standard-library.md) proposes a `std/crypto/` layer and Merkle trees. These are proposals. None of those paths exists, and an import of one fails.
 
-If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page in the same pull request.
+If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page and the [generated signatures](14d-library-api.md) in the same pull request.

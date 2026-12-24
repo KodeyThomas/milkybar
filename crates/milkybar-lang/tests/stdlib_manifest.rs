@@ -1,3 +1,5 @@
+#[path = "stdlib_manifest/api.rs"]
+mod api;
 #[path = "stdlib_manifest/docs.rs"]
 mod docs;
 #[path = "../build/manifest.rs"]

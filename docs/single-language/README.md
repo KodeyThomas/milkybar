@@ -24,6 +24,7 @@ To write programs, follow the [tutorials](../tutorials/README.md). The [specific
 | [14a · Choose how to check a program](14a-capabilities.md) | Pick between `check`, `run`, `test`, `build` and `scan` |
 | [14b · Library reference](14b-library-reference.md) | Find a standard library module |
 | [14c · Tooling contracts](14c-tooling-contracts.md) | Call Milkybar from a script or CI job |
+| [14d · Library signatures](14d-library-api.md) | Look up the declaration of a library function |
 | [Reference programs](../reference/README.md) | Read a complete program, its evidence and its costs |
 | [Debugger](../../gui/README.md) | Step through one session with `milkybar debug FILE.mb` |
 
