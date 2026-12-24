@@ -172,9 +172,7 @@ A [timing probe](../../.github/workflows/tier-h.yml) on shared CI runners has re
 
 ### How type nesting is counted
 
-This describes what the compiler does. The rule itself is [M14](SPEC.md#implementations-and-coherence).
-
-The 64-level limit counts generic types such as your own `Wrap<T>`, `Option`, `Result` and `Vec`, and the arrays inside them.
+The 64-level limit of [M14](SPEC.md#implementations-and-coherence) counts generic types such as your own `Wrap<T>`, `Option`, `Result` and `Vec`, and the arrays inside them.
 
 ```milkybar
 struct Wrap<T> { inner: T }
@@ -194,7 +192,7 @@ A call of a generic function adds no level. Its deepest type argument is what co
 
 The 256-level syntax limit applies to each type as you write it. It doesn't add up types that refer to each other: an array built through `type` aliases, or a chain of non-generic structs, can be far deeper than 256 levels and still check.
 
-**Known gap.** M14 says all profiles allow types nested 64 levels deep, but the compiler counts generic nesting only. Types nested through aliases or non-generic structs have no depth limit. Long chains are accepted: [tests](../../crates/milkybar-cli/tests/deep_types_cli.rs) run `check`, `check --all`, `test` and `test --interpreter` on 20,000 nested structs and on 100,000 array aliases.
+Types nested only through aliases or non-generic structs have no depth limit. Long chains are accepted: [tests](../../crates/milkybar-cli/tests/deep_types_cli.rs) run `check`, `check --all`, `test` and `test --interpreter` on 20,000 nested structs and on 100,000 array aliases.
 
 ### What deep types cost
 

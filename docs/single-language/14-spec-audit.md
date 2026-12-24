@@ -4,7 +4,7 @@
 
 Before you sign off the [draft](SPEC.md), check where it and the compiler disagree. This page lists those places, the behaviour I found no test for, and what no command lets you ask for yet.
 
-The audit read source, tests and CI scripts, last checked against `main` at `adc0f5507`; the rows for M14 and E10 follow `25311573b`. It ran no compiler and no tests, so it says nothing new about soundness. It isn't complete either: a rule with no row here hasn't been proved correct. For the test behind each case, use the [conformance page](10a-conformance.md#covered).
+The audit read source, tests and CI scripts, last checked against `main` at `adc0f5507`; the row for E10 follows `25311573b`. It ran no compiler and no tests, so it says nothing new about soundness. It isn't complete either: a rule with no row here hasn't been proved correct. For the test behind each case, use the [conformance page](10a-conformance.md#covered).
 
 | Status | What it means | What closes it |
 |---|---|---|
@@ -18,7 +18,7 @@ The audit read source, tests and CI scripts, last checked against `main` at `adc
 | Family | What needs attention |
 |---|---|
 | [Status, source, names](#status-source-and-names) | A few rejections without tests |
-| [Types and algebra](#types-and-algebra) | Custom profiles; deep non-generic types |
+| [Types and algebra](#types-and-algebra) | Custom profiles |
 | [Effects and labels](#effects-and-labels) | Wide parameter lists share a label |
 | [Protocols and execution](#protocols-and-execution) | One session per `run` |
 | [Threats, goals, verdicts](#threats-goals-and-verdicts) | Persistent state is never decided; `scan --help` needs a correction |
@@ -43,7 +43,6 @@ The audit read source, tests and CI scripts, last checked against `main` at `adc
 | Rules | Status | Finding | Evidence |
 |---|---|---|---|
 | [T8](SPEC.md#wide-integers), [H6](SPEC.md#role-families-and-composition), [H18](SPEC.md#bounds) | Future | No command takes a custom profile. Its limits are tested in process only. | [Commands](12a-known-limitations.md#commands), [`c87_a_profile_limits_what_an_entry_sends`](../../crates/milkybar-proto/tests/families.rs) |
-| [M14](SPEC.md#implementations-and-coherence) | Divergent | The compiler counts generic nesting only. Types nested through aliases or non-generic structs have no depth limit, and `==` and `Codec` on them are [costly to check](12a-known-limitations.md#what-deep-types-cost). C67 covers growth through generics only. | [How type nesting is counted](12a-known-limitations.md#how-type-nesting-is-counted), `check_depth` in [generic.rs](../../crates/milkybar-lang/src/check/generic.rs), [deep_types_cli.rs](../../crates/milkybar-cli/tests/deep_types_cli.rs) |
 
 Other type and algebra gaps a program can hit are listed under [Language](12a-known-limitations.md#language).
 
