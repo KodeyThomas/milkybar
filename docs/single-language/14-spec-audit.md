@@ -13,30 +13,26 @@ The audit read source, tests and CI scripts, last checked against `main` at `adc
 | Future | A rule names something that no command offers | Add the surface, or keep the rule marked as not offered. Nothing here is scheduled. |
 | Untested | The source handles it, or a rule requires it, and I found no test that asserts it | Add a test |
 
+No row is divergent or untested now. [#527](https://github.com/KodeyThomas/milkybar/pull/527) and [#529](https://github.com/KodeyThomas/milkybar/pull/529) closed the ones that this page used to list.
+
 ## Find your rule family
 
 | Family | What needs attention |
 |---|---|
-| [Status, source, names](#status-source-and-names) | A few rejections without tests |
+| [Status, source, names](#status-source-and-names) | Nothing divergent found |
 | [Types and algebra](#types-and-algebra) | Custom profiles |
 | [Effects and labels](#effects-and-labels) | Nothing divergent found |
 | [Protocols and execution](#protocols-and-execution) | One session per `run` |
-| [Threats, goals, verdicts](#threats-goals-and-verdicts) | Persistent state is never decided; `scan --help` needs a correction |
+| [Threats, goals, verdicts](#threats-goals-and-verdicts) | Persistent state is never decided |
 | [Primitives](#primitives) | Nothing divergent found |
 | [Events](#events) | No replay from recorded draw slots |
 | [Outcomes, builds, projects](#outcomes-builds-and-projects) | No stream reader; `run` has no interpreter |
 | [Conformance cases](#conformance-cases) | The gaps this audit found now have tests |
-| [Library and CI](#library-and-ci-findings) | Two ambiguous results and one CI check |
+| [Library](#library-findings) | Two ambiguous results |
 
 ## Status, source and names
 
-| Rules | Status | Finding | Evidence |
-|---|---|---|---|
-| [L1](SPEC.md#source) | Untested | A source file that isn't UTF-8 is refused when it's read. | [root.rs](../../crates/milkybar-cli/src/root.rs) |
-| [G3, G4](SPEC.md#grammar) | Untested | An `fn` nested in a function or a step, and a `role` or `step` nested in a step. A `role` or `step` in a function is tested. | [`g3_a_function_has_no_statement_of_a_role`](../../crates/milkybar-lang/tests/preview_syntax.rs) |
-| [N2](SPEC.md#names) | Untested | A second protocol in one module. A protocol that shares another item's name is tested. | [parse.rs](../../crates/milkybar-lang/src/preview/parse.rs) |
-| [N5](SPEC.md#who-owns-a-name) | Untested | A call of a role helper from another role. A call from a module function is tested. | [`a_helper_belongs_to_its_role_and_its_names_are_its_own`](../../crates/milkybar-proto/tests/helpers.rs) |
-| [R1](SPEC.md#protocols) | Untested | Two steps with one name. Two roles with one name are tested. | [parse.rs](../../crates/milkybar-lang/src/preview/parse.rs) |
+No divergence found. The refusals under L1, G3, G4, N2, N5 and R1 that had no test have one now.
 
 ## Types and algebra
 
@@ -64,11 +60,8 @@ A protocol that uses `state`, `set`, a `Counter`, an ordering comparison or `be_
 |---|---|---|---|
 | [J4](SPEC.md#secrecy-agreement-and-soundness), [J7](SPEC.md#verdicts) | Unsupported | Persistent state is not analysed, so the persistent-field claim of J4 is never decided. | [state.rs](../../crates/milkybar-core/src/attack/state.rs), [`the_engine_leaves_state_unknown`](../../crates/milkybar-core/tests/state.rs) |
 | J7 | Unsupported | Built bytes together with a primitive or `psk` are not analysed. | [bytes.rs](../../crates/milkybar-core/src/attack/bytes.rs), [`short_kdf_output_has_eight_bits_even_from_a_wide_input`](../../crates/milkybar-core/src/attack/low_entropy_tests.rs) |
-| J7 | Divergent | `milkybar scan --help` says a protocol that doesn't compile keeps its verdict, marked unconfirmed. With a declared primitive or a `psk`, a `VIOLATED` becomes `UNKNOWN` unless the VM confirms it, including under `--no-confirm-vm`. The help needs that exception. | [flags.rs](../../crates/milkybar-cli/src/flags.rs), [confirm_vm.rs](../../crates/milkybar-cli/src/confirm_vm.rs), [CLI reference](../../crates/milkybar-cli/README.md#what-scan-reads) |
-| J7 | Untested | Soundness is `VACUOUS` when the verifier is corrupted `after step` | [driver.rs](../../crates/milkybar-core/src/attack/driver.rs) |
-| [R9](SPEC.md#protocols-without-steps-or-assertions) | Untested | The correct Schnorr equation followed by `assert R == R;` gives `UNKNOWN` | — |
 
-Two things to know when you read a result. `scan` exits 0 when every goal is `HOLDS` or `VACUOUS`, so [exit 0 isn't proof](../../crates/milkybar-cli/README.md#milkybar-scan-exit-codes) that anything holds. And the reason printed for persistent state ends in an internal milestone tag, `(WS20 part b, M4)`, that means nothing to a user.
+When you read a result, remember that `scan` exits 0 when every goal is `HOLDS` or `VACUOUS`, so [exit 0 isn't proof](../../crates/milkybar-cli/README.md#milkybar-scan-exit-codes) that anything holds.
 
 ## Primitives
 
@@ -93,7 +86,7 @@ ECDSA and ML-KEM are unsupported on purpose and reported as such ([Y11](SPEC.md#
 
 This audit first found parts of C91, C143, C147, C166, C167 and C170 with no assertion. Tests for all of them have merged, and I checked each part against the test source. That doesn't prove every other case is fully asserted. The tests for each case are on the [conformance page](10a-conformance.md#covered).
 
-## Library and CI findings
+## Library findings
 
 These came up while writing the [library reference](14b-library-reference.md). I read the source and ran nothing.
 
@@ -101,7 +94,6 @@ These came up while writing the [library reference](14b-library-reference.md). I
 |---|---|---|
 | Errors | `chacha20_poly1305::dec` can't tell a bad tag from an empty message. Declared `E.dec` rejects the entry instead ([Y8](SPEC.md#declared-primitives)). The reference shows a workaround. | [Empty decryption](14b-library-reference.md#an-empty-decryption-result-is-ambiguous) |
 | Errors | `mbs_bip340_pk` and `mbs_bip340_sign` drop `ok`, so an invalid key gives zeros. DHKEM leaves `k` filled when `ok` is false. | [mbs_bip340.mb](../../lib/lang/mbs_bip340.mb), [library reference](14b-library-reference.md) |
-| CI inventory | The check that every function with a `secret` parameter has a `lower ct` wrapper searches for lines that start with `fn`, so it can miss a `pub fn`. | [check-lower-libs.sh](../../scripts/check-lower-libs.sh) |
 
 ## Version the language on its own
 
