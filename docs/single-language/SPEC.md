@@ -1663,7 +1663,7 @@ type Two = Nest<Nest<Leaf>>;
 test "smaller instances terminate" { assert(Two::depth() == 2); }
 ```
 
-This note isn't part of the rule: the current compiler counts generic nesting only, and [known limitations](12a-known-limitations.md#how-type-nesting-is-counted) shows how and where it falls short.
+This note isn't part of the rule: the compiler counts generic nesting only, and types nested through aliases or non-generic structures have no depth limit. See [how type nesting is counted](12a-known-limitations.md#how-type-nesting-is-counted).
 
 ### Calls to generic functions
 

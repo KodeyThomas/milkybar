@@ -40,6 +40,7 @@ None of these is evidence that a protocol is secure, and neither is a successful
 | An operation of a declared primitive, or `c + 1` on a `Counter`, in `verify { .. }` over all roles | Compute it in a role | [Y5](SPEC.md#declared-primitives), [Y12](SPEC.md#counters) |
 | A `psk` in a protocol with handlers | — | [Y6](SPEC.md#declared-primitives) |
 | A module item whose name the compiler needs for an entry, such as a function `Server_verify` for a role `Server`, or a constant `state`, `msgs` or `rand` | Another name | [N3](SPEC.md#names) |
+| A secrecy label for every part of a call's arguments. With more than 127 parts, those from the 127th on share one, so `L0402` can refuse the use of a public part. The finding then says it's a possible flow. | Pass the parts you branch or index on as their own arguments, ahead of the large value | [E10](SPEC.md#secrecy-labels) |
 
 **Schemes without an implementation.** `ecdsa_secp256k1`, `ml_kem_512`, `ml_kem_768` and `ml_kem_1024` pass a plain `check`. `check --all`, `build` and `run` stop at the scheme with `M1001`, and nothing replaces it ([Y11](SPEC.md#declared-primitives), C143).
 
@@ -181,9 +182,25 @@ A call of a generic function adds no level. Its deepest type argument is what co
 
 The 256-level syntax limit applies to each type as you write it. It doesn't add up types that refer to each other: an array built through `type` aliases, or a chain of non-generic structs, can be far deeper than 256 levels and still check.
 
-**Known gap.** M14 says all profiles allow types nested 64 levels deep, but the compiler counts only the levels above, so it accepts deeper types than that sentence suggests. There's no depth limit for chains of aliases or non-generic structs. Long chains are accepted: [tests](../../crates/milkybar-cli/tests/deep_types_cli.rs) run `check`, `check --all`, `test` and `test --interpreter` on 20,000 nested structs and on 100,000 array aliases.
+**Known gap.** M14 says all profiles allow types nested 64 levels deep, but the compiler counts generic nesting only. Types nested through aliases or non-generic structs have no depth limit. Long chains are accepted: [tests](../../crates/milkybar-cli/tests/deep_types_cli.rs) run `check`, `check --all`, `test` and `test --interpreter` on 20,000 nested structs and on 100,000 array aliases.
 
-Using `==` or `Codec` on such a type costs more. The time grows at least with the square of the levels, and memory can run out: `Codec::encode` or `Codec::decode` at 200 levels has passed 4 GB on a Linux x86-64 release build. Keep the types you compare or encode shallow.
+### What deep types cost
+
+Most uses of a long chain check quickly. `==` and `Codec` don't. These are costs, not limits: the program is valid, and `check` accepts it if you give it the time and memory. Measured with a release build on Linux x86-64:
+
+| `milkybar check` of | Cost |
+|---|---|
+| `Codec::encode`, 640 levels | 4 s, 368 MB |
+| `Codec::decode`, 640 levels | 14 s, 1.7 GB |
+| `==`, 8,000 levels with one opaque type inside | 18 s, under 90 MB |
+| `==`, 8,000 levels with an opaque type at each | 13 s, under 90 MB |
+| Either of those at 20,000 levels | Stopped after 90 s |
+| `==`, 4,000 levels, each with an opaque type whose `equal` branches | 24 s, 111 MB |
+| The same at 8,000 levels | Stopped after 90 s |
+
+The time for `==` grows with the square of the levels or a little faster. At 640 levels, `Codec::encode` is close to the limit of 4,096 instances (`L0214`).
+
+Running the code meets a limit much sooner. `test --interpreter` has 64 MiB unless you give `--mem`: encoding and decoding 30 levels runs, and 60 levels exceeds it.
 
 ## Outside this version
 
