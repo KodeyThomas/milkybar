@@ -7,14 +7,16 @@ BINARY = os.path.abspath("target/debug/milkybar")
 SCRIPT = os.path.abspath(".scratch-stack/frames.py")
 LIMITS = {"plus": 254, "parens": 254, "neg": 254, "cast": 254, "call": 253, "generic call": 253, "select value": 253, "index": 253, "match first arm": 253, "algebra plus": 254,
           "array first": 126, "checked": 126, "match option": 126, "generic struct": 126, "struct": 126, "slice bound": 126, "width in cast": 254}
-CASES = [("return", kind, n, ["fmt", "--check"]) for kind, n in LIMITS.items()]
-CASES += [("type", form, n, ["check"]) for form, n in (("width", 250), ("angles", 60), ("array", 120), ("deep angles", 250), ("argument", 120))]
+NESTS = [(1, "", "Checked<", "u8", ">", ""), (1, "", "T<", "u8", ">", ""), (1, "", "secret ", "u8", "", ""), (1, "", "[", "u8", "; 1]", ""), (1, "[u8; ", "(", "1", ")", "]"),
+ (1, "[u8; ", "- ", "1", "", "]"), (1, "[u8; ", "", "1", " + 1", "]"), (1, "[u8; ", "", "1", " as u8", "]"), (1, "[u8; ", "", "x", "[0]", "]"), (1, "[u8; ", "f(", "1", ")", " + 1]"),
+ (1, "[u8; ", "len(", "1", ")", " + 1]"), (1, "[u8; ", "[", "1", "]", " + 1]"), (1, "[u8; ", "[", "1", "; 1]", " + 1]"), (1, "[u8; ", "[1; ", "2 + 1", "]", " + 1]"),
+ (1, "[u8; 1 as ", "Checked<", "u8", ">", "]"), (1, "[u8; 1 as ", "secret ", "u8", "", "]"), (1, "[u8; 1 as ", "T<", "u8", ">", "]"), (2, "", "[u8; f::<", "T", ">(1)]", ""), (2, "[u8; ", "1 as [u8; ", "1 + 1", "]", "]")]
+CASES = [("type", k, 256 // NESTS[k][0] - 6, ["fmt", "--check"]) for k in range(len(NESTS))] + [("return", kind, n, ["fmt", "--check"]) for kind, n in LIMITS.items() if kind in ("parens", "call", "match first arm")]
 
 def text(place, kind, n):
-    if place == "body": return explore.body("function", kind, n)[0]
     if place == "type":
-        ty = {"width": "UInt<" + "(" * n + "64" + ")" * n + ">", "angles": "Option<" * n + "u64" + ">" * n, "array": "[" * n + "u64" + "; 1]" * n, "deep angles": "Checked<" * n + "u64" + ">" * n, "argument": "[u8; f::<" * n + "u8" + ">(1)]" * n}[kind]
-        return f"fn f(x: {ty}) -> bool {{ return true; }}\n"
+        _, before, open_, core, close, after = NESTS[kind]
+        return f"fn f(x: {before}{open_ * n}{core}{close * n}{after}) -> bool {{ return true; }}\n"
     return explore.source(place, kind, n)[0]
 
 def limited(kib): return lambda: resource.setrlimit(resource.RLIMIT_STACK, (kib * 1024, kib * 1024))
@@ -42,5 +44,5 @@ def case(c):
 with ThreadPoolExecutor(os.cpu_count()) as pool:
     done = list(pool.map(case, CASES))
 done.sort(key=lambda r: -(r[1] or 10**9))
-for (place, kind, n, command), least, _ in done: print(f"{least} KiB  {place} / {kind} x {n}: {' '.join(command)}")
+for (place, kind, n, command), least, _ in [((p, NESTS[k][2] + ' .. ' + NESTS[k][4] if p == 'type' else k, n, c), l, f) for (p, k, n, c), l, f in done]: print(f"{least} KiB  {place} / {kind} x {n}: {' '.join(command)}")
 for (place, kind, n, command), least, found in done: print(f"\n== {place} / {kind} x {n}: {' '.join(command)}: {least} KiB\n{found}")

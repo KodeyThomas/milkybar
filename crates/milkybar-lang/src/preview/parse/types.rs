@@ -387,8 +387,13 @@ impl<'t> TypeParser<'t> {
 
     fn type_arg(&mut self) -> Result<Tall<TypeArg>, Diagnostic> {
         if self.at_type() {
-            return self.type_argument();
+            self.type_argument()
+        } else {
+            self.const_argument()
         }
+    }
+
+    fn const_argument(&mut self) -> Result<Tall<TypeArg>, Diagnostic> {
         let (value, height) = self.binary(SUM_LEVEL)?;
         constant::check_grammar(&value)?;
         Ok((TypeArg::Const(value), height))
@@ -587,26 +592,32 @@ impl<'t> TypeParser<'t> {
         let name = self.path(name)?;
         let span = start.merge(self.previous());
         if self.eat(&TokenKind::ColonColon) {
-            let type_args = self.type_args()?;
-            self.expect(&TokenKind::LParen, "`(`")?;
-            return self.call(name, type_args, span);
+            return self.generic_call(name, span);
         }
         if !self.eat(&TokenKind::LParen) {
             return Ok((Expr::Local { name, span }, 1));
         }
         match name.as_str() {
             crate::DECLASSIFY => self.refused_declassify(),
-            crate::LEN => {
-                let (target, height) = self.binary(0)?;
-                self.expect(&TokenKind::RParen, "`)`")?;
-                let len = Expr::Len {
-                    target: Box::new(target),
-                    span: span.merge(self.previous()),
-                };
-                Ok((len, 1 + height))
-            }
+            crate::LEN => self.len(span),
             _ => self.call(name, (Vec::new(), 0), span),
         }
+    }
+
+    fn generic_call(&mut self, name: String, start: Span) -> Result<Tall<Expr>, Diagnostic> {
+        let type_args = self.type_args()?;
+        self.expect(&TokenKind::LParen, "`(`")?;
+        self.call(name, type_args, start)
+    }
+
+    fn len(&mut self, start: Span) -> Result<Tall<Expr>, Diagnostic> {
+        let (target, height) = self.binary(0)?;
+        self.expect(&TokenKind::RParen, "`)`")?;
+        let len = Expr::Len {
+            target: Box::new(target),
+            span: start.merge(self.previous()),
+        };
+        Ok((len, 1 + height))
     }
 
     fn call(
