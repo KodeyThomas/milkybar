@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Deref;
+use std::rc::Rc;
 
 use crate::codes;
 use crate::ir::{
     Arm, BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, FuncDef, Label, Labels, Place,
     Program, Stmt, Type, expr_type,
 };
+use crate::nested::{Nested, fold};
 use crate::span::{Diagnostic, Span};
 
 type Mask = u128;
@@ -154,35 +157,118 @@ struct Site {
     func: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 enum Tree {
     Leaf(Mask),
-    Fields(Vec<Self>),
+    Fields(Fields),
     /// Values of different structures under one name.
     Mixed(Mask),
+}
+
+/// Copies share the trees, and nothing here calls itself for each level, since structures can nest
+/// more levels than the stack holds calls.
+#[derive(Clone)]
+struct Fields {
+    trees: Option<Rc<Vec<Tree>>>,
+    flat: Mask,
+    /// The structure that `shape` has made these for. It would make the same again.
+    shaped: Option<usize>,
+}
+
+impl Fields {
+    fn new(trees: Vec<Tree>, shaped: Option<usize>) -> Self {
+        Self {
+            flat: trees.iter().fold(0, |m, t| m | t.flat()),
+            trees: Some(Rc::new(trees)),
+            shaped,
+        }
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        (self.trees.as_ref().zip(other.trees.as_ref())).is_some_and(|(a, b)| Rc::ptr_eq(a, b))
+    }
+}
+
+impl Deref for Fields {
+    type Target = [Tree];
+
+    fn deref(&self) -> &[Tree] {
+        self.trees.as_deref().map_or(&[], Vec::as_slice)
+    }
+}
+
+impl Drop for Fields {
+    fn drop(&mut self) {
+        let mut open = Vec::new();
+        let mut next = self.trees.take();
+        while let Some(trees) = next {
+            for tree in Rc::into_inner(trees).into_iter().flatten() {
+                if let Tree::Fields(mut fields) = tree {
+                    open.extend(fields.trees.take());
+                }
+            }
+            next = open.pop();
+        }
+    }
+}
+
+impl PartialEq for Tree {
+    fn eq(&self, other: &Self) -> bool {
+        let mut open = vec![(self, other)];
+        while let Some(pair) = open.pop() {
+            match pair {
+                (Self::Leaf(a), Self::Leaf(b)) | (Self::Mixed(a), Self::Mixed(b)) if a == b => {}
+                (Self::Fields(a), Self::Fields(b)) if a.is(b) => {}
+                (Self::Fields(a), Self::Fields(b)) if a.len() == b.len() && a.flat == b.flat => {
+                    open.extend(a.iter().zip(b.iter()));
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+enum Whole {
+    /// The fields of a structure, and which one if they are shaped for it.
+    Fields(Option<usize>),
+    /// One label for all fields, which also has this.
+    Label(Mask),
+}
+
+fn grow<S>(seed: S, open: impl FnMut(S) -> Nested<S, Whole, Tree>) -> Tree {
+    fold(seed, open, |whole, trees| match whole {
+        Whole::Fields(shaped) => Tree::Fields(Fields::new(trees, shaped)),
+        Whole::Label(m) => Tree::Leaf(trees.iter().fold(m, |m, t| m | t.flat())),
+    })
 }
 
 impl Tree {
     fn flat(&self) -> Mask {
         match self {
             Self::Leaf(m) | Self::Mixed(m) => *m,
-            Self::Fields(v) => v.iter().fold(0, |a, t| a | t.flat()),
+            Self::Fields(fields) => fields.flat,
         }
     }
 
     fn join(&self, other: &Self) -> Self {
-        match (self, other) {
-            (Self::Leaf(a), Self::Leaf(b)) => Self::Leaf(a | b),
-            (Self::Fields(a), Self::Fields(b)) if a.len() == b.len() => {
-                Self::Fields(a.iter().zip(b).map(|(x, y)| x.join(y)).collect())
+        grow((self, other), |(a, b)| match (a, b) {
+            (Self::Leaf(x), Self::Leaf(y)) => Nested::Leaf(Self::Leaf(x | y)),
+            (Self::Fields(x), Self::Fields(y)) if x.is(y) => Nested::Leaf(a.clone()),
+            (Self::Fields(x), Self::Fields(y)) if x.len() == y.len() => {
+                let shaped = x.shaped.filter(|_| x.shaped == y.shaped);
+                Nested::Node(Whole::Fields(shaped), x.iter().zip(y.iter()).collect())
             }
-            (Self::Leaf(m), Self::Fields(v)) | (Self::Fields(v), Self::Leaf(m))
-                if *m == 0 || !v.is_empty() =>
+            (Self::Leaf(0), tree) | (tree, Self::Leaf(0)) => Nested::Leaf(tree.clone()),
+            (leaf @ Self::Leaf(_), Self::Fields(fields))
+            | (Self::Fields(fields), leaf @ Self::Leaf(_))
+                if !fields.is_empty() =>
             {
-                Self::Fields(v.iter().map(|t| t.join(&Self::Leaf(*m))).collect())
+                let parts = fields.iter().map(|tree| (tree, leaf));
+                Nested::Node(Whole::Fields(fields.shaped), parts.collect())
             }
-            _ => Self::Mixed(self.flat() | other.flat()),
-        }
+            _ => Nested::Leaf(Self::Mixed(a.flat() | b.flat())),
+        })
     }
 
     fn field(&self, i: usize) -> Self {
@@ -192,29 +278,30 @@ impl Tree {
         }
     }
 
+    /// Changes each leaf with `f`, which has to keep `SECRET`: a tree that is shaped stays so.
     fn map(&self, f: &impl Fn(Mask) -> Mask) -> Self {
-        match self {
-            Self::Leaf(m) => Self::Leaf(f(*m)),
-            Self::Fields(v) => Self::Fields(v.iter().map(|t| t.map(f)).collect()),
-            Self::Mixed(m) => Self::Mixed(f(*m)),
-        }
+        grow(self, |tree| match tree {
+            Self::Leaf(m) => Nested::Leaf(Self::Leaf(f(*m))),
+            Self::Fields(v) => Nested::Node(Whole::Fields(v.shaped), v.iter().collect()),
+            Self::Mixed(m) => Nested::Leaf(Self::Mixed(f(*m))),
+        })
     }
 
     fn expand(&self, f: &impl Fn(Mask) -> Self) -> Self {
-        match self {
-            Self::Leaf(m) => f(*m),
-            Self::Fields(v) => Self::Fields(v.iter().map(|t| t.expand(f)).collect()),
-            Self::Mixed(m) => Self::Mixed(f(*m).flat()),
-        }
+        grow(self, |tree| match tree {
+            Self::Leaf(m) => Nested::Leaf(f(*m)),
+            Self::Fields(v) => Nested::Node(Whole::Fields(None), v.iter().collect()),
+            Self::Mixed(m) => Nested::Leaf(Self::Mixed(f(*m).flat())),
+        })
     }
 
     fn update(&self, path: &[usize], v: &Self) -> Self {
         match (path.split_first(), self) {
             (None, _) => self.join(v),
-            (Some((&i, rest)), Self::Fields(fs)) if i < fs.len() => {
-                let mut fs = fs.clone();
-                fs[i] = fs[i].update(rest, v);
-                Self::Fields(fs)
+            (Some((&i, rest)), Self::Fields(fields)) if i < fields.len() => {
+                let mut trees = fields.to_vec();
+                trees[i] = trees[i].update(rest, v);
+                Self::Fields(Fields::new(trees, None))
             }
             _ => self.join(&Self::Leaf(v.flat())),
         }
@@ -226,29 +313,25 @@ fn bits(m: Mask) -> impl Iterator<Item = usize> {
 }
 
 fn shape<N>(prog: &Program<N>, ty: &Type<N>, t: Tree) -> Tree {
-    match (ty, t) {
-        (Type::Struct(id), t) => {
-            let s = &prog.structs[*id];
-            let fields = Tree::Fields(
-                s.fields
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (_, fty))| {
-                        let secret = s.labels.get(i) == Some(&Some(Label::Secret));
-                        let f = shape(prog, fty, t.field(i));
-                        if secret { f.map(&|m| m | SECRET) } else { f }
-                    })
-                    .collect(),
-            );
-            if s.has_one_label() {
-                Tree::Leaf(fields.flat())
-            } else {
-                fields
-            }
+    grow((ty, t, 0), |(ty, t, label): (&Type<N>, Tree, Mask)| {
+        let Type::Struct(id) = ty.innermost() else {
+            return Nested::Leaf(Tree::Leaf(t.flat() | label));
+        };
+        if label == 0 && matches!(&t, Tree::Fields(fields) if fields.shaped == Some(*id)) {
+            return Nested::Leaf(t);
         }
-        (Type::Array(elem, _), t) => shape(prog, elem, t),
-        (_, t) => Tree::Leaf(t.flat()),
-    }
+        let s = &prog.structs[*id];
+        let fields = s.fields.iter().enumerate().map(|(i, (_, ty))| {
+            let is_secret = s.labels.get(i) == Some(&Some(Label::Secret));
+            (ty, t.field(i), if is_secret { SECRET } else { label })
+        });
+        let whole = if s.has_one_label() {
+            Whole::Label(label)
+        } else {
+            Whole::Fields(Some(*id))
+        };
+        Nested::Node(whole, fields.collect())
+    })
 }
 
 fn prim_public(name: &str) -> Option<&'static [usize]> {
@@ -264,26 +347,127 @@ fn prim_public(name: &str) -> Option<&'static [usize]> {
     }
 }
 
-#[derive(Clone, PartialEq)]
-struct Leaf {
-    bit: usize,
-    param: usize,
-    path: Vec<usize>,
-    name: String,
+/// The bit of the `leaf`th part of the parameters that has its own label, from 1 on. Those that are
+/// left for the last bit share it.
+fn bit_of(leaf: usize) -> usize {
+    leaf.min(BITS - 1)
+}
+
+fn labelled<'a, N>(prog: &'a Program<N>, ty: &Type<N>) -> Option<&'a [(String, Type<N>)]> {
+    match ty.innermost() {
+        Type::Struct(id) if !prog.structs[*id].has_one_label() => Some(&prog.structs[*id].fields),
+        _ => None,
+    }
+}
+
+fn numbered<N>(prog: &Program<N>, ty: &Type<N>, leaves: &mut usize) -> Tree {
+    grow(ty, |ty| match labelled(prog, ty) {
+        Some(fields) => {
+            let types = fields.iter().map(|(_, ty)| ty);
+            Nested::Node(Whole::Fields(None), types.collect())
+        }
+        None => {
+            *leaves += 1;
+            Nested::Leaf(Tree::Leaf(1 << bit_of(*leaves)))
+        }
+    })
+}
+
+/// Visits each leaf of the parameters of `func` in the order of `numbered`, with its bit, its
+/// parameter and the names on the way.
+fn each_leaf<'a, N>(
+    prog: &'a Program<N>,
+    func: &'a FuncDef<N>,
+    mut visit: impl FnMut(usize, usize, &[&'a str]),
+) {
+    let mut leaves = 0;
+    let mut path = Vec::new();
+    for (param, (name, ty)) in func.params.iter().enumerate() {
+        let mut open = vec![(0, name, ty)];
+        while let Some((depth, name, ty)) = open.pop() {
+            path.truncate(depth);
+            path.push(name.as_str());
+            if let Some(fields) = labelled(prog, ty) {
+                let fields = fields.iter().rev();
+                open.extend(fields.map(|(name, ty)| (depth + 1, name, ty)));
+            } else {
+                leaves += 1;
+                visit(bit_of(leaves), param, &path);
+            }
+        }
+    }
+}
+
+/// The calls on the way to a sink. Callers share the rest of it, which is as long as calls nest.
+#[derive(Clone, Default)]
+struct Route(Option<Rc<Hop>>);
+
+struct Hop {
+    call: Rc<str>,
+    rest: Route,
+    calls: usize,
+}
+
+impl Route {
+    fn through(call: &Rc<str>, rest: &Self) -> Self {
+        Self(Some(Rc::new(Hop {
+            call: call.clone(),
+            rest: rest.clone(),
+            calls: rest.calls() + 1,
+        })))
+    }
+
+    fn calls(&self) -> usize {
+        self.0.as_ref().map_or(0, |hop| hop.calls)
+    }
+
+    fn arrows(&self) -> String {
+        let mut text = String::new();
+        let mut next = self;
+        while let Some(hop) = &next.0 {
+            text.push_str(&hop.call);
+            text.push_str(" -> ");
+            next = &hop.rest;
+        }
+        text
+    }
+}
+
+impl PartialEq for Route {
+    fn eq(&self, other: &Self) -> bool {
+        let (mut a, mut b) = (self, other);
+        while let (Some(x), Some(y)) = (&a.0, &b.0) {
+            if Rc::ptr_eq(x, y) {
+                return true;
+            }
+            if x.calls != y.calls || x.call != y.call {
+                return false;
+            }
+            (a, b) = (&x.rest, &y.rest);
+        }
+        a.0.is_none() && b.0.is_none()
+    }
+}
+
+impl Drop for Route {
+    fn drop(&mut self) {
+        let mut next = self.0.take();
+        while let Some(mut hop) = next.and_then(Rc::into_inner) {
+            next = hop.rest.0.take();
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
 struct Summary {
-    leaves: Vec<Leaf>,
-    sinks: Vec<BTreeMap<Site, Vec<String>>>,
+    sinks: Vec<BTreeMap<Site, Route>>,
     ret: Tree,
     steered: bool,
 }
 
 impl Summary {
-    fn new(leaves: Vec<Leaf>, ret: Tree) -> Self {
+    fn new(ret: Tree) -> Self {
         Self {
-            leaves,
             sinks: vec![BTreeMap::new(); BITS],
             ret,
             steered: false,
@@ -291,34 +475,10 @@ impl Summary {
     }
 }
 
-fn leaves_of<N>(prog: &Program<N>, ty: &Type<N>, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree {
-    match ty {
-        Type::Struct(id) if !prog.structs[*id].has_one_label() => Tree::Fields(
-            prog.structs[*id]
-                .fields
-                .iter()
-                .enumerate()
-                .map(|(i, (f, fty))| {
-                    let mut path = leaf.path.clone();
-                    path.push(i);
-                    let name = format!("{}.{f}", leaf.name);
-                    leaves_of(prog, fty, Leaf { path, name, ..leaf }, out)
-                })
-                .collect(),
-        ),
-        Type::Array(elem, _) => leaves_of(prog, elem, leaf, out),
-        _ => {
-            let bit = (out.len() + 1).min(BITS - 1);
-            out.push(Leaf { bit, ..leaf });
-            Tree::Leaf(1 << bit)
-        }
-    }
-}
-
 struct Report {
     site: Site,
     display: Span,
-    path: Vec<String>,
+    route: Route,
 }
 
 type Env = HashMap<String, Tree>;
@@ -353,7 +513,7 @@ impl<N: Clone> Cx<'_, N> {
             self.reports.push(Report {
                 site,
                 display: at,
-                path: Vec::new(),
+                route: Route::default(),
             });
         }
         for b in bits(m) {
@@ -384,39 +544,54 @@ impl<N: Clone> Cx<'_, N> {
         let Some(&g) = self.index.get(name) else {
             return Tree::Leaf(all);
         };
-        let callee = &sums[g];
+        let (prog, callee) = (self.prog, &sums[g]);
+        let func = &prog.funcs[g];
         let mut map = [0 as Mask; BITS];
         let mut structures = Vec::new();
-        for leaf in &callee.leaves {
-            let arg = leaf
-                .path
-                .iter()
-                .fold(args[leaf.param].clone(), |t, &i| t.field(i));
-            map[leaf.bit] |= arg.flat();
-            if leaf.bit < BITS - 1 && matches!(arg, Tree::Fields(_)) {
-                structures.push((leaf.bit, arg));
+        let mut leaves = 0;
+        for ((_, ty), arg) in func.params.iter().zip(args) {
+            let mut open = vec![(ty, arg.clone())];
+            while let Some((ty, arg)) = open.pop() {
+                if let Some(fields) = labelled(prog, ty) {
+                    let fields = fields.iter().enumerate().rev();
+                    open.extend(fields.map(|(i, (_, ty))| (ty, arg.field(i))));
+                    continue;
+                }
+                leaves += 1;
+                let bit = bit_of(leaves);
+                map[bit] |= arg.flat();
+                if bit < BITS - 1 && matches!(arg, Tree::Fields(_)) {
+                    structures.push((bit, arg));
+                }
             }
         }
-        for leaf in &callee.leaves {
-            let m = map[leaf.bit];
-            for (site, path) in &callee.sinks[leaf.bit] {
-                self.sum.steered |= m & SECRET != 0 && site.kind != Kind::Public;
-                let path: Vec<String> = std::iter::once(format!("{name}({})", leaf.name))
-                    .chain(path.iter().cloned())
-                    .collect();
-                if m & self.hot != 0 {
-                    self.reports.push(Report {
-                        site: *site,
-                        display: span,
-                        path: path.clone(),
-                    });
+        if (map.iter().zip(&callee.sinks)).any(|(m, sinks)| *m != 0 && !sinks.is_empty()) {
+            let mut is_shared = false;
+            each_leaf(prog, func, |bit, _, path| {
+                // The leaves of the last bit reach the same sinks. The first one stands for them,
+                // but for a call that the source does not show, of which every report is kept.
+                let is_repeated = bit == BITS - 1 && std::mem::replace(&mut is_shared, true);
+                let m = map[bit];
+                if m == 0 || callee.sinks[bit].is_empty() || is_repeated && pos(span) != NOWHERE {
+                    return;
                 }
-                for b in bits(m) {
-                    self.sum.sinks[b]
-                        .entry(*site)
-                        .or_insert_with(|| path.clone());
+                let call = Rc::from(format!("{name}({})", path.join(".")));
+                for (site, rest) in &callee.sinks[bit] {
+                    self.sum.steered |= m & SECRET != 0 && site.kind != Kind::Public;
+                    let route = Route::through(&call, rest);
+                    for b in bits(m) {
+                        let sinks = &mut self.sum.sinks[b];
+                        sinks.entry(*site).or_insert_with(|| route.clone());
+                    }
+                    if m & self.hot != 0 {
+                        self.reports.push(Report {
+                            site: *site,
+                            display: span,
+                            route,
+                        });
+                    }
                 }
-            }
+            });
         }
         let flat = |m| (m & SECRET) | bits(m).fold(0, |a, b| a | map[b]);
         if structures.is_empty() {
@@ -531,7 +706,8 @@ impl<N: Clone> Cx<'_, N> {
                     }
                     v[*slot] = t;
                 }
-                shape(self.prog, &Type::Struct(*id), Tree::Fields(v))
+                let fields = Tree::Fields(Fields::new(v, None));
+                shape(self.prog, &Type::Struct(*id), fields)
             }
             Expr::ArrayLit { elements, .. } => elements
                 .iter()
@@ -586,7 +762,7 @@ impl<N: Clone> Cx<'_, N> {
                         *span,
                     ));
                 }
-                let released = if self.keep_released { t } else { t.map(&|_| 0) };
+                let released = if self.keep_released { t } else { Tree::Leaf(0) };
                 shape(self.prog, &expr_type(value), released)
             }
         }
@@ -633,7 +809,7 @@ impl<N: Clone> Cx<'_, N> {
                     self.sink(held, Kind::Length, index.span());
                     elem
                 } else if let Type::Array(elem, _) = ty {
-                    *elem
+                    (*elem).clone()
                 } else {
                     Type::U(crate::Bits::B8)
                 };
@@ -780,7 +956,7 @@ struct Analysis<'a, N = u64> {
 
 impl<'a, N: Clone> Analysis<'a, N> {
     fn new(prog: &'a Program<N>, keep_released: bool) -> Self {
-        let empty = Summary::new(Vec::new(), Tree::Leaf(0));
+        let empty = Summary::new(Tree::Leaf(0));
         let functions = prog.funcs.iter().enumerate();
         let mut analysis = Self {
             prog,
@@ -789,11 +965,17 @@ impl<'a, N: Clone> Analysis<'a, N> {
             keep_released,
         };
         loop {
-            let next: Vec<Summary> = (0..prog.funcs.len()).map(|f| analysis.run(f).sum).collect();
-            if next == analysis.sums {
+            let mut is_settled = true;
+            for func in 0..prog.funcs.len() {
+                let sum = analysis.run(func).sum;
+                if sum != analysis.sums[func] {
+                    analysis.sums[func] = sum;
+                    is_settled = false;
+                }
+            }
+            if is_settled {
                 return analysis;
             }
-            analysis.sums = next;
         }
     }
 
@@ -824,23 +1006,17 @@ impl<'a, N: Clone> Analysis<'a, N> {
             let t = &prog.tests[func - prog.funcs.len()];
             (&[][..], &t.body, &UNLABELED, Type::Unit, t.span)
         };
-        let mut leaves = Vec::new();
+        let mut leaves = 0;
         let mut env = HashMap::new();
         let mut types = HashMap::new();
         let mut public = Vec::new();
         let mut hot = SECRET;
         for (i, (name, ty)) in params.iter().enumerate() {
-            let leaf = Leaf {
-                bit: 0,
-                param: i,
-                path: Vec::new(),
-                name: name.clone(),
-            };
-            let first = leaves.len();
-            let t = leaves_of(prog, ty, leaf, &mut leaves);
+            let first = leaves + 1;
+            let t = numbered(prog, ty, &mut leaves);
             match labels.params.get(i).copied().flatten() {
                 Some(Label::Secret) => hot |= t.flat(),
-                Some(Label::Public) => public.extend(leaves[first..].iter().map(|l| l.bit)),
+                Some(Label::Public) => public.extend((first..=leaves).map(bit_of)),
                 None => {}
             }
             env.insert(name.clone(), shape(prog, ty, t));
@@ -851,7 +1027,7 @@ impl<'a, N: Clone> Analysis<'a, N> {
         } else {
             0
         };
-        let blank = Summary::new(leaves, shape(prog, &ret, Tree::Leaf(ret_secret)));
+        let blank = Summary::new(shape(prog, &ret, Tree::Leaf(ret_secret)));
         let contract = (prog.funcs.get(func))
             .map(|f| &f.contract)
             .filter(|contract| !contract.is_empty())
@@ -893,7 +1069,7 @@ impl<'a> Unreleased<'a> {
     /// The reach of every secret that a label in a type declares. A plain copy of a variable reads
     /// none of its fields.
     pub fn reach(&self, e: &Expr) -> Reached {
-        let sum = Summary::new(Vec::new(), Tree::Leaf(0));
+        let sum = Summary::new(Tree::Leaf(0));
         let mut cx = (self.0).cx(usize::MAX, pos(e.span()), SECRET, Env::new(), sum);
         let copy = matches!(e, Expr::Local { .. });
         let value = !copy && cx.expr(e).flat() & SECRET != 0;
@@ -955,28 +1131,26 @@ pub(crate) fn audit_only<N: Clone>(
     for func in all.filter(|&func| wanted(prog.funcs.get(func))) {
         let cx = a.run(func);
         let mut found = cx.reports;
-        if let Some(public) = prog
-            .funcs
-            .get(func)
-            .and_then(|f| prim_public(f.declared_name()))
+        if let Some(def) = prog.funcs.get(func)
+            && let Some(public) = prim_public(def.declared_name())
         {
-            let sum = &a.sums[func];
-            for leaf in sum.leaves.iter().filter(|l| !public.contains(&l.param)) {
-                for (site, path) in &sum.sinks[leaf.bit] {
-                    let name = &prog.funcs[func].name;
-                    let mut hops = vec![format!(
-                        "{name}({}), which the precompile contract lets be secret,",
-                        leaf.name
-                    )];
-                    hops.extend(path.iter().cloned());
-                    let display = Span::new(site.at.0, site.at.1);
+            each_leaf(prog, def, |bit, param, path| {
+                if public.contains(&param) {
+                    return;
+                }
+                let call = Rc::from(format!(
+                    "{}({}), which the precompile contract lets be secret,",
+                    def.name,
+                    path.join(".")
+                ));
+                for (site, rest) in &a.sums[func].sinks[bit] {
                     found.push(Report {
                         site: *site,
-                        display,
-                        path: hops,
+                        display: Span::new(site.at.0, site.at.1),
+                        route: Route::through(&call, rest),
                     });
                 }
-            }
+            });
         }
         for r in found {
             if pos(r.display) == NOWHERE {
@@ -986,7 +1160,7 @@ pub(crate) fn audit_only<N: Clone>(
             if r.site.at == NOWHERE {
                 reached_by_call.insert(r.site.func);
             }
-            let rank = |r: &Report| (r.path.len(), r.site.kind, pos(r.display));
+            let rank = |r: &Report| (r.route.calls(), r.site.kind, pos(r.display));
             let stmt = if r.site.stmt == NOWHERE {
                 pos(r.display)
             } else {
@@ -1014,7 +1188,7 @@ pub(crate) fn audit_only<N: Clone>(
         .map(|r| {
             let kind = r.site.kind;
             let sink = Span::new(r.site.at.0, r.site.at.1);
-            let d = if r.path.is_empty() {
+            let d = if r.route.calls() == 0 {
                 Diagnostic::error(
                     kind.code(),
                     format!("the {} depends on a secret", kind.noun()),
@@ -1028,7 +1202,7 @@ pub(crate) fn audit_only<N: Clone>(
                     r.display,
                 )
                 .with_note(
-                    format!("{} -> the {} in {func}", r.path.join(" -> "), kind.noun()),
+                    format!("{}the {} in {func}", r.route.arrows(), kind.noun()),
                     (r.site.at != NOWHERE).then_some(sink),
                 )
             };
