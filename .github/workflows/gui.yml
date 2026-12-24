@@ -1,0 +1,39 @@
+name: GUI
+
+on:
+  push:
+    branches: [main, gui/react-debugger]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gui-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  page:
+    name: debugger page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: gui/.nvmrc
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - name: No text becomes HTML
+        run: "! grep -rnE 'innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\\.write' src --include=*.ts --include=*.tsx"
+      - run: npm run build
+      - name: The committed page is the one that its source gives
+        run: git diff --exit-code --stat -- dist
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run browser
