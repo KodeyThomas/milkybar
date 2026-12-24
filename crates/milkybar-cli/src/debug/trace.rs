@@ -18,7 +18,7 @@ use crate::confirm_vm::Replay;
 use crate::engine;
 use crate::json::Json;
 
-const VERSION: &str = "milkybar-debug-2";
+pub const VERSION: &str = "milkybar-debug-2";
 /// In the units of UTF-16, which a viewer counts.
 const MAX_NAME: usize = 4_096;
 

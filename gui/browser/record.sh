@@ -1,6 +1,6 @@
 #!/bin/bash
 # usage: record.sh MILKYBAR OUT_DIR FILE...
-# Runs `milkybar debug` on each file and keeps the page that it opens as OUT_DIR/<file>.html.
+# Runs `milkybar debug` on each protocol or trace and keeps the page that it opens as OUT_DIR/<file>.html.
 set -euo pipefail
 milkybar="$(realpath "$1")" out="$2"
 shift 2
@@ -15,7 +15,7 @@ for name in xdg-open open; do
   chmod +x "$opener/$name"
 done
 for file in "$@"; do
-  name="$(basename "$file" .mb)"
+  name="$(basename "${file%.*}")"
   start=$(date +%s%N)
   KEEP="$out/$name.html" PATH="$opener:$PATH" "$milkybar" debug "$file"
   echo "$name: $(( ($(date +%s%N) - start) / 1000000 )) ms, $(wc -c < "$out/$name.html") bytes"

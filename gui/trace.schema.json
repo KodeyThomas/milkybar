@@ -2623,5 +2623,255 @@
   "runs",
   "cases"
  ],
- "additionalProperties": false
+ "additionalProperties": false,
+ "$defs": {
+  "path": {
+   "type": "object",
+   "properties": {
+    "runs": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "maxItems": 16777216
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9a-f][0-9a-f]{0,63})$"
+     },
+     "maxItems": 16777216
+    },
+    "results": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "maxItems": 16777216
+    },
+    "marks": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "at": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "results": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "frames": {
+        "type": "array",
+        "items": {
+         "type": "array",
+         "items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         },
+         "maxItems": 65536
+        },
+        "maxItems": 4096
+       }
+      },
+      "required": [
+       "at",
+       "results",
+       "frames"
+      ],
+      "additionalProperties": false
+     },
+     "maxItems": 16777216
+    },
+    "blocks": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "enum": [
+         "enter",
+         "load",
+         "save",
+         "draw",
+         "encode",
+         "decode",
+         "compute",
+         "check",
+         "other"
+        ]
+       },
+       "place": {
+        "anyOf": [
+         {
+          "type": "null"
+         },
+         {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         }
+        ]
+       },
+       "binding": {
+        "anyOf": [
+         {
+          "type": "null"
+         },
+         {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         }
+        ]
+       },
+       "check": {
+        "anyOf": [
+         {
+          "type": "null"
+         },
+         {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         }
+        ]
+       },
+       "ran": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "kept": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "gas": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "kind",
+       "place",
+       "binding",
+       "check",
+       "ran",
+       "kept",
+       "gas"
+      ],
+      "additionalProperties": false
+     },
+     "maxItems": 16777216
+    },
+    "extra": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "maxItems": 16777216
+    },
+    "stopped": {
+     "type": "boolean"
+    },
+    "writes": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "at": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "words": {
+        "type": "array",
+        "items": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 9007199254740991
+        },
+        "maxItems": 65536
+       }
+      },
+      "required": [
+       "at",
+       "offset",
+       "words"
+      ],
+      "additionalProperties": false
+     },
+     "maxItems": 16777216
+    },
+    "names": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "word": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "binding": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "part": {
+        "anyOf": [
+         {
+          "type": "null"
+         },
+         {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+         }
+        ]
+       }
+      },
+      "required": [
+       "word",
+       "binding",
+       "part"
+      ],
+      "additionalProperties": false
+     },
+     "maxItems": 16777216
+    }
+   },
+   "required": [
+    "runs",
+    "words",
+    "results",
+    "marks",
+    "blocks",
+    "extra",
+    "stopped",
+    "writes",
+    "names"
+   ],
+   "additionalProperties": false
+  }
+ }
 }

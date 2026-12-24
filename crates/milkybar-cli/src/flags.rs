@@ -307,7 +307,7 @@ const COMMANDS: &[Command] = &[
     Command {
         group: Group::Programs,
         path: &["debug"],
-        summary: "Open the runs of a protocol in the debugger or export them",
+        summary: "Open the runs of a protocol, or a trace of them, in the debugger",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
@@ -333,7 +333,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Run the protocol on the VM under the default profile: once unchanged, with messages\naltered or dropped, and with each attack that `scan` finds. Then open a local page in your\nbrowser. No server is started. The page shows every secret of these runs; only you can read\nit, and the seed is not printed. With --out write milkybar-debug-2 JSON instead. That file\nhas names, types and outcomes, but no values except those that the unchanged run sent, no\nseed and no source. --dangerously-allow-secrets adds the values and the source. A failed run\nis still recorded. Launch or export errors exit 1.",
+        notes: "Run the protocol on the VM under the default profile: once unchanged, with messages\naltered or dropped, and with each attack that `scan` finds. Then open a local page in your\nbrowser. No server is started. The page shows every secret of these runs; only you can read\nit, and the seed is not printed. With --out write milkybar-debug-2 JSON instead. That file\nhas names, types and outcomes, but no values except those that the unchanged run sent, no\nseed and no source. --dangerously-allow-secrets adds the values and the source. A failed run\nis still recorded. Launch or export errors exit 1.\n\nIf the file is such a JSON trace, whatever its name, check all of it and open it. Nothing\nruns, no path in it is opened, and no option can be used.",
     },
     Command {
         group: Group::Programs,

@@ -1127,6 +1127,27 @@ success or failure of each run does.
 `--dangerously-allow-secrets` puts the values and the source in the file. It warns on stderr, marks
 the file and gives it mode 0600.
 
+#### Open a trace
+
+```sh
+milkybar debug trace.json
+```
+
+`debug` opens a file that `--out` wrote. A file whose first character is `{` is a trace, whatever its
+name, and a protocol cannot start with one. Nothing runs, and options are refused.
+
+The file may come from anybody, so `debug` checks all of it before it writes a page, and opens no
+path that it names. It refuses a file above 32 MiB, another version, anything that
+the schema does not allow, a reference to something that is not there, and a code path that the page
+could not replay or that has more than 67,108,864 instructions with the others. The error names the
+place and the rule and never quotes the file. A `milkybar-debug-1` file has to be recorded again.
+
+These checks do not show that the runs took place: whoever wrote the file can claim any verdict.
+
+A file without secrets shows `left out` in place of a value. `debug` refuses one that says so but
+holds a value that the unchanged run did not send, source text or a code path. A file with secrets
+opens with a warning on top.
+
 #### Format
 
 The file is one line of JSON, `milkybar-debug-2`. [`gui/trace.schema.json`](../../gui/trace.schema.json)
