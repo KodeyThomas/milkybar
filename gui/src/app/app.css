@@ -1,0 +1,20 @@
+#root { display: contents; }
+.app.only .head { grid-template-columns: minmax(0,1fr) auto; }
+.goal[aria-pressed=true] { background: var(--plate); box-shadow: var(--plate-edge); }
+.goal .why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setn { flex: 1; } .setv { padding-right: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 18px 10px; font-size: 12px; }
+.val b { white-space: nowrap; } .val .hex { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check .top { flex-wrap: wrap; } .check .eq { min-width: 0; overflow-wrap: anywhere; } .verdict { white-space: nowrap; }
+.uses { display: grid; gap: 6px; margin-top: 18px; } .use { display: grid; grid-template-columns: 96px minmax(0,1fr) auto; align-items: center; gap: 14px; min-height: 28px; font-size: 14px; } .use .hx { color: var(--t2); font-size: 13px; }
+.chip { justify-self: start; height: 26px; padding: 0 10px; border-radius: 5px; background: var(--fill-2); color: var(--t2); font-size: 12px; font-weight: 500; line-height: 26px; white-space: nowrap; }
+.chip.differs { --tint: light-dark(oklch(94% .035 22), oklch(25% .075 24)); color: light-dark(oklch(42% .18 27), oklch(95% .04 22)); background: var(--tint); box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/50%); }
+.use.off .mono { color: var(--t4); } .use.off .chip { background: none; box-shadow: inset 0 0 0 1px var(--l2); color: var(--t4); }
+.part + .part { margin-top: 8px; } .insp .part h3 { margin: 22px 0 4px; } .insp .part p { overflow-wrap: anywhere; } .insp .small { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--t3); }
+.pi .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .plist .hint { padding: 22px 10px; text-align: center; }
+.secrets { padding: 7px 14px; border-top: 1px dashed var(--l3); font-size: 12px; color: var(--t3); overflow-wrap: anywhere; } .secrets b { font-weight: 550; color: var(--t1); }
+.broken { padding: 40px; font-size: 14px; color: var(--t1); }
+@container check (max-width: 420px) { .use { grid-template-columns: 40px minmax(0,1fr); gap: 2px 8px; } .use .hx { grid-column: 2; } }
+.because.bad { color: var(--bad-ink); } .uses.plain .use { grid-template-columns: 96px minmax(0,1fr); }
+@container view (max-width: 600px) { .grid .val.own { grid-column: 1/-1; } }
+@container view (max-width: 500px) { .grid .val.own.right { justify-content: flex-end; } }
