@@ -1,0 +1,101 @@
+name: Scratch type depth
+
+on:
+  push:
+    branches: [scratch/type-depth]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-type-depth
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  tests:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - uses: taiki-e/install-action@nextest
+      - name: Tests, each program checked by the old and the new secrecy check
+        run: |
+          ulimit -v 12000000
+          SECRECY_LOG=$PWD/compared.txt timeout 50m cargo nextest run --profile workspace --release --locked --no-fail-fast --partition hash:${{ matrix.part }}/3 \
+            -p milkybar-lang -p milkybar-lower -p milkybar-cli -p milkybar-proto 2>&1 | tail -400 | tee tests.txt
+          exit "${PIPESTATUS[0]}"
+      - if: ${{ !cancelled() }}
+        run: |
+          sort compared.txt | uniq -c | sort -rn | head -60
+          wc -l compared.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-${{ matrix.part }}
+          path: |
+            tests.txt
+            compared.txt
+            target/nextest/workspace/junit.xml
+
+  probes:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p milkybar-cli
+      - run: timeout 35m python3 .scratch-depth/probe.py target/release/milkybar after | tee after.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: probes-after
+          path: after.txt
+
+  compare:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: new
+      - uses: actions/checkout@v5
+        with:
+          ref: 8bed58c5e6ba8449256c987e8505f1bcfaa2809f
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p milkybar-cli
+        working-directory: old
+      - run: cargo build --release --locked -p milkybar-cli
+        working-directory: new
+      - run: |
+          set -o pipefail
+          timeout 40m python3 new/.scratch-depth/compare.py $PWD/old/target/release/milkybar $PWD/new/target/release/milkybar old 1500 | tee compare.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: compare
+          path: compare.txt

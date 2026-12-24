@@ -1051,7 +1051,36 @@ impl<'a, N: Clone> Analysis<'a, N> {
 }
 
 /// Follows secrets through the expressions of a role as if no function released any.
-pub struct Unreleased<'a>(Analysis<'a>);
+pub struct Unreleased<'a>(Analysis<'a>, Option<crate::secrecy_old::Unreleased<'a>>);
+
+/// Whether the old analysis is fast enough to run beside the new one.
+fn is_small<N>(prog: &Program<N>) -> bool {
+    let is_flat = |ty: &Type<N>| {
+        let mut levels = 0;
+        let mut ty = ty;
+        while let Type::Array(elem, _) = ty {
+            levels += 1;
+            ty = elem;
+        }
+        levels < 300
+    };
+    std::env::var_os("SECRECY_LOG").is_some()
+        && prog.structs.len() < 500
+        && (prog.funcs.iter())
+            .all(|f| f.params.iter().all(|(_, ty)| is_flat(ty)) && is_flat(&f.ret))
+}
+
+fn log(what: &str, found: usize, more: usize) {
+    use std::io::Write;
+    if let Ok(path) = std::env::var("SECRECY_LOG") {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+        let line = format!("{what} {found} {more}\n");
+        file.unwrap().write_all(line.as_bytes()).unwrap();
+    }
+}
 
 /// What a secret reaches in an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1063,7 +1092,8 @@ pub struct Reached {
 
 impl<'a> Unreleased<'a> {
     pub fn new(prog: &'a Program) -> Self {
-        Self(Analysis::new(prog, true))
+        let old = is_small(prog).then(|| crate::secrecy_old::Unreleased::new(prog));
+        Self(Analysis::new(prog, true), old)
     }
 
     /// The reach of every secret that a label in a type declares. A plain copy of a variable reads
@@ -1073,10 +1103,15 @@ impl<'a> Unreleased<'a> {
         let mut cx = (self.0).cx(usize::MAX, pos(e.span()), SECRET, Env::new(), sum);
         let copy = matches!(e, Expr::Local { .. });
         let value = !copy && cx.expr(e).flat() & SECRET != 0;
-        Reached {
+        let new = Reached {
             value,
             control: cx.sum.steered,
+        };
+        if let Some(old) = &self.1 {
+            assert_eq!(format!("{new:?}"), format!("{:?}", old.reach(e)));
+            log("reach", new.value.into(), new.control.into());
         }
+        new
     }
 }
 
@@ -1097,10 +1132,15 @@ pub struct Audit {
 /// Whether the result of `func` may be secret in a call whose unlabelled arguments are public.
 pub fn returns_secret(prog: &Program, func: &str) -> bool {
     let analysis = Analysis::new(prog, false);
-    (analysis.index.get(func)).is_some_and(|&func| {
+    let new = (analysis.index.get(func)).is_some_and(|&func| {
         let cx = analysis.run(func);
         cx.sum.ret.flat() & cx.hot != 0
-    })
+    });
+    if is_small(prog) {
+        assert_eq!(new, crate::secrecy_old::returns_secret(prog, func));
+        log("returns", new.into(), 0);
+    }
+    new
 }
 
 pub fn check<N: Clone>(prog: &Program<N>) -> Vec<Diagnostic> {
@@ -1121,6 +1161,21 @@ pub(crate) fn audit_only<N: Clone>(
     prog: &Program<N>,
     wanted: impl Fn(Option<&FuncDef<N>>) -> bool,
 ) -> Audit {
+    let new = audit_new(prog, &wanted);
+    if is_small(prog) {
+        let old = crate::secrecy_old::audit_only(prog, &wanted);
+        let shown = |d: &Vec<Diagnostic>| format!("{d:#?}");
+        assert_eq!(shown(&new.diagnostics), shown(&old.diagnostics));
+        assert_eq!(
+            format!("{:?}", new.declassified),
+            format!("{:?}", old.declassified)
+        );
+        log("audit", new.diagnostics.len(), new.declassified.len());
+    }
+    new
+}
+
+fn audit_new<N: Clone>(prog: &Program<N>, wanted: impl Fn(Option<&FuncDef<N>>) -> bool) -> Audit {
     let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
     let mut unplaced = Vec::new();
