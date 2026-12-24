@@ -1,3 +1,4 @@
+use super::watch::Watch;
 use super::{Control, Flow, Machine, TrapKind, checked, optional};
 use crate::field;
 use crate::integer::Integer;
@@ -44,7 +45,7 @@ fn bytes(value: &Value, little: bool) -> Option<Integer> {
     Some(Integer::from_be_bytes(&bytes))
 }
 
-impl<'p> Machine<'p> {
+impl<'p, W: Watch<'p>> Machine<'p, '_, W> {
     fn made(&mut self, value: Integer, words: u64, work: u64, at: Span) -> Result<Value, Control> {
         self.charge(work.saturating_mul(words).saturating_mul(words))?;
         self.alloc(words, at)?;

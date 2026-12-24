@@ -1,3 +1,4 @@
+mod watch;
 mod wide;
 
 use std::cmp::Ordering;
@@ -10,7 +11,10 @@ use crate::span::Span;
 use crate::types::{Type, WordModulus};
 use crate::u256::U256;
 use crate::value::{Value, bytes_words, const_to_value};
+use watch::{Unwatched, Watch, Watching};
 use wide::clamped;
+
+pub use watch::{Evaluated, Evaluation, Part, PartKind, PartResult, Side, condition_sides};
 
 #[derive(Debug, Clone, Copy)]
 pub struct InterpOptions {
@@ -130,6 +134,31 @@ pub fn call_function(
     args: Vec<Value>,
     opts: &InterpOptions,
 ) -> Result<Value, CallFailure> {
+    call(program, name, args, opts, &mut Unwatched)
+}
+
+/// As `call_function`, and tells what the assertions at these spans of the function evaluated. It
+/// keeps the first `limit - 1` evaluations of each and the last one.
+pub fn call_function_watched(
+    program: &ir::Program,
+    name: &str,
+    args: Vec<Value>,
+    opts: &InterpOptions,
+    assertions: &[Span],
+    limit: usize,
+) -> (Result<Value, CallFailure>, Vec<Evaluated>) {
+    let mut watch = Watching::new(assertions, limit);
+    let result = call(program, name, args, opts, &mut watch);
+    (result, watch.evaluated)
+}
+
+fn call<'p, W: Watch<'p>>(
+    program: &'p ir::Program,
+    name: &str,
+    args: Vec<Value>,
+    opts: &InterpOptions,
+    watch: &mut W,
+) -> Result<Value, CallFailure> {
     let Some(f) = program.function(name) else {
         return Err(CallFailure::UnknownFunction);
     };
@@ -139,7 +168,7 @@ pub fn call_function(
             found: args.len(),
         });
     }
-    let mut machine = Machine::new(program, opts);
+    let mut machine = Machine::new(program, opts, watch);
     machine.env.push();
     for ((pname, _), v) in f.params.iter().zip(args) {
         if v.is_aggregate()
@@ -167,7 +196,8 @@ pub fn call_function(
 pub fn run_tests(program: &ir::Program, opts: &InterpOptions) -> Vec<TestOutcome> {
     let mut out = Vec::new();
     for t in &program.tests {
-        let mut machine = Machine::new(program, opts);
+        let mut watch = Unwatched;
+        let mut machine = Machine::new(program, opts, &mut watch);
         let outcome = machine.run_test(t);
         out.push(TestOutcome {
             name: t.name.clone(),
@@ -312,8 +342,9 @@ enum Flow {
     Returned(Value),
 }
 
-struct Machine<'p> {
+struct Machine<'p, 'w, W> {
     program: &'p ir::Program,
+    watch: &'w mut W,
     env: Env<'p>,
     funcs: HashMap<&'p str, &'p ir::FuncDef>,
     const_slots: HashMap<&'p str, usize>,
@@ -328,14 +359,15 @@ struct Machine<'p> {
     open_calls: Vec<Span>,
 }
 
-impl<'p> Machine<'p> {
-    fn new(program: &'p ir::Program, opts: &InterpOptions) -> Self {
+impl<'p, 'w, W: Watch<'p>> Machine<'p, 'w, W> {
+    fn new(program: &'p ir::Program, opts: &InterpOptions, watch: &'w mut W) -> Self {
         let mut funcs = HashMap::with_capacity(program.funcs.len());
         for f in &program.funcs {
             funcs.entry(f.name.as_str()).or_insert(f);
         }
         Self {
             program,
+            watch,
             env: Env::default(),
             funcs,
             const_slots: (program.consts.iter().enumerate())
@@ -610,8 +642,15 @@ impl<'p> Machine<'p> {
                 Ok(Flow::Returned(v))
             }
             ir::Stmt::Assert { cond, blame, span } => {
-                let c = self.eval_expr(cond)?;
-                match c {
+                if W::ON {
+                    let depth = self.call_depth;
+                    self.watch.begin(self.program, cond, *span, depth);
+                }
+                let c = self.eval_expr(cond);
+                if W::ON && self.call_depth == watch::ENTRY_DEPTH {
+                    self.watch.end();
+                }
+                match c? {
                     Value::Bool(true) => Ok(Flow::Next),
                     Value::Bool(false) => Err(Control::Reject(*span, *blame)),
                     _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, *span)),
@@ -698,7 +737,17 @@ impl<'p> Machine<'p> {
         }
     }
 
+    fn eval_watched(&mut self, e: &'p ir::Expr) -> Result<Value, Control> {
+        let at = self.watch.start(e);
+        let value = self.eval_expr(e)?;
+        self.watch.done(at, &value);
+        Ok(value)
+    }
+
     fn eval_expr(&mut self, mut e: &'p ir::Expr) -> Result<Value, Control> {
+        if W::ON && self.watch.wants(e, self.call_depth) {
+            return self.eval_watched(e);
+        }
         while let ir::Expr::Declassify { value, .. } = e {
             e = value;
         }
