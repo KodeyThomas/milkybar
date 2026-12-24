@@ -1,0 +1,37 @@
+name: Scratch type frames
+
+on:
+  push:
+    branches: [scratch/type-frames]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-type-frames
+  cancel-in-progress: true
+
+jobs:
+  frames:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: which gdb || (sudo apt-get update && sudo apt-get install -y gdb)
+      - run: |
+          for build in debug release; do
+            flag=; [ $build = release ] && flag=--release
+            cargo test $flag --locked -p milkybar-lang --test frames --no-run --message-format=json \
+              | python3 -c 'import json,sys; [print(m["executable"]) for m in map(json.loads, sys.stdin) if m.get("reason") == "compiler-artifact" and m["target"]["name"] == "frames" and m.get("executable")]' > $build.path
+          done
+          cat debug.path release.path
+      - run: ulimit -c 0; timeout 45m python3 .scratch-frames/frames.py debug=$(cat debug.path) release=$(cat release.path) | tee frames.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: frames
+          path: frames.txt
