@@ -1,0 +1,142 @@
+name: Scratch debug goals
+
+on:
+  push:
+    branches: [scratch/debug-goals]
+
+permissions:
+  contents: read
+
+jobs:
+  all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: new
+      - uses: actions/checkout@v5
+        with:
+          ref: 216c97e71ee793209ab0813b8e81d93ef798e1d2
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            new
+            old
+          cache-on-failure: true
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: new/gui/.nvmrc
+      - name: Format and lint
+        working-directory: new
+        run: cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build both
+        if: "!cancelled()"
+        run: |
+          (cd new && cargo build --release --locked -p milkybar-cli)
+          (cd old && cargo build --release --locked -p milkybar-cli)
+      - name: Scan every example with both
+        if: "!cancelled()"
+        shell: bash -uo pipefail {0}
+        run: |
+          for side in old new; do ./$side/target/release/milkybar scan --help >/dev/null || exit 1; done
+          seed=0x$(printf '5a%.0s' $(seq 32))
+          export seed
+          one() {
+              for args in "--engine ast" "--engine ast --json" "--engine both"; do
+                  for side in old new; do
+                      out=$(cd old && timeout 240 ../$side/target/release/milkybar scan "$1" --seed "$seed" $args 2>&1; echo "exit $?")
+                      printf '%s' "$out" >"$RUNNER_TEMP/$side.$BASHPID"
+                      declare "$side=$(printf '%s' "$out" | sha256sum | cut -c1-16) $(printf '%s' "$out" | tail -1)"
+                  done
+                  if [ "$old" = "$new" ]; then echo "same $1 $args: $new"; else echo "DIFFERS $1 $args"; diff "$RUNNER_TEMP/old.$BASHPID" "$RUNNER_TEMP/new.$BASHPID" | head -20; fi
+              done
+          }
+          export -f one
+          (cd old && find examples -name '*.mb' | sort) | xargs -P 4 -I{} bash -c 'one {}' >scans
+          grep -c '^same' scans
+          grep '^same' scans | grep -o 'exit .*' | sort | uniq -c
+          ! grep -v '^same' scans
+      - name: Write the fixtures and the page
+        if: "!cancelled()"
+        working-directory: new
+        run: |
+          MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test debug_cli -- the_fixtures_of_the_page
+          jq -c --slurpfile s gui/fixtures/schnorr.json '
+            $s[0] as $s
+            | .threat = $s.threat
+            | .bindings |= [range(length) as $n | .[$n] + {drawn: $s.bindings[$n].drawn}]
+            | .cases |= [range(length) as $n | .[$n] + {shared: $s.cases[$n].shared}]
+            | .goals |= [range(length) as $n | .[$n] + {basis: $s.goals[$n].basis, leak: null, others: []}
+                | if (.derivation | length) > 0 then
+                    .others = [{reason: null, steps: .derivation}] | .derivation = []
+                    | .reason |= sub("; a derivation search independently.*"; "")
+                  else . end]' gui/fixtures/schnorr_path.json >path.json && mv path.json gui/fixtures/schnorr_path.json
+          jq -c '{bindings: [.bindings[] | [.name, .drawn]], threat, goals, shared: [.cases[].shared]}' gui/fixtures/schnorr.json gui/fixtures/schnorr_path.json
+          cd gui && npm ci --ignore-scripts --no-audit --no-fund && npm run build
+          git status --short
+      - uses: actions/upload-artifact@v7
+        if: "!cancelled()"
+        with:
+          name: written
+          path: |
+            new/gui/fixtures
+            new/gui/dist
+          retention-days: 3
+      - name: Test the page
+        if: "!cancelled()"
+        working-directory: new/gui
+        run: npm run check; npm test
+      - name: Test
+        if: "!cancelled()"
+        working-directory: new
+        run: |
+          cargo test --release --locked --no-fail-fast -p milkybar-core --lib -- attack::
+          cargo test --release --locked --no-fail-fast -p milkybar-cli --bins --test debug_cli --test scan_cli --test json_cli --test attack_cli --test confirm_vm
+      - name: Plant one fault at a time
+        if: "!cancelled()"
+        working-directory: new
+        shell: bash -uo pipefail {0}
+        run: |
+          git add -A
+          driver=crates/milkybar-core/src/attack/driver.rs
+          report=crates/milkybar-core/src/attack/report.rs
+          engine=crates/milkybar-cli/src/engine.rs
+          debug=crates/milkybar-cli/src/debug.rs
+          trace=crates/milkybar-cli/src/debug/trace.rs
+          failures=0
+          suite() {
+              cargo test --release --locked --no-fail-fast -p milkybar-core --lib -- a_goal_ two_forgeries 2>&1
+              cargo test --release --locked --no-fail-fast -p milkybar-cli --bins --test debug_cli -- a_goal_ a_case_ a_threat_ the_merge debug_opens 2>&1
+          }
+          plant() {
+              local label=$1 file=$2 from=$3 to=$4 found
+              F="$from" T="$to" perl -0pi -e 's/\Q$ENV{F}\E/$ENV{T}/' "$file"
+              if git diff --quiet; then echo "FAIL $label: nothing planted"; failures=$((failures + 1)); return; fi
+              suite >"$RUNNER_TEMP/log"
+              grep -E '^error(\[|: could not compile)' "$RUNNER_TEMP/log" | head -5
+              found=$(grep -E '^test .* FAILED$' "$RUNNER_TEMP/log" | awk '{print $2}' | xargs)
+              if [ -n "$found" ]; then echo "ok $label: found by $found"; else echo "FAIL $label: no test fails"; failures=$((failures + 1)); fi
+              git checkout --quiet -- "$file"
+          }
+          suite >"$RUNNER_TEMP/log"; grep -E '^test ' "$RUNNER_TEMP/log"
+          grep -q FAILED "$RUNNER_TEMP/log" && { echo "FAIL without a fault"; failures=$((failures + 1)); }
+          plant "keep a rule that no longer decides" "$report" '&& !is_proved' '&& false'
+          plant "swap the forgeries" "$driver" 'vec![shown, other]' 'vec![other, shown]'
+          plant "healing gives every role" "$driver" 'healing.is_none_or(|grant| grant.longterm(role, name))' 'true'
+          plant "healing leaves out the state" "$driver" 'grant.held.iter().flatten()' 'grant.held.iter().flatten().take(0)'
+          plant "keep the basis when the engines differ" "$engine" 'a.basis = None;' ''
+          plant "tell the path in an export" "$debug" '(!options.exports).then_some' 'true.then_some'
+          plant "never tell the path" "$debug" '(!options.exports).then_some' 'false.then_some'
+          plant "show the steps in an export" "$trace" 'let shown = if self.secrets { derivation }' 'let shown = if true { derivation }'
+          plant "share every draw" "$trace" 'honest.get(binding) == Some(value)' 'honest.contains_key(binding) && !value.is_empty()'
+          plant "leak public values too" "$trace" 'self.is_secret(id)
+                    && ' 'true && '
+          plant "take a default for declared" "$trace" 'Some(t.network?.span)' 'Some(t.network?.span).filter(|_| false)'
+          [ "$failures" = 0 ]
