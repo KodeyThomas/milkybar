@@ -5,7 +5,7 @@ import { usable, type Move } from '../state/store.ts';
 import { beam, type Beam } from '../light/light.ts';
 import { copy, inkClass, inkVar, Prose, Seg, short, useNow } from '../app/parts.tsx';
 
-const shown = (value: Value) => 'hex' in value ? short(value.hex) || 'empty' : 'none' in value ? value.none : value.left_out === 'secret' ? 'secret, left out' : 'left out';
+export const shown = (value: Value) => 'hex' in value ? short(value.hex) || 'empty' : 'none' in value ? value.none : value.left_out === 'secret' ? 'secret, left out' : 'left out';
 
 /** The bindings whose value differs from the honest run with the same draws. */
 function useDiffers() {
@@ -73,7 +73,7 @@ function Line({ row, first }: { row: Row; first: boolean }) {
 }
 
 /** The text of an assertion, with the values it names in their colours. */
-function Expression({ check }: { check: number }) {
+export function Expression({ check }: { check: number }) {
   const { trace, inks } = useNow(), differs = useDiffers(), { span, uses } = trace.checks[check]!;
   const text = sourceOf(trace, span)?.replace(/^assert\s+/, '').replace(/;$/, '').replace(/\s+/g, ' ').replaceAll(' * ', '·');
   if (!text) return <span className="eq t3">The source is not in this file</span>;
@@ -107,11 +107,16 @@ function Check({ check }: { check: number }) {
 }
 const capitalWho = (who: string) => who.slice(0, 1).toUpperCase() + who.slice(1);
 
+export function Sessions() {
+  const { trace, state, send } = useNow(), { sessions } = trace.runs[trace.cases[state.case]!.run]!;
+  return sessions.length > 1 && <div className="sessions"><Seg small label="Session">{sessions.map((_, n) => <button key={n} aria-pressed={n === state.session} onClick={() => send({ do: 'session', session: n })}>Session {n}</button>)}</Seg><span className="t3">The attack runs {sessions.length} sessions, one after another.</span></div>;
+}
+
 export function Messages() {
-  const { trace, state, rows, play, send } = useNow(), { sessions } = trace.runs[trace.cases[state.case]!.run]!, two = trace.roles.length === 2;
+  const { trace, rows, play } = useNow(), two = trace.roles.length === 2;
   const busy = play.session.transfers.some(x => x.action.kind !== 'deliver');
   return <div className="msgs">
-    {sessions.length > 1 && <div className="sessions"><Seg small label="Session">{sessions.map((_, n) => <button key={n} aria-pressed={n === state.session} onClick={() => send({ do: 'session', session: n })}>Session {n}</button>)}</Seg><span className="t3">The attack runs {sessions.length} sessions, one after another.</span></div>}
+    <Sessions />
     <div className="grid">
       <span className="lane" /><span className="lane">{two ? trace.roles[0] : ''}</span><span className={busy ? 'lane mid on' : 'lane mid'}>{trace.threat.network === 'passive' ? 'Attacker, listening only' : 'Attacker'}</span><span className="lane">{two ? trace.roles[1] : ''}</span>
       {rows.map((row, n) => <Line key={n} row={row} first={rows[n - 1]?.phase !== row.phase} />)}

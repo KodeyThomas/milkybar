@@ -1,0 +1,6 @@
+.lad .apart { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 28px; padding: 0 8px 14px; } .apart p { flex: 1 1 260px; } .apart b { font-weight: 550; color: var(--t1); }
+.lad tbody th { height: 26px; padding: 0 0 0 8px; font: 13px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; } .lad tr.cur th { background: var(--fill-3); border-radius: 6px 0 0 6px; }
+.lad tbody .cur th { padding: 5px 8px; white-space: normal; overflow-wrap: anywhere; }
+.lad .who { font: 12px/16px var(--sans); color: var(--t3); } .lad .eq { font: inherit; }
+.lad .at th { padding: 12px 8px 4px; font: 550 13px/16px var(--sans); border: 0; } .lad .at button { border-radius: 4px; font: inherit; text-align: left; } .lad .at button:hover { text-decoration: underline; text-underline-offset: 3px; }
+@container view (max-width: 640px) { .lad :is(thead, tbody) { display: block; } .lad .at { display: block; } .lad thead th:nth-child(3) { display: none; } .lad table { min-width: 0; } .lad tbody th { white-space: normal; } }

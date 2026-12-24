@@ -1,0 +1,2 @@
+.tseg .lb { right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track:focus-visible { outline-offset: 5px; border-radius: 6px; }
