@@ -1142,10 +1142,12 @@ impl Compiler<'_> {
                 let started = Instant::now();
                 let results = (tests.iter())
                     .map(|(test, driver)| {
-                        let outcome = execute("the test", test.span, driver, &[], profile);
-                        let note = outcome.map(|run| {
-                            gas.push((test.name.clone(), run.gas_used));
-                            format!("gas {}", run.gas_used)
+                        let mut used = 0;
+                        let outcome =
+                            execute("the test", test.span, driver, &[], profile, &mut used);
+                        let note = outcome.map(|_| {
+                            gas.push((test.name.clone(), used));
+                            format!("gas {used}")
                         });
                         (test.name.clone(), note)
                     })
@@ -1193,8 +1195,7 @@ impl Compiler<'_> {
             };
             let findings: Vec<_> = (properties.iter())
                 .filter_map(|property| {
-                    let mut run = |input: &[Value]| engine.run(property, input);
-                    evaluate(report, program, property, &cases, self.contracts, &mut run).err()
+                    evaluate(report, program, property, &cases, self.contracts, &engine).err()
                 })
                 .collect();
             report.settle(Stage::Property, &findings, self.sources);
@@ -1561,30 +1562,25 @@ fn interpreted(
     Err(called_from(Finding::at(status, error), open))
 }
 
-struct Execution {
-    gas_used: u64,
-    result: Value,
-}
-
+/// Runs one entry on the VM and sets the gas it used.
 fn execute(
     what: &str,
     declared: Span,
     lowered: &Lowered,
     input: &[Value],
     profile: &Profile,
-) -> Result<Execution, Finding> {
+    gas: &mut u64,
+) -> Result<Value, Finding> {
     let fault = |message: String| Finding::unplaced(Status::Failed, codes::VM_STOPPED, message);
     let words = (lowered.manifest.encode_args(input)).map_err(|e| fault(e.to_string()))?;
     let outcome = (lowered.artifact)
         .execute(lowered.entry, &words, profile)
         .map_err(|e| fault(e.to_string()))?;
+    *gas = outcome.gas_used();
     let trapped = match &outcome {
-        Outcome::Success { output, gas_used } => {
+        Outcome::Success { output, .. } => {
             let result = lowered.manifest.decode_result(output);
-            return Ok(Execution {
-                gas_used: *gas_used,
-                result: result.map_err(|e| fault(e.to_string()))?,
-            });
+            return result.map_err(|e| fault(e.to_string()));
         }
         Outcome::Revert { output, origin, .. } => {
             let tag = lowered.manifest.rejection_tag_from_output(*origin, output);

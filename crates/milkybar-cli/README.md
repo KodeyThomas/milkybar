@@ -398,6 +398,31 @@ words, cannot be sampled and is `unsupported`. A value of at most 256 bits count
 The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
+After a sample fails, the command looks for a smaller input that satisfies the filter and fails at
+the same site through the same calls. It takes the numbers of the input in order: inputs and
+structure fields as declared, array elements by index, a `bool` as 0 or 1 and a variant as its
+position. For each number it tries 0, then steps towards 0 by falling powers of two down to 1, and
+keeps each change that still fails. It repeats this until a round changes nothing or 512 inputs
+have run. It also ends when these runs have used 1,000,000,000 gas, or 100,000,000 fuel with
+`--interpreter`, so the engines can end at different inputs if a property does much work. The
+failure is reported as it would be without the search, and the result follows in a note and in
+`smaller_input` of the JSON record:
+
+```text
+FAIL p (for x = 3185397464471143308, the assertion is false; 0 of 4 case(s) completed)
+error[V0002]: property `p` failed: for x = 3185397464471143308, the assertion is false; 0 of 4 case(s) completed
+  --> p.mb:1:22
+   |
+ 1 | property p(x: u64) { assert x < 1000; }
+   |                      ^^^^^^^^^^^^^^^
+   = note: `p` is declared here (p.mb:1:10)
+   = note: a smaller input fails at the same site: x = 1000
+```
+
+If none is found, nothing is added. No count includes these runs. No search starts if the filter
+itself failed, or if an input or a structure field in one is labelled `secret`: the smallest number
+that fails next to a hidden value can give that value away.
+
 A function can state what it needs and what it returns. Every `requires` clause goes before
 every `ensures` clause, and only the latter can name `result`:
 

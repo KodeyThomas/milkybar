@@ -4354,6 +4354,10 @@ fn o6_a_reader_rejects_counts_that_contradict_the_outcome() {
         ("\"outcome\":\"exhaustive\"", "\"outcome\":\"failed\""),
         ("\"outcome\":\"exhaustive\"", "\"outcome\":\"proved\""),
         ("\"last\":\"255\"", "\"last\":255"),
+        (
+            "\"reason\":null,\"v\":2",
+            "\"reason\":null,\"smaller_input\":\"x = 1\",\"v\":2",
+        ),
     ] {
         let changed = valid.replacen(from, to, 1);
         assert_ne!(changed, valid, "{from}");
@@ -4681,6 +4685,163 @@ fn c59_a_sample_record_needs_its_seed() {
         let changed = valid.replacen(&from, to, 1);
         assert_ne!(changed, valid, "{from}");
         assert!(stream::read(&changed).is_err(), "{from} -> {to}");
+    }
+}
+
+#[test]
+fn a_failing_sample_is_reported_with_a_smaller_input_that_fails_at_the_same_site() {
+    let ws = Workspace::new("smaller_input");
+    let low = "fn low(x: u64) -> bool { assert x < 10; return true; }\n";
+    for (items, property, smaller) in [
+        ("", "p(x: u64) { assert x < 1000; }", "x = 1000"),
+        (
+            "",
+            "p(x: u64) where (x % 2 == 1) { assert x < 1000; }",
+            "x = 1001",
+        ),
+        (
+            "",
+            "p(x: u64) { if x < 5000 { assert x < 100; } assert x < 5000; }",
+            "x = 5000",
+        ),
+        (
+            low,
+            "p(x: u64) { if x >= 100 { assert low(x); } assert low(x); }",
+            "x = 100",
+        ),
+        ("", "p(x: u8) { let y = x + 240; assert y == y; }", "x = 16"),
+        (
+            "enum E { A, B }\nstruct S { xs: [u8; 2], e: E }\n",
+            "p(s: S) { assert s.xs[0] < 9; }",
+            "s = S { xs: [9, 0], e: E::A }",
+        ),
+    ] {
+        ws.write("p.mb", &format!("{items}property {property}\n"));
+        let (stream, found) = ws.property(&samples(4));
+        assert!(!stream.ok);
+        assert_eq!(found.outcome, "failed", "{property}");
+        assert_eq!(found.smaller_input.as_deref(), Some(smaller), "{property}");
+        assert_eq!(ws.property(&samples(4)).1, found);
+    }
+}
+
+#[test]
+fn a_smaller_input_never_gives_away_a_secret_one() {
+    let ws = Workspace::new("smaller_input_secret");
+    let below = "fn below(x: secret u32, y: secret u32) -> bool {
+    return declassify(((x as u64) -% (y as u64)) >> 63 == 1, \"one bit\");
+}
+";
+    let account = "struct Account { pin: u32, limit: u32 }\n";
+    let hidden = account.replace("pin: ", "pin: secret ");
+    for (items, property, smaller) in [
+        (
+            account,
+            "p(a: Account, x: u32) { assert below(x, a.pin); }",
+            Some("a = Account { pin: 0, limit: 0 }, x = 0"),
+        ),
+        (
+            &hidden,
+            "p(a: Account, x: u32) { assert below(x, a.pin); }",
+            None,
+        ),
+        (
+            &hidden,
+            "p(x: u32, a: [Account; 1]) { assert x < 9; }",
+            None,
+        ),
+        ("", "p(x: u32, k: secret u32) { assert below(x, k); }", None),
+    ] {
+        ws.write("p.mb", &format!("{below}{items}property {property}\n"));
+        let (_, found) = ws.property(&samples(8));
+        assert_eq!(found.outcome, "failed", "{property}");
+        assert_eq!(found.smaller_input.as_deref(), smaller, "{property}");
+        let output = text(&ws.run(&format!("test p.mb{}", samples(8))));
+        assert_eq!(output.contains("smaller"), smaller.is_some(), "{output}");
+    }
+}
+
+#[test]
+fn the_search_for_a_smaller_input_ends_when_it_has_used_its_gas_or_fuel() {
+    let ws = Workspace::new("smaller_input_work");
+    for (len, smaller) in [
+        (10, Some("x = [44, 52, 206, 29], y = 1000")),
+        (1_000_000, None),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!(
+                "fn copy(y: u64) -> u64 {{ let ys = [y; {len}]; return ys[7]; }}
+property p(x: [u8; 4], y: u64) {{
+    let is_drawn = x == [44, 52, 206, 29];
+    if !is_drawn {{ assert copy(y) == y; }}
+    assert !is_drawn || y < 1000;
+}}
+"
+            ),
+        );
+        let (_, found) = ws.property(&samples(1));
+        assert_eq!(counts(&found), ("failed", 1, 0, Some(1)));
+        assert_eq!(found.smaller_input.as_deref(), smaller, "{len}");
+    }
+}
+
+#[test]
+fn the_search_for_a_smaller_input_changes_no_count_and_no_reason() {
+    let ws = Workspace::new("smaller_input_counts");
+    let source = "property p(x: u8) where (x != 44 && x != 52) { assert x < 200; }\n";
+    ws.write("p.mb", source);
+    let (stream, found) = ws.property(&samples(4));
+    assert_eq!(counts(&found), ("failed", 3, 0, Some(3)));
+    assert_eq!(found.excluded, 2);
+    let reason = "for x = 206, the assertion is false; 0 of 4 case(s) completed, 2 excluded";
+    assert_eq!(found.reason.as_deref(), Some(reason));
+    assert_eq!(found.smaller_input.as_deref(), Some("x = 200"));
+    let message = format!("property `p` failed: {reason}");
+    assert_eq!(stream.diagnostics[0].message, message);
+    let json = ws.run(&format!("test p.mb --json{}", samples(4)));
+    assert_eq!(text(&json).matches("smaller").count(), 1);
+    let out = ws.run(&format!("test p.mb{}", samples(4)));
+    let ended = format!("FAIL p ({reason})\nsummary: 0 test(s) passed, 0 failed; ")
+        + &format!("0 of 1 property(s) sampled by uniform-v1 with seed {ZERO_SEED}\n");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), ended);
+    let report = format!(
+        "seed: {ZERO_SEED}
+error[V0002]: {message}
+  --> p.mb:1:48
+   |
+ 1 | {source}   |                                                ^^^^^^^^^^^^^^
+   = note: `p` is declared here (p.mb:1:10)
+   = note: a smaller input fails at the same site: x = 200
+property failed
+"
+    );
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), report);
+    let (_, enumerated) = ws.property("");
+    assert_eq!(counts(&enumerated), ("failed", 201, 198, Some(201)));
+    assert_eq!(enumerated.smaller_input, None);
+}
+
+#[test]
+fn no_smaller_input_is_reported_without_one_that_fails_in_the_body() {
+    let ws = Workspace::new("no_smaller_input");
+    let small = "fn small(x: u8) -> bool { assert x < 4; return true; }\n";
+    for (items, property) in [
+        ("", "p(x: u8) { assert x != 44; }"),
+        (
+            "",
+            "p(x: u8) { if x < 44 { assert false; } assert x > 44; }",
+        ),
+        ("", "p() { assert false; }"),
+        ("", "p(x: u8) where (x + 240 > 0) { assert true; }"),
+        (small, "p(x: u8) where (small(x)) { assert true; }"),
+    ] {
+        ws.write("p.mb", &format!("{items}property {property}\n"));
+        let (_, found) = ws.property(&samples(4));
+        assert_eq!(counts(&found), ("failed", 1, 0, Some(1)), "{property}");
+        assert_eq!(found.smaller_input, None, "{property}");
+        let output = text(&ws.run(&format!("test p.mb{}", samples(4))));
+        assert!(!output.contains("smaller"), "{output}");
     }
 }
 

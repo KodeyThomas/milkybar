@@ -58,6 +58,23 @@ fn scalar_from_number(ty: &Type, program: &ir::Program, number: &Integer) -> Val
     Value::Int(word.expect("a number of the type"))
 }
 
+fn number_of_scalar(ty: &Type, value: &Value) -> Integer {
+    match value {
+        Value::Bool(b) => u64::from(*b).into(),
+        Value::Int(x) => (ty.int()).map_or_else(|| Integer::from(*x), |int| int.value(*x)),
+        Value::Wide(x) => x.value.clone(),
+        _ => unreachable!("`{value:?}` is no scalar"),
+    }
+}
+
+fn towards_zero(number: &Integer, step: &Integer) -> Integer {
+    if number.is_negative() {
+        (number + step).min(Integer::ZERO)
+    } else {
+        (number - step).max(Integer::ZERO)
+    }
+}
+
 enum Part<'a> {
     Chosen(&'a Type),
     Zero(&'a Type),
@@ -193,6 +210,14 @@ fn alternative(index: U256) -> Value {
 pub enum Case {
     Completed,
     Excluded,
+}
+
+/// The `where` clause in the function that a property is checked as, if it has one.
+pub fn filter(property: &ir::FuncDef) -> Option<&ir::Expr> {
+    match property.body.stmts.first() {
+        Some(ir::Stmt::If { cond, .. }) if property.ret == Type::Bool => Some(cond),
+        _ => None,
+    }
 }
 
 impl Case {
@@ -336,6 +361,16 @@ fn holds_secret(ty: &Type, holding: &[bool]) -> bool {
     matches!(ty.innermost(), Type::Struct(id) if holding[*id])
 }
 
+/// Whether an input or a part of one is labelled `secret`.
+pub fn takes_secret(
+    params: &[(String, Type)],
+    labels: &[Option<Label>],
+    structs: &[StructDef],
+) -> bool {
+    let holding = holding_secrets(structs);
+    labels.contains(&Some(Label::Secret)) || params.iter().any(|(_, ty)| holds_secret(ty, &holding))
+}
+
 /// Names each input with its value, as in `x = 11, b = true`, or with `<secret>` in place of
 /// every value labelled `secret`. This covers an enum with a secret in a payload, since its
 /// variant has the same label (E10).
@@ -399,13 +434,7 @@ fn show_whole<'a>(
 ) -> Vec<Shown<'a>> {
     let mut parts = Vec::new();
     let _ = match (value, ty) {
-        (Value::Int(x), _) => {
-            let number = ty
-                .int()
-                .map_or_else(|| Integer::from(*x), |int| int.value(*x));
-            write!(out, "{number}")
-        }
-        (Value::Wide(x), _) => write!(out, "{}", x.value),
+        (Value::Int(_) | Value::Wide(_), _) => write!(out, "{}", number_of_scalar(ty, value)),
         (Value::Bool(b), _) => write!(out, "{b}"),
         (Value::Array(items), Type::Array(elem, _)) => {
             for (at, item) in items.iter().enumerate() {
@@ -468,6 +497,9 @@ fn show_whole<'a>(
 /// The identifier of the choice of inputs that `Sampler` makes from a byte stream.
 pub const UNIFORM_V1: &str = "uniform-v1";
 
+/// The most inputs that `Sampler::shrink` tries.
+pub const SHRINK_RUNS: u32 = 512;
+
 const MAX_INPUT_WORDS: u64 = 1 << 16;
 
 /// Independent uniform choices of the inputs of a property, with replacement.
@@ -518,6 +550,68 @@ impl<'p> Sampler<'p> {
             completed,
             end,
         }
+    }
+
+    /// Moves the scalars of a failing input towards 0, one at a time, while it `fails`. Gives none
+    /// if no smaller input does.
+    pub fn shrink(
+        &self,
+        input: &[Value],
+        mut fails: impl FnMut(&[Value]) -> bool,
+    ) -> Option<Vec<Value>> {
+        let mut smaller = input.to_vec();
+        let mut numbers: Vec<_> = (self.scalars(&mut smaller).into_iter())
+            .map(|(ty, value)| number_of_scalar(ty, value))
+            .collect();
+        let (mut runs, mut has_changed) = (0, true);
+        'rounds: while std::mem::take(&mut has_changed) {
+            for (at, number) in numbers.iter_mut().enumerate() {
+                let bits = number.bit_len();
+                for power in (0..=bits).rev() {
+                    let next = towards_zero(number, &Integer::power_of_two(power));
+                    let was_tried = next.is_zero() && power < bits;
+                    if was_tried || next == *number {
+                        continue;
+                    }
+                    if runs == SHRINK_RUNS {
+                        break 'rounds;
+                    }
+                    runs += 1;
+                    self.set_scalar(&mut smaller, at, &next);
+                    if fails(&smaller) {
+                        *number = next;
+                        has_changed = true;
+                    } else {
+                        self.set_scalar(&mut smaller, at, number);
+                    }
+                }
+            }
+        }
+        (smaller != input).then_some(smaller)
+    }
+
+    fn set_scalar(&self, input: &mut [Value], at: usize, number: &Integer) {
+        let (ty, value) = self.scalars(input).swap_remove(at);
+        *value = scalar_from_number(ty, self.program, number);
+    }
+
+    fn scalars<'v>(&self, input: &'v mut [Value]) -> Vec<(&'p Type, &'v mut Value)> {
+        let types = self.params.iter().map(|(_, ty)| ty);
+        let mut open: Vec<_> = types.zip(input).rev().collect();
+        let mut scalars = Vec::new();
+        while let Some(part) = open.pop() {
+            match part {
+                (Type::Array(elem, _), Value::Array(items)) => {
+                    open.extend(items.iter_mut().rev().map(|item| (&**elem, item)));
+                }
+                (Type::Struct(id), Value::Struct(values)) => {
+                    let types = self.program.structs[*id].fields.iter().map(|(_, ty)| ty);
+                    open.extend(types.zip(values.iter_mut()).rev());
+                }
+                scalar => scalars.push(scalar),
+            }
+        }
+        scalars
     }
 
     fn draw(&self, ty: &Type, fill: &mut impl FnMut(&mut [u8])) -> Value {

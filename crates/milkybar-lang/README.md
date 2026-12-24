@@ -2949,6 +2949,14 @@ a new sampler identifier. `Sampler::new` refuses `bytes`, `Checked<T>`, which no
 construct, distinct types, for which F6 lists no choices, and types of more than 65536 words,
 which would be allocated before any engine limit applies.
 
+`Sampler::shrink` makes a failing input smaller. The caller decides whether an input fails in the
+same way, so this crate knows nothing about sites. Subtracting each power of two in turn reaches
+the least number that fails if every larger one fails as well. A change to one number can let an
+earlier one shrink, so the rounds go on until none changes. `SHRINK_RUNS` bounds the inputs that
+are tried, including those that the filter excludes, and the caller bounds the gas or fuel that they
+use. The caller also starts no search if `takes_secret` holds. The least public number that fails
+next to a secret can equal it, and `describe` hides only the secret.
+
 Contracts. The `requires` and `ensures` clauses of a function (F2) are checked as `bool`
 expressions in the scope of its parameters, before the body and whether or not anything
 evaluates them. Calls in a clause count for recursion. The linker gives `ensures` a local

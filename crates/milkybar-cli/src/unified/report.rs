@@ -29,7 +29,7 @@ impl Status {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Finding {
     pub status: Status,
     pub diagnostic: Box<Diagnostic>,
@@ -71,6 +71,17 @@ impl Finding {
 
     pub fn is_error(&self) -> bool {
         self.diagnostic.severity == Severity::Error
+    }
+
+    /// Whether this is the failure `first` again, at the same place and through the same calls.
+    pub fn repeats(&self, first: &Self) -> bool {
+        self.placed && self == first
+    }
+
+    /// Its own place, the places that it relates and the calls that led to it.
+    pub fn sites(&self) -> impl Iterator<Item = Span> {
+        let related = self.diagnostic.notes.iter().filter_map(|(_, at)| *at);
+        (std::iter::once(self.diagnostic.span).chain(related)).chain(self.calls.iter().copied())
     }
 
     /// The diagnostic with each call that it does not relate yet.
@@ -133,6 +144,8 @@ pub struct PropertyResult<'a> {
     pub completed: u64,
     pub contracts: bool,
     pub reason: Option<&'a str>,
+    /// A smaller input than the sample that failed, which fails at the same site.
+    pub smaller_input: Option<&'a str>,
 }
 
 pub struct Report {
@@ -296,6 +309,7 @@ impl Report {
             completed,
             contracts,
             reason,
+            smaller_input,
         } = result;
         if self.json {
             let failure =
@@ -332,7 +346,8 @@ impl Report {
                 ("contracts", Json::Bool(contracts)),
                 ("reason", reason.map_or(Json::Null, Json::from)),
             ];
-            let fields = fields.into_iter().chain(failure);
+            let smaller_input = smaller_input.map(|input| ("smaller_input", input.into()));
+            let fields = fields.into_iter().chain(failure).chain(smaller_input);
             println!("{}", Json::obj(fields.chain(domain).chain(sampling)));
         }
         let note = reason.unwrap_or_default();

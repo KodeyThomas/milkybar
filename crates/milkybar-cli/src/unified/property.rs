@@ -3,10 +3,12 @@ use std::fmt::Write;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_lang::property::{Case, Coverage, Domain, End, Sampler, describe};
+use milkybar_lang::property::{
+    Case, Coverage, Domain, End, Sampler, describe, filter, takes_secret,
+};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
-    CallFailure, Diagnostic, InterpOptions, call_function, ir, pretty_labelled_type, pretty_type,
+    CallFailure, Diagnostic, InterpOptions, ir, measured_call, pretty_labelled_type, pretty_type,
 };
 use milkybar_lower::{Lowered, flat_args};
 use milkybar_vm::Profile;
@@ -14,6 +16,11 @@ use rand_core::RngCore;
 
 use super::report::{Bounds, Finding, PropertyResult, Report, Status};
 use super::{execute, interpreted, source_finding};
+
+/// The most gas that the search for a smaller input uses, in all its runs together.
+const SEARCH_GAS: u64 = 1_000_000_000;
+/// The same for `--interpreter`, which counts fuel.
+const SEARCH_FUEL: u64 = 100_000_000;
 
 pub enum Engine<'a> {
     Interpreter(&'a ir::Program, &'a InterpOptions),
@@ -25,10 +32,26 @@ pub enum Engine<'a> {
 }
 
 impl Engine<'_> {
-    pub fn run(&self, property: &ir::FuncDef, input: &[Value]) -> Result<Case, Finding> {
+    fn run(&self, property: &ir::FuncDef, input: &[Value]) -> Result<Case, Finding> {
+        self.run_within(&mut { u64::MAX }, property, input)
+    }
+
+    /// Limits a run to the gas or fuel that is `left`, and takes off what it used.
+    fn run_within(
+        &self,
+        left: &mut u64,
+        property: &ir::FuncDef,
+        input: &[Value],
+    ) -> Result<Case, Finding> {
+        let mut used = 0;
         let result = match self {
             Self::Interpreter(program, options) => {
-                match call_function(program, &property.name, input.to_vec(), options) {
+                let fuel = options.fuel.min(*left);
+                let options = InterpOptions { fuel, ..**options };
+                let input = input.to_vec();
+                let result = measured_call(program, &property.name, input, &options, &mut used);
+                *left -= used;
+                match result {
                     Ok(result) => result,
                     Err(CallFailure::Exit(outcome)) => {
                         let stopped = interpreted("it", property.span, &outcome);
@@ -44,10 +67,24 @@ impl Engine<'_> {
             } => {
                 let args = flat_args(&property.params, structs, input);
                 let entry = &lowered[property.name.as_str()];
-                execute("it", property.span, entry, &args, profile)?.result
+                let gas_limit = profile.gas_limit.min(*left);
+                let profile = Profile {
+                    gas_limit,
+                    ..(*profile).clone()
+                };
+                let result = execute("it", property.span, entry, &args, &profile, &mut used);
+                *left -= used;
+                result?
             }
         };
         Ok(Case::from_result(&result).expect("a property returns `()` or a `bool`"))
+    }
+
+    fn search_limit(&self) -> u64 {
+        match self {
+            Self::Interpreter(..) => SEARCH_FUEL,
+            Self::Vm { .. } => SEARCH_GAS,
+        }
     }
 }
 
@@ -78,16 +115,42 @@ fn bounds<'p>(
         .collect()
 }
 
+fn smaller_failure(
+    sampler: &Sampler,
+    program: &ir::Program,
+    property: &ir::FuncDef,
+    (input, failure): (&[Value], &Finding),
+    engine: &Engine,
+) -> Option<String> {
+    let (params, labels) = (&property.params, &property.labels.params);
+    let structs = &program.structs;
+    let admits = filter(property).map(ir::Expr::span);
+    let is_in_filter = admits.is_some_and(|admits| {
+        (failure.sites()).any(|site| admits.start <= site.start && site.end <= admits.end)
+    });
+    if failure.status != Status::Failed || is_in_filter || takes_secret(params, labels, structs) {
+        return None;
+    }
+    let mut left = engine.search_limit();
+    let smaller = sampler.shrink(input, |input| {
+        left > 0
+            && (engine.run_within(&mut left, property, input))
+                .is_err_and(|found| found.repeats(failure))
+    })?;
+    Some(describe(params, labels, structs, &smaller))
+}
+
 pub fn evaluate(
     report: &Report,
     program: &ir::Program,
     property: &ir::FuncDef,
     cases: &Cases,
     contracts: bool,
-    run: &mut dyn FnMut(&[Value]) -> Result<Case, Finding>,
+    engine: &Engine,
 ) -> Result<(), Finding> {
     let params = &property.params;
-    let (mut size, mut enumerated) = (None, None);
+    let run = |input: &[Value]| engine.run(property, input);
+    let (mut size, mut enumerated, mut smaller) = (None, None, None);
     let (sampling, covered) = match cases {
         Cases::Enumerated { limit } => {
             let covered = Domain::new(program, params).map(|domain| {
@@ -101,7 +164,12 @@ pub fn evaluate(
             size = Some(sampling.requested.into());
             let covered = Sampler::new(program, params).map(|sampler| {
                 let mut stream = Sha256CtrDrbg::new(sampling.seed);
-                sampler.sample(sampling.requested, |bytes| stream.fill_bytes(bytes), run)
+                let fill = |bytes: &mut [u8]| stream.fill_bytes(bytes);
+                let covered = sampler.sample(sampling.requested, fill, run);
+                if let End::Stopped { input, error } = &covered.end {
+                    smaller = smaller_failure(&sampler, program, property, (input, error), engine);
+                }
+                covered
             });
             (Some(sampling), covered)
         }
@@ -116,6 +184,7 @@ pub fn evaluate(
         completed: 0,
         contracts,
         reason: None,
+        smaller_input: smaller.as_deref(),
     };
     let Coverage {
         attempted,
@@ -210,6 +279,10 @@ pub fn evaluate(
     if diagnostic.span != property.span {
         let declared = format!("`{}` is declared here", property.name);
         diagnostic.notes.push((declared, Some(property.span)));
+    }
+    if let Some(input) = &smaller {
+        let note = format!("a smaller input fails at the same site: {input}");
+        diagnostic.notes.push((note, None));
     }
     Err(finding)
 }

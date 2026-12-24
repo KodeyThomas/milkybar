@@ -79,7 +79,7 @@ A JSON site has `path`, `start`, `end`, `line` and `column`. `start` and `end` a
 |---|---|---|
 | `begin` | One, first | `command`, `root`, `stages` |
 | `diagnostic` | Any, before the result of its stage | `stage`, `severity`, `code`, `message`, `site`, `related`. The CLI also writes `discipline` and, sometimes, `help`. |
-| `property` | One per evaluated property, before the `property` stage result | `name`, `mode`, `outcome`, `attempted`, `excluded`, `completed`, `contracts`, `reason`, and where they apply `failure_attempt`, `domain`, `sampling` |
+| `property` | One per evaluated property, before the `property` stage result | `name`, `mode`, `outcome`, `attempted`, `excluded`, `completed`, `contracts`, `reason`, and where they apply `failure_attempt`, `smaller_input`, `domain`, `sampling` |
 | `stage` | One for each listed stage, in order | `stage`, `status`, `reason` |
 | `summary` | One, last | `ok`, `errors`, `warnings`. If `check`, `build` or `run` left goals unchecked, also `unchecked_goals`, which names each in source order, and `help`, which says how to check them. |
 
@@ -97,7 +97,7 @@ The stages that `begin` lists depend on the request ([O5](SPEC.md#unified-diagno
 
 A stage `status` is `passed`, `failed`, `unsupported`, `limited`, `incomplete` or `skipped`. `reason` is `null` only for `passed`. A failed test does not skip the `property` stage.
 
-A `property` record has `mode` `enumerate` or `sample`. Its `outcome` is `unchecked`, `empty_domain`, `sampled`, `exhaustive`, `failed` or `incomplete`, and only `sampled` and `exhaustive` pass. The counts are decimal strings, so read them with an integer type that can hold them.
+A `property` record has `mode` `enumerate` or `sample`. Its `outcome` is `unchecked`, `empty_domain`, `sampled`, `exhaustive`, `failed` or `incomplete`, and only `sampled` and `exhaustive` pass. The counts are decimal strings, so read them with an integer type that can hold them. If a sample failed, `smaller_input` can give a smaller input that fails at the same site, in the notation of `reason`. The counts leave out the [search](../../crates/milkybar-cli/README.md#programs) for it.
 
 Your reader must refuse, per [O6](SPEC.md#unified-diagnostic-stream), a duplicate key, another `v`, an unknown `kind` or `status`, inconsistent counts and a stream without a `summary`. It may ignore extra fields.
 

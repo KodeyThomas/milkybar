@@ -94,6 +94,10 @@
         "contracts": { "type": "boolean" },
         "reason": { "type": ["string", "null"] },
         "failure_attempt": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "smaller_input": {
+          "type": "string",
+          "minLength": 1
+        },
         "domain": {
           "type": "array",
           "items": { "$ref": "#/$defs/input" }

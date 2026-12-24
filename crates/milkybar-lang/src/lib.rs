@@ -32,7 +32,8 @@ pub use milkybar_source::scan::MAX_DEPTH;
 
 pub use int::IntType;
 pub use interpret::{
-    CallFailure, InterpOptions, OpenCalls, Outcome, TestOutcome, TrapKind, call_function, run_tests,
+    CallFailure, InterpOptions, OpenCalls, Outcome, TestOutcome, TrapKind, call_function,
+    measured_call, run_tests,
 };
 pub use pretty::{
     pretty_const, pretty_expr, pretty_labelled_type, pretty_place, pretty_program, pretty_type,

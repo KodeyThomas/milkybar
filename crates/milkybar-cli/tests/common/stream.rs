@@ -149,6 +149,7 @@ pub struct Property {
     pub contracts: bool,
     pub failure_attempt: Option<u64>,
     pub reason: Option<String>,
+    pub smaller_input: Option<String>,
     pub sampling: Option<Sampling>,
     pub domain: Option<Vec<String>>,
 }
@@ -226,6 +227,7 @@ fn property(record: &Json) -> Result<Property, String> {
         contracts: *record.get("contracts")? == Json::Bool(true),
         failure_attempt: count("failure_attempt").ok(),
         reason: text("reason").ok(),
+        smaller_input: text("smaller_input").ok(),
         sampling,
         domain: (record.get("domain").ok())
             .map(|inputs| inputs.arr().unwrap().iter().map(bounds).collect()),
@@ -235,6 +237,11 @@ fn property(record: &Json) -> Result<Property, String> {
         if attempted > requested || (property.outcome == "sampled" && !finished) {
             return Err(format!("inconsistent samples: {property:?}"));
         }
+    }
+    if property.smaller_input.is_some()
+        && (property.outcome != "failed" || property.sampling.is_none())
+    {
+        return Err(format!("a smaller input than no sample: {property:?}"));
     }
     let settled = excluded + completed;
     let consistent = match property.outcome.as_str() {

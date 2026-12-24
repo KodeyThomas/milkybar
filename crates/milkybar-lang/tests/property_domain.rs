@@ -2,7 +2,9 @@
 mod frontends;
 
 use frontends::compile;
-use milkybar_lang::property::{Case, Coverage, Domain, End, Sampler, describe};
+use milkybar_lang::property::{
+    Case, Coverage, Domain, End, SHRINK_RUNS, Sampler, describe, takes_secret,
+};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Bits, Label, Type, U256};
 
@@ -537,4 +539,138 @@ fn a_type_without_a_uniform_choice_is_refused() {
         let params = params(&[Type::Bool, ty]);
         assert_eq!(Sampler::new(&program, &params).unwrap_err(), &params[1]);
     }
+}
+
+fn shrunk(
+    source: &str,
+    input: &[Value],
+    fails: impl Fn(&[Value]) -> bool,
+) -> (Vec<String>, Option<String>) {
+    let program = compile(source).unwrap();
+    let params = &program.function("p").unwrap().params;
+    let shown = |input: &[Value]| describe(params, &[], &program.structs, input);
+    let mut tried = Vec::new();
+    let sampler = Sampler::new(&program, params).unwrap();
+    let smaller = sampler.shrink(input, |input| {
+        tried.push(shown(input));
+        fails(input)
+    });
+    (tried, smaller.map(|input| shown(&input)))
+}
+
+fn int(x: i64) -> Value {
+    let magnitude = U256::from_u64(x.unsigned_abs());
+    Value::Int(if x < 0 {
+        magnitude.wrapping_neg()
+    } else {
+        magnitude
+    })
+}
+
+fn array<const N: usize>(items: [Value; N]) -> Value {
+    Value::Array(Vec::from(items).into())
+}
+
+fn structure<const N: usize>(fields: [Value; N]) -> Value {
+    Value::Struct(Vec::from(fields).into())
+}
+
+fn word(value: &Value) -> u64 {
+    match value {
+        Value::Int(x) => x.as_u64(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_failing_scalar_tries_zero_and_then_each_power_of_two_less() {
+    let (tried, smaller) = shrunk("fn p(x: u8) {}", &[int(200)], |x| word(&x[0]) > 100);
+    let first = [0, 72, 136, 104, 88, 96, 100, 102, 101];
+    let again = [0, 37, 69, 85, 93, 97, 99, 100];
+    let numbers = first.iter().chain(&again);
+    assert_eq!(
+        tried,
+        numbers.map(|x| format!("x = {x}")).collect::<Vec<_>>()
+    );
+    assert_eq!(smaller.as_deref(), Some("x = 101"));
+
+    let (tried, smaller) = shrunk("fn p(x: i8) {}", &[int(-128)], |x| {
+        (word(&x[0]) as i64) < -50
+    });
+    let first = [0, -64, -32, -48, -56, -52, -50, -51];
+    let again = [0, -19, -35, -43, -47, -49, -50];
+    let numbers = first.iter().chain(&again);
+    assert_eq!(
+        tried,
+        numbers.map(|x| format!("x = {x}")).collect::<Vec<_>>()
+    );
+    assert_eq!(smaller.as_deref(), Some("x = -51"));
+}
+
+#[test]
+fn scalars_shrink_in_declaration_order_until_a_round_changes_none() {
+    let source = "enum E { A, B, C } struct S { e: E, on: [bool; 2] } fn p(s: S, x: u8) {}";
+    let index = |at| structure([int(at)]);
+    let on = array([Value::Bool(true), Value::Bool(true)]);
+    let input = [structure([index(2), on]), int(3)];
+    let (tried, smaller) = shrunk(source, &input, |_| true);
+    let steps = [
+        "s = S { e: E::A, on: [true, true] }, x = 3",
+        "s = S { e: E::A, on: [false, true] }, x = 3",
+        "s = S { e: E::A, on: [false, false] }, x = 3",
+        "s = S { e: E::A, on: [false, false] }, x = 0",
+    ];
+    assert_eq!(tried, steps);
+    assert_eq!(smaller.as_deref(), Some(steps[3]));
+
+    let two = "fn p(x: u8, y: u8) {}";
+    let (_, smaller) = shrunk(two, &[int(9), int(9)], |x| {
+        word(&x[0]) >= word(&x[1]) && word(&x[1]) >= 2 && (word(&x[0]) >= 9 || word(&x[1]) < 5)
+    });
+    assert_eq!(smaller.as_deref(), Some("x = 2, y = 2"));
+}
+
+#[test]
+fn a_smallest_input_and_a_passing_one_have_no_smaller_failure() {
+    let source = "fn p(x: [u8; 2], b: bool) {}";
+    let zero = [array([int(0), int(0)]), Value::Bool(false)];
+    assert_eq!(shrunk(source, &zero, |_| true), (Vec::new(), None));
+    let one = [array([int(0), int(1)]), Value::Bool(false)];
+    let (tried, smaller) = shrunk(source, &one, |_| false);
+    assert_eq!(tried, ["x = [0, 0], b = false"]);
+    assert_eq!(smaller, None);
+    assert_eq!(shrunk("fn p() {}", &[], |_| true), (Vec::new(), None));
+}
+
+#[test]
+fn a_secret_is_found_in_any_part_of_an_input() {
+    let types = "struct K { k: secret u8, id: u8 } struct Row { ks: [[K; 2]; 1] }
+struct P { x: public u8 } enum Slot { Full(Row), Empty }";
+    for (params, secret) in [
+        ("", false),
+        ("x: u8, p: [P; 2], e: public u8", false),
+        ("x: u8, k: secret u8", true),
+        ("x: [secret u8; 2]", true),
+        ("x: u8, k: K", true),
+        ("row: [Row; 1]", true),
+        ("slot: Slot", true),
+        ("slot: Option<[Slot; 1]>", true),
+    ] {
+        let program = compile(&format!("{types} fn p({params}) {{}}")).unwrap();
+        let p = program.function("p").unwrap();
+        let found = takes_secret(&p.params, &p.labels.params, &program.structs);
+        assert_eq!(found, secret, "{params}");
+    }
+}
+
+#[test]
+fn the_runs_that_look_for_a_smaller_input_are_bounded() {
+    let source = "fn p(small: u8, xs: [u256; 3]) {}";
+    let drawn = array([(); 3].map(|()| Value::Int(U256::MAX)));
+    let input = [int(200), drawn.clone()];
+    let (tried, smaller) = shrunk(source, &input, |x| x[1] == drawn);
+    assert_eq!(tried.len(), SHRINK_RUNS as usize);
+    let max = U256::MAX;
+    let shown = format!("small = 0, xs = [{max}, {max}, {max}]");
+    assert_eq!(smaller, Some(shown));
 }

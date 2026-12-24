@@ -130,6 +130,17 @@ pub fn call_function(
     args: Vec<Value>,
     opts: &InterpOptions,
 ) -> Result<Value, CallFailure> {
+    measured_call(program, name, args, opts, &mut 0)
+}
+
+/// Calls a function and sets the fuel that the call used, also if it failed.
+pub fn measured_call(
+    program: &ir::Program,
+    name: &str,
+    args: Vec<Value>,
+    opts: &InterpOptions,
+    fuel_used: &mut u64,
+) -> Result<Value, CallFailure> {
     let Some(f) = program.function(name) else {
         return Err(CallFailure::UnknownFunction);
     };
@@ -140,28 +151,9 @@ pub fn call_function(
         });
     }
     let mut machine = Machine::new(program, opts);
-    machine.env.push();
-    for ((pname, _), v) in f.params.iter().zip(args) {
-        if v.is_aggregate()
-            && let Err(c) = machine.alloc(v.words(), f.span)
-        {
-            return Err(CallFailure::Exit(machine.finish(Err(c))));
-        }
-        machine.env.declare(pname, v, false);
-    }
-    let flow = machine.exec_block(&f.body);
-    machine.env.pop();
-    match flow {
-        Ok(Flow::Returned(v)) => Ok(v),
-        Ok(Flow::Next) => {
-            if f.ret.is_unit() {
-                Ok(Value::Unit)
-            } else {
-                Err(CallFailure::MissingReturn)
-            }
-        }
-        Err(c) => Err(CallFailure::Exit(machine.finish(Err(c)))),
-    }
+    let result = machine.enter(f, args);
+    *fuel_used = machine.used_fuel;
+    result
 }
 
 pub fn run_tests(program: &ir::Program, opts: &InterpOptions) -> Vec<TestOutcome> {
@@ -352,6 +344,31 @@ impl<'p> Machine<'p> {
             max_call_depth: opts.call_depth,
             isa: opts.isa,
             open_calls: Vec::new(),
+        }
+    }
+
+    fn enter(&mut self, f: &'p ir::FuncDef, args: Vec<Value>) -> Result<Value, CallFailure> {
+        self.env.push();
+        for ((pname, _), v) in f.params.iter().zip(args) {
+            if v.is_aggregate()
+                && let Err(c) = self.alloc(v.words(), f.span)
+            {
+                return Err(CallFailure::Exit(self.finish(Err(c))));
+            }
+            self.env.declare(pname, v, false);
+        }
+        let flow = self.exec_block(&f.body);
+        self.env.pop();
+        match flow {
+            Ok(Flow::Returned(v)) => Ok(v),
+            Ok(Flow::Next) => {
+                if f.ret.is_unit() {
+                    Ok(Value::Unit)
+                } else {
+                    Err(CallFailure::MissingReturn)
+                }
+            }
+            Err(c) => Err(CallFailure::Exit(self.finish(Err(c)))),
         }
     }
 
