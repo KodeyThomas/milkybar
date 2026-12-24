@@ -347,15 +347,15 @@ fn a_condition_nests_to_the_limit() {
             TESTED,
         ),
         place("property p(x: V) where VALUE { assert x; }", 0, TESTED),
+    ];
+    nest("bool", &functions, &[&GROUPED, &ANY, &[DECLASSIFY]]);
+    let protocols = [
         place(
             "const x: V = false;
             protocol P { role A { let y = true; } goal never { VALUE }; }",
             0,
             &[&["check"]],
         ),
-    ];
-    nest("bool", &functions, &[&GROUPED, &ANY, &[DECLASSIFY]]);
-    let roles = [
         place(
             "protocol P { role A { let x: V = true; } verify A { assert VALUE; } }",
             0,
@@ -370,7 +370,7 @@ fn a_condition_nests_to_the_limit() {
             RUN,
         ),
     ];
-    nest("bool", &roles, &[&GROUPED, &ANY]);
+    nest("bool", &protocols, &[&GROUPED, &ANY]);
 }
 
 /// What a statement opens and closes, the levels of each repetition, those that the innermost one
