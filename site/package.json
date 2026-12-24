@@ -1,0 +1,14 @@
+{
+  "name": "milkybar-site",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "build": "node build.js",
+    "record": "node pages/record.js",
+    "test": "node --test test/"
+  }
+}

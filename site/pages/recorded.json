@@ -1,0 +1,282 @@
+{
+ "version": [
+  "milkybar 0.1.0",
+  "language: milkybar-0.1, unified-0.3"
+ ],
+ "seed": "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b",
+ "proof": {
+  "path": "examples/goals/unsound_no_challenge.mb",
+  "source": "// Broken \"proof\": there is no challenge, so a transcript proves nothing about knowledge of x.\nprotocol NoChallenge {\n    group G = Ristretto255 encoding ristretto255 hash sha256;\n\n    role Prover {\n        secret x = random(Scalar);\n        public X = x * G;\n    }\n\n    role Verifier {\n        knows Prover.X;\n    }\n\n    step prove {\n        Prover {\n            nonce k = random(Scalar);\n            let R = k * G;\n            let s = k + 7 * x;\n        }\n        Prover -> Verifier: R; Prover -> Verifier: s;\n    }\n\n    verify Verifier {\n        assert s * G == R + 7 * X;\n    }\n\n    goal soundness Verifier accepts => knows Prover.x;\n}\n"
+ },
+ "schnorr": {
+  "path": "examples/goals/schnorr.mb",
+  "source": "// Interactive Schnorr Proof of Knowledge\nprotocol Schnorr {\n    group G = Ristretto255 encoding ristretto255 hash sha256;\n\n    role Prover {\n        secret x = random(Scalar);\n        public X = x * G;\n    }\n\n    role Verifier {\n        knows Prover.X;\n    }\n\n    step commit {\n        Prover {\n            nonce k = random(Scalar);\n            let R = k * G;\n        }\n        Prover -> Verifier: R;\n    }\n\n    step challenge {\n        Verifier {\n            let c = random(Scalar);\n        }\n        Verifier -> Prover: c;\n    }\n\n    step respond {\n        Prover {\n            let s = k + c * x;\n        }\n        Prover -> Verifier: s;\n    }\n\n    verify Verifier {\n        assert s * G == R + c * X;\n    }\n\n    threat { sessions Prover = 2, Verifier = 2; network active; }\n\n    goal secrecy Prover.x;\n    goal soundness Verifier accepts => knows Prover.x;\n    goal agreement Verifier accepts with Prover on { X, R, c, s };\n}\n"
+ },
+ "runs": {
+  "dd": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: d259e8c00cbe26e63fa7f22d1ce54fd2c7140e2a7370d7335142f6dcb3b5dc20\n  [prove] Prover -> Verifier send s: c1ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f\n  verify Verifier: PASS\n",
+   "exit": 0
+  },
+  "da": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--tamper",
+    "s",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: d259e8c00cbe26e63fa7f22d1ce54fd2c7140e2a7370d7335142f6dcb3b5dc20\n  [prove] Prover -> Verifier send s: c2ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f  (TAMPERED, sent c1ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f)\n  verify Verifier: FAIL\nerror[V0002]: `Verifier_verify` rejected: the assertion is false\n  --> examples/goals/unsound_no_challenge.mb:24:9\n   |\n24 |         assert s * G == R + 7 * X;\n   |         ^^^^^^^^^^^^^^^^^^^^^^^^^\nexecute failed\n",
+   "exit": 1
+  },
+  "dx": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--drop",
+    "s",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: d259e8c00cbe26e63fa7f22d1ce54fd2c7140e2a7370d7335142f6dcb3b5dc20\n  [prove] Prover -> Verifier send s: DROPPED\n  verify Verifier: NOT RUN\nerror[V0003]: role `Verifier` is blocked: `s` was never delivered\n  --> examples/goals/unsound_no_challenge.mb:20:52\n   |\n20 |         Prover -> Verifier: R; Prover -> Verifier: s;\n   |                                                    ^\nexecute failed\n",
+   "exit": 1
+  },
+  "ad": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--tamper",
+    "R",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: c0398b74e154cb5e7c26d880deae95b5422b7b8b105e24dfa305f67d297dfe5e  (TAMPERED, sent d259e8c00cbe26e63fa7f22d1ce54fd2c7140e2a7370d7335142f6dcb3b5dc20)\n  [prove] Prover -> Verifier send s: c1ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f\n  verify Verifier: FAIL\nerror[V0002]: `Verifier_verify` rejected: the assertion is false\n  --> examples/goals/unsound_no_challenge.mb:24:9\n   |\n24 |         assert s * G == R + 7 * X;\n   |         ^^^^^^^^^^^^^^^^^^^^^^^^^\nexecute failed\n",
+   "exit": 1
+  },
+  "aa": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--tamper",
+    "R",
+    "--tamper",
+    "s",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: c0398b74e154cb5e7c26d880deae95b5422b7b8b105e24dfa305f67d297dfe5e  (TAMPERED, sent d259e8c00cbe26e63fa7f22d1ce54fd2c7140e2a7370d7335142f6dcb3b5dc20)\n  [prove] Prover -> Verifier send s: c2ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f  (TAMPERED, sent c1ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f)\n  verify Verifier: PASS\n",
+   "exit": 0
+  },
+  "ax": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--tamper",
+    "R",
+    "--drop",
+    "s",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: c0398b74e154cb5e7c26d880deae95b5422b7b8b105e24dfa305f67d297dfe5e  (TAMPERED, sent d259e8c00cbe26e63fa7f22d1ce54fd2c7140e2a7370d7335142f6dcb3b5dc20)\n  [prove] Prover -> Verifier send s: DROPPED\n  verify Verifier: NOT RUN\nerror[V0003]: role `Verifier` is blocked: `s` was never delivered\n  --> examples/goals/unsound_no_challenge.mb:20:52\n   |\n20 |         Prover -> Verifier: R; Prover -> Verifier: s;\n   |                                                    ^\nexecute failed\n",
+   "exit": 1
+  },
+  "xd": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--drop",
+    "R",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: DROPPED\n  [prove] Prover -> Verifier send s: c1ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f\n  verify Verifier: NOT RUN\nerror[V0003]: role `Verifier` is blocked: `R` was never delivered\n  --> examples/goals/unsound_no_challenge.mb:20:29\n   |\n20 |         Prover -> Verifier: R; Prover -> Verifier: s;\n   |                             ^\nexecute failed\n",
+   "exit": 1
+  },
+  "xa": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--drop",
+    "R",
+    "--tamper",
+    "s",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: DROPPED\n  [prove] Prover -> Verifier send s: c2ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f  (TAMPERED, sent c1ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f)\n  verify Verifier: NOT RUN\nerror[V0003]: role `Verifier` is blocked: `R` was never delivered\n  --> examples/goals/unsound_no_challenge.mb:20:29\n   |\n20 |         Prover -> Verifier: R; Prover -> Verifier: s;\n   |                             ^\nexecute failed\n",
+   "exit": 1
+  },
+  "xx": {
+   "args": [
+    "run",
+    "examples/goals/unsound_no_challenge.mb",
+    "--drop",
+    "R",
+    "--drop",
+    "s",
+    "--seed",
+    "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+   ],
+   "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: DROPPED\n  [prove] Prover -> Verifier send s: DROPPED\n  verify Verifier: NOT RUN\nerror[V0003]: role `Verifier` is blocked: `R` was never delivered\n  --> examples/goals/unsound_no_challenge.mb:20:29\n   |\n20 |         Prover -> Verifier: R; Prover -> Verifier: s;\n   |                             ^\nexecute failed\n",
+   "exit": 1
+  }
+ },
+ "scan": {
+  "args": [
+   "scan",
+   "examples/goals/unsound_no_challenge.mb",
+   "--seed",
+   "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+  ],
+  "text": "seed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with\n  threat: sessions 1 (default: a HOLDS from the search covers 1 session; declare `threat { sessions <Role> = N; }` for more), network active (default), corrupt none (default), leaks none (default)\n  line 27: soundness Verifier accepts => knows Prover.x  VIOLATED\n      the challenge is known before the commitment, so a forger makes Verifier accept without knowing Prover.x (confirmed against concrete values)\n      vm: confirmed on vm-isa-2 (artifact sha256=f603f456664a8411926228effc734069e6a0817821f1232c968cbf480ffc5e67, gas=1592129)\n        attacker derivation: s' = 0\n        attacker derivation: R' = -7*X\n        session 0 [prove] Prover -> Verifier: R  <DERIVED R' = -7*X>\n        session 0 [prove] Prover -> Verifier: s  <ATTACKER-CHOSEN zero/identity>\n",
+  "exit": 2
+ },
+ "goal": {
+  "attack_trace": {
+   "claim": {
+    "kind": "soundness_forged",
+    "session": 0,
+    "verifier": "Verifier"
+   },
+   "draws": [
+    {
+     "name": "Prover.x",
+     "value": "Scalar(93d8ee1d0210fec25d6fde184cd2c9fc10c67e198791e3a29d12158eb9763803)"
+    },
+    {
+     "name": "Prover.k#0",
+     "value": "Scalar(bc56935823b7b26a9d9ac44e57573d8ee41009bbfe2cc7dffa64ead8ec725209)"
+    }
+   ],
+   "sessions": 1,
+   "wires": [
+    {
+     "action": {
+      "description": "R' = -7*X",
+      "kind": "derived"
+     },
+     "delivered": "Point(34990b081d57230d37fc1311b81d944670bff4eb0b2f10b70159ab5e3c246e60)",
+     "from": "Prover",
+     "reveal": false,
+     "sent": "Point(d46a29e0cbcc4647d13503a970293a8374f0d7006e00244b3f7680675a8a8944)",
+     "session": 0,
+     "slot": 0,
+     "step": "prove",
+     "to": "Verifier",
+     "var": "R"
+    },
+    {
+     "action": {
+      "kind": "identity"
+     },
+     "delivered": "Scalar(0000000000000000000000000000000000000000000000000000000000000000)",
+     "from": "Prover",
+     "reveal": false,
+     "sent": "Scalar(d46e25cd17c492675709e2598d1de3625b7b806db02700544ae77dbbffb1dd0f)",
+     "session": 0,
+     "slot": 1,
+     "step": "prove",
+     "to": "Verifier",
+     "var": "s"
+    }
+   ]
+  },
+  "derivation": [
+   "s' = 0",
+   "R' = -7*X"
+  ],
+  "goal": "soundness Verifier accepts => knows Prover.x",
+  "line": 27,
+  "reason": "the challenge is known before the commitment, so a forger makes Verifier accept without knowing Prover.x (confirmed against concrete values)",
+  "verdict": "VIOLATED",
+  "vm_replay": {
+   "artifact_sha256": "f603f456664a8411926228effc734069e6a0817821f1232c968cbf480ffc5e67",
+   "gas": 1592129,
+   "isa": "vm-isa-2",
+   "status": "confirmed"
+  }
+ },
+ "check": {
+  "args": [
+   "check",
+   "examples/goals/unsound_no_challenge.mb"
+  ],
+  "text": "parse: passed\nresolve: passed\ntype: passed\neffects: passed\nsecrecy: passed\nunchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\n",
+  "exit": 0
+ },
+ "test": {
+  "args": [
+   "test",
+   "lib/lang/sha256.mb"
+  ],
+  "text": "ok: sha256: FIPS 180-4 examples (gas 235971)\nok: sha256: padding boundaries (gas 293569)\nok: sha256: streaming pieces match one-shot (gas 334980)\nok: sha256: HMAC-SHA-256 32-byte key (gas 478351)\nsummary: 4 test(s) passed, 0 failed\n",
+  "exit": 0
+ },
+ "build": {
+  "args": [
+   "build",
+   "examples/goals/unsound_no_challenge.mb",
+   "--out",
+   "out"
+  ],
+  "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan examples/goals/unsound_no_challenge.mb` looks for attacks on these goals\nbuilt NoChallenge: out/NoChallenge/builds/cc86740e95524427d05418ec689ee73e4d0b4a48d3bde1ff0e94ff14417149ba\n",
+  "exit": 0
+ },
+ "built": {
+  "args": [
+   "run",
+   "out/NoChallenge",
+   "--seed",
+   "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+  ],
+  "text": "unchecked: goal soundness Verifier accepts => knows Prover.x\nnote: `milkybar scan` needs the source `unsound_no_challenge.mb`, which a build does not hold\nseed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol NoChallenge\n  [prove] Prover -> Verifier send R: d259e8c00cbe26e63fa7f22d1ce54fd2c7140e2a7370d7335142f6dcb3b5dc20\n  [prove] Prover -> Verifier send s: c1ab79e0e21778683be8f2c5c536bc4f6135d168b84617282bd7286e9f0b580f\n  verify Verifier: PASS\n",
+  "exit": 0
+ },
+ "scanSchnorr": {
+  "args": [
+   "scan",
+   "examples/goals/schnorr.mb",
+   "--seed",
+   "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+  ],
+  "text": "seed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol Schnorr\n  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with\n  threat: sessions 2, network active, corrupt none (default), leaks none (default)\n  line 42: secrecy Prover.x  HOLDS\n      no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive), 33333333 work units (100000000 split across 3 active goal(s)), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals), and every scalar the attacker observes carries a fresh draw of its own, so no choice of deliveries reveals the target; assumes independent random draws of at least 128 bits are uniform and unguessable\n  line 43: soundness Verifier accepts => knows Prover.x  HOLDS\n      special soundness: two accepting transcripts of {s*G == R + c*X} with one commitment and distinct challenges determine Prover.x, and the challenge c is the verifier's fresh `random(Scalar)`, drawn after every commitment arrived (reset lemma); bounds: none, as a proof rule rather than a search; assumes independent random draws of at least 128 bits are uniform and unguessable\n  line 44: agreement Verifier accepts with Prover on {X, R, c, s}  VIOLATED\n      Verifier (session 0) accepted with {X = Point(70b808dd845162a452daeea361c4bf91b52517520dc69a46d9f0c93507dd9d58), R = Point(d694ac7e4ce92c3eda6ba76d68784662286181691bfe18ffe279ef166835ef54), c = Scalar(914731cd5066e0eaabb239aaecb4c0f18d1345fa237e193a9028802150b5f80a), s = Scalar(2f3f9fe50796f021e1a74a9e9a2475672e37438ac62f68a77f2fb5f4e7bc4901)} but no Prover session ran with those values; a derivation search independently confirmed a forgery for the same goal: R' = R + Prover.X, c' = c + 1\n      vm: confirmed on vm-isa-2 (artifact sha256=52edd0522d59845dc1e33011af005819d511193a846bed9b794d722e1dd39b98, gas=3305614)\n        attacker derivation: R' = R + Prover.X\n        attacker derivation: c' = c + 1\n        session 0 [commit] Prover -> Verifier: R  <TAMPERED (+1 / +G)>\n        session 0 [challenge] Verifier -> Prover: c  <honest>\n        session 0 [respond] Prover -> Verifier: s  <TAMPERED (+1 / +G)>\n        session 1 [commit] Prover -> Verifier: R  <honest>\n        session 1 [challenge] Verifier -> Prover: c  <honest>\n        session 1 [respond] Prover -> Verifier: s  <honest>\n",
+  "exit": 2
+ },
+ "unknown": {
+  "args": [
+   "scan",
+   "examples/goals/blind_schnorr.mb",
+   "--seed",
+   "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+  ],
+  "text": "seed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol BlindSchnorr\n  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with\n  threat: sessions 1 (default: a HOLDS from the search covers 1 session; declare `threat { sessions <Role> = N; }` for more), network active (default), corrupt none (default), leaks none (default)\n  note: the best-effort derivation search for `agreement Verifier accepts with User on {R2, s2}` hit a budget: more candidate derivations than the replay budget\n  line 54: secrecy Signer.x  HOLDS\n      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 1024 configuration(s) (exhaustive), 33333333 work units (100000000 split across 3 active goal(s)), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals), and every scalar the attacker observes carries a fresh draw of its own, so no choice of deliveries reveals the target; assumes independent random draws of at least 128 bits are uniform and unguessable\n  line 55: soundness Verifier accepts => knows Signer.x  UNKNOWN\n      soundness declined: the verifier's verify block does not constrain the proof; no forger could construct a confirming transcript; bounds: 33333333 work units (100000000 split across 3 active goal(s))\n  line 56: agreement Verifier accepts with User on {R2, s2}  VIOLATED\n      Verifier (session 0) accepted with {R2 = Point(ea7e422318c0bdfcf04e9371326296a104b14d6a800d64d3dead44903517235f), s2 = Scalar(e0be995d8bc71a00b6cbcaf7a1c7c3f2179582dabf3e0f0694c02d8872e3fb08)} but no User session ran with those values\n      vm: confirmed on vm-isa-2 (artifact sha256=da952cea697bd3c6a408c9aa5c16dabead0c363770462e9f070482ce25e7c2f7, gas=4341553)\n        session 0 [commit] Signer -> User: R  <TAMPERED (+1 / +G)>\n        session 0 [blind] User -> Signer: c  <honest>\n        session 0 [respond] Signer -> User: s  <honest>\n        session 0 [unblind] User -> Verifier: R2  <honest>\n        session 0 [unblind] User -> Verifier: s2  <TAMPERED (+1 / +G)>\n",
+  "exit": 2
+ },
+ "vacuous": {
+  "args": [
+   "scan",
+   "examples/corpus/vacuous_corrupt_goal.mb",
+   "--seed",
+   "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+  ],
+  "text": "seed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol VacuousCorruptGoal\n  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with\n  threat: sessions 1, network active, corrupt Prover, leaks none (default)\n  line 37: secrecy Prover.x  VACUOUS\n      Prover is corrupted by the threat model\n  line 38: agreement Verifier accepts with Prover on {R, s}  VACUOUS\n      a corrupted role takes part in the goal\n",
+  "exit": 0
+ },
+ "unsupported": {
+  "args": [
+   "scan",
+   "examples/corpus/or_proof_hvzk_inexpressible.mb",
+   "--seed",
+   "0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b"
+  ],
+  "text": "seed: 0xa017dd1e657b5d8587fd74e6248992aeaa10406b5f7390fa11c4f30d83a7e31b\nprotocol ORProofHVZK\n  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with\n  threat: sessions 1 (default: a HOLDS from the search covers 1 session; declare `threat { sessions <Role> = N; }` for more), network active (default), corrupt none (default), leaks none (default)\n  line 57: secrecy Prover.x1  HOLDS\n      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 1024 configuration(s) (exhaustive), 50000000 work units (100000000 split across 2 active goal(s)), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals); assumes independent random draws of at least 128 bits are uniform and unguessable\n  line 58: secrecy Other.x0  HOLDS\n      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 1024 configuration(s) (exhaustive), 50000000 work units (100000000 split across 2 active goal(s)), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals); assumes independent random draws of at least 128 bits are uniform and unguessable\n  line 59: zero_knowledge Prover.x1  UNSUPPORTED\n      simulator construction is not implemented yet; the goal parses but is not checked\n  line 60: never { .. }  UNSUPPORTED\n      trace predicates are not implemented yet; the goal parses but is not checked\n",
+  "exit": 3
+ }
+}
