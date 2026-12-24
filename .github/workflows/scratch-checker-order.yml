@@ -1,0 +1,39 @@
+name: Scratch checker order
+
+on:
+  push:
+    branches: [scratch/r7-checker-order]
+
+permissions:
+  contents: read
+
+jobs:
+  order:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: 25311573b13744a6d7842949833e2b49da32af20
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          set -e
+          build() { # tree, target folder, name
+            (cd $1 && cargo build --release --locked -p milkybar-cli --target-dir $2 && cargo build --release --locked -p milkybar-proto --example scratch_plan --target-dir $2)
+            cp $2/release/milkybar /tmp/$3 && cp $2/release/examples/scratch_plan /tmp/$3-plan
+          }
+          for tree in old .; do mkdir -p $tree/crates/milkybar-proto/examples && cp .scratch-stack/scratch_plan.rs $tree/crates/milkybar-proto/examples/; done
+          build old /tmp/target-old old
+          build . /tmp/target-new new
+          python3 .scratch-stack/instrument.py old old
+          python3 .scratch-stack/instrument.py . new
+          build old /tmp/target-old old-t
+          build . /tmp/target-new new-t
+          rm -rf old && sha256sum /tmp/old* /tmp/new*
+      - run: python3 .scratch-stack/order2.py --smoke
+      - run: |
+          python3 .scratch-stack/order2.py | tee /tmp/order.txt
+          grep -q '^programs with a difference: 0$' /tmp/order.txt
+          grep -q '^tracked programs with a difference: 0 ' /tmp/order.txt
