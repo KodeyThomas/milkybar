@@ -343,18 +343,18 @@ fn signed() -> String {
     }
 ";
     const SIGNER: &str = r#"    secret sk: [u8; 32] = random([u8; 32]);
-    public vk: [u8; 32] = declassify(ed::mbs_ed25519_pk(sk), "published key");
+    public vk: [u8; 32] = declassify(ed::ed25519_public_key(hmac::bytes32(sk)).b, "published key");
     state public share: F = dealt_share(me);
 
     on timeout {
-        let sig = ed::mbs_ed25519_sign(sk, share_statement(me, share));
+        let sig = ed::ed25519_sign(hmac::bytes32(sk), share_statement(me, share)).b;
         send SignedShare {
             raw: to_u256(share),
             sig: declassify(sig, "published signature"),
         } to combiner;
     }
 "#;
-    const IMPORTS: &str = r#"import "std/mbs_ed25519.mb" as ed;
+    const IMPORTS: &str = r#"import "std/ed25519_sig.mb" as ed;
 import "std/hmac_sha256.mb" as hmac;
 import "std/sha256.mb" as sha;
 "#;
@@ -371,6 +371,15 @@ fn share_statement(member: u64, share: F) -> bytes {
     s = sha::sha256_update_arr32(s, head);
     return hmac::bytes32(sha::sha256_final(s));
 }
+
+fn signature_bytes(sig: [u8; 64]) -> bytes {
+    let half = hmac::bytes32([0u8; 32]);
+    let mut out = half + half;
+    for i in 0u64..64u64 {
+        out[i] = sig[i];
+    }
+    return out;
+}
 "#;
     let changes = [
         (HOLDER, SIGNER),
@@ -384,7 +393,7 @@ fn share_statement(member: u64, share: F) -> bytes {
     on receive(m: SignedShare) from holders[*] as j {
         let parsed = F::from_u256(m.raw);
         assert parsed.ok;
-        assert ed::mbs_ed25519_verify(keys[j], share_statement(j, parsed.v), m.sig);
+        assert ed::ed25519_verify(hmac::bytes32(keys[j]), share_statement(j, parsed.v), signature_bytes(m.sig));
 ",
         ),
     ];
@@ -396,10 +405,31 @@ fn share_statement(member: u64, share: F) -> bytes {
     source
 }
 
-#[test]
-fn c80_a_signature_rejects_the_forged_share() {
-    let source = signed();
-    let program = program(&source);
+fn signed_through_the_adapter() -> String {
+    let mut source = signed();
+    for (from, to) in [
+        ("std/ed25519_sig.mb", "std/mbs_ed25519.mb"),
+        (
+            "ed::ed25519_public_key(hmac::bytes32(sk)).b",
+            "ed::mbs_ed25519_pk(sk)",
+        ),
+        (
+            "ed::ed25519_sign(hmac::bytes32(sk), share_statement(me, share)).b",
+            "ed::mbs_ed25519_sign(sk, share_statement(me, share))",
+        ),
+        (
+            "ed::ed25519_verify(hmac::bytes32(keys[j]), share_statement(j, parsed.v), signature_bytes(m.sig))",
+            "ed::mbs_ed25519_verify(keys[j], share_statement(j, parsed.v), m.sig)",
+        ),
+    ] {
+        assert!(source.contains(from), "{from}");
+        source = source.replace(from, to);
+    }
+    source
+}
+
+fn signatures_that_reject_forged_shares(source: &str, check: &str) -> Vec<Vec<u8>> {
+    let program = program(source);
     let events = events(&program);
     let sending = [0, 2, 4].map(|member| timeout(1, &format!("Holder[{member}]")));
     let run = common::events::run_once(&events, &sending);
@@ -421,15 +451,24 @@ fn c80_a_signature_rejects_the_forged_share() {
     for forged in [&[0; 96][..], &with_another_key] {
         let [first, second, _] = genuine.clone();
         let run = common::events::run_once(&events, &[first, second, deliver(3, 4, forged)]);
-        rejected_at(
-            &source,
-            &run,
-            3,
-            "assert ed::mbs_ed25519_verify(keys[j], share_statement(j, parsed.v), m.sig)",
-        );
+        rejected_at(source, &run, 3, check);
         let kept = &state(&run, 5)[..25];
         assert_eq!(kept, shares([Some(14), None, Some(11), None, None]));
     }
+    signed
+}
+
+#[test]
+fn c80_a_signature_rejects_the_forged_share() {
+    let signed = signatures_that_reject_forged_shares(
+        &signed(),
+        "assert ed::ed25519_verify(hmac::bytes32(keys[j]), share_statement(j, parsed.v), signature_bytes(m.sig))",
+    );
+    let through_the_adapter = signatures_that_reject_forged_shares(
+        &signed_through_the_adapter(),
+        "assert ed::mbs_ed25519_verify(keys[j], share_statement(j, parsed.v), m.sig)",
+    );
+    assert_eq!(signed, through_the_adapter);
 }
 
 fn hex(bytes: &[u8]) -> String {

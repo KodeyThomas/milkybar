@@ -2628,7 +2628,7 @@ The second row is the point. Comparing the payload with the index detects an inc
 
 `knows F[*].name as keys: [T; N];` imports the public setup binding `name` from every member of F, in index order and including the importing instance. `knows p.name as key: T;` imports from one endpoint. The source must be a role-level `public` binding of type T. Reject an import of a `secret` or `state` binding. Evaluate all instances' own setup bindings first, then copy imports once. An initializer cannot read an import. Imports arrive out of band and are never network events, so their correctness is a trust assumption of the run.
 
-The following changes authenticate the holders of [the reconstruction program](#worked-program-threshold-reconstruction). They use its import and declarations, and add `import "std/mbs_ed25519.mb" as ed;`, `import "std/hmac_sha256.mb" as hmac;` and `import "std/sha256.mb" as sha;`. First the shared definitions.
+The following changes authenticate the holders of [the reconstruction program](#worked-program-threshold-reconstruction). They use its import and declarations, and add `import "std/ed25519_sig.mb" as ed;`, `import "std/hmac_sha256.mb" as hmac;` and `import "std/sha256.mb" as sha;`. First the shared definitions.
 
 ```milkybar
 struct SignedShare { raw: u256, sig: [u8; 64] }
@@ -2643,17 +2643,26 @@ fn share_statement(member: u64, share: F) -> bytes {
     s = sha::sha256_update_arr32(s, head);
     return hmac::bytes32(sha::sha256_final(s));
 }
+
+fn signature_bytes(sig: [u8; 64]) -> bytes {
+    let half = hmac::bytes32([0u8; 32]);
+    let mut out = half + half;
+    for i in 0u64..64u64 {
+        out[i] = sig[i];
+    }
+    return out;
+}
 ```
 
-Then the replacement body of `ShareHolder`.
+Then the replacement body of `ShareHolder`. The library sets `ok` to false only for a seed that isn't 32 bytes long, so `b` always holds the key and the signature here.
 
 ```milkybar
 secret sk: [u8; 32] = random([u8; 32]);
-public vk: [u8; 32] = declassify(ed::mbs_ed25519_pk(sk), "published key");
+public vk: [u8; 32] = declassify(ed::ed25519_public_key(hmac::bytes32(sk)).b, "published key");
 state public share: F = dealt_share(me);
 
 on timeout {
-    let sig = ed::mbs_ed25519_sign(sk, share_statement(me, share));
+    let sig = ed::ed25519_sign(hmac::bytes32(sk), share_statement(me, share)).b;
     send SignedShare {
         raw: to_u256(share),
         sig: declassify(sig, "published signature"),
@@ -2669,7 +2678,7 @@ knows holders[*].vk as keys: [[u8; 32]; N];
 on receive(m: SignedShare) from holders[*] as j {
     let parsed = F::from_u256(m.raw);
     assert parsed.ok;
-    assert ed::mbs_ed25519_verify(keys[j], share_statement(j, parsed.v), m.sig);
+    assert ed::ed25519_verify(hmac::bytes32(keys[j]), share_statement(j, parsed.v), signature_bytes(m.sig));
     assert !option::is_some(shares[j]);
     set shares[j] = Option::Some(parsed.v);
     if filled(shares) == T {
