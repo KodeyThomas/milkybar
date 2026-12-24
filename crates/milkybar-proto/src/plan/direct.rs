@@ -183,7 +183,9 @@ impl<'p> Direct<'p> {
                 .map(|drawn| plan.drawn_repr(drawn).underlying().clone())
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
-            recorded: Recorded::new(plan, checked),
+            recorded: protocol.map_or_else(Recorded::default, |protocol| {
+                Recorded::new(protocol, &plan.sequence.draws)
+            }),
             bytes_capacity,
             encoded_points: (program.funcs.iter())
                 .filter(|f| encodes_operand(&f.name))

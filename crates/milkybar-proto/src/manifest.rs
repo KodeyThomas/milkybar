@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
 use crate::plan::{Direct, Repr};
-use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, slots_len};
+use crate::{
+    AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Goal, Primitive, Threat, slots_len,
+};
 
 pub use event::{EVENT_FORMAT, events_to_json};
 
@@ -119,6 +121,59 @@ fn hex(bytes: &[u8]) -> String {
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
+}
+
+fn names(v: &[String]) -> J {
+    J::Arr(v.iter().map(|n| n.as_str().into()).collect())
+}
+
+fn primitives(declared: &[Primitive]) -> J {
+    let primitives = declared.iter().map(|p| {
+        J::Obj(vec![
+            ("name", p.name.as_str().into()),
+            ("kind", p.kind.into()),
+            ("scheme", p.scheme.as_str().into()),
+            ("module", p.module.as_str().into()),
+        ])
+    });
+    J::Arr(primitives.collect())
+}
+
+fn goals(declared: &[Goal], source: &str) -> J {
+    let goals = declared.iter().map(|goal| {
+        J::Obj(vec![
+            ("kind", goal.kind.into()),
+            ("roles", names(&goal.roles)),
+            ("vars", names(&goal.vars)),
+            ("injective", J::Bool(goal.injective)),
+            ("forward", J::Bool(goal.forward)),
+            ("line", goal.span.line_col(source).0.into()),
+        ])
+    });
+    J::Arr(goals.collect())
+}
+
+fn threat(declared: &Threat) -> Vec<(&'static str, J)> {
+    let sessions = declared.sessions.iter().map(|(role, n)| {
+        J::Obj(vec![
+            ("role", role.as_str().into()),
+            ("sessions", u64::from(*n).into()),
+        ])
+    });
+    let leaks = declared.leaks.iter().map(|l| {
+        J::Obj(vec![
+            ("owner", l.owner.as_str().into()),
+            ("var", l.var.as_str().into()),
+            ("after_step", l.after_step.as_deref().into()),
+        ])
+    });
+    vec![
+        ("sessions", J::Arr(sessions.collect())),
+        ("network", declared.network.as_deref().into()),
+        ("passive", J::Bool(declared.passive)),
+        ("corrupt", names(&declared.corrupt)),
+        ("leaks", J::Arr(leaks.collect())),
+    ]
 }
 
 pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
@@ -316,53 +371,12 @@ fn render(
             fields.extend(lowered(&v.symbol));
             J::Obj(fields)
         });
-    let names = |v: &[String]| J::Arr(v.iter().map(|n| n.as_str().into()).collect());
-    let primitives = g.primitives.iter().map(|p| {
-        J::Obj(vec![
-            ("name", p.name.as_str().into()),
-            ("kind", p.kind.into()),
-            ("scheme", p.scheme.as_str().into()),
-            ("module", p.module.as_str().into()),
-        ])
-    });
     let psks = g.psks.iter().map(|p| {
         J::Obj(vec![
             ("name", p.name.as_str().into()),
             ("type", J::from(p.ty.name().as_ref())),
             ("len", g.backend.state_len(p.ty).into()),
             ("roles", names(&p.roles)),
-        ])
-    });
-    let goals = g.goals.iter().map(|goal| {
-        J::Obj(vec![
-            ("kind", goal.kind.into()),
-            ("roles", names(&goal.roles)),
-            ("vars", names(&goal.vars)),
-            ("injective", J::Bool(goal.injective)),
-            ("forward", J::Bool(goal.forward)),
-            ("line", line(goal.span).into()),
-        ])
-    });
-    let threat = g.threat.as_ref().map(|t| {
-        let sessions = t.sessions.iter().map(|(role, n)| {
-            J::Obj(vec![
-                ("role", role.as_str().into()),
-                ("sessions", u64::from(*n).into()),
-            ])
-        });
-        let leaks = t.leaks.iter().map(|l| {
-            J::Obj(vec![
-                ("owner", l.owner.as_str().into()),
-                ("var", l.var.as_str().into()),
-                ("after_step", l.after_step.as_deref().into()),
-            ])
-        });
-        J::Obj(vec![
-            ("sessions", J::Arr(sessions.collect())),
-            ("network", t.network.as_deref().into()),
-            ("passive", J::Bool(t.passive)),
-            ("corrupt", names(&t.corrupt)),
-            ("leaks", J::Arr(leaks.collect())),
         ])
     });
     let word = |x: &U256| J::Str(x.to_hex());
@@ -457,8 +471,11 @@ fn render(
         ("draws", J::Arr(draws.collect())),
         ("schedule", J::Arr(schedule.collect())),
         ("global_verify", global.into()),
-        ("goals", J::Arr(goals.collect())),
-        ("threat", threat.into()),
+        ("goals", goals(&g.goals, source)),
+        (
+            "threat",
+            g.threat.as_ref().map(|t| J::Obj(threat(t))).into(),
+        ),
         ("files", J::Arr(files.collect())),
         ("source_map", J::Arr(Vec::new())),
     ]);
@@ -470,7 +487,7 @@ fn render(
             .position(|(k, _)| *k == "draws")
             .map_or(0, |i| i + 1);
         fields.insert(at, ("psks", J::Arr(psks.collect())));
-        fields.insert(at, ("primitives", J::Arr(primitives.collect())));
+        fields.insert(at, ("primitives", primitives(&g.primitives)));
     }
     let mut out = String::new();
     json.write(&mut out, 0).expect("writing to a String");

@@ -11,12 +11,13 @@ use milkybar_lower::{EntryShape, LowerError, Lowerer, Manifest};
 use milkybar_vm::Profile;
 
 use super::curve::declared_curve;
+use super::recorded::primitives;
 use super::{At, Direct, Repr, bytes};
 use crate::artifact::Artifacts;
 use crate::plan::algebra::Algebra;
 use crate::plan::engine::{self, at, engine_name, step_name};
 use crate::plan::{Arranged, Plan, Program, Sequence, Types, flow};
-use crate::{AssertSite, Backend, Channel, EntryKind, Generated, Primitive, Ty};
+use crate::{AssertSite, Backend, Channel, EntryKind, Generated, Ty};
 
 const ENCODER: &str = "$point_wire";
 
@@ -56,16 +57,7 @@ impl Direct<'_> {
             curve: declared_curve(self.backend, &groups).map_err(|d| d.message)?,
             threat: self.recorded.threat.clone(),
             goals: self.recorded.goals.clone(),
-            primitives: (self.primitives.iter())
-                .filter_map(|line| {
-                    Some(Primitive {
-                        name: line.name.0.clone(),
-                        kind: line.kind.keyword(),
-                        scheme: line.scheme.0.clone(),
-                        module: line.module()?,
-                    })
-                })
-                .collect(),
+            primitives: primitives(&self.primitives),
             psks: self.psks.clone(),
         })
     }

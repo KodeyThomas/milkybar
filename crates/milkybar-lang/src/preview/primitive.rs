@@ -42,7 +42,7 @@ pub enum Operation {
 impl PrimitiveKind {
     const ALL: [Self; 5] = [Self::Mac, Self::Kdf, Self::Aead, Self::Sig, Self::Kem];
 
-    pub(super) fn from_keyword(word: &str) -> Option<Self> {
+    pub fn from_keyword(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.keyword() == word)
     }
 
@@ -56,7 +56,7 @@ impl PrimitiveKind {
         }
     }
 
-    fn schemes(self) -> &'static [&'static str] {
+    pub fn schemes(self) -> &'static [&'static str] {
         match self {
             Self::Mac => &["hmac_sha256"],
             Self::Kdf => &["hkdf_sha256"],
@@ -68,6 +68,15 @@ impl PrimitiveKind {
                 "ml_kem_768",
                 "ml_kem_1024",
             ],
+        }
+    }
+
+    /// The library module that implements `scheme`, or none if the VM cannot run it.
+    pub fn module(self, scheme: &str) -> Option<String> {
+        match (self, scheme) {
+            (_, "ecdsa_secp256k1" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024") => None,
+            (Self::Sig, _) => Some(format!("std/mbs_{scheme}.mb")),
+            _ => Some(format!("std/{scheme}.mb")),
         }
     }
 
@@ -89,7 +98,7 @@ impl PrimitiveKind {
     }
 
     /// The width of an `E.Ct` is that of its plaintext, so `types` does not list it.
-    fn has_type(self, name: &str) -> bool {
+    pub fn has_type(self, name: &str) -> bool {
         self.types().iter().any(|(known, _)| *known == name) || (self == Self::Aead && name == "Ct")
     }
 
@@ -152,14 +161,8 @@ pub struct PrimitiveLine {
 }
 
 impl PrimitiveLine {
-    /// The library module that implements the scheme, or none if the VM cannot run it.
     pub fn module(&self) -> Option<String> {
-        let scheme = &self.scheme.0;
-        match (self.kind, &**scheme) {
-            (_, "ecdsa_secp256k1" | "ml_kem_512" | "ml_kem_768" | "ml_kem_1024") => None,
-            (PrimitiveKind::Sig, _) => Some(format!("std/mbs_{scheme}.mb")),
-            _ => Some(format!("std/{scheme}.mb")),
-        }
+        self.kind.module(&self.scheme.0)
     }
 
     pub fn unavailable(&self) -> Option<Diagnostic> {

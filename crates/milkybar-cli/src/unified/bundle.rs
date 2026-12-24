@@ -495,7 +495,7 @@ fn text<'a>(json: &'a Json, key: &str) -> Result<&'a str, String> {
     Ok(value)
 }
 
-fn read_goals(nested: &Json) -> Result<Vec<String>, Invalid> {
+fn read_claims(nested: &Json) -> Result<Vec<Claim>, Invalid> {
     let threat = nested.get("threat")?;
     if *threat != Json::Null && !is_known_threat(threat).unwrap_or(false) {
         return Err(unsupported(
@@ -506,7 +506,7 @@ fn read_goals(nested: &Json) -> Result<Vec<String>, Invalid> {
     let roles = roles.map(|role| role.get("name")?.str());
     let roles = roles.collect::<Result<Vec<_>, String>>()?;
     let goals = nested.get("goals")?.arr()?.iter().map(|goal| {
-        let known = recorded_goal(goal, &roles).ok().flatten();
+        let known = recorded_claim(goal, &roles).ok().flatten();
         known.ok_or_else(|| {
             unsupported("one of the `goals` is not supported in a unified build".into())
         })
@@ -540,7 +540,7 @@ fn is_known_threat(threat: &Json) -> Result<bool, String> {
 
 /// What a recorded goal says. There is none for an unknown form, or for names that a protocol with
 /// the `declared` roles cannot have.
-fn recorded_goal(goal: &Json, declared: &[&str]) -> Result<Option<String>, String> {
+fn recorded_claim(goal: &Json, declared: &[&str]) -> Result<Option<Claim>, String> {
     let names = |key| -> Result<Vec<Name>, String> {
         let names = goal.get(key)?.arr()?.iter().map(|name| {
             Ok(Name {
@@ -561,7 +561,7 @@ fn recorded_goal(goal: &Json, declared: &[&str]) -> Result<Option<String>, Strin
         return Ok(None);
     }
     let forward = flag(goal, "forward")?;
-    let claim: Claim = match (goal.get("kind")?.str()?, &roles[..], &vars[..]) {
+    let claim = match (goal.get("kind")?.str()?, &roles[..], &vars[..]) {
         ("secrecy", [role], [value]) => Claim::Secrecy {
             value: held(role, value),
             compromise: forward.then_some(Compromise::Forward { after_step: None }),
@@ -580,7 +580,7 @@ fn recorded_goal(goal: &Json, declared: &[&str]) -> Result<Option<String>, Strin
         },
         _ => return Ok(None),
     };
-    Ok(Some(described(&claim)))
+    Ok(Some(claim))
 }
 
 fn inventory<'a>(
@@ -737,7 +737,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
             bundle.check_shared(&nested, &json)?;
             match format {
                 FORMAT_OF_STEPS => {
-                    bundle.goals = read_goals(&nested)?;
+                    bundle.goals = read_claims(&nested)?.iter().map(described).collect();
                     bundle.add_protocol(&nested, &files)?;
                 }
                 EVENT_FORMAT => bundle.add_events(&nested, &files)?,
