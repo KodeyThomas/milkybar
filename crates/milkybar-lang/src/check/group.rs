@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{Checker, ExprFlow, Scope, binop_str};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
@@ -180,10 +182,10 @@ impl<N: Size> Checker<'_, N> {
         args: Vec<ir::Expr<N>>,
         span: Span,
     ) -> Option<ir::Expr<N>> {
-        let name = group.curve.item(name);
+        let name: Arc<str> = group.curve.item(name).into();
         let ret = self.fn_sigs.get(&name)?.ret.clone();
         Some(ir::Expr::Call {
-            name: name.into(),
+            name,
             args,
             ret,
             span,
