@@ -14,7 +14,7 @@ export function Explain() {
   const { trace, state, play } = useNow();
   if (state.goal !== null) {
     const goal = trace.goals[state.goal]!;
-    return <Told story={{ head: `${capital(goalKind(goal.text))}: ${goal.verdict}`, parts: [{ title: `The goal on ${lineOf(goal.span)}`, text: [`${goal.text}.`] }, { title: 'What scan says', text: [goal.reason ? capital(`${goal.reason}.`) : 'The reason quotes values, so this file leaves it out.'] }] }} />;
+    return <Told story={{ head: `${capital(goalKind(goal.text))}: ${goal.verdict}`, parts: [{ title: `The goal on ${lineOf(goal.span)}`, text: [`${goal.text}.`] }, { title: 'What scan says', text: [goal.reason ? capital(`${goal.reason}.`) : 'This file leaves out the reason that scan gives.'] }] }} />;
   }
   if (state.missing) {
     const flags = Object.entries(state.missing).map(([name, move]) => ` --${move === 'alter' ? 'tamper' : 'drop'} ${name}`).join('');

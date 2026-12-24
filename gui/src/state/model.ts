@@ -101,7 +101,12 @@ export function playOf(t: Trace, run: number, at: number): Play {
     const first = stops.length;
     entry.sends.forEach(m => pass(m, n + 1));
     if (own.length && stops.length === first) stop({ kind: 'compute', role: entry.role, bindings: own.map(b => b.binding) }, n + 1);
-    for (const b of own) if (!held.has(b.binding)) held.set(b.binding, { from: Math.min(first, stops.length - 1), value: b.value });
+    for (const b of own) {
+      if (held.has(b.binding)) continue;
+      // What a role sent is public, whatever the label of its own copy.
+      const sent = entry.sends.find(m => t.messages[m]!.sender === b.binding), open = sent === undefined ? null : session.transfers[sent]!.sent;
+      held.set(b.binding, { from: Math.min(first, stops.length - 1), value: open ?? b.value });
+    }
   });
   // What runs after the last stop, such as reading its message, belongs to it.
   ran[ran.length - 1] = entries.length;
@@ -188,6 +193,10 @@ export function markedTitle(t: Trace, n: number): string {
   if (!said.length) return t.cases[n]!.goals.length ? 'Listen only' : 'Honest run';
   return capital(said.map((w, i) => i && said[i - 1]!.verb === w.verb ? w.object : `${w.verb} ${w.object}`).join(', '));
 }
+
+/** Whether a role keeps this value to itself: it is secret, and the role did not send it here. */
+export const keptSecret = (t: Trace, session: Session, binding: number) =>
+  t.bindings[binding]!.secret && !session.transfers.some(x => x.sent !== null && t.messages[x.message]!.sender === binding);
 
 /** The cases that the sidebar lists: attacks, one change at a time, and the honest run. */
 export function listed(t: Trace): { group: Group; title: string; cases: number[] }[] {

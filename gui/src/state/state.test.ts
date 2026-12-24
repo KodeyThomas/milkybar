@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from '../trace/format.ts';
-import { inksOf, keysOf, listed, playOf, rowsOf, sentName, titleOf, verdictOf } from './model.ts';
+import { inksOf, keptSecret, keysOf, listed, playOf, rowsOf, sentName, titleOf, verdictOf } from './model.ts';
 import { initial, reduce, type Act, type State } from './store.ts';
 
 const read = (name: string) => parse(readFileSync(`fixtures/${name}.json`, 'utf8'));
@@ -70,4 +70,13 @@ test('every case of both protocols has rows, stops and a title at every position
     for (const { from } of play.held.values()) assert.ok(from > 0 && from < play.stops.length);
   });
   assert.equal(rowsOf(schnorr).length, 6);
+});
+
+test('a sent value is public although its own copy has a secret label', () => {
+  const t = structuredClone(schnorr), s = t.bindings.findIndex(b => b.name === 's' && b.origin === 'let'), x = t.bindings.findIndex(b => b.name === 'x');
+  t.bindings[s]!.secret = true;
+  for (const e of t.runs[0]!.sessions[0]!.entries) for (const b of e.binds) if (b.binding === s) b.value = { left_out: 'secret' };
+  const { session, held } = playOf(t, 0, 0);
+  assert.deepEqual(held.get(s)?.value, session.transfers[3]!.sent);
+  assert.deepEqual([keptSecret(t, session, s), keptSecret(t, session, x)], [false, true]);
 });

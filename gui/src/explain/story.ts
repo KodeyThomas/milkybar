@@ -64,7 +64,7 @@ export function endStory(t: Trace, n: number, play: Play): Story {
       for (const g of goals) {
         const goal = t.goals[g]!;
         parts.push({ title: `The goal on ${lineOf(goal.span)}`, text: [`${goal.text}.`] });
-        parts.push({ title: 'What scan found', text: [goal.reason ? capital(`${goal.reason}.`) : 'The reason quotes values, so this file leaves it out.'] });
+        parts.push({ title: 'What scan found', text: [goal.reason ? capital(`${goal.reason}.`) : 'This file leaves out the reason that scan gives.'] });
         if (goal.replay) parts.push({ title: 'On the VM', text: [goal.replay.status === 'confirmed' ? 'The attack was replayed on the VM and confirmed.' : `The replay is ${goal.replay.status.replace('_', ' ')}${goal.replay.detail ? `: ${goal.replay.detail}` : ''}.`] });
       }
       return { head: `This run breaks ${list(goals.map(g => goalKind(t.goals[g]!.text)))}`, parts };

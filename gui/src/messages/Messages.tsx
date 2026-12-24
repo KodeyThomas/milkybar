@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import type { Value } from '../trace/format.ts';
-import { actionWords, alterWords, goalKind, groupOf, lineOf, marked, nameOf, sameValue, senderRole, sentName, sourceOf, type Row } from '../state/model.ts';
+import { actionWords, alterWords, goalKind, groupOf, keptSecret, lineOf, marked, nameOf, sameValue, senderRole, sentName, sourceOf, type Row } from '../state/model.ts';
 import { usable, type Move } from '../state/store.ts';
 import { beam, type Beam } from '../light/light.ts';
 import { copy, inkClass, inkVar, Prose, Seg, short, useNow } from '../app/parts.tsx';
@@ -16,15 +16,15 @@ function useDiffers() {
 function Held({ binding, own }: { binding: number; own?: 'left' | 'right' }) {
   const { trace, state, play, inks, tell } = useNow(), differs = useDiffers();
   const b = trace.bindings[binding]!, held = play.held.get(binding), on = held !== undefined && held.from <= state.at, other = on && differs(binding);
-  const text = on ? shown(held.value) : '';
+  const secret = keptSecret(trace, play.session, binding), text = on ? shown(held.value) : '';
   const take = () => {
     if (!on || !('hex' in held.value)) return;
-    if (b.secret) tell(`${b.name} is secret, so it is not copied`);
+    if (secret) tell(`${b.name} is secret, so it is not copied`);
     else void copy(held.value.hex, `${b.name} copied`, tell);
   };
   return <button key={`${text}${other}`} className={`val${own ? ` own ${own}` : ''}${on ? ' fresh' : ' off'}${other ? ' ch' : ''}`} disabled={!on} data-value={`${trace.roles[b.role]} ${b.name}`}
     style={{ '--val': other ? 'var(--bad)' : `var(--${inkVar(inks[binding]!)})` } as CSSProperties}
-    title={on ? `${b.type}${b.secret ? ', secret' : ''}\n${'hex' in held.value ? held.value.hex : text}` : `${trace.roles[b.role]} does not have ${b.name} yet`} onClick={take}>
+    title={on ? `${b.type}${secret ? ', secret' : ''}\n${'hex' in held.value ? held.value.hex : text}` : `${trace.roles[b.role]} does not have ${b.name} yet`} onClick={take}>
     <b className={inkClass(inks[binding])}>{b.name}{other ? '′' : ''}</b><span className="hex">{text}</span>
   </button>;
 }
