@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Lower every lib/lang library outside unified/ and every examples/lang program, and run its `test` blocks on the
-# interpreter and on the VM (`milkybar test`), which must agree on each. Then run `milkybar lower ct` on every
+# Lower every lib/lang library and every examples/lang program, and run its `test` blocks on the
+# interpreter and on the VM (`milkybar test`), which must agree on each. Then print one row for each
+# module of lib/lang/manifest.txt. A module without tests, or whose tests did not run to the end on
+# both engines, is no pass and fails the run. Then run `milkybar lower ct` on every
 # lib/lang function with a `secret` parameter (WS14 M6), its secrets taken from the qualifiers.
 # Exit 1 on any disagreement, warning but L0428, lowering error, failing test, or a leak or unknown result in a
 # well-typed entry. Every library imports what it uses (WS17 M7) and runs as a root.
@@ -39,12 +41,20 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Signature tests need far more than the default budgets; neither run is a performance claim.
 budget=(--profile researcher --gas 1000000000000)
-limits=(--gas 1000000000000 --fuel 20000000000 --mem 2147483648)
+limits=(--fuel 20000000000 --mem 2147483648)
 
 failures=0
+# check LABEL FILE MODULE [OPTION..]: MODULE names the result, and is empty for a program. A module
+# has to pass on the default profile of the VM.
 check() {
-    local label=$1 file=$2 out
-    if out=$(python3 -B scripts/lang_tests.py test "$bin" "$file" "${limits[@]}" 2>&1); then
+    local label=$1 file=$2 module=$3 out
+    shift 3
+    if [ -n "$module" ]; then
+        set -- "$@" --vm --result "$work/results/$module.json"
+    else
+        set -- "$@" --gas 1000000000000
+    fi
+    if out=$(python3 -B scripts/lang_tests.py test "$bin" "$file" "${limits[@]}" "$@" 2>&1); then
         echo "ok $label: $(tail -n 1 <<<"$out")"
         sed -nE "s|^ok: (.*) \(fuel [0-9]+, gas ([0-9]+)\)$|$label: \1: \2|p" <<<"$out" >>"$work/gas"
     else
@@ -70,19 +80,53 @@ root_labels=(
     "Sig-bip340:mbs_bip340.mb"
 )
 labelled_files=$(printf '%s\n' "${root_labels[@]}" | cut -d: -f2)
-for lib in $(find lib/lang -name '*.mb' -not -path 'lib/lang/unified/*' | sort); do
-    if ! grep -qx "${lib#lib/lang/}" <<<"$labelled_files"; then
-        check "$lib" "$lib"
+manifest=$(grep '^std/' lib/lang/manifest.txt | awk '{ print $1, $2 }')
+while read -r module file; do
+    if [[ $file != unified/* ]] && ! grep -qx "$file" <<<"$labelled_files"; then
+        check "lib/lang/$file" "lib/lang/$file" "${module#std/}"
     fi
-done
+done <<<"$manifest"
 for example in examples/lang/*.mb; do
-    check "$example" "$example"
+    check "$example" "$example" ""
 done
 for entry in "${root_labels[@]}"; do
     name=${entry%%:*}
     file=${entry#*:}
-    check "bundle $name ($file)" "lib/lang/$file"
+    module=$(awk -v file="$file" '$2 == file { print $1 }' <<<"$manifest")
+    check "bundle $name ($file)" "lib/lang/$file" "${module#std/}"
 done
+# A module that declares or imports a trait of the library is no root of its own.
+while read -r module file; do
+    if [[ $file == unified/* ]]; then
+        check "$module" "$module" "${module#std/}" --library
+    fi
+done <<<"$manifest"
+
+if ! python3 -B scripts/lang_tests.py table "$work/results"; then
+    echo "FAIL a module of the library has no passed run"
+    failures=$((failures + 1))
+fi
+# The same table must refuse a module that was not run, one without tests, one that ran out of fuel
+# and one that needs more memory than the default profile of the VM has.
+planted=$work/planted
+cp -R "$work/results" "$planted"
+rm "$planted/algebra.mb.json"
+echo 'fn f() -> bool { return true; }' >"$work/untested.mb"
+python3 -B scripts/lang_tests.py test "$bin" "$work/untested.mb" "${limits[@]}" --vm \
+    --result "$planted/option.mb.json" >/dev/null || true
+python3 -B scripts/lang_tests.py test "$bin" std/result.mb --library --fuel 1 --vm \
+    --result "$planted/result.mb.json" >/dev/null || true
+echo 'test "large" { let xs = [[1u256; 1000]; 2600]; let ys = xs; assert(ys[2599][999] == 1); }' >"$work/large.mb"
+python3 -B scripts/lang_tests.py test "$bin" "$work/large.mb" "${limits[@]}" --vm \
+    --result "$planted/linear.mb.json" >/dev/null || true
+if refused=$(python3 -B scripts/lang_tests.py table "$planted") ||
+    ! grep -qE '^algebra .* not run$' <<<"$refused" ||
+    ! grep -qE '^option .* no test$' <<<"$refused" ||
+    ! grep -qE '^result .* limited$' <<<"$refused" ||
+    ! grep -qE '^linear .* limited$' <<<"$refused"; then
+    echo "FAIL the table takes a module without a passed run for one with it"
+    failures=$((failures + 1))
+fi
 
 # Constant-time cross-check (WS14 M6). Struct values do not cross the entry ABI (M7), so each
 # `secret`-annotated function runs through a wrapper with the same `secret` parameters; public

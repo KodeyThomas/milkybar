@@ -232,3 +232,127 @@ bundle Protocol-secp256k1 (mb_secp256k1.mb): item layout: 38506
 bundle Protocol-secp256k1 (mb_secp256k1.mb): scalar decode is canonical: 80109
 bundle Sig-ed25519 (mbs_ed25519.mb): mbs_ed25519: RFC 8032 section 7.1 TEST 1: 1611162
 bundle Sig-bip340 (mbs_bip340.mb): mbs_bip340: official vector 0: 1719108
+std/algebra.mb: integers are checked semirings: 730
+std/algebra.mb: a sum starts at zero: 2022
+std/algebra.mb: a multiple and a power take one step for each bit: 14398
+std/algebra.mb: a value is read back from its bytes: 13360
+std/binary.mb: bytes of GF(256): 198398
+std/binary.mb: an element that shares a factor with the modulus has no inverse: 17770
+std/bytes.mb: an array and a buffer of its length convert both ways: 9509
+std/bytes.mb: a buffer of another length is no array: 4993
+std/bytes.mb: every byte moves at the sizes around a block of zeros: 160180
+std/bytes.mb: 8 bits in both byte orders: 28934
+std/bytes.mb: 16 bits in both byte orders: 38846
+std/bytes.mb: 32 bits in both byte orders: 57234
+std/bytes.mb: 64 bits in both byte orders: 94014
+std/bytes.mb: 128 bits in both byte orders: 167614
+std/bytes.mb: 256 bits in both byte orders: 311323
+std/bytes.mb: a prefix holds the length of its field: 176864
+std/bytes.mb: a prefixed field is read as its place in the buffer: 13425
+std/bytes.mb: a prefix beyond the end is refused: 26302
+std/bytes.mb: a value is read at its offset: 12070
+std/bytes.mb: a value is refused with its reason: 7356
+std/bytes.mb: an offset beyond the end is refused: 11757
+std/bytes.mb: a reader ends at the end: 2353
+std/collections/array.mb: count and contains: every length: 84936
+std/collections/array.mb: find: the first of several, the last and none: 4530
+std/collections/array.mb: count, contains and find: elements with several parts: 4648
+std/collections/array.mb: fill: a range that fits: 5975
+std/collections/array.mb: fill: a range that does not fit: 5352
+std/collections/array.mb: reverse: every length: 3741
+std/collections/array.mb: copy_part: a range that fits: 6795
+std/collections/array.mb: copy_part: a range that does not fit: 4993
+std/collections/vec.mb: length: none to all of five: 23440
+std/collections/vec.mb: length and last: capacities of 0, 1 and 300: 279509
+std/collections/vec.mb: last: below and at the capacity: 16619
+std/collections/vec.mb: from_array: fewer elements than the capacity and as many: 6517
+std/collections/vec.mb: append: up to the capacity: 50145
+std/collections/vec.mb: append: beyond the capacity: 26280
+std/collections/vec.mb: contains: only the elements up to the length: 23163
+std/crypto/aead/chacha20_poly1305.mb: RFC 8439 section 2.8.2: 3775667
+std/crypto/aead/chacha20_poly1305.mb: an empty message opens and a changed one does not: 6733789
+std/crypto/aead/chacha20_poly1305.mb: a message opens only as an array of its own size: 6192629
+std/crypto/kdf/hkdf_sha256.mb: RFC 5869 test case 1: 1532745
+std/crypto/kdf/hkdf_sha256.mb: RFC 5869 test case 3, without salt and info: 760271
+std/crypto/kdf/hkdf_sha256.mb: a shorter output is the start of a longer one, and another info gives another key: 1514473
+std/crypto/mac/hmac_sha256.mb: RFC 4231 test cases 1, 2 and 6: 916434
+std/crypto/mac/hmac_sha256.mb: only the tag of this message under this key is right: 1466101
+std/crypto/mac/hmac_sha256.mb: a tag with one changed bit is refused: 733636
+std/crypto/signature/bip340.mb: BIP 340 test vector 1, key: 92312
+std/crypto/signature/bip340.mb: BIP 340 test vector 1, verification: 373930
+std/crypto/signature/bip340.mb: a signature for another message is refused: 361005
+std/crypto/signature/bip340.mb: a key and a signature of zeros are refused: 433121
+std/crypto/signature/bip340.mb: a secret key outside 1 to n - 1 is refused: 190016
+std/crypto/signature/ecdsa_secp256k1.mb: the public key of the secret key 1: 113018
+std/crypto/signature/ecdsa_secp256k1.mb: a pinned signature verifies: 172568
+std/crypto/signature/ecdsa_secp256k1.mb: a signature for another message is refused: 172571
+std/crypto/signature/ecdsa_secp256k1.mb: another length is no signature: 57732
+std/crypto/signature/ecdsa_secp256k1.mb: a secret key outside 1 to n - 1 is refused: 172548
+std/crypto/signature/ecdsa_secp256k1.mb: a signature has one encoding, and changed padding has none: 4951356
+std/crypto/signature/ecdsa_secp256k1.mb: a length above 72 is refused: 5271202
+std/crypto/signature/ed25519.mb: RFC 8032 section 7.1 test 1, key: 199084
+std/crypto/signature/ed25519.mb: RFC 8032 section 7.1 test 1, signature: 598124
+std/crypto/signature/ed25519.mb: RFC 8032 section 7.1 test 1, verification: 393528
+std/crypto/signature/ed25519.mb: a signature for another message is refused: 395486
+std/crypto/signature/ed25519.mb: a key of small order and an empty signature are refused: 332890
+std/curve.mb: a point is on the curve and in the subgroup: 1022628
+std/curve.mb: the chord and the tangent give the multiples: 1717696
+std/curve.mb: the identity has no encoding: 1365144
+std/curve.mb: an invalid encoding is not a point: 327379
+std/encoding.mb: bytes of the wrong length or value are refused: 4973
+std/groups/ristretto255.mb: the group laws hold on small multiples: 86069
+std/groups/ristretto255.mb: the scalar field has the order of the group: 38179
+std/groups/ristretto255.mb: a point survives a message and the state: 279976
+std/groups/ristretto255.mb: an invalid encoding is not a point: 50888
+std/groups/ristretto255.mb: a scalar survives a message and the state: 19543
+std/groups/ristretto255.mb: a draw is reduced from all 64 bytes: 16629
+std/groups/ristretto255.mb: a further generator depends on its line and its name: 727267
+std/groups/ristretto255.mb: the operators of a point are those of its group: 174658
+std/groups/ristretto255.mb: a digest frames its operands under the domain of the group: 492948
+std/groups/ristretto255.mb: a plaintext holds one canonical value after its sort byte: 68486
+std/groups/ristretto255.mb: a point in a plaintext is decoded as one in a message is: 2264120
+std/groups/secp256k1.mb: the group laws hold on small multiples: 137360
+std/groups/secp256k1.mb: the identity is neutral: 66575
+std/groups/secp256k1.mb: the scalar field has the order of the group: 64419
+std/groups/secp256k1.mb: a point survives a message and the state: 262510
+std/groups/secp256k1.mb: the identity has no encoding: 45168
+std/groups/secp256k1.mb: an invalid encoding is not a point: 105488
+std/groups/secp256k1.mb: a scalar survives a message and the state: 20856
+std/groups/secp256k1.mb: a draw is reduced from the first 48 bytes: 45778
+std/groups/secp256k1.mb: a further generator depends on its line and its name: 910257
+std/groups/secp256k1.mb: the operators of a point are those of its group: 251157
+std/groups/secp256k1.mb: a digest frames its operands under the domain of the group: 580376
+std/groups/secp256k1.mb: a plaintext holds one canonical value after its sort byte: 68710
+std/groups/secp256k1.mb: a point in a plaintext is decoded as one in a message is: 2507464
+std/linear.mb: two totals: 5245
+std/polynomial.mb: evaluate a quadratic: 1849
+std/polynomial.mb: a product keeps every coefficient: 5143
+std/polynomial.mb: trailing zeros lower the degree: 2879
+std/polynomial.mb: three points fix a quadratic: 84101
+std/polynomial.mb: a repeated point fixes nothing: 38035
+std/protocol/envelope.mb: each number is accepted once and in order: 51261
+std/protocol/envelope.mb: a number that was used is a repeat: 40161
+std/protocol/envelope.mb: a number that comes too early was skipped to: 40741
+std/protocol/envelope.mb: another session is named before another member and a repeat: 43058
+std/protocol/envelope.mb: a header adds its three parts: 47796
+std/protocol/transcript.mb: a transcript has the length and the bytes of each part: 29473
+std/protocol/transcript.mb: an empty label and an empty part count: 45222
+std/protocol/transcript.mb: parts of 1, 255 and 256 bytes: 191151
+std/protocol/transcript.mb: a byte that moves to another part changes the transcript: 353087
+std/protocol/transcript.mb: a part that looks like a length stays inside its part: 32896
+std/protocol/vote.mb: the choice with the most ballots wins: 34676
+std/protocol/vote.mb: a vote is open until every ballot is in: 4276
+std/protocol/vote.mb: choices with equally many ballots are a tie: 29847
+std/protocol/vote.mb: a session has the digest of another encoder: 245075
+std/quotient.mb: extension arithmetic: 34115
+std/quotient.mb: an element that shares a factor with the modulus has no inverse: 18377
+std/rational.mb: a fraction is stored in lowest terms: 8948
+std/rational.mb: a fraction outside its type is refused: 3484
+std/rational.mb: a multiple is exact or out of range: 11381
+std/rational.mb: fractions are ordered by value: 1461
+std/residue.mb: a residue is the canonical representative: 165380
+std/residue.mb: a value of a runtime modulus carries it: 10057
+std/testing/laws.mb: a field satisfies the laws of its traits: 15609
+std/testing/laws.mb: a group and a pairing satisfy theirs: 178918
+std/testing/laws.mb: an addition that keeps one operand breaks the laws: 3165
+std/testing/laws.mb: a decoder that reduces is not canonical: 37270
