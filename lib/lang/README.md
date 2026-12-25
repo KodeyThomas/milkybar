@@ -253,6 +253,8 @@ W is the width of an unsigned integer, so 8, 16, 32, 64, 128 or a multiple of 25
 | `window::accept`, inside | 586 | 13,959 |
 | `window::accept`, too old | 442 | 1,876 |
 
+[`examples/unified/thermometer.mb`](../../examples/unified/thermometer.mb) refuses a reading with an old counter after a restart.
+
 How a failure is reported depends on the module. Most fallible operations outside `unified/` return a struct with an `ok` flag, verification and comparison functions return `bool`, `chacha20_poly1305::dec` and `mb_sealed::open` return empty bytes, and the unified modules return `Option` or `Result`. The `mbs_` adapters return fixed arrays and drop `ok`. Each file has standalone self-tests, which `milkybar test lib/lang/sha256.mb` runs on the VM. On the reference interpreter (`--interpreter`) some tests of the curve, signature and `prims.mb` files need [more than its default fuel](../../docs/single-language/12a-known-limitations.md#interpreter-budget). CI runs these two with higher ceilings:
 
 ```sh

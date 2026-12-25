@@ -1,4 +1,4 @@
-use super::Workspace;
+use super::{Workspace, example};
 
 const PROPERTIES: &str = "import \"std/result.mb\" as result;
 import \"std/state/counter.mb\" as counter;
@@ -54,4 +54,21 @@ fn the_state_helpers_hold_on_every_input_of_a_small_domain() {
     let ws = Workspace::new("state-helpers");
     ws.write("state.mb", PROPERTIES);
     assert_eq!(ws.passes("test state.mb"), REPORTED);
+}
+
+#[test]
+fn a_thermometer_sends_its_first_reading() {
+    let ws = Workspace::new("thermometer");
+    ws.write("thermometer.mb", &example("thermometer.mb"));
+    ws.passes("check thermometer.mb --all");
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test thermometer.mb{engine}"));
+        assert!(tested.ends_with("\nsummary: 3 test(s) passed, 0 failed\n"));
+    }
+    ws.passes("build thermometer.mb --out out");
+    for root in ["thermometer.mb", "out/Thermometer"] {
+        let ran = ws.passes(&format!("run {root}"));
+        assert!(ran.contains(" reading: 000000000000000100d7\n"), "{ran}");
+        assert!(ran.ends_with("  verify Display: PASS\n"), "{ran}");
+    }
 }

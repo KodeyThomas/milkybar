@@ -9,6 +9,7 @@ use milkybar_proto::drive::{Abort, Session};
 use milkybar_proto::plan::{Program, Site};
 
 const QUOTA: &str = include_str!("../../../examples/unified/quota.mb");
+const THERMOMETER: &str = include_str!("../../../examples/unified/thermometer.mb");
 
 fn honest(_: usize, _: usize, sent: &[u8]) -> Vec<u8> {
     sent.to_vec()
@@ -436,6 +437,66 @@ fn rejected<'s>(source: &'s str, session: &Session<Site>, role: usize) -> &'s st
         Some(Abort::Rejected(site)) => text(source, site.span),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_thermometer_reading_with_an_old_counter_is_refused_after_a_restart() {
+    let source = THERMOMETER
+        .replace("let tenths = 215i16;", "state public tenths: i16 = 214;")
+        .replace(
+            "set sent = number;",
+            "set sent = number; set tenths = tenths + 1;",
+        );
+    let program = program(&source);
+    let recorded = std::cell::RefCell::new(BTreeMap::new());
+    let network = |session: usize, message: usize, sent: &[u8]| {
+        let mut recorded = recorded.borrow_mut();
+        recorded.insert((session, message), sent.to_vec());
+        match (session, message) {
+            (2, _) => recorded[&(0, message)].clone(),
+            (3, _) => recorded[&(1, message)].clone(),
+            (4, 1) => vec![0; sent.len()],
+            _ => sent.to_vec(),
+        }
+    };
+    let ran = sessions(&program, 6, &network);
+    let program = &program;
+    let of = |role, name| ran.iter().map(move |s| field(program, s, role, name));
+    let count = |bytes: &[u8]| u64::from_be_bytes(bytes.try_into().unwrap());
+    assert!(of("Sensor", "sent").map(count).eq(1..=6));
+    assert!(of("Display", "last").map(count).eq([1, 2, 2, 2, 2, 6]));
+    let shown = |bytes: &[u8]| i16::from_be_bytes(*bytes.last_chunk().unwrap());
+    assert!(of("Sensor", "tenths").map(shown).eq(215..=220));
+    assert!(
+        of("Display", "shown")
+            .map(shown)
+            .eq([215, 216, 216, 216, 216, 220])
+    );
+    let accepted: Vec<_> = ran.iter().map(|session| session.accepted[1]).collect();
+    assert_eq!(accepted, [true, true, false, false, false, true]);
+    let old = "assert option::is_some(counter::accept(last, reading.number))";
+    for session in &ran[2..4] {
+        assert_eq!(rejected(&source, session, 1), old);
+    }
+    let forged = "assert tag == M.mac(key, packed(reading))";
+    assert_eq!(rejected(&source, &ran[4], 1), forged);
+}
+
+#[test]
+fn a_thermometer_at_its_highest_number_sends_nothing_more() {
+    let source = THERMOMETER.replace("sent: u64 = 0", "sent: u64 = 18446744073709551614");
+    let program = program(&source);
+    let ran = sessions(&program, 2, &honest);
+    for session in &ran {
+        assert_eq!(field(&program, session, "Sensor", "sent"), [255; 8]);
+        assert_eq!(field(&program, session, "Display", "last"), [255; 8]);
+    }
+    assert_eq!([ran[0].accepted[1], ran[1].accepted[1]], [true, false]);
+    assert_eq!(
+        rejected(&source, &ran[1], 0),
+        "assert option::is_some(next)"
+    );
+    assert_eq!(ran[1].sent[1..], [None, None]);
 }
 
 #[test]

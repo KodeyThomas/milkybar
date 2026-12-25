@@ -279,7 +279,8 @@ in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose ro
 draw random values and import each other's public ones, `quorum.mb`, whose role and
 test call a function of the standard library, `booking.mb`, which answers with a value
 or a reason, `quota.mb`, whose role keeps a count for
-later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events),
+later sessions, `thermometer.mb`, whose display refuses a reading with an old counter,
+`jobs.mb`, whose roles have [handlers](#handlers-and-events),
 `packed.mb`, which sends field values in a byte order of its own, `parcel.mb`, which reads a
 record of several parts from bytes, and `reconstruct.mb`, `commit_reveal.mb` and
 `sign_up.mb`, whose roles are [families](#role-families). `expenses.mb` splits bills with exact

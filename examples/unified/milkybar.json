@@ -22,6 +22,7 @@
     { "name": "shares", "root": "shares.mb" },
     { "name": "sign_up", "root": "sign_up.mb" },
     { "name": "small_cap", "root": "small_cap.mb", "entry": "cap" },
+    { "name": "thermometer", "root": "thermometer.mb" },
     { "name": "transfer", "root": "transfer.mb" }
   ]
 }

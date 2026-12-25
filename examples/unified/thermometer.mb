@@ -1,0 +1,67 @@
+import "std/algebra.mb" as algebra;
+import "std/option.mb" as option;
+import "std/state/counter.mb" as counter;
+
+struct Reading { number: u64, tenths: i16 }
+
+fn packed(reading: Reading) -> Bytes<10> {
+    let array: Option<[u8; 10]> = algebra::Codec::encode(reading);
+    assert option::is_some(array);
+    let item: Option<Bytes<10>> = algebra::Codec::decode(option::unwrap_or(array, [0; 10]));
+    assert option::is_some(item);
+    return option::unwrap_or(item, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+}
+
+// Each session is one reading. Both sides keep their counter in a `state` field, so a
+// reading that was recorded before a restart is still refused after it.
+protocol Thermometer {
+    mac M = hmac_sha256;
+    psk key: M.Key shared Sensor, Display;
+
+    role Sensor {
+        let tenths = 215i16;
+        state public sent: u64 = 0;
+    }
+    role Display {
+        state public last: u64 = 0;
+        state public shown: Option<i16> = Option::None;
+    }
+
+    step report {
+        Sensor {
+            let next = counter::next(sent);
+            assert option::is_some(next);
+            let number = option::unwrap_or(next, sent);
+            set sent = number;
+            let reading = Reading { number: number, tenths: tenths };
+            let tag = M.mac(key, packed(reading));
+        }
+        Sensor -> Display: reading;
+        Sensor -> Display: tag;
+        Display {
+            assert tag == M.mac(key, packed(reading));
+            assert option::is_some(counter::accept(last, reading.number));
+            set last = reading.number;
+            set shown = Option::Some(reading.tenths);
+        }
+    }
+
+    verify Display { assert last == reading.number; }
+}
+
+test "an old reading is refused and a lost one is no problem" {
+    assert counter::accept(7u64, 8) == Option::Some(8);
+    assert counter::accept(7u64, 12) == Option::Some(12);
+    assert counter::accept(7u64, 7) == Option::None;
+    assert counter::accept(7u64, 3) == Option::None;
+}
+
+test "a thermometer never counts past its highest number" {
+    assert counter::next(0u64) == Option::Some(1);
+    assert counter::next(0xffffffffffffffffu64) == Option::None;
+}
+
+test "a tag covers the number and the temperature" {
+    let packed = packed(Reading { number: 258, tenths: -2 });
+    assert packed == b"\x00\x00\x00\x00\x00\x00\x01\x02\xff\xfe";
+}
