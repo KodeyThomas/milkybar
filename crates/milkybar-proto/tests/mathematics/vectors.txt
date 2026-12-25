@@ -1,0 +1,824 @@
+# Printed by scripts/gen-math-vectors.py, which says where the values come from.
+algebra | u8 | algebra::sum::<u8, 0>([]) | 0
+algebra | u8 | algebra::sum::<u8, 1>([220]) | 220
+algebra | u8 | algebra::sum::<u8, 1>([5]) | 5
+algebra | u8 | algebra::sum::<u8, 2>([149, 218]) | trap
+algebra | u8 | algebra::sum::<u8, 2>([13, 2]) | 15
+algebra | u8 | algebra::sum::<u8, 7>([225, 134, 24, 234, 61, 134, 192]) | trap
+algebra | u8 | algebra::sum::<u8, 7>([6, 0, 13, 12, 8, 12, 0]) | 51
+algebra | u8 | algebra::multiply::<u8, 8>(0, 0) | 0
+algebra | u8 | algebra::power::<u8, 8>(0, 0) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(0, 1) | 0
+algebra | u8 | algebra::power::<u8, 8>(1, 0) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(0, 5) | 0
+algebra | u8 | algebra::power::<u8, 8>(5, 0) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(0, 252) | 0
+algebra | u8 | algebra::power::<u8, 8>(252, 0) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(1, 0) | 0
+algebra | u8 | algebra::power::<u8, 8>(0, 1) | 0
+algebra | u8 | algebra::multiply::<u8, 8>(1, 1) | 1
+algebra | u8 | algebra::power::<u8, 8>(1, 1) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(1, 5) | 5
+algebra | u8 | algebra::power::<u8, 8>(5, 1) | 5
+algebra | u8 | algebra::multiply::<u8, 8>(1, 15) | 15
+algebra | u8 | algebra::power::<u8, 8>(15, 1) | 15
+algebra | u8 | algebra::multiply::<u8, 8>(2, 0) | 0
+algebra | u8 | algebra::power::<u8, 8>(0, 2) | 0
+algebra | u8 | algebra::multiply::<u8, 8>(2, 1) | 2
+algebra | u8 | algebra::power::<u8, 8>(1, 2) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(2, 19) | 38
+algebra | u8 | algebra::power::<u8, 8>(19, 2) | trap
+algebra | u8 | algebra::multiply::<u8, 8>(5, 0) | 0
+algebra | u8 | algebra::power::<u8, 8>(0, 5) | 0
+algebra | u8 | algebra::multiply::<u8, 8>(5, 1) | 5
+algebra | u8 | algebra::power::<u8, 8>(1, 5) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(5, 5) | 25
+algebra | u8 | algebra::power::<u8, 8>(5, 5) | trap
+algebra | u8 | algebra::multiply::<u8, 8>(5, 250) | trap
+algebra | u8 | algebra::power::<u8, 8>(250, 5) | trap
+algebra | u8 | algebra::multiply::<u8, 8>(6, 0) | 0
+algebra | u8 | algebra::power::<u8, 8>(0, 6) | 0
+algebra | u8 | algebra::multiply::<u8, 8>(6, 1) | 6
+algebra | u8 | algebra::power::<u8, 8>(1, 6) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(6, 64) | trap
+algebra | u8 | algebra::power::<u8, 8>(64, 6) | trap
+algebra | u8 | algebra::multiply::<u8, 8>(255, 0) | 0
+algebra | u8 | algebra::power::<u8, 8>(0, 255) | 0
+algebra | u8 | algebra::multiply::<u8, 8>(255, 1) | 255
+algebra | u8 | algebra::power::<u8, 8>(1, 255) | 1
+algebra | u8 | algebra::multiply::<u8, 8>(255, 5) | trap
+algebra | u8 | algebra::power::<u8, 8>(5, 255) | trap
+algebra | u8 | algebra::multiply::<u8, 8>(255, 2) | trap
+algebra | u8 | algebra::power::<u8, 8>(2, 255) | trap
+algebra | u8 | u8::add(178, 95) | trap
+algebra | u8 | u8::mul(178, 95) | trap
+algebra | u8 | u8::add(3, 9) | 12
+algebra | u8 | u8::mul(3, 9) | 27
+algebra | u8 | u8::add(0, 255) | 255
+algebra | u8 | u8::mul(0, 255) | 0
+algebra | u8 | u8::add(255, 255) | trap
+algebra | u8 | u8::mul(255, 255) | trap
+algebra | i8 | algebra::sum::<i8, 0>([]) | 0
+algebra | i8 | algebra::sum::<i8, 1>([27]) | 27
+algebra | i8 | algebra::sum::<i8, 1>([11]) | 11
+algebra | i8 | algebra::sum::<i8, 2>([6, -43]) | -37
+algebra | i8 | algebra::sum::<i8, 2>([7, -11]) | -4
+algebra | i8 | algebra::sum::<i8, 7>([118, -25, 77, -1, 46, -94, 27]) | trap
+algebra | i8 | algebra::sum::<i8, 7>([3, 11, 5, 12, 10, 3, 12]) | 56
+algebra | i8 | algebra::multiply::<i8, 8>(0, 0) | 0
+algebra | i8 | algebra::power::<i8, 8>(0, 0) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(0, 1) | 0
+algebra | i8 | algebra::power::<i8, 8>(1, 0) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(0, 2) | 0
+algebra | i8 | algebra::power::<i8, 8>(2, 0) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(0, 36) | 0
+algebra | i8 | algebra::power::<i8, 8>(36, 0) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(1, 0) | 0
+algebra | i8 | algebra::power::<i8, 8>(0, 1) | 0
+algebra | i8 | algebra::multiply::<i8, 8>(1, 1) | 1
+algebra | i8 | algebra::power::<i8, 8>(1, 1) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(1, -9) | -9
+algebra | i8 | algebra::power::<i8, 8>(-9, 1) | -9
+algebra | i8 | algebra::multiply::<i8, 8>(1, -61) | -61
+algebra | i8 | algebra::power::<i8, 8>(-61, 1) | -61
+algebra | i8 | algebra::multiply::<i8, 8>(2, 0) | 0
+algebra | i8 | algebra::power::<i8, 8>(0, 2) | 0
+algebra | i8 | algebra::multiply::<i8, 8>(2, 1) | 2
+algebra | i8 | algebra::power::<i8, 8>(1, 2) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(2, 4) | 8
+algebra | i8 | algebra::power::<i8, 8>(4, 2) | 16
+algebra | i8 | algebra::multiply::<i8, 8>(2, 58) | trap
+algebra | i8 | algebra::power::<i8, 8>(58, 2) | trap
+algebra | i8 | algebra::multiply::<i8, 8>(5, 0) | 0
+algebra | i8 | algebra::power::<i8, 8>(0, 5) | 0
+algebra | i8 | algebra::multiply::<i8, 8>(5, 1) | 5
+algebra | i8 | algebra::power::<i8, 8>(1, 5) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(5, -8) | -40
+algebra | i8 | algebra::power::<i8, 8>(-8, 5) | trap
+algebra | i8 | algebra::multiply::<i8, 8>(5, -23) | -115
+algebra | i8 | algebra::power::<i8, 8>(-23, 5) | trap
+algebra | i8 | algebra::multiply::<i8, 8>(6, 0) | 0
+algebra | i8 | algebra::power::<i8, 8>(0, 6) | 0
+algebra | i8 | algebra::multiply::<i8, 8>(6, 1) | 6
+algebra | i8 | algebra::power::<i8, 8>(1, 6) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(6, -52) | trap
+algebra | i8 | algebra::power::<i8, 8>(-52, 6) | trap
+algebra | i8 | algebra::multiply::<i8, 8>(255, 0) | 0
+algebra | i8 | algebra::power::<i8, 8>(0, 255) | 0
+algebra | i8 | algebra::multiply::<i8, 8>(255, 1) | trap
+algebra | i8 | algebra::power::<i8, 8>(1, 255) | 1
+algebra | i8 | algebra::multiply::<i8, 8>(255, 4) | trap
+algebra | i8 | algebra::power::<i8, 8>(4, 255) | trap
+algebra | i8 | algebra::multiply::<i8, 8>(255, 123) | trap
+algebra | i8 | algebra::power::<i8, 8>(123, 255) | trap
+algebra | i8 | i8::add(-4, 29) | 25
+algebra | i8 | i8::mul(-4, 29) | -116
+algebra | i8 | i8::add(-7, 3) | -4
+algebra | i8 | i8::mul(-7, 3) | -21
+algebra | i8 | i8::add(-128, 127) | -1
+algebra | i8 | i8::mul(-128, 127) | trap
+algebra | i8 | i8::add(127, 127) | trap
+algebra | i8 | i8::mul(127, 127) | trap
+algebra | i8 | i8::neg(0) | 0
+algebra | i8 | i8::neg(1) | -1
+algebra | i8 | i8::neg(-128) | trap
+algebra | i8 | i8::neg(127) | -127
+algebra | i8 | i8::neg(-21) | 21
+algebra | i64 | algebra::sum::<i64, 0>([]) | 0
+algebra | i64 | algebra::sum::<i64, 1>([6723608855416000281]) | 6723608855416000281
+algebra | i64 | algebra::sum::<i64, 1>([7]) | 7
+algebra | i64 | algebra::sum::<i64, 2>([-3988453808410126882, 730174470741311324]) | -3258279337668815558
+algebra | i64 | algebra::sum::<i64, 2>([9, 7]) | 16
+algebra | i64 | algebra::sum::<i64, 7>([4632536960902378576, -4066284415815318878, -1368403884745961879, 5078295557602676497, -3567770302844003855, -5523305254681238077, -8554278168039074322]) | trap
+algebra | i64 | algebra::sum::<i64, 7>([2, 14, -15, 13, -5, -11, -4]) | -6
+algebra | i64 | algebra::multiply::<i64, 8>(0, 0) | 0
+algebra | i64 | algebra::power::<i64, 8>(0, 0) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(0, 1) | 0
+algebra | i64 | algebra::power::<i64, 8>(1, 0) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(0, 8346403270489920961) | 0
+algebra | i64 | algebra::power::<i64, 8>(8346403270489920961, 0) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(1, 0) | 0
+algebra | i64 | algebra::power::<i64, 8>(0, 1) | 0
+algebra | i64 | algebra::multiply::<i64, 8>(1, 1) | 1
+algebra | i64 | algebra::power::<i64, 8>(1, 1) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(1, 5) | 5
+algebra | i64 | algebra::power::<i64, 8>(5, 1) | 5
+algebra | i64 | algebra::multiply::<i64, 8>(1, 3143717196414692855) | 3143717196414692855
+algebra | i64 | algebra::power::<i64, 8>(3143717196414692855, 1) | 3143717196414692855
+algebra | i64 | algebra::multiply::<i64, 8>(2, 0) | 0
+algebra | i64 | algebra::power::<i64, 8>(0, 2) | 0
+algebra | i64 | algebra::multiply::<i64, 8>(2, 1) | 2
+algebra | i64 | algebra::power::<i64, 8>(1, 2) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(2, 6) | 12
+algebra | i64 | algebra::power::<i64, 8>(6, 2) | 36
+algebra | i64 | algebra::multiply::<i64, 8>(2, -8030670991072747834) | trap
+algebra | i64 | algebra::power::<i64, 8>(-8030670991072747834, 2) | trap
+algebra | i64 | algebra::multiply::<i64, 8>(5, 0) | 0
+algebra | i64 | algebra::power::<i64, 8>(0, 5) | 0
+algebra | i64 | algebra::multiply::<i64, 8>(5, 1) | 5
+algebra | i64 | algebra::power::<i64, 8>(1, 5) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(5, 4) | 20
+algebra | i64 | algebra::power::<i64, 8>(4, 5) | 1024
+algebra | i64 | algebra::multiply::<i64, 8>(5, 7646957502494009679) | trap
+algebra | i64 | algebra::power::<i64, 8>(7646957502494009679, 5) | trap
+algebra | i64 | algebra::multiply::<i64, 8>(6, 0) | 0
+algebra | i64 | algebra::power::<i64, 8>(0, 6) | 0
+algebra | i64 | algebra::multiply::<i64, 8>(6, 1) | 6
+algebra | i64 | algebra::power::<i64, 8>(1, 6) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(6, 6647657161664398892) | trap
+algebra | i64 | algebra::power::<i64, 8>(6647657161664398892, 6) | trap
+algebra | i64 | algebra::multiply::<i64, 8>(255, 0) | 0
+algebra | i64 | algebra::power::<i64, 8>(0, 255) | 0
+algebra | i64 | algebra::multiply::<i64, 8>(255, 1) | 255
+algebra | i64 | algebra::power::<i64, 8>(1, 255) | 1
+algebra | i64 | algebra::multiply::<i64, 8>(255, -3) | -765
+algebra | i64 | algebra::power::<i64, 8>(-3, 255) | trap
+algebra | i64 | algebra::multiply::<i64, 8>(255, -2706248651812985459) | trap
+algebra | i64 | algebra::power::<i64, 8>(-2706248651812985459, 255) | trap
+algebra | i64 | i64::add(1529600595090460821, -2532506988057055458) | -1002906392966594637
+algebra | i64 | i64::mul(1529600595090460821, -2532506988057055458) | trap
+algebra | i64 | i64::add(-7, 6) | -1
+algebra | i64 | i64::mul(-7, 6) | -42
+algebra | i64 | i64::add(-9223372036854775808, 9223372036854775807) | -1
+algebra | i64 | i64::mul(-9223372036854775808, 9223372036854775807) | trap
+algebra | i64 | i64::add(9223372036854775807, 9223372036854775807) | trap
+algebra | i64 | i64::mul(9223372036854775807, 9223372036854775807) | trap
+algebra | i64 | i64::neg(0) | 0
+algebra | i64 | i64::neg(1) | -1
+algebra | i64 | i64::neg(-9223372036854775808) | trap
+algebra | i64 | i64::neg(9223372036854775807) | -9223372036854775807
+algebra | i64 | i64::neg(-2253741488530214175) | 2253741488530214175
+algebra | F | algebra::sum::<F, 0>([]) | 0
+algebra | F | algebra::sum::<F, 1>([12]) | 12
+algebra | F | algebra::sum::<F, 1>([7]) | 7
+algebra | F | algebra::sum::<F, 2>([15, 5]) | 3
+algebra | F | algebra::sum::<F, 2>([0, 9]) | 9
+algebra | F | algebra::sum::<F, 7>([13, 9, 3, 16, 15, 7, 3]) | 15
+algebra | F | algebra::sum::<F, 7>([9, 6, 5, 7, 5, 12, 8]) | 1
+algebra | F | algebra::multiply::<F, 8>(0, 0) | 0
+algebra | F | algebra::power::<F, 8>(0, 0) | 1
+algebra | F | algebra::multiply::<F, 8>(0, 1) | 0
+algebra | F | algebra::power::<F, 8>(1, 0) | 1
+algebra | F | algebra::multiply::<F, 8>(0, 7) | 0
+algebra | F | algebra::power::<F, 8>(7, 0) | 1
+algebra | F | algebra::multiply::<F, 8>(0, 4) | 0
+algebra | F | algebra::power::<F, 8>(4, 0) | 1
+algebra | F | algebra::multiply::<F, 8>(1, 0) | 0
+algebra | F | algebra::power::<F, 8>(0, 1) | 0
+algebra | F | algebra::multiply::<F, 8>(1, 1) | 1
+algebra | F | algebra::power::<F, 8>(1, 1) | 1
+algebra | F | algebra::multiply::<F, 8>(1, 7) | 7
+algebra | F | algebra::power::<F, 8>(7, 1) | 7
+algebra | F | algebra::multiply::<F, 8>(1, 15) | 15
+algebra | F | algebra::power::<F, 8>(15, 1) | 15
+algebra | F | algebra::multiply::<F, 8>(2, 0) | 0
+algebra | F | algebra::power::<F, 8>(0, 2) | 0
+algebra | F | algebra::multiply::<F, 8>(2, 1) | 2
+algebra | F | algebra::power::<F, 8>(1, 2) | 1
+algebra | F | algebra::multiply::<F, 8>(2, 4) | 8
+algebra | F | algebra::power::<F, 8>(4, 2) | 16
+algebra | F | algebra::multiply::<F, 8>(5, 0) | 0
+algebra | F | algebra::power::<F, 8>(0, 5) | 0
+algebra | F | algebra::multiply::<F, 8>(5, 1) | 5
+algebra | F | algebra::power::<F, 8>(1, 5) | 1
+algebra | F | algebra::multiply::<F, 8>(5, 2) | 10
+algebra | F | algebra::power::<F, 8>(2, 5) | 15
+algebra | F | algebra::multiply::<F, 8>(5, 13) | 14
+algebra | F | algebra::power::<F, 8>(13, 5) | 13
+algebra | F | algebra::multiply::<F, 8>(6, 0) | 0
+algebra | F | algebra::power::<F, 8>(0, 6) | 0
+algebra | F | algebra::multiply::<F, 8>(6, 1) | 6
+algebra | F | algebra::power::<F, 8>(1, 6) | 1
+algebra | F | algebra::multiply::<F, 8>(6, 5) | 13
+algebra | F | algebra::power::<F, 8>(5, 6) | 2
+algebra | F | algebra::multiply::<F, 8>(6, 9) | 3
+algebra | F | algebra::power::<F, 8>(9, 6) | 4
+algebra | F | algebra::multiply::<F, 8>(255, 0) | 0
+algebra | F | algebra::power::<F, 8>(0, 255) | 0
+algebra | F | algebra::multiply::<F, 8>(255, 1) | 0
+algebra | F | algebra::power::<F, 8>(1, 255) | 1
+algebra | F | algebra::multiply::<F, 8>(255, 7) | 0
+algebra | F | algebra::power::<F, 8>(7, 255) | 5
+algebra | F | algebra::multiply::<F, 8>(255, 9) | 0
+algebra | F | algebra::power::<F, 8>(9, 255) | 2
+algebra | F | F::add(14, 6) | 3
+algebra | F | F::mul(14, 6) | 16
+algebra | F | F::add(9, 0) | 9
+algebra | F | F::mul(9, 0) | 0
+algebra | F | F::add(0, 16) | 16
+algebra | F | F::mul(0, 16) | 0
+algebra | F | F::add(16, 16) | 15
+algebra | F | F::mul(16, 16) | 1
+algebra | F | F::neg(0) | 0
+algebra | F | F::neg(1) | 16
+algebra | F | F::neg(16) | 1
+algebra | F | F::neg(15) | 2
+algebra | P | algebra::sum::<P, 0>([]) | 0
+algebra | P | algebra::sum::<P, 1>([51531540870833965531561966968140380366635609511120183089923305327134836306932]) | 51531540870833965531561966968140380366635609511120183089923305327134836306932
+algebra | P | algebra::sum::<P, 1>([4]) | 4
+algebra | P | algebra::sum::<P, 2>([18276844123977347575612123731763573899446010183120467517628407788116379161750, 12279324759729010862076759283265608334339221735410816686995707076086900698860]) | 30556168883706358437688883015029182233785231918531284204624114864203279860610
+algebra | P | algebra::sum::<P, 2>([7, 10]) | 17
+algebra | P | algebra::sum::<P, 7>([30764592705771328384062548975950536353011855666937638228302598685254532551824, 46647354210235728429015519016968324874343046693235045938881400937515873909359, 47451167386909323065346909959832876060115411686300479150169281576623958851846, 17478162548554897676505887223128314724788697409763565077999074779013439157871, 43140915596482911945681210529483890011782640987686478674362111695108263308939, 46427684326312959146907971123200860047444570057694800395897100362204969199186, 48736547254541413105994719914711305998915108451734050890334659930344815179197]) | 49062245554176170906372796725900292363861361622070930277031059950239592878426
+algebra | P | algebra::sum::<P, 7>([4, 10, 14, 9, 15, 15, 7]) | 74
+algebra | P | algebra::multiply::<P, 8>(0, 0) | 0
+algebra | P | algebra::power::<P, 8>(0, 0) | 1
+algebra | P | algebra::multiply::<P, 8>(0, 1) | 0
+algebra | P | algebra::power::<P, 8>(1, 0) | 1
+algebra | P | algebra::multiply::<P, 8>(0, 6) | 0
+algebra | P | algebra::power::<P, 8>(6, 0) | 1
+algebra | P | algebra::multiply::<P, 8>(0, 17570850489619640378398274339239238563346282867048006020821622656837822111702) | 0
+algebra | P | algebra::power::<P, 8>(17570850489619640378398274339239238563346282867048006020821622656837822111702, 0) | 1
+algebra | P | algebra::multiply::<P, 8>(1, 0) | 0
+algebra | P | algebra::power::<P, 8>(0, 1) | 0
+algebra | P | algebra::multiply::<P, 8>(1, 1) | 1
+algebra | P | algebra::power::<P, 8>(1, 1) | 1
+algebra | P | algebra::multiply::<P, 8>(1, 9823640569834153953595652749625256839118921232111632015237570713622987803307) | 9823640569834153953595652749625256839118921232111632015237570713622987803307
+algebra | P | algebra::power::<P, 8>(9823640569834153953595652749625256839118921232111632015237570713622987803307, 1) | 9823640569834153953595652749625256839118921232111632015237570713622987803307
+algebra | P | algebra::multiply::<P, 8>(2, 0) | 0
+algebra | P | algebra::power::<P, 8>(0, 2) | 0
+algebra | P | algebra::multiply::<P, 8>(2, 1) | 2
+algebra | P | algebra::power::<P, 8>(1, 2) | 1
+algebra | P | algebra::multiply::<P, 8>(2, 9) | 18
+algebra | P | algebra::power::<P, 8>(9, 2) | 81
+algebra | P | algebra::multiply::<P, 8>(2, 26481059947610823694176905883440001072065532705516847959344663451652287375862) | 52962119895221647388353811766880002144131065411033695918689326903304574751724
+algebra | P | algebra::power::<P, 8>(26481059947610823694176905883440001072065532705516847959344663451652287375862, 2) | 47647861863132690235620977111316751327968701576774503194279345770913433709909
+algebra | P | algebra::multiply::<P, 8>(5, 0) | 0
+algebra | P | algebra::power::<P, 8>(0, 5) | 0
+algebra | P | algebra::multiply::<P, 8>(5, 1) | 5
+algebra | P | algebra::power::<P, 8>(1, 5) | 1
+algebra | P | algebra::multiply::<P, 8>(5, 7) | 35
+algebra | P | algebra::power::<P, 8>(7, 5) | 16807
+algebra | P | algebra::multiply::<P, 8>(5, 27645366814597803322758733812324006424107657911713638070648016379872404872249) | 22434744835672821190222684052932124267268304892927626313782497891448894721347
+algebra | P | algebra::power::<P, 8>(27645366814597803322758733812324006424107657911713638070648016379872404872249, 5) | 6185777306257193788983551289020557617924030057935248649718852846179303713753
+algebra | P | algebra::multiply::<P, 8>(6, 0) | 0
+algebra | P | algebra::power::<P, 8>(0, 6) | 0
+algebra | P | algebra::multiply::<P, 8>(6, 1) | 6
+algebra | P | algebra::power::<P, 8>(1, 6) | 1
+algebra | P | algebra::multiply::<P, 8>(6, 7) | 42
+algebra | P | algebra::power::<P, 8>(7, 6) | 117649
+algebra | P | algebra::multiply::<P, 8>(6, 57098749676759833685255285645470021941348493976549156875131461963798238167289) | 53112274967268513552604251351100362014916002195193531152144811763006604903989
+algebra | P | algebra::power::<P, 8>(57098749676759833685255285645470021941348493976549156875131461963798238167289, 6) | 42725990176659887155768630813432771645409305763010243841068813145037459834324
+algebra | P | algebra::multiply::<P, 8>(255, 0) | 0
+algebra | P | algebra::power::<P, 8>(0, 255) | 0
+algebra | P | algebra::multiply::<P, 8>(255, 1) | 255
+algebra | P | algebra::power::<P, 8>(1, 255) | 1
+algebra | P | algebra::multiply::<P, 8>(255, 4) | 1020
+algebra | P | algebra::power::<P, 8>(4, 255) | 361
+algebra | P | algebra::multiply::<P, 8>(255, 53339150314250749521374888584847157451590605478238053254292810126019461423733) | 53808889367946263392791343119539931323016191070757587228129253209126495183849
+algebra | P | algebra::power::<P, 8>(53339150314250749521374888584847157451590605478238053254292810126019461423733, 255) | 31792071024680326513913905318391733321842655160981372708366295810753881229817
+algebra | P | P::add(29756312194837375900320568523149934962794887193183365626530424799849146886199, 40518750203209902224761144471311398033730518513566609599748916082827838140092) | 12379017779389180413296220490117379069890413373929693206550548878720420206342
+algebra | P | P::mul(29756312194837375900320568523149934962794887193183365626530424799849146886199, 40518750203209902224761144471311398033730518513566609599748916082827838140092) | 17363608475167784174853191519167450482221366902589188734985466609491748282754
+algebra | P | P::add(1, 8) | 9
+algebra | P | P::mul(1, 8) | 8
+algebra | P | P::add(0, 57896044618658097711785492504343953926634992332820282019728792003956564819948) | 57896044618658097711785492504343953926634992332820282019728792003956564819948
+algebra | P | P::mul(0, 57896044618658097711785492504343953926634992332820282019728792003956564819948) | 0
+algebra | P | P::add(57896044618658097711785492504343953926634992332820282019728792003956564819948, 57896044618658097711785492504343953926634992332820282019728792003956564819948) | 57896044618658097711785492504343953926634992332820282019728792003956564819947
+algebra | P | P::mul(57896044618658097711785492504343953926634992332820282019728792003956564819948, 57896044618658097711785492504343953926634992332820282019728792003956564819948) | 1
+algebra | P | P::neg(0) | 0
+algebra | P | P::neg(1) | 57896044618658097711785492504343953926634992332820282019728792003956564819948
+algebra | P | P::neg(57896044618658097711785492504343953926634992332820282019728792003956564819948) | 1
+algebra | P | P::neg(6110811478154907270080237756156172228477098726318619159384216107182344445980) | 51785233140503190441705254748187781698157893606501662860344575896774220373969
+algebra | Option<F> | F::inverse(0) | Option::None
+algebra | u256 | value_of::<F>(0) | 0
+algebra | Option<F> | F::inverse(1) | Option::Some(1)
+algebra | u256 | value_of::<F>(1) | 1
+algebra | Option<F> | F::inverse(2) | Option::Some(9)
+algebra | u256 | value_of::<F>(2) | 2
+algebra | Option<F> | F::inverse(16) | Option::Some(16)
+algebra | u256 | value_of::<F>(16) | 16
+algebra | Option<F> | F::inverse(6) | Option::Some(3)
+algebra | u256 | value_of::<F>(6) | 6
+algebra | Option<Q> | Q::inverse(0) | Option::None
+algebra | u256 | value_of::<Q>(0) | 0
+algebra | Option<Q> | Q::inverse(1) | Option::Some(1)
+algebra | u256 | value_of::<Q>(1) | 1
+algebra | Option<Q> | Q::inverse(2) | Option::Some(1665)
+algebra | u256 | value_of::<Q>(2) | 2
+algebra | Option<Q> | Q::inverse(3328) | Option::Some(3328)
+algebra | u256 | value_of::<Q>(3328) | 3328
+algebra | Option<Q> | Q::inverse(3070) | Option::Some(2365)
+algebra | u256 | value_of::<Q>(3070) | 3070
+algebra | Option<L> | L::inverse(0) | Option::None
+algebra | u256 | value_of::<L>(0) | 0
+algebra | Option<L> | L::inverse(1) | Option::Some(1)
+algebra | u256 | value_of::<L>(1) | 1
+algebra | Option<L> | L::inverse(2) | Option::Some(1665)
+algebra | u256 | value_of::<L>(2) | 2
+algebra | Option<L> | L::inverse(3328) | Option::Some(3328)
+algebra | u256 | value_of::<L>(3328) | 3328
+algebra | Option<L> | L::inverse(630) | Option::Some(1432)
+algebra | u256 | value_of::<L>(630) | 630
+algebra | Option<P> | P::inverse(0) | Option::None
+algebra | u256 | value_of::<P>(0) | 0
+algebra | Option<P> | P::inverse(1) | Option::Some(1)
+algebra | u256 | value_of::<P>(1) | 1
+algebra | Option<P> | P::inverse(2) | Option::Some(28948022309329048855892746252171976963317496166410141009864396001978282409975)
+algebra | u256 | value_of::<P>(2) | 2
+algebra | Option<P> | P::inverse(57896044618658097711785492504343953926634992332820282019728792003956564819948) | Option::Some(57896044618658097711785492504343953926634992332820282019728792003956564819948)
+algebra | u256 | value_of::<P>(57896044618658097711785492504343953926634992332820282019728792003956564819948) | 57896044618658097711785492504343953926634992332820282019728792003956564819948
+algebra | Option<P> | P::inverse(1371660761379005909362658177133132358049503983194173314410639694795118340096) | Option::Some(25904670556660889538940231471037673758786028253230303984587299201670654980675)
+algebra | u256 | value_of::<P>(1371660761379005909362658177133132358049503983194173314410639694795118340096) | 1371660761379005909362658177133132358049503983194173314410639694795118340096
+algebra | Option<[u8; 1]> | encode::<bool>(false) | Option::Some([0])
+algebra | Option<bool> | algebra::Codec::decode([0]) | Option::Some(false)
+algebra | Option<[u8; 1]> | encode::<bool>(true) | Option::Some([1])
+algebra | Option<bool> | algebra::Codec::decode([1]) | Option::Some(true)
+algebra | Option<[u8; 1]> | encode::<u8>(0) | Option::Some([0])
+algebra | Option<u8> | algebra::Codec::decode([0]) | Option::Some(0)
+algebra | Option<[u8; 1]> | encode::<u8>(1) | Option::Some([1])
+algebra | Option<u8> | algebra::Codec::decode([1]) | Option::Some(1)
+algebra | Option<[u8; 1]> | encode::<u8>(255) | Option::Some([255])
+algebra | Option<u8> | algebra::Codec::decode([255]) | Option::Some(255)
+algebra | Option<[u8; 1]> | encode::<u8>(252) | Option::Some([252])
+algebra | Option<u8> | algebra::Codec::decode([252]) | Option::Some(252)
+algebra | Option<[u8; 2]> | encode::<u16>(0) | Option::Some([0, 0])
+algebra | Option<u16> | algebra::Codec::decode([0, 0]) | Option::Some(0)
+algebra | Option<[u8; 2]> | encode::<u16>(1) | Option::Some([0, 1])
+algebra | Option<u16> | algebra::Codec::decode([0, 1]) | Option::Some(1)
+algebra | Option<[u8; 2]> | encode::<u16>(65535) | Option::Some([255, 255])
+algebra | Option<u16> | algebra::Codec::decode([255, 255]) | Option::Some(65535)
+algebra | Option<[u8; 2]> | encode::<u16>(17873) | Option::Some([69, 209])
+algebra | Option<u16> | algebra::Codec::decode([69, 209]) | Option::Some(17873)
+algebra | Option<[u8; 32]> | encode::<u256>(0) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+algebra | Option<u256> | algebra::Codec::decode([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) | Option::Some(0)
+algebra | Option<[u8; 32]> | encode::<u256>(1) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+algebra | Option<u256> | algebra::Codec::decode([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]) | Option::Some(1)
+algebra | Option<[u8; 32]> | encode::<u256>(115792089237316195423570985008687907853269984665640564039457584007913129639935) | Option::Some([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255])
+algebra | Option<u256> | algebra::Codec::decode([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]) | Option::Some(115792089237316195423570985008687907853269984665640564039457584007913129639935)
+algebra | Option<[u8; 32]> | encode::<u256>(8182583863387509650991269853172736415219743847400898962348394751382418083919) | Option::Some([18, 23, 45, 167, 242, 40, 51, 198, 207, 184, 101, 53, 232, 188, 239, 156, 154, 179, 183, 223, 161, 224, 241, 99, 16, 219, 183, 9, 150, 207, 208, 79])
+algebra | Option<u256> | algebra::Codec::decode([18, 23, 45, 167, 242, 40, 51, 198, 207, 184, 101, 53, 232, 188, 239, 156, 154, 179, 183, 223, 161, 224, 241, 99, 16, 219, 183, 9, 150, 207, 208, 79]) | Option::Some(8182583863387509650991269853172736415219743847400898962348394751382418083919)
+algebra | Option<[u8; 1]> | encode::<i8>(0) | Option::Some([0])
+algebra | Option<i8> | algebra::Codec::decode([0]) | Option::Some(0)
+algebra | Option<[u8; 1]> | encode::<i8>(1) | Option::Some([1])
+algebra | Option<i8> | algebra::Codec::decode([1]) | Option::Some(1)
+algebra | Option<[u8; 1]> | encode::<i8>(-128) | Option::Some([128])
+algebra | Option<i8> | algebra::Codec::decode([128]) | Option::Some(-128)
+algebra | Option<[u8; 1]> | encode::<i8>(127) | Option::Some([127])
+algebra | Option<i8> | algebra::Codec::decode([127]) | Option::Some(127)
+algebra | Option<[u8; 1]> | encode::<i8>(-81) | Option::Some([175])
+algebra | Option<i8> | algebra::Codec::decode([175]) | Option::Some(-81)
+algebra | Option<[u8; 2]> | encode::<i16>(0) | Option::Some([0, 0])
+algebra | Option<i16> | algebra::Codec::decode([0, 0]) | Option::Some(0)
+algebra | Option<[u8; 2]> | encode::<i16>(1) | Option::Some([0, 1])
+algebra | Option<i16> | algebra::Codec::decode([0, 1]) | Option::Some(1)
+algebra | Option<[u8; 2]> | encode::<i16>(-32768) | Option::Some([128, 0])
+algebra | Option<i16> | algebra::Codec::decode([128, 0]) | Option::Some(-32768)
+algebra | Option<[u8; 2]> | encode::<i16>(32767) | Option::Some([127, 255])
+algebra | Option<i16> | algebra::Codec::decode([127, 255]) | Option::Some(32767)
+algebra | Option<[u8; 2]> | encode::<i16>(11559) | Option::Some([45, 39])
+algebra | Option<i16> | algebra::Codec::decode([45, 39]) | Option::Some(11559)
+algebra | Option<[u8; 8]> | encode::<i64>(0) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0])
+algebra | Option<i64> | algebra::Codec::decode([0, 0, 0, 0, 0, 0, 0, 0]) | Option::Some(0)
+algebra | Option<[u8; 8]> | encode::<i64>(1) | Option::Some([0, 0, 0, 0, 0, 0, 0, 1])
+algebra | Option<i64> | algebra::Codec::decode([0, 0, 0, 0, 0, 0, 0, 1]) | Option::Some(1)
+algebra | Option<[u8; 8]> | encode::<i64>(-9223372036854775808) | Option::Some([128, 0, 0, 0, 0, 0, 0, 0])
+algebra | Option<i64> | algebra::Codec::decode([128, 0, 0, 0, 0, 0, 0, 0]) | Option::Some(-9223372036854775808)
+algebra | Option<[u8; 8]> | encode::<i64>(9223372036854775807) | Option::Some([127, 255, 255, 255, 255, 255, 255, 255])
+algebra | Option<i64> | algebra::Codec::decode([127, 255, 255, 255, 255, 255, 255, 255]) | Option::Some(9223372036854775807)
+algebra | Option<[u8; 8]> | encode::<i64>(-4806624967673684590) | Option::Some([189, 75, 112, 14, 249, 73, 93, 146])
+algebra | Option<i64> | algebra::Codec::decode([189, 75, 112, 14, 249, 73, 93, 146]) | Option::Some(-4806624967673684590)
+algebra | Option<[u8; 1]> | encode::<F>(0) | Option::Some([0])
+algebra | Option<F> | algebra::Codec::decode([0]) | Option::Some(0)
+algebra | Option<[u8; 1]> | encode::<F>(1) | Option::Some([1])
+algebra | Option<F> | algebra::Codec::decode([1]) | Option::Some(1)
+algebra | Option<[u8; 1]> | encode::<F>(16) | Option::Some([16])
+algebra | Option<F> | algebra::Codec::decode([16]) | Option::Some(16)
+algebra | Option<[u8; 1]> | encode::<F>(11) | Option::Some([11])
+algebra | Option<F> | algebra::Codec::decode([11]) | Option::Some(11)
+algebra | Option<[u8; 2]> | encode::<Q>(0) | Option::Some([0, 0])
+algebra | Option<Q> | algebra::Codec::decode([0, 0]) | Option::Some(0)
+algebra | Option<[u8; 2]> | encode::<Q>(1) | Option::Some([0, 1])
+algebra | Option<Q> | algebra::Codec::decode([0, 1]) | Option::Some(1)
+algebra | Option<[u8; 2]> | encode::<Q>(3328) | Option::Some([13, 0])
+algebra | Option<Q> | algebra::Codec::decode([13, 0]) | Option::Some(3328)
+algebra | Option<[u8; 2]> | encode::<Q>(324) | Option::Some([1, 68])
+algebra | Option<Q> | algebra::Codec::decode([1, 68]) | Option::Some(324)
+algebra | Option<[u8; 2]> | encode::<L>(0) | Option::Some([0, 0])
+algebra | Option<L> | algebra::Codec::decode([0, 0]) | Option::Some(0)
+algebra | Option<[u8; 2]> | encode::<L>(1) | Option::Some([1, 0])
+algebra | Option<L> | algebra::Codec::decode([1, 0]) | Option::Some(1)
+algebra | Option<[u8; 2]> | encode::<L>(3328) | Option::Some([0, 13])
+algebra | Option<L> | algebra::Codec::decode([0, 13]) | Option::Some(3328)
+algebra | Option<[u8; 2]> | encode::<L>(1346) | Option::Some([66, 5])
+algebra | Option<L> | algebra::Codec::decode([66, 5]) | Option::Some(1346)
+algebra | Option<[u8; 32]> | encode::<P>(0) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+algebra | Option<P> | algebra::Codec::decode([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) | Option::Some(0)
+algebra | Option<[u8; 32]> | encode::<P>(1) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+algebra | Option<P> | algebra::Codec::decode([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]) | Option::Some(1)
+algebra | Option<[u8; 32]> | encode::<P>(57896044618658097711785492504343953926634992332820282019728792003956564819948) | Option::Some([127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 236])
+algebra | Option<P> | algebra::Codec::decode([127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 236]) | Option::Some(57896044618658097711785492504343953926634992332820282019728792003956564819948)
+algebra | Option<[u8; 32]> | encode::<P>(33565793893741775566899867064273740521574258240782460619863390937440239863674) | Option::Some([74, 53, 144, 235, 162, 60, 80, 232, 253, 203, 29, 61, 87, 201, 50, 170, 86, 219, 9, 88, 17, 242, 186, 201, 17, 224, 25, 180, 105, 225, 199, 122])
+algebra | Option<P> | algebra::Codec::decode([74, 53, 144, 235, 162, 60, 80, 232, 253, 203, 29, 61, 87, 201, 50, 170, 86, 219, 9, 88, 17, 242, 186, 201, 17, 224, 25, 180, 105, 225, 199, 122]) | Option::Some(33565793893741775566899867064273740521574258240782460619863390937440239863674)
+algebra | Option<bool> | algebra::Codec::decode([2]) | Option::None
+algebra | Option<bool> | algebra::Codec::decode([255]) | Option::None
+algebra | Option<F> | algebra::Codec::decode([17]) | Option::None
+algebra | Option<F> | algebra::Codec::decode([255]) | Option::None
+algebra | Option<Q> | algebra::Codec::decode([13, 1]) | Option::None
+algebra | Option<Q> | algebra::Codec::decode([255, 255]) | Option::None
+algebra | Option<L> | algebra::Codec::decode([1, 13]) | Option::None
+algebra | Option<L> | algebra::Codec::decode([255, 255]) | Option::None
+algebra | Option<P> | algebra::Codec::decode([127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 237]) | Option::None
+algebra | Option<P> | algebra::Codec::decode([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]) | Option::None
+algebra | [u8; 0] | algebra::bytes_of::<16, 0>(33716) | []
+algebra | u16 | algebra::integer_of::<16, 0>([]) | 0
+algebra | [u8; 1] | algebra::bytes_of::<16, 1>(54451) | [179]
+algebra | u16 | algebra::integer_of::<16, 1>([27]) | 27
+algebra | [u8; 2] | algebra::bytes_of::<16, 2>(56228) | [219, 164]
+algebra | u16 | algebra::integer_of::<16, 2>([182, 240]) | 46832
+algebra | [u8; 5] | algebra::bytes_of::<16, 5>(64822) | [0, 0, 0, 253, 54]
+algebra | u16 | algebra::integer_of::<16, 5>([228, 183, 203, 74, 94]) | 19038
+algebra | [u8; 32] | algebra::bytes_of::<256, 32>(2038756803223576844172485871304947156246514831162148320719077209332522528901) | [4, 129, 229, 60, 190, 35, 94, 1, 149, 84, 81, 158, 45, 143, 40, 224, 218, 109, 215, 11, 137, 38, 223, 60, 12, 212, 88, 41, 164, 53, 176, 133]
+algebra | u256 | algebra::integer_of::<256, 32>([231, 29, 139, 201, 247, 141, 80, 196, 145, 207, 179, 128, 196, 144, 149, 139, 87, 138, 24, 20, 192, 176, 236, 12, 65, 153, 207, 42, 109, 121, 168, 120]) | 104536471375374862712150810748887091300434145658806681361312348092639309572216
+algebra | [u8; 40] | algebra::bytes_of::<256, 40>(96279288670122579851780084252903081369314958002996094823382186640838185313763) | [0, 0, 0, 0, 0, 0, 0, 0, 212, 220, 37, 113, 48, 182, 121, 227, 138, 68, 87, 28, 51, 185, 78, 173, 63, 157, 211, 148, 137, 144, 11, 158, 88, 230, 95, 165, 54, 53, 229, 227]
+algebra | u256 | algebra::integer_of::<256, 40>([159, 222, 184, 64, 207, 169, 158, 253, 25, 89, 41, 11, 96, 203, 113, 182, 75, 221, 59, 114, 135, 1, 139, 255, 16, 134, 23, 59, 61, 37, 175, 208, 105, 227, 19, 152, 171, 76, 130, 161]) | 11465353881700239751195582770164790039716116685590800700998353168229980734113
+algebra | [u8; 3] | algebra::bytes_of::<256, 3>(108644378847235521895108548326725333535741234307553574391336440196174972603030) | [90, 74, 150]
+algebra | u256 | algebra::integer_of::<256, 3>([228, 194, 1]) | 14991873
+linear | [[F; 1]; 0] | linear::Matrix::mul(matrix::<F, 0, 2>([]), matrix::<F, 2, 1>([[16], [10]])).rows | []
+linear | [[F; 0]; 2] | linear::Matrix::transpose(matrix::<F, 0, 2>([])).rows | [[], []]
+linear | [F; 0] | linear::Matrix::apply(matrix::<F, 0, 2>([]), vector::<F, 2>([9, 5])).coords | []
+linear | F | linear::Vector::dot(vector::<F, 2>([9, 5]), vector::<F, 2>([8, 6])) | 0
+linear | [[F; 2]; 0] | (matrix::<F, 0, 2>([]) + matrix::<F, 0, 2>([])).rows | []
+linear | [[F; 2]; 0] | (matrix::<F, 0, 2>([]) - matrix::<F, 0, 2>([])).rows | []
+linear | [F; 2] | (16 * vector::<F, 2>([9, 5])).coords | [8, 12]
+linear | [[F; 1]; 1] | linear::Matrix::mul(matrix::<F, 1, 1>([[16]]), matrix::<F, 1, 1>([[1]])).rows | [[16]]
+linear | [[F; 1]; 1] | linear::Matrix::transpose(matrix::<F, 1, 1>([[16]])).rows | [[16]]
+linear | [F; 1] | linear::Matrix::apply(matrix::<F, 1, 1>([[16]]), vector::<F, 1>([5])).coords | [12]
+linear | F | linear::Vector::dot(vector::<F, 1>([5]), vector::<F, 1>([8])) | 6
+linear | [[F; 1]; 1] | (matrix::<F, 1, 1>([[16]]) + matrix::<F, 1, 1>([[16]])).rows | [[15]]
+linear | [[F; 1]; 1] | (matrix::<F, 1, 1>([[16]]) - matrix::<F, 1, 1>([[16]])).rows | [[0]]
+linear | [F; 1] | (12 * vector::<F, 1>([5])).coords | [9]
+linear | [[F; 3]; 2] | linear::Matrix::mul(matrix::<F, 2, 0>([[], []]), matrix::<F, 0, 3>([])).rows | [[0, 0, 0], [0, 0, 0]]
+linear | [[F; 2]; 0] | linear::Matrix::transpose(matrix::<F, 2, 0>([[], []])).rows | []
+linear | [F; 2] | linear::Matrix::apply(matrix::<F, 2, 0>([[], []]), vector::<F, 0>([])).coords | [0, 0]
+linear | F | linear::Vector::dot(vector::<F, 0>([]), vector::<F, 0>([])) | 0
+linear | [[F; 0]; 2] | (matrix::<F, 2, 0>([[], []]) + matrix::<F, 2, 0>([[], []])).rows | [[], []]
+linear | [[F; 0]; 2] | (matrix::<F, 2, 0>([[], []]) - matrix::<F, 2, 0>([[], []])).rows | [[], []]
+linear | [F; 0] | (10 * vector::<F, 0>([])).coords | []
+linear | [[F; 4]; 2] | linear::Matrix::mul(matrix::<F, 2, 3>([[6, 2, 11], [13, 10, 6]]), matrix::<F, 3, 4>([[12, 15, 4, 4], [1, 15, 14, 14], [16, 10, 0, 10]])).rows | [[12, 9, 1, 9], [7, 14, 5, 14]]
+linear | [[F; 2]; 3] | linear::Matrix::transpose(matrix::<F, 2, 3>([[6, 2, 11], [13, 10, 6]])).rows | [[6, 13], [2, 10], [11, 6]]
+linear | [F; 2] | linear::Matrix::apply(matrix::<F, 2, 3>([[6, 2, 11], [13, 10, 6]]), vector::<F, 3>([6, 2, 1])).coords | [0, 2]
+linear | F | linear::Vector::dot(vector::<F, 3>([6, 2, 1]), vector::<F, 3>([5, 9, 9])) | 6
+linear | [[F; 3]; 2] | (matrix::<F, 2, 3>([[6, 2, 11], [13, 10, 6]]) + matrix::<F, 2, 3>([[15, 15, 12], [15, 5, 2]])).rows | [[4, 0, 6], [11, 15, 8]]
+linear | [[F; 3]; 2] | (matrix::<F, 2, 3>([[6, 2, 11], [13, 10, 6]]) - matrix::<F, 2, 3>([[15, 15, 12], [15, 5, 2]])).rows | [[8, 4, 16], [15, 5, 4]]
+linear | [F; 3] | (11 * vector::<F, 3>([6, 2, 1])).coords | [15, 5, 11]
+linear | [[F; 3]; 3] | linear::Matrix::mul(matrix::<F, 3, 3>([[1, 9, 0], [15, 4, 15], [12, 16, 1]]), matrix::<F, 3, 3>([[3, 7, 16], [6, 15, 12], [16, 10, 2]])).rows | [[6, 6, 5], [3, 9, 12], [12, 11, 12]]
+linear | [[F; 3]; 3] | linear::Matrix::transpose(matrix::<F, 3, 3>([[1, 9, 0], [15, 4, 15], [12, 16, 1]])).rows | [[1, 15, 12], [9, 4, 16], [0, 15, 1]]
+linear | [F; 3] | linear::Matrix::apply(matrix::<F, 3, 3>([[1, 9, 0], [15, 4, 15], [12, 16, 1]]), vector::<F, 3>([11, 14, 0])).coords | [1, 0, 16]
+linear | F | linear::Vector::dot(vector::<F, 3>([11, 14, 0]), vector::<F, 3>([6, 15, 9])) | 4
+linear | [[F; 3]; 3] | (matrix::<F, 3, 3>([[1, 9, 0], [15, 4, 15], [12, 16, 1]]) + matrix::<F, 3, 3>([[4, 4, 16], [9, 3, 1], [12, 8, 4]])).rows | [[5, 13, 16], [7, 7, 16], [7, 7, 5]]
+linear | [[F; 3]; 3] | (matrix::<F, 3, 3>([[1, 9, 0], [15, 4, 15], [12, 16, 1]]) - matrix::<F, 3, 3>([[4, 4, 16], [9, 3, 1], [12, 8, 4]])).rows | [[14, 5, 1], [6, 1, 14], [0, 8, 14]]
+linear | [F; 3] | (8 * vector::<F, 3>([11, 14, 0])).coords | [3, 10, 0]
+linear | [[F; 2]; 4] | linear::Matrix::mul(matrix::<F, 4, 1>([[16], [5], [12], [13]]), matrix::<F, 1, 2>([[3, 11]])).rows | [[14, 6], [15, 4], [2, 13], [5, 7]]
+linear | [[F; 4]; 1] | linear::Matrix::transpose(matrix::<F, 4, 1>([[16], [5], [12], [13]])).rows | [[16, 5, 12, 13]]
+linear | [F; 4] | linear::Matrix::apply(matrix::<F, 4, 1>([[16], [5], [12], [13]]), vector::<F, 1>([0])).coords | [0, 0, 0, 0]
+linear | F | linear::Vector::dot(vector::<F, 1>([0]), vector::<F, 1>([0])) | 0
+linear | [[F; 1]; 4] | (matrix::<F, 4, 1>([[16], [5], [12], [13]]) + matrix::<F, 4, 1>([[4], [14], [3], [2]])).rows | [[3], [2], [15], [15]]
+linear | [[F; 1]; 4] | (matrix::<F, 4, 1>([[16], [5], [12], [13]]) - matrix::<F, 4, 1>([[4], [14], [3], [2]])).rows | [[12], [8], [9], [11]]
+linear | [F; 1] | (13 * vector::<F, 1>([0])).coords | [0]
+linear | [[P; 1]; 0] | linear::Matrix::mul(matrix::<P, 0, 2>([]), matrix::<P, 2, 1>([[10301487257772828987820721908714335419109541698703566954542175041155924420333], [22765239670383192998870656585197639687629798533071831562702134655783243894524]])).rows | []
+linear | [[P; 0]; 2] | linear::Matrix::transpose(matrix::<P, 0, 2>([])).rows | [[], []]
+linear | [P; 0] | linear::Matrix::apply(matrix::<P, 0, 2>([]), vector::<P, 2>([49573185225990486560918608007801640490213005593701776684140079902129597164985, 17446082155029953749353412343976331304839770622985660710169650060335600459930])).coords | []
+linear | P | linear::Vector::dot(vector::<P, 2>([49573185225990486560918608007801640490213005593701776684140079902129597164985, 17446082155029953749353412343976331304839770622985660710169650060335600459930]), vector::<P, 2>([11787476562749238727791432744732839013698356717253966948375169857240102332058, 56068939994210699766492503238340409548956501736859276727019030342474294841192])) | 17792241475097724631056893278467802649714002496277525295321913033034501277019
+linear | [[P; 2]; 0] | (matrix::<P, 0, 2>([]) + matrix::<P, 0, 2>([])).rows | []
+linear | [[P; 2]; 0] | (matrix::<P, 0, 2>([]) - matrix::<P, 0, 2>([])).rows | []
+linear | [P; 2] | (41889546607460757122519015056161179776321106736562522873259612869465074591651 * vector::<P, 2>([49573185225990486560918608007801640490213005593701776684140079902129597164985, 17446082155029953749353412343976331304839770622985660710169650060335600459930])).coords | [5969781242707572126764894270515667260096863990317765330748064908971040873771, 19731454827686348469109760206981639744759795905265896748881006565823494313266]
+linear | [[P; 1]; 1] | linear::Matrix::mul(matrix::<P, 1, 1>([[42833131231028287225493917256946683887702021120447655164296323250704979245274]]), matrix::<P, 1, 1>([[2391899298826703249551636102454433873178055117773623365737464172026577079118]])).rows | [[27533944044134482306232648464024114210307214555426250892627542409620047358197]]
+linear | [[P; 1]; 1] | linear::Matrix::transpose(matrix::<P, 1, 1>([[42833131231028287225493917256946683887702021120447655164296323250704979245274]])).rows | [[42833131231028287225493917256946683887702021120447655164296323250704979245274]]
+linear | [P; 1] | linear::Matrix::apply(matrix::<P, 1, 1>([[42833131231028287225493917256946683887702021120447655164296323250704979245274]]), vector::<P, 1>([30981736608691975770402021638869776903310044780995474190271493155136432198570])).coords | [17605023124760882347447285968872592945547204900709011727277707680048300911259]
+linear | P | linear::Vector::dot(vector::<P, 1>([30981736608691975770402021638869776903310044780995474190271493155136432198570]), vector::<P, 1>([37451144069874791757942602311484381999195733001947445634031909924443289634055])) | 50225326524300472370109542228672040629956290127786863734887061876786993310670
+linear | [[P; 1]; 1] | (matrix::<P, 1, 1>([[42833131231028287225493917256946683887702021120447655164296323250704979245274]]) + matrix::<P, 1, 1>([[1065000796034459656823340122617227388118255514060648735232135331477078092679]])).rows | [[43898132027062746882317257379563911275820276634508303899528458582182057337953]]
+linear | [[P; 1]; 1] | (matrix::<P, 1, 1>([[42833131231028287225493917256946683887702021120447655164296323250704979245274]]) - matrix::<P, 1, 1>([[1065000796034459656823340122617227388118255514060648735232135331477078092679]])).rows | [[41768130434993827568670577134329456499583765606387006429064187919227901152595]]
+linear | [P; 1] | (36592664218095560728416481073367636317446009405201337290853267451661936653611 * vector::<P, 1>([30981736608691975770402021638869776903310044780995474190271493155136432198570])).coords | [23620179887187612643180344408103427252211213673506437891702063045754471775192]
+linear | [[P; 3]; 2] | linear::Matrix::mul(matrix::<P, 2, 0>([[], []]), matrix::<P, 0, 3>([])).rows | [[0, 0, 0], [0, 0, 0]]
+linear | [[P; 2]; 0] | linear::Matrix::transpose(matrix::<P, 2, 0>([[], []])).rows | []
+linear | [P; 2] | linear::Matrix::apply(matrix::<P, 2, 0>([[], []]), vector::<P, 0>([])).coords | [0, 0]
+linear | P | linear::Vector::dot(vector::<P, 0>([]), vector::<P, 0>([])) | 0
+linear | [[P; 0]; 2] | (matrix::<P, 2, 0>([[], []]) + matrix::<P, 2, 0>([[], []])).rows | [[], []]
+linear | [[P; 0]; 2] | (matrix::<P, 2, 0>([[], []]) - matrix::<P, 2, 0>([[], []])).rows | [[], []]
+linear | [P; 0] | (22869317111738868046231560243250596827112226400448158994781754249421316264355 * vector::<P, 0>([])).coords | []
+linear | [[P; 4]; 2] | linear::Matrix::mul(matrix::<P, 2, 3>([[45730943972032569036607854114133981772320029297142970109572724538424987088746, 17058563803420005149172423112946716167238761469464216028110046681026424317735, 49219502512804084656902134673433948282777554041270943173980668629061567787115], [34699131474833251992587321748130340365336890334723323902908422187662079064095, 26918973351486643064683490047710100650273349455674616734307722181876142545588, 7876280592085922805171095223582132431403507168794954257052892301324111660762]]), matrix::<P, 3, 4>([[23921243768790706747979003929647438998927610790733035686466191555452637149078, 24953375451445284983812465465621802286197817372250547103354824814406097430583, 52260517761298286634420330829214059666726791321435740088717469437282420975273, 28108865709448006231574184525310759403995380031750585746601880126310778710072], [12317853263198616794032551025925160355790454166345350485010785628026906688773, 37197509843052299182904445110070545994317026774884216881503192762379178969943, 48986239294220547571849878967077438266005528679835035493808633137006497110473, 39988890879483204387770281204762666466416142905731516873829088902869379550440], [14635220881037680949202008017342407467619867497951001977169892789815943682679, 6006103148000447168648825476941274449783020888956898739067924680190967815852, 12469930301035206266131178825200117063505059642555858531327316315663133822408, 52620233179577798710276963761069117804999100956335871474360384076464362167514]])).rows | [[1555631002284264420599790852916457005392343683073033483356251953097452002784, 23701243463163541032754774635933983499838648151660063271786168361835297101332, 10689492043531674034654022051366244654300139172036756129036536839146673445361, 1985426982339272929119791930518151373938370799869454038762653625361697767362], [5413330802627233092238582963842805267289246637504444433358012524558235467559, 11240434509696554081289943525000136714554527672527168873165322806760230555872, 24533498938665565610986681773336385013168976847223933652646057578058118250761, 46505398054118791646760813270316780485497861828466097682241384263503474145641]]
+linear | [[P; 2]; 3] | linear::Matrix::transpose(matrix::<P, 2, 3>([[45730943972032569036607854114133981772320029297142970109572724538424987088746, 17058563803420005149172423112946716167238761469464216028110046681026424317735, 49219502512804084656902134673433948282777554041270943173980668629061567787115], [34699131474833251992587321748130340365336890334723323902908422187662079064095, 26918973351486643064683490047710100650273349455674616734307722181876142545588, 7876280592085922805171095223582132431403507168794954257052892301324111660762]])).rows | [[45730943972032569036607854114133981772320029297142970109572724538424987088746, 34699131474833251992587321748130340365336890334723323902908422187662079064095], [17058563803420005149172423112946716167238761469464216028110046681026424317735, 26918973351486643064683490047710100650273349455674616734307722181876142545588], [49219502512804084656902134673433948282777554041270943173980668629061567787115, 7876280592085922805171095223582132431403507168794954257052892301324111660762]]
+linear | [P; 2] | linear::Matrix::apply(matrix::<P, 2, 3>([[45730943972032569036607854114133981772320029297142970109572724538424987088746, 17058563803420005149172423112946716167238761469464216028110046681026424317735, 49219502512804084656902134673433948282777554041270943173980668629061567787115], [34699131474833251992587321748130340365336890334723323902908422187662079064095, 26918973351486643064683490047710100650273349455674616734307722181876142545588, 7876280592085922805171095223582132431403507168794954257052892301324111660762]]), vector::<P, 3>([1371519864502670717232415960850135080449742879846249912841716339037984564062, 30328102766082409082367718965877608492985655001503012688318352938523654579906, 2070464483182985430299349039897427140099878665025990893152273834156529486650])).coords | [54729269300458789829600617149596100016752297903991112609500643992636006474729, 12021547258901579384945421437949593137535604604880090808367492959693377034629]
+linear | P | linear::Vector::dot(vector::<P, 3>([1371519864502670717232415960850135080449742879846249912841716339037984564062, 30328102766082409082367718965877608492985655001503012688318352938523654579906, 2070464483182985430299349039897427140099878665025990893152273834156529486650]), vector::<P, 3>([29339837876768734897338530713113200472104240696900812446145878212782852376781, 53135953061368063146057369013477545224674990291064316937675603792805907944817, 46173979263256174521073947529846620570733941361095583750882074715286521175970])) | 39186112231994018483385938276128956264220677959588622528546463494207901179252
+linear | [[P; 3]; 2] | (matrix::<P, 2, 3>([[45730943972032569036607854114133981772320029297142970109572724538424987088746, 17058563803420005149172423112946716167238761469464216028110046681026424317735, 49219502512804084656902134673433948282777554041270943173980668629061567787115], [34699131474833251992587321748130340365336890334723323902908422187662079064095, 26918973351486643064683490047710100650273349455674616734307722181876142545588, 7876280592085922805171095223582132431403507168794954257052892301324111660762]]) + matrix::<P, 2, 3>([[35013044920699272503464638849254090441316186003739845716853597324254201781963, 27150441968561570227181702144444007511253077168465567464972549785978941842257, 27561217229040490270281770020524411322703302272991512245213041200962878084011], [19245163184210286388233635810429283403911248579430843083643143950186226647772, 26667288530257377012797961809888586376387272121400311512931002218217769008000, 17621962995547813104197548596730786007727066934855207544315145651954103487568]])).rows | [[22847944274073743828287000459044118287001222968062533806697529858722624050760, 44209005771981575376354125257390723678491838637929783493082596467005366159992, 18884675123186477215398412189614405678845863981442173399464917826067881051177], [53944294659043538380820957558559623769248138914154166986551566137848305711867, 53586261881744020077481451857598687026660621577074928247238724400093911553588, 25498243587633735909368643820312918439130574103650161801368037953278215148330]]
+linear | [[P; 3]; 2] | (matrix::<P, 2, 3>([[45730943972032569036607854114133981772320029297142970109572724538424987088746, 17058563803420005149172423112946716167238761469464216028110046681026424317735, 49219502512804084656902134673433948282777554041270943173980668629061567787115], [34699131474833251992587321748130340365336890334723323902908422187662079064095, 26918973351486643064683490047710100650273349455674616734307722181876142545588, 7876280592085922805171095223582132431403507168794954257052892301324111660762]]) - matrix::<P, 2, 3>([[35013044920699272503464638849254090441316186003739845716853597324254201781963, 27150441968561570227181702144444007511253077168465567464972549785978941842257, 27561217229040490270281770020524411322703302272991512245213041200962878084011], [19245163184210286388233635810429283403911248579430843083643143950186226647772, 26667288530257377012797961809888586376387272121400311512931002218217769008000, 17621962995547813104197548596730786007727066934855207544315145651954103487568]])).rows | [[10717899051333296533143215264879891331003843293403124392719127214170785306783, 47804166453516532633776213472846662582620676633818930582866288899004047295427, 21658285283763594386620364652909536960074251768279430928767627428098689703104], [15453968290622965604353685937701056961425641755292480819265278237475852416323, 251684821229266051885528237821514273886077334274305221376719963658373537588, 48150362215196207412759039131195300350311432566760028732466538653326572993143]]
+linear | [P; 3] | (11675843959683077603356371637392057713863096014362129655940689101913650005823 * vector::<P, 3>([1371519864502670717232415960850135080449742879846249912841716339037984564062, 30328102766082409082367718965877608492985655001503012688318352938523654579906, 2070464483182985430299349039897427140099878665025990893152273834156529486650])).coords | [7297510366667544248658308020477506522030408208702791516747678328535067563325, 24076746963487660692451548642496666142671852121190344345306552095566456812680, 30784621323748256372705796821866257119266290334503736843990862888640315140703]
+linear | [[P; 3]; 3] | linear::Matrix::mul(matrix::<P, 3, 3>([[41563596401115237608553271247187810607033188876716347685297780944848718801020, 35006646975048020641987121718338172447714406475092130577479430097078032104725, 36394208869519101135734369536093801854947794862715418912717883923347340314779], [43759744762705137895108122719979959575743003216160392332829832137934563211991, 8651563540915375571512103915690936327781075434026085408305992251076913820373, 3371535308467813567400044188164584718655436518138347926209019796828329680276], [3513605112228133883041126905381846894661581864092501633162313172203369749098, 51015520124263605678601522936158782335934351763102953435350544102471342779412, 19319031347590589139743272933842525672559436566117238813897241807940841345361]]), matrix::<P, 3, 3>([[40700272210705486212198206241731669114734463096108150555589028861107260849330, 24261833166129750283988387622830909695784071392265283805815860926055619323621, 30483382275847973870534390304723461642934845947801836251977816067762919220160], [5300740040249481470344584082781431477622291075899517301863093133979908916066, 136951063321291812743016214632665141479119357822555226593830797223221624006, 32101716288476787878832526119288159715531980852634988645159531766088409589063], [42031899198203085012633120733635392826604472710754140510032607286235190813038, 33702934439497737680344650993800357069091648938455851188691548950631827407285, 24805361194206405231604663433731428930182420818277498806509367178283028618667]])).rows | [[45010620506496289412605952163551120837495598506667399556545245263520533062321, 35339458622959877530328840527900821258228138445713598316501182666293206766583, 690777778942064838837833765758562355897483699178361342450833675989731003347], [9423821925684892466924748739575984231424084325767131697170989767487486319169, 5272031714427256321561197616736642628016239306846363655045163348319886135457, 20291581337292000116135777763441432709273091515250627574803263928618062242045], [18615422973947448060833028874660557746722139942281538279224862293723200111174, 23353045145671109340804253047833402277448960558028333015437365243917060452374, 1646185829125327209453325462024998763420007305634214998887183846359968678962]]
+linear | [[P; 3]; 3] | linear::Matrix::transpose(matrix::<P, 3, 3>([[41563596401115237608553271247187810607033188876716347685297780944848718801020, 35006646975048020641987121718338172447714406475092130577479430097078032104725, 36394208869519101135734369536093801854947794862715418912717883923347340314779], [43759744762705137895108122719979959575743003216160392332829832137934563211991, 8651563540915375571512103915690936327781075434026085408305992251076913820373, 3371535308467813567400044188164584718655436518138347926209019796828329680276], [3513605112228133883041126905381846894661581864092501633162313172203369749098, 51015520124263605678601522936158782335934351763102953435350544102471342779412, 19319031347590589139743272933842525672559436566117238813897241807940841345361]])).rows | [[41563596401115237608553271247187810607033188876716347685297780944848718801020, 43759744762705137895108122719979959575743003216160392332829832137934563211991, 3513605112228133883041126905381846894661581864092501633162313172203369749098], [35006646975048020641987121718338172447714406475092130577479430097078032104725, 8651563540915375571512103915690936327781075434026085408305992251076913820373, 51015520124263605678601522936158782335934351763102953435350544102471342779412], [36394208869519101135734369536093801854947794862715418912717883923347340314779, 3371535308467813567400044188164584718655436518138347926209019796828329680276, 19319031347590589139743272933842525672559436566117238813897241807940841345361]]
+linear | [P; 3] | linear::Matrix::apply(matrix::<P, 3, 3>([[41563596401115237608553271247187810607033188876716347685297780944848718801020, 35006646975048020641987121718338172447714406475092130577479430097078032104725, 36394208869519101135734369536093801854947794862715418912717883923347340314779], [43759744762705137895108122719979959575743003216160392332829832137934563211991, 8651563540915375571512103915690936327781075434026085408305992251076913820373, 3371535308467813567400044188164584718655436518138347926209019796828329680276], [3513605112228133883041126905381846894661581864092501633162313172203369749098, 51015520124263605678601522936158782335934351763102953435350544102471342779412, 19319031347590589139743272933842525672559436566117238813897241807940841345361]]), vector::<P, 3>([13283718626740894177470310367568899210649983901744214185765280570770139885482, 5120119577857272504971990577898778960014727139838404523132904451185842765232, 29328505959110618435603363754995248204873667097590427210611727969534587576842])).coords | [3365799218394842532489703403026028835695943670420191639290614256996111064870, 28793191679534652727487141900355509844973043693748301297639239195089960859101, 25520460085170223662188364160976660757579207273655295238009734507242484611355]
+linear | P | linear::Vector::dot(vector::<P, 3>([13283718626740894177470310367568899210649983901744214185765280570770139885482, 5120119577857272504971990577898778960014727139838404523132904451185842765232, 29328505959110618435603363754995248204873667097590427210611727969534587576842]), vector::<P, 3>([14716973681901991731380985757082692813910088720371661222242175053930808368237, 6658045787694293829750724298304269422698226269666651164654153451268151292014, 31540090135765587158968130285723436279280898736508838128086106198287538842298])) | 43330974855105982566134489754491481782481948645734023246836291642903409402596
+linear | [[P; 3]; 3] | (matrix::<P, 3, 3>([[41563596401115237608553271247187810607033188876716347685297780944848718801020, 35006646975048020641987121718338172447714406475092130577479430097078032104725, 36394208869519101135734369536093801854947794862715418912717883923347340314779], [43759744762705137895108122719979959575743003216160392332829832137934563211991, 8651563540915375571512103915690936327781075434026085408305992251076913820373, 3371535308467813567400044188164584718655436518138347926209019796828329680276], [3513605112228133883041126905381846894661581864092501633162313172203369749098, 51015520124263605678601522936158782335934351763102953435350544102471342779412, 19319031347590589139743272933842525672559436566117238813897241807940841345361]]) + matrix::<P, 3, 3>([[7517608228897053921812208998369128850959349579520982421802274672998541761284, 3381008797722410008628441885350408751631833540497687341403556300187179464763, 1823948336826567518496469906385166902469691130349122630967747955095961089102], [10387300473719480019552897218525788116022474385210716546441738518516858846403, 4733268164571150115229464438152700443825757359939961059966111059750605892293, 47843797264874813963234813875591588495727259169051575021353401406489791072285], [54862612215265084555897577923058913429886677872481593185749898432265932930987, 15837414773212302384206441343222508810001349534190076943211119407990395109051, 28936516905002362477788637665648781210520813036649129324066374083026522581368]])).rows | [[49081204630012291530365480245556939457992538456237330107100055617847260562304, 38387655772770430650615563603688581199346240015589817918882986397265211569488, 38218157206345668654230839442478968757417485993064541543685631878443301403881], [54147045236424617914661019938505747691765477601371108879271570656451422058394, 13384831705486525686741568353843636771606832793966046468272103310827519712666, 51215332573342627530634858063756173214382695687189922947562421203318120752561], [480172708835120727153212324096806397913267403753812799183419600512737860136, 8956890278817810351022471775037337219300708964472748358832871506505173068514, 48255548252592951617531910599491306883080249602766368137963615890967363926729]]
+linear | [[P; 3]; 3] | (matrix::<P, 3, 3>([[41563596401115237608553271247187810607033188876716347685297780944848718801020, 35006646975048020641987121718338172447714406475092130577479430097078032104725, 36394208869519101135734369536093801854947794862715418912717883923347340314779], [43759744762705137895108122719979959575743003216160392332829832137934563211991, 8651563540915375571512103915690936327781075434026085408305992251076913820373, 3371535308467813567400044188164584718655436518138347926209019796828329680276], [3513605112228133883041126905381846894661581864092501633162313172203369749098, 51015520124263605678601522936158782335934351763102953435350544102471342779412, 19319031347590589139743272933842525672559436566117238813897241807940841345361]]) - matrix::<P, 3, 3>([[7517608228897053921812208998369128850959349579520982421802274672998541761284, 3381008797722410008628441885350408751631833540497687341403556300187179464763, 1823948336826567518496469906385166902469691130349122630967747955095961089102], [10387300473719480019552897218525788116022474385210716546441738518516858846403, 4733268164571150115229464438152700443825757359939961059966111059750605892293, 47843797264874813963234813875591588495727259169051575021353401406489791072285], [54862612215265084555897577923058913429886677872481593185749898432265932930987, 15837414773212302384206441343222508810001349534190076943211119407990395109051, 28936516905002362477788637665648781210520813036649129324066374083026522581368]])).rows | [[34045988172218183686741062248818681756073839297195365263495506271850177039736, 31625638177325610633358679832987763696082572934594443236075873796890852639962, 34570260532692533617237899629708634952478103732366296281750135968251379225677], [33372444288985657875555225501454171459720528830949675786388093619417704365588, 3918295376344225456282639477538235883955318074086124348339881191326307928080, 13423782662251097315950722816916950149563169681907054924584410394295103427940], [6547037515621147038929041486666887391409896324431190467141206743894001638060, 35178105351051303294395081592936273525933002228912876492139424694480947670361, 48278559061246324373740127772537698388673615862288391509559659728870883583942]]
+linear | [P; 3] | (6018576469096144644491630896516025719823154127223964767595695819864018532899 * vector::<P, 3>([13283718626740894177470310367568899210649983901744214185765280570770139885482, 5120119577857272504971990577898778960014727139838404523132904451185842765232, 29328505959110618435603363754995248204873667097590427210611727969534587576842])).coords | [41189263104806557345806769236308015551278635628253668713161709401566871599497, 15113012648274246428831790604072641018143255960170916135661623082757909737661, 57367951427209486171363812794229055834284058945416203312963257755073065638357]
+linear | [[P; 2]; 4] | linear::Matrix::mul(matrix::<P, 4, 1>([[41789988510037718178635774836457004478204812727662420572332060312138960144468], [34820822566007117350270856324370010930090524344902491384712466870290398802939], [31939591587185539078359835389690387068064791156277158498994636803476085405492], [34136238804160594571980250889987256224659326919738233872754104064754761316984]]), matrix::<P, 1, 2>([[27512516905836081944162875707922143928246281877875709305179774842495992961820, 42513259936003271802435564164865650279691177219961638391555671081379747153775]])).rows | [[24049314544938772279863638965195964164486030069324333120814577423191538777662, 15737270157675970786065411278598039654532064393539457652279773269737673259728], [8219048417267449988006484765666478748929173916962183381496127408258083881519, 26283060579354817901440605026685890593346454962833932491590732389627675939876], [14155987500098673054227704933175062049267296413939921660174212739490829834747, 38538038876259622875473379480670911770092834615891250653385332678288847699912], [33251334926943978580366473147348081539249642376087484512194544613597421428131, 7503327251031652879250203894432393571997643428993873388516524923487000169065]]
+linear | [[P; 4]; 1] | linear::Matrix::transpose(matrix::<P, 4, 1>([[41789988510037718178635774836457004478204812727662420572332060312138960144468], [34820822566007117350270856324370010930090524344902491384712466870290398802939], [31939591587185539078359835389690387068064791156277158498994636803476085405492], [34136238804160594571980250889987256224659326919738233872754104064754761316984]])).rows | [[41789988510037718178635774836457004478204812727662420572332060312138960144468, 34820822566007117350270856324370010930090524344902491384712466870290398802939, 31939591587185539078359835389690387068064791156277158498994636803476085405492, 34136238804160594571980250889987256224659326919738233872754104064754761316984]]
+linear | [P; 4] | linear::Matrix::apply(matrix::<P, 4, 1>([[41789988510037718178635774836457004478204812727662420572332060312138960144468], [34820822566007117350270856324370010930090524344902491384712466870290398802939], [31939591587185539078359835389690387068064791156277158498994636803476085405492], [34136238804160594571980250889987256224659326919738233872754104064754761316984]]), vector::<P, 1>([8064111732578922801526883106977863165156318537513175453516163515353932110537])).coords | [12666404346854372869041887430616057819086896534532961774812369255294169812543, 33371774906621925077480050027051531846880727302481421179365263482557798540437, 41653505496257602495169374736529031655888240743971856675375237317425467723308, 47477284221700360942542749936984588780172905222003888467262010958529610226613]
+linear | P | linear::Vector::dot(vector::<P, 1>([8064111732578922801526883106977863165156318537513175453516163515353932110537]), vector::<P, 1>([8345631102285815471017334695263007217302621579217452689473878670381395522640])) | 23842803157487914295574454968007210846604841852831126886982310781554747423027
+linear | [[P; 1]; 4] | (matrix::<P, 4, 1>([[41789988510037718178635774836457004478204812727662420572332060312138960144468], [34820822566007117350270856324370010930090524344902491384712466870290398802939], [31939591587185539078359835389690387068064791156277158498994636803476085405492], [34136238804160594571980250889987256224659326919738233872754104064754761316984]]) + matrix::<P, 4, 1>([[27601160000222696622085513016500994785232951317043240160392198013778238893663], [28392838030383636185717682694799351326958505018531380165365338035451802627545], [53143962190895426905149807683691245615834444425108092889271763122701266654198], [50118294734155203559763267759009133287038149910790176215000966490743778605591]])).rows | [[11495103891602317088935795348614045336802771711885378712995466321960634218182], [5317615977732655824203046514825408330414037030613589530349012901785636610535], [27187509159422868271724150569037678757264243248564969368537607922220787239741], [26358488919657700419958026144652435585062484497708128068026278551541975102626]]
+linear | [[P; 1]; 4] | (matrix::<P, 4, 1>([[41789988510037718178635774836457004478204812727662420572332060312138960144468], [34820822566007117350270856324370010930090524344902491384712466870290398802939], [31939591587185539078359835389690387068064791156277158498994636803476085405492], [34136238804160594571980250889987256224659326919738233872754104064754761316984]]) - matrix::<P, 4, 1>([[27601160000222696622085513016500994785232951317043240160392198013778238893663], [28392838030383636185717682694799351326958505018531380165365338035451802627545], [53143962190895426905149807683691245615834444425108092889271763122701266654198], [50118294734155203559763267759009133287038149910790176215000966490743778605591]])).rows | [[14188828509815021556550261819956009692971861410619180411939862298360721250805], [6427984535623481164553173629570659603132019326371111219347128834838596175394], [36691674014948209884995520210343095378865339063989347629451665684731383571243], [41913988688663488724002475635322076864256169341768339677481929577967547531342]]
+linear | [P; 1] | (41475820743294095454256463590025000703913558082156407162458693977624508808236 * vector::<P, 1>([8064111732578922801526883106977863165156318537513175453516163515353932110537])).coords | [7816359695546886041456507855335939970444152667110417186756575256577692978733]
+linear | [[i32; 1]; 0] | linear::Matrix::mul(matrix::<i32, 0, 2>([]), matrix::<i32, 2, 1>([[1053], [-4986]])).rows | []
+linear | [[i32; 0]; 2] | linear::Matrix::transpose(matrix::<i32, 0, 2>([])).rows | [[], []]
+linear | [i32; 0] | linear::Matrix::apply(matrix::<i32, 0, 2>([]), vector::<i32, 2>([9732, 9244])).coords | []
+linear | i32 | linear::Vector::dot(vector::<i32, 2>([9732, 9244]), vector::<i32, 2>([4249, -157])) | 39899960
+linear | [[i32; 2]; 0] | (matrix::<i32, 0, 2>([]) + matrix::<i32, 0, 2>([])).rows | []
+linear | [[i32; 2]; 0] | (matrix::<i32, 0, 2>([]) - matrix::<i32, 0, 2>([])).rows | []
+linear | [i32; 2] | (-326 * vector::<i32, 2>([9732, 9244])).coords | [-3172632, -3013544]
+linear | [[i32; 1]; 1] | linear::Matrix::mul(matrix::<i32, 1, 1>([[930]]), matrix::<i32, 1, 1>([[-2025]])).rows | [[-1883250]]
+linear | [[i32; 1]; 1] | linear::Matrix::transpose(matrix::<i32, 1, 1>([[930]])).rows | [[930]]
+linear | [i32; 1] | linear::Matrix::apply(matrix::<i32, 1, 1>([[930]]), vector::<i32, 1>([1790])).coords | [1664700]
+linear | i32 | linear::Vector::dot(vector::<i32, 1>([1790]), vector::<i32, 1>([646])) | 1156340
+linear | [[i32; 1]; 1] | (matrix::<i32, 1, 1>([[930]]) + matrix::<i32, 1, 1>([[-5000]])).rows | [[-4070]]
+linear | [[i32; 1]; 1] | (matrix::<i32, 1, 1>([[930]]) - matrix::<i32, 1, 1>([[-5000]])).rows | [[5930]]
+linear | [i32; 1] | (891 * vector::<i32, 1>([1790])).coords | [1594890]
+linear | [[i32; 3]; 2] | linear::Matrix::mul(matrix::<i32, 2, 0>([[], []]), matrix::<i32, 0, 3>([])).rows | [[0, 0, 0], [0, 0, 0]]
+linear | [[i32; 2]; 0] | linear::Matrix::transpose(matrix::<i32, 2, 0>([[], []])).rows | []
+linear | [i32; 2] | linear::Matrix::apply(matrix::<i32, 2, 0>([[], []]), vector::<i32, 0>([])).coords | [0, 0]
+linear | i32 | linear::Vector::dot(vector::<i32, 0>([]), vector::<i32, 0>([])) | 0
+linear | [[i32; 0]; 2] | (matrix::<i32, 2, 0>([[], []]) + matrix::<i32, 2, 0>([[], []])).rows | [[], []]
+linear | [[i32; 0]; 2] | (matrix::<i32, 2, 0>([[], []]) - matrix::<i32, 2, 0>([[], []])).rows | [[], []]
+linear | [i32; 0] | (-5284 * vector::<i32, 0>([])).coords | []
+linear | [[i32; 4]; 2] | linear::Matrix::mul(matrix::<i32, 2, 3>([[8786, 5326, -7639], [-6467, -5992, 6060]]), matrix::<i32, 3, 4>([[5840, 6691, 900, 5479], [9692, 7022, 9653, 7500], [-733, -3150, 7063, 2787]])).rows | [[108529219, 120249148, 5365021, 66793601], [-100283724, -104435521, -20859296, -63483473]]
+linear | [[i32; 2]; 3] | linear::Matrix::transpose(matrix::<i32, 2, 3>([[8786, 5326, -7639], [-6467, -5992, 6060]])).rows | [[8786, -6467], [5326, -5992], [-7639, 6060]]
+linear | [i32; 2] | linear::Matrix::apply(matrix::<i32, 2, 3>([[8786, 5326, -7639], [-6467, -5992, 6060]]), vector::<i32, 3>([4524, -2145, 3459])).coords | [1900293, 4557672]
+linear | i32 | linear::Vector::dot(vector::<i32, 3>([4524, -2145, 3459]), vector::<i32, 3>([-6728, -1626, 2438])) | -18516660
+linear | [[i32; 3]; 2] | (matrix::<i32, 2, 3>([[8786, 5326, -7639], [-6467, -5992, 6060]]) + matrix::<i32, 2, 3>([[1705, -6637, 2441], [3270, -622, 594]])).rows | [[10491, -1311, -5198], [-3197, -6614, 6654]]
+linear | [[i32; 3]; 2] | (matrix::<i32, 2, 3>([[8786, 5326, -7639], [-6467, -5992, 6060]]) - matrix::<i32, 2, 3>([[1705, -6637, 2441], [3270, -622, 594]])).rows | [[7081, 11963, -10080], [-9737, -5370, 5466]]
+linear | [i32; 3] | (-5500 * vector::<i32, 3>([4524, -2145, 3459])).coords | [-24882000, 11797500, -19024500]
+linear | [[i32; 3]; 3] | linear::Matrix::mul(matrix::<i32, 3, 3>([[7, 7083, -8288], [4804, -2931, 2347], [1567, 6483, -7547]]), matrix::<i32, 3, 3>([[5443, -9536, 621], [5101, 6757, -8827], [-5123, 2421, -631]])).rows | [[78627908, 27727831, -57287566], [-826540, -59933624, 27374264], [80262245, 10591432, -51490177]]
+linear | [[i32; 3]; 3] | linear::Matrix::transpose(matrix::<i32, 3, 3>([[7, 7083, -8288], [4804, -2931, 2347], [1567, 6483, -7547]])).rows | [[7, 4804, 1567], [7083, -2931, 6483], [-8288, 2347, -7547]]
+linear | [i32; 3] | linear::Matrix::apply(matrix::<i32, 3, 3>([[7, 7083, -8288], [4804, -2931, 2347], [1567, 6483, -7547]]), vector::<i32, 3>([-4194, -8461, -6301])).coords | [-7735933, -10137232, -13871014]
+linear | i32 | linear::Vector::dot(vector::<i32, 3>([-4194, -8461, -6301]), vector::<i32, 3>([5575, -2393, 8774])) | -58419351
+linear | [[i32; 3]; 3] | (matrix::<i32, 3, 3>([[7, 7083, -8288], [4804, -2931, 2347], [1567, 6483, -7547]]) + matrix::<i32, 3, 3>([[-9646, -8025, -3888], [-8068, 1359, -2612], [-6250, 8124, 4695]])).rows | [[-9639, -942, -12176], [-3264, -1572, -265], [-4683, 14607, -2852]]
+linear | [[i32; 3]; 3] | (matrix::<i32, 3, 3>([[7, 7083, -8288], [4804, -2931, 2347], [1567, 6483, -7547]]) - matrix::<i32, 3, 3>([[-9646, -8025, -3888], [-8068, 1359, -2612], [-6250, 8124, 4695]])).rows | [[9653, 15108, -4400], [12872, -4290, 4959], [7817, -1641, -12242]]
+linear | [i32; 3] | (8835 * vector::<i32, 3>([-4194, -8461, -6301])).coords | [-37053990, -74752935, -55669335]
+linear | [[i32; 2]; 4] | linear::Matrix::mul(matrix::<i32, 4, 1>([[4623], [-5718], [-6532], [-7597]]), matrix::<i32, 1, 2>([[5753, 2001]])).rows | [[26596119, 9250623], [-32895654, -11441718], [-37578596, -13070532], [-43705541, -15201597]]
+linear | [[i32; 4]; 1] | linear::Matrix::transpose(matrix::<i32, 4, 1>([[4623], [-5718], [-6532], [-7597]])).rows | [[4623, -5718, -6532, -7597]]
+linear | [i32; 4] | linear::Matrix::apply(matrix::<i32, 4, 1>([[4623], [-5718], [-6532], [-7597]]), vector::<i32, 1>([9457])).coords | [43719711, -54075126, -61773124, -71844829]
+linear | i32 | linear::Vector::dot(vector::<i32, 1>([9457]), vector::<i32, 1>([-5376])) | -50840832
+linear | [[i32; 1]; 4] | (matrix::<i32, 4, 1>([[4623], [-5718], [-6532], [-7597]]) + matrix::<i32, 4, 1>([[-6824], [8332], [-4765], [-96]])).rows | [[-2201], [2614], [-11297], [-7693]]
+linear | [[i32; 1]; 4] | (matrix::<i32, 4, 1>([[4623], [-5718], [-6532], [-7597]]) - matrix::<i32, 4, 1>([[-6824], [8332], [-4765], [-96]])).rows | [[11447], [-14050], [-1767], [-7501]]
+linear | [i32; 1] | (2557 * vector::<i32, 1>([9457])).coords | [24181549]
+linear | [[i32; 1]; 0] | linear::Matrix::mul(matrix::<i32, 0, 2>([]), matrix::<i32, 2, 1>([[2865], [14528]])).rows | []
+linear | [i32; 0] | linear::Matrix::apply(matrix::<i32, 0, 2>([]), vector::<i32, 2>([28076, -26369])).coords | []
+linear | i32 | linear::Vector::dot(vector::<i32, 2>([28076, -26369]), vector::<i32, 2>([26073, -39469])) | 1772783609
+linear | [i32; 2] | (-9529 * vector::<i32, 2>([28076, -26369])).coords | [-267536204, 251270201]
+linear | [[i32; 1]; 1] | linear::Matrix::mul(matrix::<i32, 1, 1>([[-17098]]), matrix::<i32, 1, 1>([[3285]])).rows | [[-56166930]]
+linear | [[i32; 1]; 1] | linear::Matrix::transpose(matrix::<i32, 1, 1>([[-17098]])).rows | [[-17098]]
+linear | [i32; 1] | linear::Matrix::apply(matrix::<i32, 1, 1>([[-17098]]), vector::<i32, 1>([-2772])).coords | [47395656]
+linear | i32 | linear::Vector::dot(vector::<i32, 1>([-2772]), vector::<i32, 1>([17587])) | -48751164
+linear | [[i32; 1]; 1] | (matrix::<i32, 1, 1>([[-17098]]) + matrix::<i32, 1, 1>([[30509]])).rows | [[13411]]
+linear | [[i32; 1]; 1] | (matrix::<i32, 1, 1>([[-17098]]) - matrix::<i32, 1, 1>([[30509]])).rows | [[-47607]]
+linear | [i32; 1] | (-1622 * vector::<i32, 1>([-2772])).coords | [4496184]
+linear | [i32; 0] | (27310 * vector::<i32, 0>([])).coords | []
+linear | [[i32; 4]; 2] | linear::Matrix::mul(matrix::<i32, 2, 3>([[-14575, -34464, 18387], [-32523, -11188, -32231]]), matrix::<i32, 3, 4>([[5650, -31823, -34130, 25478], [-28088, -17585, -4569, 621], [39646, 36699, 38491, -10632]])).rows | [[1614647084, 1744654178, 1362644783, -588234578], [-1147336632, 48874940, -79475459, -492888750]]
+linear | [[i32; 2]; 3] | linear::Matrix::transpose(matrix::<i32, 2, 3>([[-14575, -34464, 18387], [-32523, -11188, -32231]])).rows | [[-14575, -32523], [-34464, -11188], [18387, -32231]]
+linear | [i32; 2] | linear::Matrix::apply(matrix::<i32, 2, 3>([[-14575, -34464, 18387], [-32523, -11188, -32231]]), vector::<i32, 3>([9659, 18764, 34652])).coords | [-150316097, -1640939901]
+linear | i32 | linear::Vector::dot(vector::<i32, 3>([9659, 18764, 34652]), vector::<i32, 3>([-22498, -3307, -28383])) | -1262888446
+linear | [[i32; 3]; 2] | (matrix::<i32, 2, 3>([[-14575, -34464, 18387], [-32523, -11188, -32231]]) + matrix::<i32, 2, 3>([[25349, -36697, -24250], [-27580, -4069, 24354]])).rows | [[10774, -71161, -5863], [-60103, -15257, -7877]]
+linear | [[i32; 3]; 2] | (matrix::<i32, 2, 3>([[-14575, -34464, 18387], [-32523, -11188, -32231]]) - matrix::<i32, 2, 3>([[25349, -36697, -24250], [-27580, -4069, 24354]])).rows | [[-39924, 2233, 42637], [-4943, -7119, -56585]]
+linear | [i32; 3] | (-30388 * vector::<i32, 3>([9659, 18764, 34652])).coords | [-293517692, -570200432, -1053004976]
+linear | [[i32; 3]; 3] | linear::Matrix::mul(matrix::<i32, 3, 3>([[-9385, 19424, 18349], [-25835, -34745, 30744], [28191, 35080, -25216]]), matrix::<i32, 3, 3>([[-17231, -33099, 9833], [-27183, 22329, 4964], [-24813, 32022, -27029]])).rows | [[-821583394, 1331924289, -491817090], [626785348, 1063775928, -1257489311], [-813654153, -957259341, 1132902487]]
+linear | [[i32; 3]; 3] | linear::Matrix::transpose(matrix::<i32, 3, 3>([[-9385, 19424, 18349], [-25835, -34745, 30744], [28191, 35080, -25216]])).rows | [[-9385, -25835, 28191], [19424, -34745, 35080], [18349, 30744, -25216]]
+linear | [i32; 3] | linear::Matrix::apply(matrix::<i32, 3, 3>([[-9385, 19424, 18349], [-25835, -34745, 30744], [28191, 35080, -25216]]), vector::<i32, 3>([19028, 3205, 7563])).coords | [22449627, -370429233, 458141140]
+linear | i32 | linear::Vector::dot(vector::<i32, 3>([19028, 3205, 7563]), vector::<i32, 3>([15979, -37701, 3061])) | 206367050
+linear | [[i32; 3]; 3] | (matrix::<i32, 3, 3>([[-9385, 19424, 18349], [-25835, -34745, 30744], [28191, 35080, -25216]]) + matrix::<i32, 3, 3>([[23171, 26746, 15145], [-13478, -33275, 3230], [-24298, 33813, 25811]])).rows | [[13786, 46170, 33494], [-39313, -68020, 33974], [3893, 68893, 595]]
+linear | [[i32; 3]; 3] | (matrix::<i32, 3, 3>([[-9385, 19424, 18349], [-25835, -34745, 30744], [28191, 35080, -25216]]) - matrix::<i32, 3, 3>([[23171, 26746, 15145], [-13478, -33275, 3230], [-24298, 33813, 25811]])).rows | [[-32556, -7322, 3204], [-12357, -1470, 27514], [52489, 1267, -51027]]
+linear | [i32; 3] | (-22659 * vector::<i32, 3>([19028, 3205, 7563])).coords | [-431155452, -72622095, -171370017]
+linear | [[i32; 2]; 4] | linear::Matrix::mul(matrix::<i32, 4, 1>([[29561], [-4788], [-12598], [-29055]]), matrix::<i32, 1, 2>([[-21121, -37118]])).rows | [[-624357881, -1097245198], [101127348, 177720984], [266082358, 467612564], [613670655, 1078463490]]
+linear | [[i32; 4]; 1] | linear::Matrix::transpose(matrix::<i32, 4, 1>([[29561], [-4788], [-12598], [-29055]])).rows | [[29561, -4788, -12598, -29055]]
+linear | [i32; 4] | linear::Matrix::apply(matrix::<i32, 4, 1>([[29561], [-4788], [-12598], [-29055]]), vector::<i32, 1>([12706])).coords | [375602066, -60836328, -160070188, -369172830]
+linear | i32 | linear::Vector::dot(vector::<i32, 1>([12706]), vector::<i32, 1>([-31467])) | -399819702
+linear | [[i32; 1]; 4] | (matrix::<i32, 4, 1>([[29561], [-4788], [-12598], [-29055]]) + matrix::<i32, 4, 1>([[10273], [-28056], [-21805], [21235]])).rows | [[39834], [-32844], [-34403], [-7820]]
+linear | [[i32; 1]; 4] | (matrix::<i32, 4, 1>([[29561], [-4788], [-12598], [-29055]]) - matrix::<i32, 4, 1>([[10273], [-28056], [-21805], [21235]])).rows | [[19288], [23268], [9207], [-50290]]
+linear | [i32; 1] | (22662 * vector::<i32, 1>([12706])).coords | [287943372]
+linear | [[u8; 1]; 0] | linear::Matrix::mul(matrix::<u8, 0, 2>([]), matrix::<u8, 2, 1>([[6], [0]])).rows | []
+linear | [[u8; 0]; 2] | linear::Matrix::transpose(matrix::<u8, 0, 2>([])).rows | [[], []]
+linear | [u8; 0] | linear::Matrix::apply(matrix::<u8, 0, 2>([]), vector::<u8, 2>([7, 4])).coords | []
+linear | u8 | linear::Vector::dot(vector::<u8, 2>([7, 4]), vector::<u8, 2>([5, 6])) | 59
+linear | [[u8; 2]; 0] | (matrix::<u8, 0, 2>([]) + matrix::<u8, 0, 2>([])).rows | []
+linear | [[u8; 1]; 1] | linear::Matrix::mul(matrix::<u8, 1, 1>([[4]]), matrix::<u8, 1, 1>([[7]])).rows | [[28]]
+linear | [[u8; 1]; 1] | linear::Matrix::transpose(matrix::<u8, 1, 1>([[4]])).rows | [[4]]
+linear | [u8; 1] | linear::Matrix::apply(matrix::<u8, 1, 1>([[4]]), vector::<u8, 1>([6])).coords | [24]
+linear | u8 | linear::Vector::dot(vector::<u8, 1>([6]), vector::<u8, 1>([3])) | 18
+linear | [[u8; 1]; 1] | (matrix::<u8, 1, 1>([[4]]) + matrix::<u8, 1, 1>([[4]])).rows | [[8]]
+linear | [[u8; 3]; 2] | linear::Matrix::mul(matrix::<u8, 2, 0>([[], []]), matrix::<u8, 0, 3>([])).rows | [[0, 0, 0], [0, 0, 0]]
+linear | [[u8; 2]; 0] | linear::Matrix::transpose(matrix::<u8, 2, 0>([[], []])).rows | []
+linear | [u8; 2] | linear::Matrix::apply(matrix::<u8, 2, 0>([[], []]), vector::<u8, 0>([])).coords | [0, 0]
+linear | u8 | linear::Vector::dot(vector::<u8, 0>([]), vector::<u8, 0>([])) | 0
+linear | [[u8; 0]; 2] | (matrix::<u8, 2, 0>([[], []]) + matrix::<u8, 2, 0>([[], []])).rows | [[], []]
+linear | [[u8; 4]; 2] | linear::Matrix::mul(matrix::<u8, 2, 3>([[1, 2, 1], [7, 5, 6]]), matrix::<u8, 3, 4>([[5, 5, 5, 7], [2, 7, 5, 2], [6, 5, 0, 4]])).rows | [[15, 24, 15, 15], [81, 100, 60, 83]]
+linear | [[u8; 2]; 3] | linear::Matrix::transpose(matrix::<u8, 2, 3>([[1, 2, 1], [7, 5, 6]])).rows | [[1, 7], [2, 5], [1, 6]]
+linear | [u8; 2] | linear::Matrix::apply(matrix::<u8, 2, 3>([[1, 2, 1], [7, 5, 6]]), vector::<u8, 3>([6, 3, 4])).coords | [16, 81]
+linear | u8 | linear::Vector::dot(vector::<u8, 3>([6, 3, 4]), vector::<u8, 3>([6, 3, 1])) | 49
+linear | [[u8; 3]; 2] | (matrix::<u8, 2, 3>([[1, 2, 1], [7, 5, 6]]) + matrix::<u8, 2, 3>([[2, 3, 1], [5, 1, 3]])).rows | [[3, 5, 2], [12, 6, 9]]
+linear | [[u8; 3]; 3] | linear::Matrix::mul(matrix::<u8, 3, 3>([[1, 5, 7], [1, 6, 1], [3, 0, 4]]), matrix::<u8, 3, 3>([[4, 6, 6], [0, 2, 5], [1, 0, 4]])).rows | [[11, 16, 59], [5, 18, 40], [16, 18, 34]]
+linear | [[u8; 3]; 3] | linear::Matrix::transpose(matrix::<u8, 3, 3>([[1, 5, 7], [1, 6, 1], [3, 0, 4]])).rows | [[1, 1, 3], [5, 6, 0], [7, 1, 4]]
+linear | [u8; 3] | linear::Matrix::apply(matrix::<u8, 3, 3>([[1, 5, 7], [1, 6, 1], [3, 0, 4]]), vector::<u8, 3>([5, 1, 4])).coords | [38, 15, 31]
+linear | u8 | linear::Vector::dot(vector::<u8, 3>([5, 1, 4]), vector::<u8, 3>([5, 1, 1])) | 30
+linear | [[u8; 3]; 3] | (matrix::<u8, 3, 3>([[1, 5, 7], [1, 6, 1], [3, 0, 4]]) + matrix::<u8, 3, 3>([[5, 4, 3], [1, 4, 0], [6, 3, 0]])).rows | [[6, 9, 10], [2, 10, 1], [9, 3, 4]]
+linear | [[u8; 2]; 4] | linear::Matrix::mul(matrix::<u8, 4, 1>([[2], [0], [4], [6]]), matrix::<u8, 1, 2>([[7, 3]])).rows | [[14, 6], [0, 0], [28, 12], [42, 18]]
+linear | [[u8; 4]; 1] | linear::Matrix::transpose(matrix::<u8, 4, 1>([[2], [0], [4], [6]])).rows | [[2, 0, 4, 6]]
+linear | [u8; 4] | linear::Matrix::apply(matrix::<u8, 4, 1>([[2], [0], [4], [6]]), vector::<u8, 1>([2])).coords | [4, 0, 8, 12]
+linear | u8 | linear::Vector::dot(vector::<u8, 1>([2]), vector::<u8, 1>([7])) | 14
+linear | [[u8; 1]; 4] | (matrix::<u8, 4, 1>([[2], [0], [4], [6]]) + matrix::<u8, 4, 1>([[0], [3], [2], [3]])).rows | [[2], [3], [6], [9]]
+linear | [[u8; 1]; 0] | linear::Matrix::mul(matrix::<u8, 0, 2>([]), matrix::<u8, 2, 1>([[12], [6]])).rows | []
+linear | [u8; 0] | linear::Matrix::apply(matrix::<u8, 0, 2>([]), vector::<u8, 2>([7, 7])).coords | []
+linear | u8 | linear::Vector::dot(vector::<u8, 2>([7, 7]), vector::<u8, 2>([9, 10])) | 133
+linear | [[u8; 1]; 1] | linear::Matrix::mul(matrix::<u8, 1, 1>([[9]]), matrix::<u8, 1, 1>([[4]])).rows | [[36]]
+linear | [[u8; 1]; 1] | linear::Matrix::transpose(matrix::<u8, 1, 1>([[9]])).rows | [[9]]
+linear | [u8; 1] | linear::Matrix::apply(matrix::<u8, 1, 1>([[9]]), vector::<u8, 1>([2])).coords | [18]
+linear | u8 | linear::Vector::dot(vector::<u8, 1>([2]), vector::<u8, 1>([4])) | 8
+linear | [[u8; 1]; 1] | (matrix::<u8, 1, 1>([[9]]) + matrix::<u8, 1, 1>([[7]])).rows | [[16]]
+linear | [[u8; 4]; 2] | linear::Matrix::mul(matrix::<u8, 2, 3>([[2, 2, 9], [5, 2, 5]]), matrix::<u8, 3, 4>([[1, 10, 2, 8], [7, 1, 12, 3], [1, 0, 2, 8]])).rows | [[25, 22, 46, 94], [24, 52, 44, 86]]
+linear | [[u8; 2]; 3] | linear::Matrix::transpose(matrix::<u8, 2, 3>([[2, 2, 9], [5, 2, 5]])).rows | [[2, 5], [2, 2], [9, 5]]
+linear | [u8; 2] | linear::Matrix::apply(matrix::<u8, 2, 3>([[2, 2, 9], [5, 2, 5]]), vector::<u8, 3>([3, 6, 11])).coords | [117, 82]
+linear | u8 | linear::Vector::dot(vector::<u8, 3>([3, 6, 11]), vector::<u8, 3>([2, 7, 8])) | 136
+linear | [[u8; 3]; 2] | (matrix::<u8, 2, 3>([[2, 2, 9], [5, 2, 5]]) + matrix::<u8, 2, 3>([[4, 5, 8], [2, 10, 6]])).rows | [[6, 7, 17], [7, 12, 11]]
+linear | [[u8; 3]; 3] | linear::Matrix::mul(matrix::<u8, 3, 3>([[0, 11, 1], [7, 5, 6], [5, 6, 8]]), matrix::<u8, 3, 3>([[12, 0, 7], [12, 4, 6], [11, 10, 1]])).rows | [[143, 54, 67], [210, 80, 85], [220, 104, 79]]
+linear | [[u8; 3]; 3] | linear::Matrix::transpose(matrix::<u8, 3, 3>([[0, 11, 1], [7, 5, 6], [5, 6, 8]])).rows | [[0, 7, 5], [11, 5, 6], [1, 6, 8]]
+linear | [u8; 3] | linear::Matrix::apply(matrix::<u8, 3, 3>([[0, 11, 1], [7, 5, 6], [5, 6, 8]]), vector::<u8, 3>([12, 1, 9])).coords | [20, 143, 138]
+linear | u8 | linear::Vector::dot(vector::<u8, 3>([12, 1, 9]), vector::<u8, 3>([10, 6, 8])) | 198
+linear | [[u8; 3]; 3] | (matrix::<u8, 3, 3>([[0, 11, 1], [7, 5, 6], [5, 6, 8]]) + matrix::<u8, 3, 3>([[3, 3, 5], [5, 8, 11], [6, 3, 2]])).rows | [[3, 14, 6], [12, 13, 17], [11, 9, 10]]
+linear | [[u8; 2]; 4] | linear::Matrix::mul(matrix::<u8, 4, 1>([[9], [1], [4], [5]]), matrix::<u8, 1, 2>([[10, 4]])).rows | [[90, 36], [10, 4], [40, 16], [50, 20]]
+linear | [[u8; 4]; 1] | linear::Matrix::transpose(matrix::<u8, 4, 1>([[9], [1], [4], [5]])).rows | [[9, 1, 4, 5]]
+linear | [u8; 4] | linear::Matrix::apply(matrix::<u8, 4, 1>([[9], [1], [4], [5]]), vector::<u8, 1>([9])).coords | [81, 9, 36, 45]
+linear | u8 | linear::Vector::dot(vector::<u8, 1>([9]), vector::<u8, 1>([12])) | 108
+linear | [[u8; 1]; 4] | (matrix::<u8, 4, 1>([[9], [1], [4], [5]]) + matrix::<u8, 4, 1>([[10], [1], [5], [2]])).rows | [[19], [2], [9], [7]]
+encoding | Option<bool> | encoding::decode_bytes(b"\x01") | Option::Some(true)
+encoding | Option<bool> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<bool> | encoding::decode_bytes(b"\x01\x00") | Option::None
+encoding | Option<u16> | encoding::decode_bytes(b"\xe0\x73") | Option::Some(57459)
+encoding | Option<u16> | encoding::decode_bytes(b"\xe0") | Option::None
+encoding | Option<u16> | encoding::decode_bytes(b"\xe0\x73\x00") | Option::None
+encoding | Option<u16> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<i16> | encoding::decode_bytes(b"\x05\x0f") | Option::Some(1295)
+encoding | Option<i16> | encoding::decode_bytes(b"\x05") | Option::None
+encoding | Option<i16> | encoding::decode_bytes(b"\x05\x0f\x00") | Option::None
+encoding | Option<i16> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<u256> | encoding::decode_bytes(b"\x90\x73\x3d\x68\x67\xaf\x1e\x1b\xd0\x77\x4b\x26\xd7\x67\xfb\x3c\x37\xf4\xa2\x0e\x2a\x01\x8a\xa9\x88\xb3\xab\xd6\x97\x78\x47\x7d") | Option::Some(65336661429720686980697169278013154400031362174303688789882298353605307549565)
+encoding | Option<u256> | encoding::decode_bytes(b"\x90\x73\x3d\x68\x67\xaf\x1e\x1b\xd0\x77\x4b\x26\xd7\x67\xfb\x3c\x37\xf4\xa2\x0e\x2a\x01\x8a\xa9\x88\xb3\xab\xd6\x97\x78\x47") | Option::None
+encoding | Option<u256> | encoding::decode_bytes(b"\x90\x73\x3d\x68\x67\xaf\x1e\x1b\xd0\x77\x4b\x26\xd7\x67\xfb\x3c\x37\xf4\xa2\x0e\x2a\x01\x8a\xa9\x88\xb3\xab\xd6\x97\x78\x47\x7d\x00") | Option::None
+encoding | Option<u256> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<F> | encoding::decode_bytes(b"\x0a") | Option::Some(10)
+encoding | Option<F> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<F> | encoding::decode_bytes(b"\x0a\x00") | Option::None
+encoding | Option<Q> | encoding::decode_bytes(b"\x01\x2e") | Option::Some(302)
+encoding | Option<Q> | encoding::decode_bytes(b"\x01") | Option::None
+encoding | Option<Q> | encoding::decode_bytes(b"\x01\x2e\x00") | Option::None
+encoding | Option<Q> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<L> | encoding::decode_bytes(b"\x2d\x0c") | Option::Some(3117)
+encoding | Option<L> | encoding::decode_bytes(b"\x2d") | Option::None
+encoding | Option<L> | encoding::decode_bytes(b"\x2d\x0c\x00") | Option::None
+encoding | Option<L> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<P> | encoding::decode_bytes(b"\x19\xd9\x4e\xdf\xe9\xc9\x5e\x3e\xfb\xb6\x1b\xb1\x4b\x42\x41\x0e\x5b\xcc\xab\xe6\xa7\x5c\xa6\x41\xd3\x55\x52\xa1\xd1\x61\xd7\x67") | Option::Some(11691771400542327557728401317320327790448921408434038049911097628499252467559)
+encoding | Option<P> | encoding::decode_bytes(b"\x19\xd9\x4e\xdf\xe9\xc9\x5e\x3e\xfb\xb6\x1b\xb1\x4b\x42\x41\x0e\x5b\xcc\xab\xe6\xa7\x5c\xa6\x41\xd3\x55\x52\xa1\xd1\x61\xd7") | Option::None
+encoding | Option<P> | encoding::decode_bytes(b"\x19\xd9\x4e\xdf\xe9\xc9\x5e\x3e\xfb\xb6\x1b\xb1\x4b\x42\x41\x0e\x5b\xcc\xab\xe6\xa7\x5c\xa6\x41\xd3\x55\x52\xa1\xd1\x61\xd7\x67\x00") | Option::None
+encoding | Option<P> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<[u8; 1]> | encode(big::<F>(0)) | Option::Some([0])
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"\x00") | Option::Some(big::<F>(0))
+encoding | Option<[u8; 1]> | encode(big::<F>(1)) | Option::Some([1])
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"\x01") | Option::Some(big::<F>(1))
+encoding | Option<[u8; 1]> | encode(big::<F>(16)) | Option::Some([16])
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"\x10") | Option::Some(big::<F>(16))
+encoding | Option<[u8; 1]> | encode(big::<F>(11)) | Option::Some([11])
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"\x0b") | Option::Some(big::<F>(11))
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"\x11") | Option::None
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"\xff") | Option::None
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"\x00\x00") | Option::None
+encoding | Option<encoding::BigEndian<F>> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<[u8; 1]> | encode(little::<F>(0)) | Option::Some([0])
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"\x00") | Option::Some(little::<F>(0))
+encoding | Option<[u8; 1]> | encode(little::<F>(1)) | Option::Some([1])
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"\x01") | Option::Some(little::<F>(1))
+encoding | Option<[u8; 1]> | encode(little::<F>(16)) | Option::Some([16])
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"\x10") | Option::Some(little::<F>(16))
+encoding | Option<[u8; 1]> | encode(little::<F>(6)) | Option::Some([6])
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"\x06") | Option::Some(little::<F>(6))
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"\x11") | Option::None
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"\xff") | Option::None
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"\x00\x00") | Option::None
+encoding | Option<encoding::LittleEndian<F>> | encoding::decode_bytes(b"") | Option::None
+encoding | Option<[u8; 2]> | encode(big::<Q>(0)) | Option::Some([0, 0])
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\x00\x00") | Option::Some(big::<Q>(0))
+encoding | Option<[u8; 2]> | encode(big::<Q>(1)) | Option::Some([0, 1])
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\x00\x01") | Option::Some(big::<Q>(1))
+encoding | Option<[u8; 2]> | encode(big::<Q>(3328)) | Option::Some([13, 0])
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\x0d\x00") | Option::Some(big::<Q>(3328))
+encoding | Option<[u8; 2]> | encode(big::<Q>(1211)) | Option::Some([4, 187])
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\x04\xbb") | Option::Some(big::<Q>(1211))
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\x0d\x01") | Option::None
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\xff\xff") | Option::None
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\x00\x00\x00") | Option::None
+encoding | Option<encoding::BigEndian<Q>> | encoding::decode_bytes(b"\x00") | Option::None
+encoding | Option<[u8; 2]> | encode(little::<Q>(0)) | Option::Some([0, 0])
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\x00\x00") | Option::Some(little::<Q>(0))
+encoding | Option<[u8; 2]> | encode(little::<Q>(1)) | Option::Some([1, 0])
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\x01\x00") | Option::Some(little::<Q>(1))
+encoding | Option<[u8; 2]> | encode(little::<Q>(3328)) | Option::Some([0, 13])
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\x00\x0d") | Option::Some(little::<Q>(3328))
+encoding | Option<[u8; 2]> | encode(little::<Q>(2540)) | Option::Some([236, 9])
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\xec\x09") | Option::Some(little::<Q>(2540))
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\x01\x0d") | Option::None
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\xff\xff") | Option::None
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\x00\x00\x00") | Option::None
+encoding | Option<encoding::LittleEndian<Q>> | encoding::decode_bytes(b"\x00") | Option::None
+encoding | Option<[u8; 2]> | encode(big::<L>(0)) | Option::Some([0, 0])
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\x00\x00") | Option::Some(big::<L>(0))
+encoding | Option<[u8; 2]> | encode(big::<L>(1)) | Option::Some([0, 1])
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\x00\x01") | Option::Some(big::<L>(1))
+encoding | Option<[u8; 2]> | encode(big::<L>(3328)) | Option::Some([13, 0])
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\x0d\x00") | Option::Some(big::<L>(3328))
+encoding | Option<[u8; 2]> | encode(big::<L>(1174)) | Option::Some([4, 150])
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\x04\x96") | Option::Some(big::<L>(1174))
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\x0d\x01") | Option::None
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\xff\xff") | Option::None
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\x00\x00\x00") | Option::None
+encoding | Option<encoding::BigEndian<L>> | encoding::decode_bytes(b"\x00") | Option::None
+encoding | Option<[u8; 2]> | encode(little::<L>(0)) | Option::Some([0, 0])
+encoding | Option<encoding::LittleEndian<L>> | encoding::decode_bytes(b"\x00\x00") | Option::Some(little::<L>(0))
+encoding | Option<[u8; 2]> | encode(little::<L>(1)) | Option::Some([1, 0])
+encoding | Option<encoding::LittleEndian<L>> | encoding::decode_bytes(b"\x01\x00") | Option::Some(little::<L>(1))
+encoding | Option<[u8; 2]> | encode(little::<L>(3328)) | Option::Some([0, 13])
+encoding | Option<encoding::LittleEndian<L>> | encoding::decode_bytes(b"\x00\x0d") | Option::Some(little::<L>(3328))
+encoding | Option<encoding::LittleEndian<L>> | encoding::decode_bytes(b"\x01\x0d") | Option::None
+encoding | Option<encoding::LittleEndian<L>> | encoding::decode_bytes(b"\xff\xff") | Option::None
+encoding | Option<encoding::LittleEndian<L>> | encoding::decode_bytes(b"\x00\x00\x00") | Option::None
+encoding | Option<encoding::LittleEndian<L>> | encoding::decode_bytes(b"\x00") | Option::None
+encoding | Option<[u8; 32]> | encode(big::<P>(0)) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") | Option::Some(big::<P>(0))
+encoding | Option<[u8; 32]> | encode(big::<P>(1)) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01") | Option::Some(big::<P>(1))
+encoding | Option<[u8; 32]> | encode(big::<P>(57896044618658097711785492504343953926634992332820282019728792003956564819948)) | Option::Some([127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 236])
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\x7f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xec") | Option::Some(big::<P>(57896044618658097711785492504343953926634992332820282019728792003956564819948))
+encoding | Option<[u8; 32]> | encode(big::<P>(24283717094568209406778700749859268694807065380953469098068958155409864256278)) | Option::Some([53, 176, 24, 200, 22, 86, 118, 62, 194, 103, 205, 28, 104, 174, 37, 191, 19, 221, 99, 19, 18, 99, 132, 233, 3, 86, 172, 129, 25, 99, 235, 22])
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\x35\xb0\x18\xc8\x16\x56\x76\x3e\xc2\x67\xcd\x1c\x68\xae\x25\xbf\x13\xdd\x63\x13\x12\x63\x84\xe9\x03\x56\xac\x81\x19\x63\xeb\x16") | Option::Some(big::<P>(24283717094568209406778700749859268694807065380953469098068958155409864256278))
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\x7f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xed") | Option::None
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff") | Option::None
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") | Option::None
+encoding | Option<encoding::BigEndian<P>> | encoding::decode_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") | Option::None
+encoding | Option<[u8; 32]> | encode(little::<P>(0)) | Option::Some([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") | Option::Some(little::<P>(0))
+encoding | Option<[u8; 32]> | encode(little::<P>(1)) | Option::Some([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") | Option::Some(little::<P>(1))
+encoding | Option<[u8; 32]> | encode(little::<P>(57896044618658097711785492504343953926634992332820282019728792003956564819948)) | Option::Some([236, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 127])
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\xec\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f") | Option::Some(little::<P>(57896044618658097711785492504343953926634992332820282019728792003956564819948))
+encoding | Option<[u8; 32]> | encode(little::<P>(45098522191541573378504151415723807018873160798998669364285515276032832310971)) | Option::Some([187, 14, 18, 245, 157, 55, 141, 145, 191, 223, 197, 38, 87, 74, 85, 41, 34, 192, 20, 136, 145, 170, 6, 113, 248, 70, 111, 255, 230, 219, 180, 99])
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\xbb\x0e\x12\xf5\x9d\x37\x8d\x91\xbf\xdf\xc5\x26\x57\x4a\x55\x29\x22\xc0\x14\x88\x91\xaa\x06\x71\xf8\x46\x6f\xff\xe6\xdb\xb4\x63") | Option::Some(little::<P>(45098522191541573378504151415723807018873160798998669364285515276032832310971))
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\xed\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f") | Option::None
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff") | Option::None
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") | Option::None
+encoding | Option<encoding::LittleEndian<P>> | encoding::decode_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") | Option::None
+collections/count | u64 | count::count_true::<0>([]) | 0
+collections/count | u64 | count::count_true::<1>([false]) | 0
+collections/count | u64 | count::count_true::<1>([true]) | 1
+collections/count | u64 | count::count_true::<2>([false, false]) | 0
+collections/count | u64 | count::count_true::<2>([true, true]) | 2
+collections/count | u64 | count::count_true::<7>([false, false, false, false, false, false, false]) | 0
+collections/count | u64 | count::count_true::<7>([true, true, true, true, true, true, true]) | 7
+collections/count | u64 | count::count_true::<7>([false, false, true, true, true, false, false]) | 3
+collections/count | u64 | count::count_true::<64>([false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]) | 0
+collections/count | u64 | count::count_true::<64>([true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]) | 64
+collections/count | u64 | count::count_true::<64>([true, false, false, true, true, true, false, true, true, false, false, false, true, true, true, true, true, true, false, false, false, true, true, true, true, true, false, true, false, false, false, true, false, false, false, true, false, false, false, false, true, false, false, true, true, true, false, false, false, false, true, false, true, true, true, true, false, true, false, true, true, false, true, false]) | 33
+collections/count | u64 | count::count_true::<300>([false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]) | 0
+collections/count | u64 | count::count_true::<300>([true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]) | 300
+collections/count | u64 | count::count_true::<300>([false, false, true, true, false, true, true, false, true, true, false, true, true, true, true, true, false, true, true, true, false, false, false, false, true, false, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, true, false, true, true, true, false, false, true, false, false, true, false, false, false, false, false, true, true, true, true, false, true, false, false, false, false, false, false, true, true, false, true, true, true, true, false, false, false, true, true, false, false, true, true, false, false, true, false, false, false, false, true, true, false, true, true, true, false, false, true, false, false, true, true, false, true, false, false, true, true, true, false, true, true, false, false, false, true, false, true, false, false, true, false, true, true, false, false, false, true, false, true, true, false, false, false, false, false, true, false, false, false, true, false, false, false, true, true, false, false, false, true, false, false, false, false, true, false, true, true, true, false, true, false, false, false, false, false, true, false, true, true, false, false, true, false, true, false, false, false, false, false, false, true, true, true, false, true, false, true, false, false, false, true, true, false, false, false, true, false, false, false, true, true, true, true, true, false, false, false, true, true, false, true, false, false, false, false, true, true, true, false, true, true, true, false, false, true, false, false, false, true, true, true, false, false, true, true, false, false, true, true, false, false, true, false, false, true, true, true, false, true, true, false, false, false, true, false, true, false, false, false, true, true, false, false, true, false, true, true, false, true, true, false, false, false, false, true, true, false, false, false, true, false, true, true, false, false, true, true, false, false, false, false, true, true, true, false, false]) | 134

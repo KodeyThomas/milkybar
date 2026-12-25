@@ -1,5 +1,7 @@
 mod common;
 
+use std::fmt::Write;
+
 use common::session::{load, program, text};
 use milkybar_lang::module::std_file;
 use milkybar_lang::{InterpOptions, TrapKind, codes, secrecy};
@@ -1011,4 +1013,94 @@ let q = match read {{ Option::Some(a) => a, Option::None => none[0] }};"
         );
         assert!(page.contains(&row), "{row}");
     }
+}
+
+const VECTORS: &str = include_str!("mathematics/vectors.txt");
+
+const VECTOR_HEAD: &str = "import \"std/algebra.mb\" as algebra;
+import \"std/collections/count.mb\" as count;
+import \"std/encoding.mb\" as encoding;
+import \"std/linear.mb\" as linear;
+field F = 17u256;
+field Q = 3329u256;
+field L = 3329u256 encoding little_endian;
+field P = 57896044618658097711785492504343953926634992332820282019728792003956564819949u256;
+fn vector<T, const N: usize>(xs: [T; N]) -> linear::Vector<T, N> {
+    return linear::Vector::from_array(xs);
+}
+fn matrix<T, const R: usize, const C: usize>(rows: [[T; C]; R]) -> linear::Matrix<T, R, C> {
+    return linear::Matrix::from_rows(rows);
+}
+fn value_of<T: algebra::PrimeField>(a: T) -> UInt<word_bits(T::MODULUS)> { return T::value(a); }
+fn encode<T: algebra::Codec>(value: T) -> Option<[u8; T::SIZE]> { return T::encode(value); }
+fn big<T: algebra::PrimeField + algebra::Codec>(value: T) -> encoding::BigEndian<T> {
+    return encoding::BigEndian::new(value);
+}
+fn little<T: algebra::PrimeField + algebra::Codec>(value: T) -> encoding::LittleEndian<T> {
+    return encoding::LittleEndian::new(value);
+}
+";
+
+fn has_the_pinned_values(module: &str, minimum: usize) {
+    let mut source = VECTOR_HEAD.to_string();
+    let mut expected = Vec::new();
+    for line in VECTORS.lines().filter(|line| !line.starts_with('#')) {
+        let [name, ty, expression, value] = line.split(" | ").collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        if name == module {
+            let traps = value == "trap";
+            let check = if traps {
+                "assert true;".to_string()
+            } else {
+                format!("assert(found == {value});")
+            };
+            let at = expected.len();
+            writeln!(
+                source,
+                "test \"{at}\" {{ let found: {ty} = {expression}; {check} }}"
+            )
+            .unwrap();
+            expected.push((line, traps));
+        }
+    }
+    assert!(expected.len() >= minimum, "{module}: {}", expected.len());
+    let report = run_tests_differential(
+        &program(&source).checked().program,
+        &Profile::default_profile(),
+        &InterpOptions::default(),
+    );
+    assert_eq!(report.tests.len(), expected.len());
+    for (test, (line, traps)) in report.tests.iter().zip(expected) {
+        assert_eq!(test.verdict, DifferentialVerdict::Agree, "{line}: {test:?}");
+        let overflowed = match &test.interpreter {
+            Some(InterpTestOutcome::Ok { .. }) => false,
+            Some(InterpTestOutcome::Trap { kind, .. }) => {
+                assert_eq!(*kind, TrapKind::ArithmeticOverflow, "{line}");
+                true
+            }
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(overflowed, traps, "{line}");
+    }
+}
+
+#[test]
+fn algebra_has_the_values_of_exact_integers() {
+    has_the_pinned_values("algebra", 473);
+}
+
+#[test]
+fn linear_has_the_values_of_exact_integers() {
+    has_the_pinned_values("linear", 212);
+}
+
+#[test]
+fn encoding_has_the_bytes_of_exact_integers() {
+    has_the_pinned_values("encoding", 124);
+}
+
+#[test]
+fn count_true_has_the_values_of_python() {
+    has_the_pinned_values("collections/count", 14);
 }

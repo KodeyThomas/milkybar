@@ -287,6 +287,12 @@ if [ "$gas_report" = 1 ]; then
     done
 fi
 
+vectors=crates/milkybar-proto/tests/mathematics/vectors.txt
+if ! python3 -B scripts/gen-math-vectors.py | cmp - "$vectors"; then
+    echo "FAIL $vectors is not what scripts/gen-math-vectors.py prints"
+    failures=$((failures + 1))
+fi
+
 golden=lib/lang/test-gas-isa2.txt
 if [ "${MILKYBAR_BLESS:-}" = 1 ]; then
     cp "$work/gas" "$golden"
