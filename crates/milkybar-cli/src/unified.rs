@@ -51,12 +51,13 @@ pub use bundle::LANGUAGE_NAMES;
 pub use fuzz::fuzz;
 pub use scan::scan;
 
+use bundle::RoleNonce;
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
 use scan::described;
-use session::{Entries, Entry, Faults, Runnable, describe_stop, own_rejections};
+use session::{Entries, Entry, Faults, MAX_SESSIONS, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
     Stage::Parse,
@@ -143,6 +144,17 @@ fn positive(cmd: &str, args: &Args, flag: &str) -> Option<u64> {
     })
 }
 
+fn sessions(cmd: &str, args: &Args) -> usize {
+    let Some(count) = positive(cmd, args, "--sessions") else {
+        return 1;
+    };
+    let allowed = usize::try_from(count).ok().filter(|n| *n <= MAX_SESSIONS);
+    allowed.unwrap_or_else(|| {
+        let message = format!("--sessions takes at most {MAX_SESSIONS}, got `{count}`");
+        usage(cmd, &message)
+    })
+}
+
 fn supply(cmd: &str, args: &Args) -> Option<Supply> {
     let limit = positive(cmd, args, "--event-limit");
     let policy = args.value("--policy").map(|name| {
@@ -159,7 +171,7 @@ fn supply(cmd: &str, args: &Args) -> Option<Supply> {
         }
         return None;
     };
-    let stepped = ["--tamper", "--drop", "--trace"];
+    let stepped = ["--tamper", "--drop", "--trace", "--sessions"];
     if let Some((flag, _)) = args.flags().find(|(flag, _)| stepped.contains(flag)) {
         usage(cmd, &format!("`{flag}` cannot be used with --events"));
     }
@@ -258,6 +270,7 @@ impl<'a> Request<'a> {
             "run" => Action::Run {
                 profile: profile(),
                 session: session::Request {
+                    sessions: sessions(cmd, args),
                     seed,
                     faults: faults(args),
                     trace: args.has("--trace"),
@@ -731,6 +744,10 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         }
     };
     let (sources, checked) = (program.sources(), program.checked());
+    if let (Action::Run { session, .. }, Some(plan)) = (action, program.plan()) {
+        let reused = plan.nonces_reused_in(session.sessions);
+        findings.extend(reused.map(|d| (Stage::Secrecy, source_finding(d))));
+    }
     let (direct, mut unlowered) = role_entries(&program, &mut findings);
     let target = select(action, checked).unwrap_or_else(|refusal| {
         findings.push((Stage::Resolve, refusal));
@@ -1293,8 +1310,7 @@ impl Compiler<'_> {
                 .collect(),
         };
         let encoding = |message| direct.message_encoding(message);
-        let run = run_session(report, &runnable, profile, session, encoding, Some(direct))?;
-        Some(runnable.findings(&run.troubles, profile))
+        run_sessions(report, &runnable, profile, session, encoding, Some(direct))
     }
 
     fn build_protocol(
@@ -1605,16 +1621,17 @@ fn execute(
     })
 }
 
-/// Runs a session and prints its transcript and trace. Without a run, the `execute` stage has
-/// failed because a fault that the user asked for has nothing to change.
-fn run_session(
+/// Runs the sessions, prints the transcript and trace of each, and returns what failed. Without a
+/// run, the `execute` stage has failed because a fault that the user asked for has nothing to
+/// change.
+fn run_sessions(
     report: &mut Report,
     runnable: &Runnable,
     profile: &Profile,
     session: &session::Request,
     encoding: impl Fn(usize) -> Encoding,
     traced: Option<&Direct>,
-) -> Option<session::Run> {
+) -> Option<Vec<Finding>> {
     let faults = match Faults::new(&session.faults, &runnable.schedule, encoding) {
         Ok(faults) => faults,
         Err(message) => {
@@ -1624,15 +1641,52 @@ fn run_session(
         }
     };
     let traced = traced.filter(|_| session.trace);
-    let run = runnable.run(profile, session.seed, &faults, traced);
-    report.transcript(&run.transcript, session.full_values);
-    if session.trace {
-        let gas: Vec<_> = (run.gas.iter())
-            .map(|(symbol, gas)| (symbol.as_str(), *gas))
-            .collect();
-        print_gas(&gas);
-    }
-    Some(run)
+    let several = session.sessions > 1;
+    let mut findings = Vec::new();
+    let mut number = 0;
+    runnable.run(profile, session, &faults, traced, &mut |run| {
+        number += 1;
+        let mut text = String::new();
+        if number == 1 {
+            let _ = writeln!(text, "protocol {}", runnable.protocol);
+        }
+        if several {
+            let _ = writeln!(text, "session {number} of {}", session.sessions);
+        }
+        text += &run.transcript;
+        report.transcript(&text, session.full_values);
+        if session.trace {
+            if several {
+                eprintln!("session {number} gas:");
+            }
+            let gas: Vec<_> = (run.gas.iter())
+                .map(|(symbol, gas)| (symbol.as_str(), *gas))
+                .collect();
+            print_gas(&gas);
+        }
+        let mut found = runnable.findings(&run.troubles, profile);
+        if several {
+            for finding in &mut found {
+                let message = &mut finding.diagnostic.message;
+                message.insert_str(0, &format!("session {number}: "));
+            }
+        }
+        findings.extend(found);
+    });
+    Some(findings)
+}
+
+fn unchecked_nonce(shared: &RoleNonce, session: &session::Request) -> Finding {
+    let RoleNonce {
+        nonce,
+        role,
+        masked,
+    } = shared;
+    let count = session.sessions;
+    let message = format!(
+        "nonce `{nonce}` is declared at role level, so all {count} sessions of `{role}` would reuse it, and it may mask `{masked}` (key-recovery risk); declare it inside the step that uses it, or build with `sessions {role} = 2` in the `threat` block to have it checked"
+    );
+    Finding::unplaced(Status::Failed, codes::NONCE_REUSE, message)
 }
 
 fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<&Supply>) -> i32 {
@@ -1661,6 +1715,14 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
         report.settle(Stage::Execute, &[refused], &nowhere);
         return report.finish();
     }
+    if let Some(shared) = bundle.role_nonce.as_ref().filter(|_| session.sessions > 1) {
+        report.settle(
+            Stage::Execute,
+            &[unchecked_nonce(shared, session)],
+            &nowhere,
+        );
+        return report.finish();
+    }
     let help = format!(
         "`milkybar scan` needs the source `{}`, which a build does not hold",
         bundle.root()
@@ -1673,7 +1735,7 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
     } else {
         let runnable = bundle.runnable();
         let encoding = |message| bundle.message_encoding(message);
-        let run = run_session(
+        let ran = run_sessions(
             &mut report,
             &runnable,
             &bundle.profile,
@@ -1681,10 +1743,10 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
             encoding,
             None,
         );
-        let Some(run) = run else {
+        let Some(findings) = ran else {
             return report.finish();
         };
-        runnable.findings(&run.troubles, &bundle.profile)
+        findings
     };
     report.settle(Stage::Execute, &findings, &bundle.sources);
     report.finish()

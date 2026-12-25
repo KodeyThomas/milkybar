@@ -96,6 +96,17 @@ fn flag_values_are_checked_before_any_file_is_read() {
     assert_usage_error(&["run", "missing.mb", "--seed", "5"], seed);
     assert_usage_error(&["scan", "missing.mb", "--seed", "5"], seed);
     assert_usage_error(&["scan", "missing.mb", "--budget", "0"], "--budget needs");
+    for (sessions, why) in [
+        ("0", "--sessions needs a positive integer, got `0`"),
+        ("few", "--sessions needs a positive integer, got `few`"),
+        ("1001", "--sessions takes at most 1000, got `1001`"),
+    ] {
+        assert_usage_error(&["run", "missing.mb", "--sessions", sessions], why);
+    }
+    assert_usage_error(
+        &["run", "missing.mb", "--sessions", "1", "--events", "e.json"],
+        "`--sessions` cannot be used with --events",
+    );
     assert_usage_error(
         &["debug", "-", "--out", "trace.json"],
         "`debug` needs a file, not standard input",

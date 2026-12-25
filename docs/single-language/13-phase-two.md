@@ -24,7 +24,7 @@ The [standard library](13b-standard-library.md) runs through all four. Its found
 | Task | Write | Run | Verify | Workaround today | Work |
 |---|---|---|---|---|---|
 | Split a bill exactly and check that no cent is lost | Yes | Yes | Yes, over finite inputs or samples | Nested `match` for each fallible step | [2K2](13b-standard-library.md#work-items), [2E2](13a-phase-two-work.md#e-language-and-mathematics) |
-| Limit a client to two requests, as [quota.mb](../../examples/unified/quota.mb) does | Yes | One session only | The rule: yes. The limit across sessions: no command. | Test the rule as a function | [2H1](13a-phase-two-work.md#h-execution-and-runtime) |
+| Limit a client to two requests, as [quota.mb](../../examples/unified/quota.mb) does | Yes | Yes, with `run --sessions 3` | The rule: yes. The limit across sessions: only by a run. | — | [2H1](13a-phase-two-work.md#h-execution-and-runtime) (done) |
 | Prove that a release is in a public log (Merkle inclusion) | Yes | Yes | Functions: finite inputs. Protocol goals: `UNSUPPORTED`. | Write the tree by hand | [2K6](13b-standard-library.md#work-items), [2J1](13a-phase-two-work.md#j-reference-implementations) |
 | Turn a received record into numbers and names, and refuse a damaged one | Yes | Yes | Yes, over finite inputs or samples | None needed since [2K4](13b-standard-library.md#work-items) | — |
 | Send a sensor reading over a channel with a shared key | Yes | Yes | Secrecy `HOLDS` in [psk_channel.mb](../../examples/primitives/psk_channel.mb). Agreement that relies on a MAC or signature is never `HOLDS`. | None for agreement | [2G3](13a-phase-two-work.md#g-verification) |
@@ -58,7 +58,7 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | Stage | Items | Size | Result for a user |
 |---|---|---|---|
 | **1 · Honest and visible** | 2I1 undecided goals (done) | S | A clean `check` no longer looks like a security result |
-| | 2H1 several sessions | S | `quota.mb` shows its third request being refused |
+| | 2H1 several sessions (done) | S | `quota.mb` shows its third request being refused |
 | | 2F1 checks across members | S–M | "All members agree" can be written and checked after a run |
 | | 2G7 timing on hardware | S | Which operations keep their timing on a real processor is measured, not assumed |
 | | 2K1 library policy (done), 2K12 library evidence | S + M | An author knows which modules to use and what supports them |
@@ -110,7 +110,7 @@ Everything waits for R7, R8 and the decisions below. 2I1 was a release fix and i
             └─► 2K9 testing, 2K11 API reference
 ```
 
-- **No predecessor:** 2H1, 2E3, 2G1, 2G6, 2G7, 2H4, 2K1 and 2J2.
+- **No predecessor:** 2E3, 2G1, 2G6, 2G7, 2H4, 2K1 and 2J2.
 - **2K1 before other library work.** Names and errors are hard to change once people import them.
 - **2F2 before templates that sign or encrypt** in 2K7. The rest of 2K7 can go first.
 - **2G2 before 2G3.** Both change what the engine reads, and a real channel has ordinary code in it.

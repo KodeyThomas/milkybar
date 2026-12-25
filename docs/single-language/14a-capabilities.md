@@ -14,7 +14,7 @@ Only `scan` gives a security verdict. A successful `check`, `test`, `build` or `
 |---|---|---|---|
 | Is this a valid program? | `check` | Names, types, effects and secrecy labels pass | That it can be compiled for a profile, or that it behaves as intended |
 | Will it compile for this profile? | `check --all` | Every entry, `pub fn`, `test` and `property` lowers and passes the VM verifier. Nothing runs. | What happens when it runs, or that the protocol is secure |
-| What happens in one session? | `run` | This execution passed its assertions | What another input, message or order of delivery does |
+| What happens in one session, or in N of them? | `run`, `run --sessions N` | This execution passed its assertions | What another input, message or order of delivery does |
 | Do my functions behave as intended? | `test` | Each test passed. Each property passed on the inputs it reports. | Anything about inputs that didn't run, or about the protocol |
 | Can I run it without the source? | `build`, then `run DIR` | A program that passes the VM verifier was written, and `run DIR` can load it | That tests passed, or that the protocol is secure. The VM verifier checks the compiled code, not your goals. |
 | Can an attacker break a goal? | `scan` | A [verdict](#read-a-verdict) for each goal, with its bounds or rule | Anything outside those bounds, or about goals you didn't state |
@@ -70,12 +70,12 @@ A program can be valid and still have no analysis or no build format. This table
 |---|---|---|---|
 | `check` | Yes | Yes | Yes |
 | `test` | Yes | Runs the file's tests and properties, not the protocol | Same as with steps |
-| `run` | No. There is no session. | Yes, one session | Yes, with `--events` |
+| `run` | No. There is no session. | Yes, one session or `--sessions N` | Yes, with `--events` |
 | `build` | With `--entry NAME` for a `pub fn`, run by `lower exec` | Yes, with the [exceptions below](#when-build-refuses) | Yes, unless it has a `threat`, a goal or a declared primitive |
 | `scan` | No. There is no goal. | Yes, with the [limits below](#when-scan-cant-decide) | Every goal is `UNSUPPORTED` |
 | `fuzz` | No | Within the engine input | No, exits 3 |
 
-With handlers, `run` takes an event list and refuses `--tamper`, `--drop` and `--trace`:
+With handlers, `run` takes an event list and refuses `--sessions`, `--tamper`, `--drop` and `--trace`:
 
 ```sh
 $mb run examples/unified/jobs.mb --events examples/unified/jobs.events.json
@@ -137,7 +137,7 @@ A limit isn't an error in your logic, and it isn't a pass. `unsupported` means t
 | Attacker configurations per scan | 20,000 | `--budget N` | `UNKNOWN` | Raise it and read the new reason |
 | Interpreter fuel and memory | 10,000,000 and 64 MiB | `--fuel`, `--mem` | `limited` | Raise them |
 
-When `run` exhausts a limit while executing, such as gas, it exits 3. A `threat` block allows at most 8 sessions for each role.
+When `run` exhausts a limit while executing, such as gas, it exits 3. A `threat` block allows at most 8 sessions for each role, and `run --sessions` 1,000.
 
 ## Read a verdict
 

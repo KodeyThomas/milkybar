@@ -248,7 +248,7 @@ const COMMANDS: &[Command] = &[
     Command {
         group: Group::Programs,
         path: &["run"],
-        summary: "Run a protocol on the VM (one session)",
+        summary: "Run a protocol on the VM",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
@@ -257,6 +257,11 @@ const COMMANDS: &[Command] = &[
                 "--gas",
                 "N",
                 "gas limit (required with --profile researcher)",
+            ),
+            opt(
+                "--sessions",
+                "N",
+                "sessions to run one after another (default 1, at most 1000)",
             ),
             rep_opt("--tamper", "VAR", "corrupt every message carrying VAR"),
             rep_opt("--drop", "VAR", "drop every message carrying VAR"),
@@ -302,7 +307,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Make every check of `check`, lower and verify the root's protocol, then run one session on\nthe VM and check every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of\ngas. `test` blocks do not run. Given a directory written by `build`, validate the selected\nbuild and run it without its sources; --trace then is not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. Each message that a handler sends is only printed, unless --policy fifo-v1 delivers it\nat the same tick, after the events of the file at that tick.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --tamper,\n--drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.",
+        notes: "Make every check of `check`, lower and verify the root's protocol, then run one session on\nthe VM and check every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of\ngas. `test` blocks do not run. Given a directory written by `build`, validate the selected\nbuild and run it without its sources; --trace then is not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\n--sessions N runs the setup once and then N sessions. Each starts with the `state` fields that\nthe last one left. A session that fails does not end the run, but a trap or a lack of gas does.\n--tamper, --drop and --trace act on every session.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. Each message that a handler sends is only printed, unless --policy fifo-v1 delivers it\nat the same tick, after the events of the file at that tick.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --sessions,\n--tamper, --drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.",
     },
     Command {
         group: Group::Programs,

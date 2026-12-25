@@ -480,6 +480,24 @@ fn terminal_run_and_test_draw_values_and_gas() {
 }
 
 #[test]
+fn terminal_run_sets_its_sessions_apart() {
+    let quota = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/unified/quota.mb"
+    );
+    let run = ["run", quota, "--sessions", "2"];
+    let shown = text(&milkybar(&run, &[TTY, ("NO_COLOR", "1")]).stdout);
+    let (_, sessions) = shown.split_once("protocol Quota\n").expect("a protocol");
+    let session = |number| {
+        format!(
+            "\nsession {number} of 2\n  request  Desk -> Client  granted  01\n\n  \
+             ok verify Client  PASS\n"
+        )
+    };
+    assert_eq!(sessions, [1, 2].map(session).concat());
+}
+
+#[test]
 fn terminal_help_is_colored_and_piped_help_is_not() {
     let piped = text(&milkybar(&["--help"], &[]).stdout);
     let plain = text(&milkybar(&["--help"], &[TTY, ("NO_COLOR", "1")]).stdout);

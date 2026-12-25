@@ -114,7 +114,8 @@ milkybar run examples/schnorr.mb --tamper s
 milkybar run FILE --profile researcher --gas N [--drop VAR]... [--trace]
 ```
 
-`milkybar run` runs one session; `--trace` also lists each entry's gas on stderr.
+`milkybar run` runs one session, or N with `--sessions N`; `--trace` also lists
+each entry's gas on stderr.
 Roles lower for `vm-isa-2` on gas schedule 2, as in `build`, `fuzz` and
 `scan` (its VM replay).
 `--seed 0x<64 hex digits>` fixes the draws. Without `--seed` they come from the OS.

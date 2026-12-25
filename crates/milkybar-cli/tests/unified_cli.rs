@@ -16,6 +16,10 @@ mod json;
 mod project;
 #[path = "unified/records.rs"]
 mod records;
+#[path = "../../milkybar-proto/tests/common/replay.rs"]
+mod replay;
+#[path = "unified/sessions.rs"]
+mod sessions;
 #[path = "common/stream.rs"]
 mod stream;
 

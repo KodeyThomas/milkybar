@@ -26,7 +26,7 @@ No flag chooses a language revision for a single source file. The compiler reads
 | `check FILE` | `--all`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | [JSONL v2](#jsonl-v2-records) |
 | `test FILE` | `--interpreter`, `--fuel N`, `--mem N`, `--depth N`, `--max-cases N`, `--samples N`, `--sampler ID`, `--seed HEX`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `build FILE --out DIR` | `--entry NAME`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 and a [build directory](#publish-and-load-a-build) |
-| `run FILE` or `run BUILD` | `--seed HEX`, `--tamper VAR`, `--drop VAR`, `--trace`, `--full-values`, `--events FILE`, `--event-limit N`, `--policy P`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
+| `run FILE` or `run BUILD` | `--sessions N`, `--seed HEX`, `--tamper VAR`, `--drop VAR`, `--trace`, `--full-values`, `--events FILE`, `--event-limit N`, `--policy P`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `debug FILE` | None | Local debugger page opened in the default browser |
 | `debug FILE --out TRACE.json` | None | [`milkybar-debug-1`](../../crates/milkybar-cli/README.md#milkybar-debug) in `TRACE.json` |
 | `scan FILE` | `--json`, `--engine ast\|vm\|both`, `--budget N`, `--seed HEX`, `--no-confirm-vm`, `--full-values`, `--gas-detail`, `--profile P`, `--gas N` | [One object for each goal](#read-scan-results) |
@@ -102,6 +102,8 @@ A `property` record has `mode` `enumerate` or `sample`. Its `outcome` is `unchec
 Your reader must refuse, per [O6](SPEC.md#unified-diagnostic-stream), a duplicate key, another `v`, an unknown `kind` or `status`, inconsistent counts and a stream without a `summary`. It may ignore extra fields.
 
 `ok` says nothing about a goal, because only `scan` gives verdicts. The names in `unchecked_goals` are those in the `goal` field of `scan --json`. The field is absent if the protocol has no goals or its analysis failed.
+
+`run --sessions N` has the records of a single run. If N is more than 1, the message of each failure of a session starts with it, as in `session 3:`. A failure of `execute` before the first session names none, such as a `--drop` of a message that no step sends.
 
 The records don't carry everything that the command prints:
 

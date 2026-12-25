@@ -64,8 +64,9 @@ protocol draws or `--seed` is given.
 ## `milkybar run`
 
 `run` lowers the protocol under the default profile (`vm-isa-2`, or an explicit
-`--profile` / `--gas`) and runs one session on the VM. Its stdout has the values of
-the AST runtime on every honest run of `examples/`. With `--tamper` or
+`--profile` / `--gas`) and runs one session, or [several](#several-sessions), on
+the VM. Its stdout has the values of the AST runtime on every honest run of
+`examples/`. With `--tamper` or
 `--drop` a role stops at its first failed check, so its later checks print
 `NOT RUN` where the runtime prints `FAIL`. A trap prints the protocol code it
 maps to through the manifest `source_map` and exits 1; running out of gas
@@ -554,7 +555,8 @@ persistent field, which keeps its value for the next session. `set name = value;
 step, also inside an `if`, and `set name[i] = value;` changes one element. Later reads see the new
 value, and it commits when the entry ends. An entry that rejects changes nothing. One entry can
 `set` a field once on each path (`M0226`). A public field takes public values, another role cannot
-import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`). `run` runs one session.
+import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`).
+[`run --sessions N`](#several-sessions) shows what a field keeps.
 
 A role can declare functions of its own, which only it can call. One with `effects(state)` after its
 result type reads the persistent fields and changes them with `name = value;`:
@@ -859,7 +861,7 @@ If a role has stopped, the draws of its later entries are skipped and consume no
 | `check --all` | the same, `lower` `verify` | the protocol and every `pub fn`, `test` and `property` of the root |
 | `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`), then `property` if the root declares one | the root's tests, in source order, and its properties |
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
-| `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session |
+| `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session or `--sessions N` |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
 | `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, but only counts the releases in tests and properties of imported modules, also after an error in `secrecy` other than `M0501` to `M0509` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |
@@ -877,6 +879,47 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### Several sessions
+
+`run --sessions N` plays up to 1,000 sessions of a protocol with steps, one after another, from
+source or from a build. In [quota.mb](../../examples/unified/quota.mb) a desk grants two requests:
+
+```text
+$ milkybar run examples/unified/quota.mb --sessions 3
+unchecked: property limit
+unchecked: contract of available
+protocol Quota
+session 1 of 3
+  [request] Desk -> Client send granted: 01
+  verify Client: PASS
+session 2 of 3
+  [request] Desk -> Client send granted: 01
+  verify Client: PASS
+session 3 of 3
+  [request] Desk -> Client send granted: 00
+  verify Client: FAIL
+error[V0002]: session 3: `Client_verify` rejected: the assertion is false
+```
+
+The setup runs once. Each session starts with its values and with the `state` fields as the last
+session left them. An entry that rejects changes no field.
+
+- Every session is played, also after one that fails, and the command fails if any of them did.
+  Each failure names its session, also with `--json`, which has the stages and records of a single
+  run. A role that rejects in the setup has stopped in every session.
+- A nonce declared at role level is drawn once, so two sessions that mask a value with it give the
+  value away. With N above 1 such a program is refused with `M0502`, as under a `threat` block with
+  as many sessions. A build doesn't record what a nonce masks, so it is refused if the role sends
+  any `let` value of the nonce's type that is not public, such as a `hash_scalar` commitment. Build
+  with `sessions ROLE = 2` in the `threat` block to have the nonce checked and the build accepted.
+- A trap or a lack of gas ends the run, and the later sessions are not played. The exit code is 3
+  only if a limit was the one thing that went wrong.
+- `--tamper` and `--drop` act on their message in every session. `--trace` lists the bindings and
+  the gas after each session, and counts the setup to the first.
+- All sessions draw from one stream, so one seed fixes them all. The first one is the session that
+  a run without the option plays. A role that has stopped takes no more draws, so a fault can
+  change the values of later sessions.
 
 ### Handlers and events
 
@@ -958,9 +1001,9 @@ is no evidence about any other order.
 
 Only the first two runs are verified. Every run keeps what the entries before the failure
 committed. With `--seed` a run repeats byte for byte. Slot k of its draws is bytes 64k to
-64k + 63 of the stream, and a rejected entry gives none back. `--tamper`, `--drop` and `--trace` act on
-the steps of a protocol, so `--events` refuses them. To test a changed or lost message, change the
-event list.
+64k + 63 of the stream, and a rejected entry gives none back. `--sessions`, `--tamper`, `--drop`
+and `--trace` act on the steps of a protocol, so `--events` refuses them. To test a changed or lost
+message, change the event list.
 
 ### Role families
 

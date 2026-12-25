@@ -15,8 +15,8 @@ The table shows the interface since the [default switch](10-release.md#default-s
 | `milkybar test FILE` | Run root tests in source order | `lang test` |
 | `milkybar build FILE --out DIR` | Build the selected protocol with the default profile | `compile` with its existing explicit profile rules |
 | `milkybar build FILE --entry NAME --out DIR` | Build an exported root entry | `lower compile` |
-| `milkybar run FILE` | Run the sole protocol, require selection if ambiguous | `run` |
-| `milkybar run FILE --events EVENTS` | Replay a supplied event list, in the format [`milkybar-events-1`](schemas/events-v1.schema.json), on a protocol with handlers. `--event-limit N` limits the dispatches, 10,000 by default. `--policy fifo-v1` also delivers what the handlers send, see [H8](SPEC.md#delivery-policies). `--tamper`, `--drop` and `--trace` are refused | New capability |
+| `milkybar run FILE` | Run the sole protocol, require selection if ambiguous. `--sessions N` plays N sessions after one setup, as in [Q2](SPEC.md#quota). | `run` |
+| `milkybar run FILE --events EVENTS` | Replay a supplied event list, in the format [`milkybar-events-1`](schemas/events-v1.schema.json), on a protocol with handlers. `--event-limit N` limits the dispatches, 10,000 by default. `--policy fifo-v1` also delivers what the handlers send, see [H8](SPEC.md#delivery-policies). `--sessions`, `--tamper`, `--drop` and `--trace` are refused | New capability |
 | `milkybar scan FILE` | Report one verdict per goal in the text, JSON and exit codes of today's `scan` | `scan` |
 | `milkybar audit FILE` | Show flow diagnostics and explicit releases | `lang audit` |
 | `milkybar inspect FILE --ir` | Display typed definitions and the protocol plan | `lang ir` |

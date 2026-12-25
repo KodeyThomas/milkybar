@@ -72,6 +72,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | deep | [milkybar-cli/tests/deep_types_cli.rs](../../crates/milkybar-cli/tests/deep_types_cli.rs), the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | builds | [milkybar-cli/tests/unified/builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs), a source and its build through the built command |
+| sessions | [milkybar-cli/tests/unified/sessions.rs](../../crates/milkybar-cli/tests/unified/sessions.rs), several sessions of a source and of its build through the built command |
 | reports | [milkybar-cli/tests/unified/diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), the built command with JSON, in a pipe and on a terminal |
 | roots | [milkybar-cli/tests/inline_protocols.rs](../../crates/milkybar-cli/tests/inline_protocols.rs), a converted protocol against its saved legacy tree and sessions, on the interpreter and on the VM |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
@@ -100,11 +101,11 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C14 | events `c14_simultaneous_events_run_in_the_order_of_the_input` | |
 | C15 | cli `c15_only_a_complete_enumeration_is_exhaustive` (both engines) | |
 | C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines), cli `c16_a_false_postcondition_reports_its_input_and_return` (both engines, with and without contracts) | |
-| C17 | state `c17_the_third_session_of_quota_gets_nothing`, cli `c17_quota_passes_its_test_and_its_property_for_every_input` | |
+| C17 | state `c17_the_third_session_of_quota_gets_nothing`, sessions `c17_a_run_of_three_sessions_refuses_the_third_request`, cli `c17_quota_passes_its_test_and_its_property_for_every_input` | |
 | C18 | counters `c18_a_module_function_reads_no_field_of_a_role` | |
 | C177 | cli `f3_every_value_of_a_small_array_runs_once_in_order`, cli `f3_an_input_type_runs_on_every_value_or_on_none`, cli `f3_structures_and_payloads_are_enumerated_on_both_engines`, cli `f3_a_type_with_too_many_cases_is_incomplete_and_never_sampled` (all on both engines) | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
-| C20 | helpers `c20_the_third_ticket_is_not_issued` | |
+| C20 | helpers `c20_the_third_ticket_is_not_issued`, sessions `c20_a_rejected_entry_keeps_the_last_committed_state` | |
 | C21 | helpers `c21_a_helper_without_the_permission_names_no_field` | |
 | C22 | helpers `c22_a_pure_helper_cannot_call_one_with_state_even_in_a_dead_branch` | |
 | C23 | helpers `c23_a_helper_has_the_permission_state_and_no_other` | |
@@ -261,7 +262,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C164 | traits `c164_a_name_finds_the_functions_that_its_module_may_use`, traits `c164_the_signature_and_the_type_of_an_implementation_are_checked` | |
 | C165 | traits `c165_only_its_module_sees_inside_an_opaque_type` | |
 
-C09 and C19 replace a delivery in process. `run --drop` withholds a delivery and `run --tamper` delivers another value of the same type, so neither can deliver C09's invalid byte `02`. C10, C17, C20 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
+C09 and C19 replace a delivery in process. `run --drop` withholds a delivery and `run --tamper` delivers another value of the same type, so neither can deliver C09's invalid byte `02`. C145 forges a message in one of its sessions in process, because `run --sessions` with `--tamper` changes it in every one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
 ## Waiting
 

@@ -356,6 +356,8 @@ pub struct Bundle {
     pub sources: SourceMap,
     /// The recorded goals in the words of `scan`.
     pub goals: Vec<String>,
+    /// What is unsafe in more than one session, as far as the manifest tells.
+    pub role_nonce: Option<RoleNonce>,
     backend: &'static Backend,
     roles: Vec<Role>,
     messages: Vec<Message>,
@@ -533,6 +535,63 @@ fn state_of_steps(role: &Json, state_len: usize) -> Result<Vec<Var>, String> {
             persistent: is_marked && flag(field, "persistent")?,
         })
     })
+}
+
+pub struct RoleNonce {
+    pub nonce: String,
+    pub role: String,
+    pub masked: String,
+}
+
+fn masking_role_nonce(nested: &Json) -> Result<Option<RoleNonce>, String> {
+    let threat = nested.get("threat")?;
+    let mut checked = Vec::new();
+    if *threat != Json::Null {
+        for count in threat.get("sessions")?.arr()? {
+            checked.push((text(count, "role")?, count.get("sessions")?.num()?));
+        }
+    }
+    for draw in nested.get("draws")?.arr()? {
+        let (role, nonce, ty) = (text(draw, "role")?, text(draw, "var")?, text(draw, "type")?);
+        let can_mask = ty == "Scalar" || draw.get("encoding").is_ok();
+        let listed = checked.iter().find(|(name, _)| *name == role);
+        let sessions = listed.or_else(|| checked.iter().max_by_key(|(_, count)| *count));
+        let is_checked = sessions.is_some_and(|(_, count)| *count > 1);
+        if *draw.get("step")? != Json::Null || !can_mask || is_checked {
+            continue;
+        }
+        let mut fields = Vec::new();
+        for declared in nested.get("roles")?.arr()? {
+            if text(declared, "name")? == role {
+                fields = declared.get("state")?.arr()?.iter().collect();
+            }
+        }
+        let field = |name: &str| {
+            let mut named = fields.iter();
+            named.find(|field| text(field, "var").is_ok_and(|var| var == name))
+        };
+        let kept = field(nonce).map(|field| text(field, "label")).transpose()?;
+        if kept.is_some_and(|label| label != "nonce") {
+            continue;
+        }
+        for message in nested.get("messages")?.arr()? {
+            let masked = text(message, "var")?;
+            let is_sent = message.get("channel")?.str()? == "wire"
+                && text(message, "from")? == role
+                && text(message, "type")? == ty;
+            let is_masked = |field| -> Result<bool, String> {
+                Ok(text(field, "label")? == "let" && flag(field, "secret")?)
+            };
+            if is_sent && field(masked).map_or(Ok(true), |field| is_masked(field))? {
+                return Ok(Some(RoleNonce {
+                    nonce: nonce.to_string(),
+                    role: role.to_string(),
+                    masked: masked.to_string(),
+                }));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn read_claims(nested: &Json) -> Result<Vec<Claim>, Invalid> {
@@ -745,6 +804,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         profile,
         sources,
         goals: Vec::new(),
+        role_nonce: None,
         backend: &NOGROUP,
         roles: Vec::new(),
         messages: Vec::new(),
@@ -778,6 +838,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
             match format {
                 FORMAT_OF_STEPS => {
                     bundle.goals = read_claims(&nested)?.iter().map(described).collect();
+                    bundle.role_nonce = masking_role_nonce(&nested)?;
                     bundle.add_protocol(&nested, &files)?;
                 }
                 EVENT_FORMAT_1 | EVENT_FORMAT_2 => bundle.add_events(&nested, &files)?,

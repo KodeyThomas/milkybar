@@ -49,8 +49,8 @@ None of these is evidence that a protocol is secure, and neither is a successful
 
 | Command | Limitation | Rules |
 |---|---|---|
-| `run` | Plays one session of a protocol with steps. Fields kept for [later sessions](SPEC.md#quota) are covered only by the compiler's own tests. | [R4](SPEC.md#protocols) |
-| `run --events` | Takes no `--tamper`, `--drop` or `--trace`. Change the event list instead. A `fifo-v1` run shows one order of delivery and no other. | [H8](SPEC.md#delivery-policies) |
+| `run --sessions` | Plays the sessions of a protocol with steps one after another and never overlapping. `--tamper` and `--drop` act on all of them, not on a chosen one. A build doesn't record what a nonce masks. It is refused if a nonce declared at role level might mask a value and was checked for one session only, even where the source runs. | [R4](SPEC.md#protocols) |
+| `run --events` | Takes no `--sessions`, `--tamper`, `--drop` or `--trace`. Change the event list instead. A `fifo-v1` run shows one order of delivery and no other. | [H8](SPEC.md#delivery-policies) |
 | `test`, every input of a property | Takes `bool`, integers, fields and `Bytes<N>`, and arrays, structures and `enum`s of what it takes, up to 65,536 words. `bytes`, `Checked<T>`, `Vec`, a `distinct` type and an `opaque struct` are unsupported. | [F3](SPEC.md#properties) |
 | `test --samples` | Takes the same types, except an `enum` with a payload | [F6](SPEC.md#reproducible-sampling) |
 | `check`, `test`, `run`, `build` | Contracts are not evaluated without `--contracts`, and are then reported as unchecked | [F2](SPEC.md#properties) |
@@ -169,6 +169,7 @@ A [timing probe](../../.github/workflows/tier-h.yml) on shared CI runners has re
 | Instances of generic types, functions and implementations | 4,096 | M14 |
 | Width of `Bytes<N>` | 65,536 | [X10](SPEC.md#byte-buffers) |
 | Session count of a role in a `threat` block | 8 | [J1](SPEC.md#declaring-a-threat-and-a-goal) |
+| Sessions of one `run --sessions` | 1,000 | [R4](SPEC.md#protocols) |
 
 `test --max-cases` and `run --event-limit` change two further defaults, 65,536 cases of a property and 10,000 dispatched events.
 

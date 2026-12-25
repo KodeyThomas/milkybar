@@ -54,6 +54,8 @@ pub fn render(stdout: &str, full_values: bool) -> String {
     for line in stdout.lines() {
         let row = if let Some(name) = line.strip_prefix("protocol ") {
             format!("{} {}", st.paint(DIM, "protocol"), st.paint(BOLD, name))
+        } else if let Some(number) = line.strip_prefix("session ") {
+            format!("\n{} {}", st.paint(DIM, "session"), st.paint(BOLD, number))
         } else if let Some(s) = send(line) {
             let value = match s.value.split_once("  (TAMPERED, sent ") {
                 Some((got, sent)) => format!(

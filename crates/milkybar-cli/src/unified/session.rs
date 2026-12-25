@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -11,7 +12,7 @@ use milkybar_lang::preview::{counter::is_increment, encodes_operand, failing_ope
 use milkybar_lang::value::Value;
 use milkybar_lang::{Diagnostic, SourceMap, Span, U256};
 use milkybar_lower::{Manifest, RejectTag, Sites, source_trap};
-use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
+use milkybar_proto::drive::{Abort, Host, Schedule, Session, Stop};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::plan::Direct;
 use milkybar_proto::{Backend, Channel, EntryKind, Ty, slots_len};
@@ -56,9 +57,12 @@ pub struct Runnable<'a> {
     pub sent: HashMap<usize, Span>,
 }
 
-/// What a run is asked to do besides an ordinary session.
-#[derive(Clone, Debug, Default)]
+pub const MAX_SESSIONS: usize = 1_000;
+
+/// What a run is asked to do.
+#[derive(Clone, Debug)]
 pub struct Request {
+    pub sessions: usize,
     pub seed: Option<[u8; 32]>,
     pub faults: Vec<Fault>,
     pub trace: bool,
@@ -137,9 +141,10 @@ pub enum Cause {
     Fault(String),
 }
 
+/// What one session did, or what was left of it when the run stopped.
 pub struct Run {
     pub transcript: String,
-    /// The gas of each entry that ran, in order.
+    /// The gas of each entry that ran, in order. The setup counts to the first session.
     pub gas: Vec<(String, u64)>,
     pub troubles: Vec<Cause>,
 }
@@ -371,16 +376,18 @@ pub fn call(
 }
 
 impl Runnable<'_> {
-    /// Runs a session, whose transcript shows the bindings of the roles of `traced`.
+    /// Runs the sessions one after another and gives each to `ended`. The transcripts show the
+    /// bindings of the roles of `traced`.
     pub fn run(
         &self,
         profile: &Profile,
-        seed: Option<[u8; 32]>,
+        request: &Request,
         faults: &Faults,
         traced: Option<&Direct>,
-    ) -> Run {
-        let mut stream = (seed.is_some() || !self.draw_lens.is_empty())
-            .then(|| Sha256CtrDrbg::new(crate::resolve_seed(seed)));
+        ended: &mut dyn FnMut(Run),
+    ) {
+        let mut stream = (request.seed.is_some() || !self.draw_lens.is_empty())
+            .then(|| Sha256CtrDrbg::new(crate::resolve_seed(request.seed)));
         let mut draws = |draw: usize| {
             let missing = || format!("draw {draw} is not declared");
             let len = *self.draw_lens.get(draw).ok_or_else(missing)?;
@@ -389,8 +396,9 @@ impl Runnable<'_> {
             Ok(slots)
         };
         let mut stopped = None;
-        let mut gas: Vec<(String, u64)> = Vec::new();
+        let spent = RefCell::new(Vec::<(String, u64)>::new());
         let mut execute = |symbol: &str, args: &[&[u8]]| {
+            let mut gas = spent.borrow_mut();
             if gas.last().is_none_or(|(last, _)| last != symbol) {
                 gas.push((symbol.to_string(), 0));
             }
@@ -405,19 +413,26 @@ impl Runnable<'_> {
         };
         let malformed = |message| Stop::Fault(format!("message {message} is malformed"));
         let wanted = |(_, tag): &(Box<Call>, RejectTag)| self.draw_sites.get(&tag.span).copied();
-        let deliver = &mut |message, sent: &[u8]| faults.deliver(message, sent);
-        let ran = (self.schedule).run(&mut execute, &malformed, &wanted, &mut draws, deliver);
-        match ran {
-            Ok(session) => Run {
-                transcript: self.transcript(&session, traced),
-                gas,
-                troubles: self.troubles(session),
-            },
-            Err(reason) => Run {
-                transcript: format!("protocol {}\n", self.protocol),
-                gas,
+        let mut host = Host {
+            exec: &mut execute,
+            malformed: &malformed,
+            wanted: &wanted,
+            draws: &mut draws,
+        };
+        let deliver = &mut |_, message, sent: &[u8]| faults.deliver(message, sent);
+        let ran = (self.schedule).each_session(request.sessions, &mut host, deliver, &mut |s| {
+            ended(Run {
+                transcript: self.transcript(&s, traced),
+                gas: spent.take(),
+                troubles: self.troubles(s),
+            });
+        });
+        if let Err(reason) = ran {
+            ended(Run {
+                transcript: String::new(),
+                gas: spent.take(),
                 troubles: vec![stopped.unwrap_or(Cause::Fault(reason))],
-            },
+            });
         }
     }
 
@@ -442,7 +457,7 @@ impl Runnable<'_> {
         traced: Option<&Direct>,
     ) -> String {
         let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let mut out = format!("protocol {}\n", self.protocol);
+        let mut out = String::new();
         let values = session.sent.iter().zip(&session.delivered);
         for (message, (sent, delivered)) in self.schedule.messages.iter().zip(values) {
             let Channel::Wire { step, .. } = &message.channel else {

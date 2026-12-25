@@ -99,7 +99,7 @@ protocol NoChallenge {
 | Command | What it's for |
 |---|---|
 | `milkybar check` | Find mistakes without running anything |
-| `milkybar run` | Play one session, honest or with a changed message |
+| `milkybar run` | Play one session or several, honest or with a changed message |
 | `milkybar scan` | Search for attacks on your goals |
 | `milkybar test` | Run tests and check properties |
 | `milkybar build` | Compile a program that runs without its source |
