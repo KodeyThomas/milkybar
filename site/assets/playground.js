@@ -304,14 +304,22 @@
     return add(list, ...rows.map(lane));
   }
 
-  function diagnostics(found) {
+  const inEditor = (path, file) => path === null || path === file;
+
+  function place({ path, line, from = 0, to = 0 }, file) {
+    if (!line) return null;
+    return inEditor(path, file) ? jump(line, from, to) : el('span', 'elsewhere', `${path}, line ${line}`);
+  }
+
+  function diagnostics(found, file) {
     if (!found.length) return null;
     const list = el('ul', 'diagnostics');
-    for (const { severity, code, message: text, line, from, to, related } of found) {
+    for (const entry of found) {
+      const { severity, code, message: text, related } = entry;
       const item = el('li', severity === 'error' ? 'is-error' : '');
-      const head = add(el('p', 'd-head'), el('strong', '', code ? `${severity} ${code}` : severity), line ? jump(line, from, to) : null);
+      const head = add(el('p', 'd-head'), el('strong', '', code ? `${severity} ${code}` : severity), place(entry, file));
       add(item, head, worded('p', 'd-text', text));
-      for (const note of related) add(item, add(el('p', 'd-note'), el('span', '', `${note.message}, `), jump(note.line, 0, 0)));
+      for (const note of related) add(item, add(el('p', 'd-note'), el('span', '', `${note.message}, `), place(note, file)));
       list.append(item);
     }
     return list;
@@ -464,13 +472,14 @@
     return parts;
   }
 
-  function tested(report, printed) {
-    const found = read.testsOf(printed);
+  function tested(report, printed, asked) {
+    const names = asked.source.length > BIG ? [] : read.testNamesOf(highlighter.tokenize(asked.source, 'milkybar'));
+    const found = read.testsOf(printed, names);
     const parts = [];
     if (found.tests.length) {
       const list = el('ul', 'tests');
       for (const { ok, name, detail } of found.tests) {
-        add(list, add(el('li', ok ? '' : 'is-failed'), el('strong', '', ok ? 'ok' : 'FAIL'), el('span', 't-name', name), el('span', 't-detail', detail)));
+        add(list, add(el('li', ok ? '' : 'is-failed'), el('strong', '', ok ? 'ok' : 'FAIL'), el('span', 't-name', name), detail ? el('span', 't-detail', detail) : null));
       }
       parts.push(list);
     }
@@ -491,7 +500,7 @@
     const printed = `${text.stdout}\n${text.stderr}`;
     const found = exited ? read.diagnosticsOf(report.records, text.stderr) : [];
     const marked = found
-      .filter(({ line }) => line)
+      .filter(({ line, path }) => line && inEditor(path, asked.file))
       .map((entry) => {
         entry.from = entry.start === null ? 0 : read.charOffset(asked.source, entry.start);
         entry.to = entry.end === null ? 0 : read.charOffset(asked.source, entry.end);
@@ -511,10 +520,10 @@
 
     const parts = [head];
     if (exited) {
-      const body = { scan: scanned, run: ran, test: tested, check: checked }[asked.command](report, printed);
+      const body = { scan: scanned, run: ran, test: tested, check: checked }[asked.command](report, printed, asked);
       const every = read.stagesOf(report.records);
       const steps = asked.command === 'check' ? every : every.filter(({ status: state }) => state !== 'passed');
-      parts.push(asked.command === 'scan' ? null : stages(steps), diagnostics(found), ...body, asked.command === 'scan' ? null : left(printed, asked));
+      parts.push(asked.command === 'scan' ? null : stages(steps), diagnostics(found, asked.file), ...body, asked.command === 'scan' ? null : left(printed, asked));
     }
     const plain = add(el('details', 'plain'), el('summary', '', 'Everything the tool printed'));
     const output = el('pre', 'scrolls');

@@ -1,7 +1,7 @@
 (() => {
   const SEND = /^\s*\[(.+?)\] (\S+) -> (\S+) send (.+?): (\S+|NOT SENT)(?:\s+\((\w+), sent (\S+)\))?\s*$/;
   const VERIFY = /^\s*verify(?: (.+?))?: (PASS|FAIL|NOT RUN)\s*$/;
-  const TESTED = /^(ok:|FAIL) (.+?) \((.*)\)\s*$/;
+  const TESTED = /^(ok:|FAIL) (.*)$/s;
   const GOAL = /^ {2}line (\d+): (.*?) {2}(HOLDS|VIOLATED|UNKNOWN|VACUOUS|UNSUPPORTED)\s*$/;
   const TRACE = /^\s+session (\d+) \[(.+?)\] (\S+) -> (\S+): (\S+?)( \(reveal\))? {2}<(.*)>\s*$/;
   const UNCHECKED = /^unchecked: (goal|property|contract of) (.+?)\s*$/;
@@ -46,7 +46,8 @@
         column: site ? Number(site.column) : null,
         start: site ? Number(site.start) : null,
         end: site ? Number(site.end) : null,
-        related: Array.isArray(related) ? related.map((note) => ({ message: String(note.message), line: Number(note.line) })) : [],
+        path: site && site.path != null ? String(site.path) : null,
+        related: Array.isArray(related) ? related.map((note) => ({ message: String(note.message), line: Number(note.line), path: note.path == null ? null : String(note.path) })) : [],
       }));
     if (found.length) return found;
     const lines = linesOf(printed);
@@ -62,6 +63,7 @@
         column: where ? Number(where[3]) : null,
         start: null,
         end: null,
+        path: where ? where[1] : null,
         related: [],
       });
     });
@@ -117,13 +119,36 @@
     return { protocol, messages, verifies };
   }
 
-  function testsOf(printed) {
+  /** The names of the tests and properties of a file, longest first. `tokens` come from the highlighter. */
+  function testNamesOf(tokens) {
+    const words = tokens.filter(({ kind }) => kind !== 'space' && kind !== 'comment');
+    const names = new Set();
+    words.forEach(({ kind, text }, at) => {
+      const next = words[at + 1];
+      if (kind !== 'keyword' || !next) return;
+      if (text === 'test' && next.kind === 'string' && !next.text.includes('\\')) names.add(next.text.slice(1, -1));
+      if (text === 'property' && /^[A-Za-z_]\w*$/.test(next.text)) names.add(next.text);
+    });
+    return [...names].sort((a, b) => b.length - a.length);
+  }
+
+  /**
+   * The lines of `test`. A name may hold ` (`, so a line is cut after a name of the file, or
+   * before the gas of a passed test. A line that fits neither is kept whole, without a detail.
+   */
+  function testsOf(printed, names = []) {
     const tests = [];
     let summary = '';
     for (const line of linesOf(printed)) {
-      const tested = line.match(TESTED);
-      if (tested) tests.push({ ok: tested[1] === 'ok:', name: tested[2], detail: tested[3] });
+      const [, word, rest] = line.match(TESTED) ?? [];
       if (line.startsWith('summary: ')) summary = line.slice(9).trim();
+      if (!word) continue;
+      const said = rest.trimEnd();
+      const ok = word === 'ok:';
+      const known = said.endsWith(')') ? names.find((name) => said.startsWith(`${name} (`)) : undefined;
+      const gas = ok ? said.search(/ \(gas \d+\)$/) : -1;
+      const cut = known !== undefined ? known.length : gas;
+      tests.push(cut > 0 ? { ok, name: said.slice(0, cut), detail: said.slice(cut + 2, -1) } : { ok, name: said, detail: '' });
     }
     return { tests, summary };
   }
@@ -143,7 +168,10 @@
     };
   }
 
-  /** The goals of a scan from its text, with the values that only the records have. */
+  /**
+   * The goals of a scan from its text, with the values that only the records have. Text and
+   * records list the goals in one order. A pair that differs in line or verdict gets no values.
+   */
   function scanOf(printed, records) {
     const header = { protocol: '', model: '', threat: '', notes: [] };
     const goals = [];
@@ -166,9 +194,11 @@
         else goal.lines.push(line.trim());
       }
     }
-    for (const record of records) {
-      const mine = goals.find((entry) => record && entry.line === record.line && entry.verdict === record.verdict);
-      if (!mine) continue;
+    const answers = records.filter((record) => record && typeof record.verdict === 'string');
+    if (answers.length !== goals.length) return { ...header, goals };
+    for (const [index, record] of answers.entries()) {
+      const mine = goals[index];
+      if (mine.line !== record.line || mine.verdict !== record.verdict) continue;
       if (typeof record.assumption === 'string') {
         mine.assumption = record.assumption;
         const tail = `; ${record.assumption}`;
@@ -194,5 +224,5 @@
     return { ...header, goals };
   }
 
-  globalThis.milkybarAnswer = { messagesOf, charOffset, diagnosticsOf, stagesOf, summaryOf, uncheckedOf, runOf, testsOf, scanOf };
+  globalThis.milkybarAnswer = { messagesOf, testNamesOf, charOffset, diagnosticsOf, stagesOf, summaryOf, uncheckedOf, runOf, testsOf, scanOf };
 })();
