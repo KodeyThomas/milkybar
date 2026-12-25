@@ -6,18 +6,17 @@ use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::runtime::Fault;
 use milkybar_host::build::Bundle;
-use milkybar_host::build::sidecar::{Halt, execute};
+use milkybar_host::build::sidecar::{Halt, execute, stop_reason, stopped_at};
 use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{counter::is_increment, encodes_operand, failing_operation};
 use milkybar_lang::{Diagnostic, SourceMap, Span};
-use milkybar_lower::{Manifest, RejectTag, Sites, source_trap};
+use milkybar_lower::{Manifest, RejectTag, Sites};
 use milkybar_proto::drive::{Abort, Host, Schedule, Session, Stop};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::plan::Direct;
 use milkybar_proto::{Backend, Channel, EntryKind, Ty, slots_len};
-use milkybar_vm::outcome::TrapKind;
 use milkybar_vm::{Outcome, Profile};
 use rand_core::RngCore;
 
@@ -185,33 +184,12 @@ pub fn own_rejections(manifest: &Manifest) -> impl Iterator<Item = &RejectTag> {
 }
 
 pub fn describe_stop(what: &str, outcome: &Outcome, profile: &Profile) -> (Status, String) {
-    let name = profile.name.as_str();
-    let limit = |reached: &str, limit: u64, unit: &str| {
-        let message =
-            format!("{what} {reached}: the `{name}` profile allows at most {limit} {unit}");
-        (Status::Limited, message)
+    let status = if outcome.is_exhaustion() {
+        Status::Limited
+    } else {
+        Status::Failed
     };
-    match outcome {
-        Outcome::OutOfGas { .. } => limit("ran out of gas", profile.gas_limit, "gas"),
-        Outcome::Trap { kind, .. } => match kind {
-            TrapKind::CallDepth => {
-                limit("nested its calls too deeply", profile.call_depth, "frames")
-            }
-            TrapKind::MemoryLimit => limit("ran out of memory", profile.memory_bytes, "bytes"),
-            TrapKind::StackOverflow => limit(
-                "overflowed its stack",
-                profile.stack_words_per_frame,
-                "words per frame",
-            ),
-            TrapKind::User(reason) => {
-                let cause = source_trap(*reason);
-                let cause = cause.map_or_else(|| kind.to_string(), |c| c.name().to_string());
-                (Status::Failed, format!("{what} trapped: {cause}"))
-            }
-            _ => (Status::Failed, format!("{what} trapped: {kind}")),
-        },
-        other => (Status::Failed, format!("{what} stopped: {other}")),
-    }
+    (status, format!("{what} {}", stop_reason(outcome, profile)))
 }
 
 impl Cause {
@@ -321,11 +299,7 @@ impl Cause {
                 if !entry.has_sites {
                     return Finding::unplaced(status, code, message);
                 }
-                let trapped = match outcome {
-                    Outcome::Trap { pc, .. } => entry.code.span_at(*pc),
-                    _ => None,
-                };
-                let at = trapped.or_else(|| entry.declared());
+                let at = stopped_at(entry.code, &entry.manifest.symbol, outcome);
                 let finding = Finding::placed_if(status, code, message, at);
                 if has_open_calls(outcome) {
                     entry.traced(finding, call, profile)

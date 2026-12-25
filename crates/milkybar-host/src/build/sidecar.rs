@@ -4,7 +4,10 @@ use std::sync::Arc;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Span, Type};
-use milkybar_lower::{EntryShape, LoweredFunction, Manifest, RejectTag, Sites, SourcePos};
+use milkybar_lower::{
+    EntryShape, LoweredFunction, Manifest, RejectTag, Sites, SourcePos, source_trap,
+};
+use milkybar_vm::outcome::TrapKind;
 use milkybar_vm::{Outcome, Profile, RejectReason, U256, VerifiedArtifact};
 
 use super::{Invalid, unsupported};
@@ -455,6 +458,44 @@ pub fn execute(
         }
         outcome => Err(Halt::Stopped { args, outcome }),
     }
+}
+
+/// Why an entry trapped or which limit it reached, as the end of a sentence about it.
+pub fn stop_reason(outcome: &Outcome, profile: &Profile) -> String {
+    let name = profile.name.as_str();
+    let limit = |reached: &str, limit: u64, unit: &str| {
+        format!("{reached}: the `{name}` profile allows at most {limit} {unit}")
+    };
+    match outcome {
+        Outcome::OutOfGas { .. } => limit("ran out of gas", profile.gas_limit, "gas"),
+        Outcome::Trap { kind, .. } => match kind {
+            TrapKind::CallDepth => {
+                limit("nested its calls too deeply", profile.call_depth, "frames")
+            }
+            TrapKind::MemoryLimit => limit("ran out of memory", profile.memory_bytes, "bytes"),
+            TrapKind::StackOverflow => limit(
+                "overflowed its stack",
+                profile.stack_words_per_frame,
+                "words per frame",
+            ),
+            TrapKind::User(reason) => {
+                let cause = source_trap(*reason);
+                let cause = cause.map_or_else(|| kind.to_string(), |c| c.name().to_string());
+                format!("trapped: {cause}")
+            }
+            _ => format!("trapped: {kind}"),
+        },
+        other => format!("stopped: {other}"),
+    }
+}
+
+/// The operation at which an entry trapped, or else the declaration of the entry.
+pub fn stopped_at(code: Sites<'_>, symbol: &str, outcome: &Outcome) -> Option<Span> {
+    let trapped = match outcome {
+        Outcome::Trap { pc, .. } => code.span_at(*pc),
+        _ => None,
+    };
+    trapped.or_else(|| code.function(symbol).map(|f| f.span))
 }
 
 fn read_blame(json: &Json, sites: &[Span]) -> Result<Option<Blame>, String> {
