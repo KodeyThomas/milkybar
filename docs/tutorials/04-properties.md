@@ -120,3 +120,60 @@ summary: 0 test(s) passed, 0 failed; 1 of 1 property(s) sampled by uniform-v1 wi
 ```
 
 This says `sampled`, not `exhaustive`, because most inputs never ran. To repeat a run, pass its seed with `--seed`.
+
+## Check the laws of a type
+
+A type that you add with `+` should not care about the order. `std/testing/laws.mb` states this law and others, so you only write the property. Save this as `money.mb`:
+
+```milkybar money.mb
+import "std/algebra.mb" as algebra;
+import "std/testing/laws.mb" as laws;
+
+struct Money { euros: u16, cents: u8 }
+
+impl algebra::Additive for Money {
+    fn zero() -> Self { return Money { euros: 0, cents: 0 }; }
+    fn add(a: Self, b: Self) -> Self {
+        let cents = a.cents + b.cents;
+        return Money { euros: a.euros + a.euros + cents as u16 / 100, cents: cents % 100 };
+    }
+}
+
+fn money(cents: u8) -> Money {
+    return Money { euros: cents as u16 / 100, cents: cents % 100 };
+}
+
+property order_does_not_matter(a: u8, b: u8) {
+    assert laws::add_is_commutative(money(a), money(b));
+}
+```
+
+`add_is_commutative(a, b)` is true if `a + b == b + a`. It is false for nothing and one euro:
+
+```console fails
+$ milkybar test money.mb
+FAIL order_does_not_matter (for a = 0, b = 100, the assertion is false; 100 of 65536 case(s) completed)
+error[V0002]: property `order_does_not_matter` failed: for a = 0, b = 100, the assertion is false; 100 of 65536 case(s) completed
+  --> money.mb:19:5
+   |
+19 |     assert laws::add_is_commutative(money(a), money(b));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `order_does_not_matter` is declared here (money.mb:18:10)
+property failed
+summary: 0 test(s) passed, 0 failed; 0 of 1 property(s) exhaustive
+```
+
+`add` takes the euros of `a` twice. Correct it:
+
+```diff money.mb
+-        return Money { euros: a.euros + a.euros + cents as u16 / 100, cents: cents % 100 };
++        return Money { euros: a.euros + b.euros + cents as u16 / 100, cents: cents % 100 };
+```
+
+```console
+$ milkybar test money.mb
+ok: order_does_not_matter (all 65536 case(s) of `a: u8, b: u8`)
+summary: 0 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive
+```
+
+The law held for every two amounts up to 2.55 euros. That is what ran. It is not a proof for larger amounts. The [library reference](../single-language/14b-library-reference.md#laws-for-your-own-types) lists the other laws.

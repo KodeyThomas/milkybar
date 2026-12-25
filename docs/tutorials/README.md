@@ -7,7 +7,7 @@ Write [Milkybar](../single-language/SPEC.md) programs, one small step at a time.
 | [1 · Write a first program](01-first-program.md) | Use one rule in a test and in a protocol, then break it |
 | [2 · Share code between files](02-modules.md) | Import your own module and one from the standard library |
 | [3 · Send structured messages](03-messages.md) | Send integers, arrays and structures, and read their bytes |
-| [4 · Check every input](04-properties.md) | Find an overflow that a test misses |
+| [4 · Check every input](04-properties.md) | Find an overflow that a test misses, and check the laws of your own type |
 | [5 · Protect a secret](05-secrets.md) | Compare a secret without leaking it, and list what you release |
 | [6 · Build a program](06-builds.md) | Run a protocol without its source, and keep a good build when the next one fails |
 

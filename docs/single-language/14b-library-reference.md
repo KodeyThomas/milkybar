@@ -489,7 +489,7 @@ property order_does_not_matter(a: u8, b: u8) {
 - **Opaque types.** A property can't sample one. Build it from sampled parts.
 - **Secrets.** A law takes a secret where the operations of the type do, except those that join two conditions: `equal_is_transitive`, `zero_is_neutral`, `neg_is_inverse`, `one_is_neutral`, `mul_distributes`, `zero_absorbs`, the two about `inverse`, `encoding_returns` and `decoding_is_canonical`. The answer is secret if an argument is.
 
-A passing law is a test result, `exhaustive` or `sampled` as the [report](SPEC.md#reproducible-sampling) says. It is never a proof, and `scan` doesn't read it.
+A passing law is a test result, `exhaustive` or `sampled` as the [report](SPEC.md#reproducible-sampling) says. It is never a proof, and `scan` doesn't read it. [Check every input](../tutorials/04-properties.md#check-the-laws-of-a-type) finds a mistake with one.
 
 ## Hashes
 
