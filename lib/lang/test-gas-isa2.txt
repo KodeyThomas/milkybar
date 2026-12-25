@@ -87,6 +87,26 @@ lib/lang/sha256.mb: sha256: HMAC-SHA-256 32-byte key: 478351
 lib/lang/sha512.mb: sha512: FIPS 180-4 examples: 443407
 lib/lang/sha512.mb: sha512: padding boundaries: 372431
 lib/lang/sha512.mb: sha512: streaming pieces match one-shot: 999043
+lib/lang/state/counter.mb: a sender counts up to the highest value and stops: 1198
+lib/lang/state/counter.mb: a repeated or older value is refused: 1221
+lib/lang/state/counter.mb: the following value and a later one are accepted: 1318
+lib/lang/state/counter.mb: nothing follows the highest value: 1275
+lib/lang/state/counter.mb: each function on 8 bits: 1399
+lib/lang/state/counter.mb: each function on 512 bits: 11355
+lib/lang/state/quota.mb: a quota is used up and then refuses: 1269
+lib/lang/state/quota.mb: an amount above what is left takes nothing: 1218
+lib/lang/state/quota.mb: nothing can always be taken within the limit: 1263
+lib/lang/state/quota.mb: a limit lowered below the use refuses everything: 1114
+lib/lang/state/quota.mb: the largest amounts do not wrap: 2041
+lib/lang/state/quota.mb: a quota of 8 bits: 848
+lib/lang/state/quota.mb: a quota of 512 bits: 17460
+lib/lang/state/window.mb: the lowest value is accepted once: 10588
+lib/lang/state/window.mb: values inside the window come in any order: 18854
+lib/lang/state/window.mb: the oldest place of the window and the one before it: 13575
+lib/lang/state/window.mb: a shift of W - 1 keeps the last value and a shift of W drops it: 18335
+lib/lang/state/window.mb: a refused value leaves the window as it was: 10032
+lib/lang/state/window.mb: the highest value does not wrap: 14913
+lib/lang/state/window.mb: a window of 4096 places: 38084
 lib/lang/x25519.mb: x25519: RFC 7748 section 5.2: 420166
 lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Alice's public key: 415597
 lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Bob's public key: 415597

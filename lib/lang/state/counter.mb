@@ -1,0 +1,55 @@
+pub fn next<const B: usize>(last: UInt<B>) -> Option<UInt<B>> {
+    let advanced = checked_add(last, 1);
+    if !advanced.ok {
+        return Option::None;
+    }
+    return Option::Some(advanced.v);
+}
+
+pub fn accept<const B: usize>(last: UInt<B>, value: UInt<B>) -> Option<UInt<B>> {
+    if value <= last {
+        return Option::None;
+    }
+    return Option::Some(value);
+}
+
+const LAST: u64 = 0xffffffffffffffffu64;
+
+test "a sender counts up to the highest value and stops" {
+    assert next(0u64) == Option::Some(1);
+    assert next(LAST - 1) == Option::Some(LAST);
+    assert next(LAST) == Option::None;
+}
+
+test "a repeated or older value is refused" {
+    assert accept(0u64, 0) == Option::None;
+    assert accept(7u64, 7) == Option::None;
+    assert accept(7u64, 6) == Option::None;
+    assert accept(7u64, 0) == Option::None;
+}
+
+test "the following value and a later one are accepted" {
+    assert accept(0u64, 1) == Option::Some(1);
+    assert accept(7u64, 8) == Option::Some(8);
+    assert accept(7u64, 1000) == Option::Some(1000);
+    assert accept(0u64, LAST) == Option::Some(LAST);
+}
+
+test "nothing follows the highest value" {
+    assert accept(LAST - 1, LAST) == Option::Some(LAST);
+    assert accept(LAST, LAST) == Option::None;
+    assert accept(LAST, 0) == Option::None;
+    assert accept(LAST, 1) == Option::None;
+}
+
+test "each function on 8 bits" {
+    assert next(254u8) == Option::Some(255) && next(255u8) == Option::None;
+    assert accept(254u8, 255) == Option::Some(255) && accept(255u8, 0) == Option::None;
+}
+
+test "each function on 512 bits" {
+    let low: UInt<512> = 1;
+    let last = (low << 511) | ((low << 511) - 1);
+    assert next(last - 1) == Option::Some(last) && next(last) == Option::None;
+    assert accept(last - 1, last) == Option::Some(last) && accept(last, low) == Option::None;
+}

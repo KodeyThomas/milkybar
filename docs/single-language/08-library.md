@@ -31,6 +31,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 | `std/binary.mb` | `Binary<F>` | [M24](SPEC.md#binary-fields) | Quotient rings and binary fields (A12) |
 | `std/curve.mb` | `Curve`, `Coordinates<T>`, `Point<C>` | [M19](SPEC.md#groups-and-curves) | Groups and pairings (A13) |
 | `std/groups/ristretto255.mb`, `std/groups/secp256k1.mb` | The catalog types behind the legacy `group` clause | [M21](SPEC.md#legacy-group-declarations) | Groups and pairings (A13) |
+| `std/state/counter.mb`, `quota.mb`, `window.mb` | The next value of a counter, a quota or a replay window that a role keeps | [R4](SPEC.md#protocols), [V1](SPEC.md#execution) | Phase 2 ([2K8](13b-standard-library.md#work-items)) |
 
 The group modules wrap the existing [Ristretto255](../../lib/lang/ristretto255.mb) and [secp256k1](../../lib/lang/secp256k1.mb) code. Existing paths keep their exports. A curve or pairing with real parameters is an ordinary module that implements these interfaces.
 

@@ -930,6 +930,36 @@ pub fn sha512_final(s: Sha512State) -> [u8; 64];
 pub fn sha512_msg(msg: bytes) -> [u8; 64];
 ```
 
+## `std/state/counter.mb`
+
+Public, [source](../../lib/lang/state/counter.mb)
+
+```milkybar
+pub fn next<const B: usize>(last: UInt<B>) -> Option<UInt<B>>;
+pub fn accept<const B: usize>(last: UInt<B>, value: UInt<B>) -> Option<UInt<B>>;
+```
+
+## `std/state/quota.mb`
+
+Public, [source](../../lib/lang/state/quota.mb)
+
+```milkybar
+pub fn take<const B: usize>(used: UInt<B>, amount: UInt<B>, limit: UInt<B>) -> Option<UInt<B>>;
+```
+
+## `std/state/window.mb`
+
+Public, [source](../../lib/lang/state/window.mb)
+
+```milkybar
+pub enum ReplayError { Repeated, TooOld }
+
+pub opaque struct Window<const W: usize>;
+
+pub fn empty<const W: usize>() -> Window<W>;
+pub fn accept<const W: usize>(window: Window<W>, value: u64) -> Result<Window<W>, ReplayError>;
+```
+
 ## `std/x25519.mb`
 
 Advanced, [source](../../lib/lang/x25519.mb)

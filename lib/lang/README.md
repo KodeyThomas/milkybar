@@ -232,6 +232,27 @@ The cost grows with N times the size of an element. `length`, and with it `last`
 
 Each function branches on its first argument, so a secret one needs a release first. `fallback`, `second` and `error` may be secret, and make the result secret. Both arguments are evaluated, whichever is returned. The cost grows linearly with the size of `T` and `E`. With 4 and 256 bytes in `T` and two in `E`, `is_some`, `is_none`, `is_ok`, `is_err` and `err` take about 260 to 410 and 8,300 to 8,500 gas, `ok_or` of `None` and `ok` of an error about 850 and 45,000, and the others about 510 to 570 and 23,000 to 28,000. With 256 bytes in both, `ok_or` is the dearest with about 75,000. Large values that the caller still holds add to this. On the default profile `unwrap_or` and `or` take an array of about 500 bytes and the others one of about 1,000. A larger one is a compile error (V0004). [`examples/unified/booking.mb`](../../examples/unified/booking.mb) imports both modules.
 
+**Persistent state.** `state/counter.mb`, `state/quota.mb` and `state/window.mb` compute the next value of a `state` field that the role keeps. None of them traps.
+
+| Function | Result |
+|---|---|
+| `counter::next(last: UInt<B>) -> Option<UInt<B>>` | `last + 1`, `None` at the highest value |
+| `counter::accept(last: UInt<B>, value: UInt<B>) -> Option<UInt<B>>` | `value` if `value > last`, otherwise `None` |
+| `quota::take(used: UInt<B>, amount: UInt<B>, limit: UInt<B>) -> Option<UInt<B>>` | `used + amount`, `None` if that is above `limit`. The sum is exact, so it never wraps. |
+| `window::empty() -> Window<W>` | A window that has accepted nothing. The expected type gives W. |
+| `window::accept(window: Window<W>, value: u64) -> Result<Window<W>, ReplayError>` | The window with `value` accepted. `TooOld` if `value + W` is at most the highest accepted number, `Repeated` if it was accepted before. |
+
+W is the width of an unsigned integer, so 8, 16, 32, 64, 128 or a multiple of 256, up to 4,096 on the default profile. Any other value is a compile error. No parameter takes a secret, because each function branches on all of them. `Window<W>` is opaque and has no `Codec`, so no message can hold it. Gas for one call:
+
+| Function | B = 8 or W = 64 | B = 512 or W = 4,096 |
+|---|---:|---:|
+| `counter::next` | 303 | 1,626 |
+| `counter::accept` | 237 | 1,020 |
+| `quota::take` | 343 | 4,291 |
+| `window::accept`, newest | 427 | 4,400 |
+| `window::accept`, inside | 586 | 13,959 |
+| `window::accept`, too old | 442 | 1,876 |
+
 How a failure is reported depends on the module. Most fallible operations outside `unified/` return a struct with an `ok` flag, verification and comparison functions return `bool`, `chacha20_poly1305::dec` and `mb_sealed::open` return empty bytes, and the unified modules return `Option` or `Result`. The `mbs_` adapters return fixed arrays and drop `ok`. Each file has standalone self-tests, which `milkybar test lib/lang/sha256.mb` runs on the VM. On the reference interpreter (`--interpreter`) some tests of the curve, signature and `prims.mb` files need [more than its default fuel](../../docs/single-language/12a-known-limitations.md#interpreter-budget). CI runs these two with higher ceilings:
 
 ```sh

@@ -1,0 +1,78 @@
+import "../result.mb" as result;
+
+pub enum ReplayError { Repeated, TooOld }
+
+pub opaque struct Window<const W: usize> { highest: u64, seen: UInt<W> }
+
+pub fn empty<const W: usize>() -> Window<W> {
+    return Window { highest: 0, seen: 0 };
+}
+
+pub fn accept<const W: usize>(window: Window<W>, value: u64) -> Result<Window<W>, ReplayError> {
+    if value > window.highest {
+        let moved = window.seen << (value - window.highest);
+        return Result::Ok(Window { highest: value, seen: moved | 1 });
+    }
+    let age = window.highest - value;
+    if age >= W {
+        return Result::Err(ReplayError::TooOld);
+    }
+    let place = (1 as UInt<W>) << age;
+    if window.seen & place != 0 {
+        return Result::Err(ReplayError::Repeated);
+    }
+    return Result::Ok(Window { highest: window.highest, seen: window.seen | place });
+}
+
+const LAST: u64 = 0xffffffffffffffffu64;
+
+const TAKEN: Option<ReplayError> = Option::None;
+
+const REPEATED: Option<ReplayError> = Option::Some(ReplayError::Repeated);
+
+const TOO_OLD: Option<ReplayError> = Option::Some(ReplayError::TooOld);
+
+fn answers<const W: usize, const N: usize>(values: [u64; N]) -> [Option<ReplayError>; N] {
+    let mut window: Window<W> = empty();
+    let mut errors = [TAKEN; N];
+    for i in 0..N {
+        let moved = accept(window, values[i]);
+        errors[i] = result::err(moved);
+        window = result::unwrap_or(moved, window);
+    }
+    return errors;
+}
+
+test "the lowest value is accepted once" {
+    assert answers::<8, 2>([0, 0]) == [TAKEN, REPEATED];
+    assert answers::<8, 4>([3, 0, 0, 3]) == [TAKEN, TAKEN, REPEATED, REPEATED];
+}
+
+test "values inside the window come in any order" {
+    assert answers::<8, 6>([5, 2, 7, 3, 0, 1]) == [TAKEN; 6];
+    assert answers::<8, 5>([5, 2, 7, 2, 5]) == [TAKEN, TAKEN, TAKEN, REPEATED, REPEATED];
+}
+
+test "the oldest place of the window and the one before it" {
+    assert answers::<8, 4>([10, 3, 2, 3]) == [TAKEN, TAKEN, TOO_OLD, REPEATED];
+    assert answers::<64, 4>([100, 37, 36, 37]) == [TAKEN, TAKEN, TOO_OLD, REPEATED];
+}
+
+test "a shift of W - 1 keeps the last value and a shift of W drops it" {
+    assert answers::<8, 3>([5, 12, 5]) == [TAKEN, TAKEN, REPEATED];
+    assert answers::<8, 4>([5, 13, 5, 6]) == [TAKEN, TAKEN, TOO_OLD, TAKEN];
+    assert answers::<8, 4>([5, 14, 7, 6]) == [TAKEN, TAKEN, TAKEN, TOO_OLD];
+}
+
+test "a refused value leaves the window as it was" {
+    assert answers::<8, 6>([20, 1, 20, 13, 1, 13]) == [TAKEN, TOO_OLD, REPEATED, TAKEN, TOO_OLD, REPEATED];
+}
+
+test "the highest value does not wrap" {
+    assert answers::<8, 5>([1, LAST, LAST, 0, 1]) == [TAKEN, TAKEN, REPEATED, TOO_OLD, TOO_OLD];
+    assert answers::<8, 4>([LAST - 1, LAST, LAST - 7, LAST - 8]) == [TAKEN, TAKEN, TAKEN, TOO_OLD];
+}
+
+test "a window of 4096 places" {
+    assert answers::<4096, 5>([5000, 905, 904, 905, 9096]) == [TAKEN, TAKEN, TOO_OLD, REPEATED, TAKEN];
+}

@@ -44,4 +44,7 @@ std/ristretto255.mb               ristretto255.mb                   advanced
 std/secp256k1.mb                  secp256k1.mb                      advanced
 std/sha256.mb                     sha256.mb                         advanced
 std/sha512.mb                     sha512.mb                         advanced
+std/state/counter.mb              state/counter.mb                  public
+std/state/quota.mb                state/quota.mb                    public
+std/state/window.mb               state/window.mb                   public
 std/x25519.mb                     x25519.mb                         advanced

@@ -32,6 +32,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Test, replace or convert an `Option` or a `Result` | `std/option.mb`, `std/result.mb` | [Options and results](#options-and-results) |
 | Convert `bytes`, or read a record from them | `std/bytes.mb` | [Bytes and records](#bytes-and-records) |
 | Prove that an entry is in a list, given one hash of the whole list | `std/merkle.mb` | [Merkle trees](#merkle-trees) |
+| Count, limit or refuse repeats in a `state` field | `std/state/…` | [Persistent state](#persistent-state) |
 | Hash | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Authenticate, derive keys or encrypt | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
 | Agree on a key | `std/x25519.mb`, `std/dhkem_x25519_hkdf_sha256.mb`, `std/ecdh_secp256k1.mb` | [Key agreement](#key-agreement) |
@@ -45,7 +46,7 @@ Being able to import a module doesn't make it a supported interface. Each one ha
 
 | Class | Modules | What to expect |
 |---|---|---|
-| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `result` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, helpers for collections, options, results and bytes, and Merkle trees |
+| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `result`, `state/counter`, `state/quota`, `state/window` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, helpers for collections, options, results and bytes, and Merkle trees |
 | Advanced, schemes | `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). Their names and [errors](#check-how-it-fails) differ from scheme to scheme until [2K6](13b-standard-library.md#work-items) settles them. |
 | Advanced, arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You have to get encodings, subgroup checks and variable-time functions right yourself. |
 | Internal | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs |
@@ -149,6 +150,7 @@ There isn't one error convention. Look up the operation.
 | `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | `Result<T, CapacityError>` | `vec::append` | `match` on it. Nothing was added on `Full`. |
 | `Option<T>` | `merkle::prove`, inverses, curve points, codecs, `decode_bytes`, `to_array`, `decode_be`, `decode_le`, `Polynomial::degree`, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
+| `Option<T>` or `Result<T, ReplayError>` | `counter::next`, `counter::accept`, `quota::take`, `window::accept` | Assert that there is a value before you `set` the field. |
 | `Result<T, ReadError>` | The readers and `finish` of `std/bytes.mb` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | A structure with `ok: bool` | Signatures, ECDH, DHKEM, low-level arithmetic | Test `ok` before you read any other field. |
 | `bool` | `merkle::verify`, `…_verify` and `…_eq` functions | `false` doesn't say what was wrong. Assert it if the entry must reject. |
@@ -382,6 +384,54 @@ test "a name is read to its end" {
 
 The conversions accept a secret and have no branch on it. The readers need a public buffer, because their errors depend on its content. For a secret one, slice it at public offsets and use `fixed`. The [library README](../../lib/lang/README.md) has each signature and its cost, and [parcel.mb](../../examples/unified/parcel.mb) reads a complete record.
 
+## Persistent state
+
+A module can't own a `state` field. The role keeps it, and these pure functions compute its next value or refuse:
+
+| Function | Result |
+|---|---|
+| `counter::next(last)` | `last + 1`, or `None` at the highest value |
+| `counter::accept(last, value)` | `value` if it is greater than `last`, otherwise `None` |
+| `quota::take(used, amount, limit)` | `used + amount` if it is at most `limit`, otherwise `None` |
+| `window::empty()` | A `Window<W>` that has accepted nothing |
+| `window::accept(window, value)` | The window with `value` in it, `Err(Repeated)`, or `Err(TooOld)` if `value` is W or more below the highest one |
+
+A counter and a quota have any unsigned width. With `last` at 0, the first number that `counter::accept` takes is 1. A window takes numbers of type `u64` from 0 on, in any order. W is the width of an unsigned integer, so 8, 16, 32, 64, 128 or a multiple of 256, up to 4,096 on the default profile.
+
+```milkybar
+import "std/option.mb" as option;
+import "std/result.mb" as result;
+import "std/state/counter.mb" as counter;
+import "std/state/quota.mb" as quota;
+import "std/state/window.mb" as window;
+
+test "a counter skips but never goes back" {
+    assert counter::accept(7u64, 9) == Option::Some(9);
+    assert option::is_none(counter::accept(7u64, 7));
+}
+
+test "a quota is used up" {
+    assert quota::take(2u8, 1, 3) == Option::Some(3);
+    assert option::is_none(quota::take(3u8, 1, 3));
+}
+
+test "a late number is accepted once" {
+    let start: window::Window<64> = window::empty();
+    let first = result::unwrap_or(window::accept(start, 5), start);
+    let both = result::unwrap_or(window::accept(first, 3), first);
+    assert result::is_ok(window::accept(first, 3));
+    assert result::err(window::accept(both, 3)) == Option::Some(window::ReplayError::Repeated);
+}
+```
+
+- **Reject, then keep.** Assert that the answer is a success. A rejected entry commits nothing ([V1](SPEC.md#execution)), so the field stays as it was even if a `set` comes first.
+- **Check the sender too.** A number protects nothing unless a MAC, signature or `aead` covers it. Verify that in the same entry.
+- **Secrets.** Every parameter must be public, because the functions branch on it.
+- **Messages.** `Window<W>` is opaque and has no encoding, so it can be a `state` field but not a message.
+- **Analysis.** `scan` searches nothing in a protocol with a `state` field, so every goal is `UNKNOWN` at best ([limitations](12a-known-limitations.md#protocols-with-steps)). It can't read these functions either, which makes goals `UNSUPPORTED` ([K2](SPEC.md#values-outside-the-engine-input)).
+
+The [library README](../../lib/lang/README.md) has the gas.
+
 ## Hashes
 
 | Module | Exports |
@@ -532,6 +582,9 @@ Each entry links to its test or script. Hover over a link for the name to look f
 | `rational` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [81 pairs of `i8` fractions](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [exact fractions in Rust](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | none | none | none |
 | `residue` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [runtime moduli](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [integer arithmetic in Rust](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [`+`, `-`, `*` and `==` on every pair modulo 2, 3, 12 and 16](../../crates/milkybar-proto/tests/residue.rs "a_ring_of_residues_agrees_with_integer_arithmetic") | checker: [`reduce`, `+`, `-` and `*`](../../crates/milkybar-proto/tests/residue.rs "a_secret_residue_is_computed_without_a_branch_and_sent_only_by_a_release") | none |
 | `result` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | none | none | checker: [a fallback](../../crates/milkybar-lang/tests/preview_library.rs "e10_an_option_or_a_result_is_public_and_what_replaces_it_may_be_secret") | none |
+| `state/counter` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | none | [every pair of `u8`](../../crates/milkybar-cli/tests/unified/state.rs "property a_counter_only_rises") | checker: [no parameter takes a secret](../../crates/milkybar-proto/tests/library_state.rs "e10_the_state_helpers_take_only_public_values") | none |
+| `state/quota` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh), [a role](../../crates/milkybar-proto/tests/state.rs "a_refused_number_or_amount_leaves_the_window_and_the_quota") | none | [every pair of `u8` with six limits](../../crates/milkybar-cli/tests/unified/state.rs "property a_quota_is_never_exceeded") | checker: [no parameter takes a secret](../../crates/milkybar-proto/tests/library_state.rs "e10_the_state_helpers_take_only_public_values") | none |
+| `state/window` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh), [a role](../../crates/milkybar-proto/tests/state.rs "a_refused_number_or_amount_leaves_the_window_and_the_quota") | [a set of accepted numbers in Rust](../../crates/milkybar-proto/tests/library_state.rs "a_window_agrees_with_a_set_of_every_accepted_number") | [four numbers of 0 to 15 with W = 8](../../crates/milkybar-cli/tests/unified/state.rs "property a_window_takes_each_number_once") | checker: [no parameter takes a secret](../../crates/milkybar-proto/tests/library_state.rs "e10_the_state_helpers_take_only_public_values") | none |
 | `bip340` | Advanced | [both](../../scripts/check-lower-libs.sh), interpreter with [more fuel](12a-known-limitations.md#interpreter-budget) | [its tests](../../scripts/check-lower-libs.sh) | [BIP 340 vectors](../../scripts/check-lang-signatures.py "bip340") | none | trace: [key and signature](../../scripts/check-lower-libs.sh "ct_bip340_sign"), with released validity checks | as [`sig`](../../crates/milkybar-core/src/attack/symmetric_tests.rs "unbound_dh_bip340") |
 | `chacha20_poly1305` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [RFC 8439 examples](../../lib/lang/chacha20_poly1305.mb "chacha20_poly1305: RFC 8439 2.8.2") | none | trace: [`enc`, and `dec`](../../scripts/check-lower-libs.sh "ct_dec_refused") with a released tag check | as [`aead`](../../crates/milkybar-core/src/attack/symmetric_tests.rs "primitives/psk_channel") |
 | `dhkem_x25519_hkdf_sha256` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [RFC 9180 example](../../lib/lang/dhkem_x25519_hkdf_sha256.mb "dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation") | none | trace: [all four functions](../../scripts/check-lower-libs.sh "ct_dhkem_decaps") | as [`kem`](../../crates/milkybar-core/src/attack/asym_tests.rs "primitives/signed_kem") |

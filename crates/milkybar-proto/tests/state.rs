@@ -430,3 +430,73 @@ fn a_field_set_through_a_function_over_scalars_is_judged_as_its_body() {
     };
     assert!(session.aborted.iter().all(Option::is_none), "{session:?}");
 }
+
+fn rejected<'s>(source: &'s str, session: &Session<Site>, role: usize) -> &'s str {
+    match &session.aborted[role] {
+        Some(Abort::Rejected(site)) => text(source, site.span),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_refused_number_or_amount_leaves_the_window_and_the_quota() {
+    let source = "import \"std/option.mb\" as option;
+        import \"std/result.mb\" as result;
+        import \"std/state/quota.mb\" as quota;
+        import \"std/state/window.mb\" as window;
+        protocol P {
+            role A { let number = 0u64; let amount = 0u8; }
+            role Gate { state public seen: window::Window<8> = window::empty(); state public used: u8 = 0; }
+            step s { A -> Gate: number; A -> Gate: amount;
+                Gate {
+                    let moved = window::accept(seen, number);
+                    let taken = quota::take(used, amount, 10);
+                    set seen = result::unwrap_or(moved, seen);
+                    set used = option::unwrap_or(taken, used);
+                    assert result::is_ok(moved);
+                    assert option::is_some(taken);
+                } } }";
+    let program = program(source);
+    let old = Some("assert result::is_ok(moved)");
+    let empty = Some("assert option::is_some(taken)");
+    let script = [
+        (5u64, 4u8, None),
+        (5, 1, old),
+        (9, 7, empty),
+        (9, 3, None),
+        (4, 0, None),
+        (1, 0, old),
+        (2, 0, None),
+        (2, 0, old),
+        (100, 255, empty),
+        (10, 3, None),
+        (17, 1, empty),
+        (17, 0, None),
+        (9, 0, old),
+        (u64::MAX, 0, None),
+        (17, 0, old),
+        (u64::MAX, 0, old),
+        (0, 0, old),
+    ];
+    let network = |session: usize, message: usize, _: &[u8]| {
+        let (number, amount, _) = script[session];
+        [number.to_be_bytes().to_vec(), vec![amount]][message].clone()
+    };
+    let ran = sessions(&program, script.len(), &network);
+    let mut used = 0;
+    let mut seen = [0; 9].to_vec();
+    for (session, (number, amount, refused)) in ran.iter().zip(script) {
+        let window = field(&program, session, "Gate", "seen");
+        if let Some(refused) = refused {
+            assert_eq!(rejected(source, session, 1), refused, "{number}");
+            assert_eq!(window, seen, "{number}");
+        } else {
+            assert!(session.aborted[1].is_none(), "{number}: {session:?}");
+            assert_ne!(window, seen, "{number}");
+            used += amount;
+        }
+        seen = window.to_vec();
+        assert_eq!(field(&program, session, "Gate", "used"), [used]);
+    }
+    assert_eq!(used, 10);
+}

@@ -20,6 +20,8 @@ mod records;
 mod replay;
 #[path = "unified/sessions.rs"]
 mod sessions;
+#[path = "unified/state.rs"]
+mod state;
 #[path = "common/stream.rs"]
 mod stream;
 
