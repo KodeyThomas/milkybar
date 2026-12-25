@@ -1050,7 +1050,6 @@ fn sum<T: names::Doubled<Out = u8>, const N: usize>(items: [T; N]) -> u8 {
 test \"\u{1d11e}\" { let p = Alias { left: names::LIMIT, right: 1 }; let q = Own { half: p.left }; assert sum([q]) == Own::doubled(q); }
 ";
 
-/// The text before a name, the name, and the file and the line that declare it.
 type Named<'a> = (&'a str, &'a str, &'a str, u64);
 
 fn assert_definitions(files: &[(&str, &str)], text: &str, encoding: Encoding, named: &[Named]) {
@@ -1137,7 +1136,6 @@ const EXCHANGE: &str = "protocol Exchange {
 }
 ";
 
-/// The files, lines and texts of the references to the name after `before`.
 fn references<'a>(
     files: &[(&'a str, &str)],
     (before, name): (&str, &str),
@@ -1214,7 +1212,6 @@ fn d8_9_references_cross_files_and_include_the_declaration() {
     }
 }
 
-/// The first message of a client that announces `features` of `textDocument`.
 fn announcing(encoding: Encoding, features: &str) -> Json {
     let encoding = encoding.name();
     let params = format!(

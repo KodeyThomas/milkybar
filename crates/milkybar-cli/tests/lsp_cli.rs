@@ -328,8 +328,6 @@ fn d8_1_every_target_of_a_project_shows_what_check_reports() {
     server.stop();
 }
 
-/// A workspace with a module and a program that names its constant after a character of four bytes
-/// and two UTF-16 units.
 fn named() -> (Workspace, String, String) {
     let copy = Workspace(temp_path("lsp", "names"));
     fs::create_dir_all(&copy.0).unwrap();
@@ -379,7 +377,6 @@ fn d8_9_a_name_leads_to_its_declaration_in_both_encodings() {
     }
 }
 
-/// What a client that reads positions in `encoding` announces about `feature` of `textDocument`.
 fn announcing(encoding: &str, feature: &str) -> String {
     format!(
         r#"{{"general":{{"positionEncodings":["{encoding}"]}},"textDocument":{{"{feature}":{{}}}}}}"#

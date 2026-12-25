@@ -347,7 +347,6 @@ enum Group {
     Declared {
         curve: Curve,
         module: usize,
-        /// The constant of each, and where its line names it.
         generators: HashMap<String, (String, Span)>,
     },
     Failed,
@@ -357,9 +356,7 @@ struct Scope<'a> {
     path: &'a str,
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
-    /// Each alias with its import, and whether a warning reports it.
     imports: &'a [(String, Span, bool)],
-    /// Whether the module has no file.
     embedded: bool,
     group: Option<Group>,
     hash: Option<group::Name>,
@@ -1893,7 +1890,6 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         self.link_item(name, id, |l| &l.consts, at, Some(at), scope);
     }
 
-    /// `written` is where the path starts, if a source has it.
     fn link_item(
         &mut self,
         name: &mut String,
@@ -2082,7 +2078,6 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         Some(id)
     }
 
-    /// Links the name of a type, which starts at `written` if a source has it.
     fn link_name(&mut self, name: &mut String, at: Span, written: Option<Span>, scope: &Scope) {
         if let Some(written) = written {
             self.wants(name, written, scope, Wanted::Type);

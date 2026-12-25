@@ -72,7 +72,6 @@ impl<I> SetupItem<ast::Stmt, ast::Type, I> {
         }
     }
 
-    /// The name it binds, and where that is written.
     pub(super) fn named(&self) -> Option<(&str, Span)> {
         let at = match self {
             Self::Declare(declaration) => declaration.name_span(),

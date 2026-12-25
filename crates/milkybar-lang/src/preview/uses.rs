@@ -10,20 +10,13 @@ use super::{
 use crate::ast::{Expr, Generics, Param, ParamKind, Stmt, Type};
 use crate::span::{SourceMap, Span};
 
-/// Which word of a construct is a name. The parser keeps the place of the construct, and the word
-/// is looked up in the text when something asks for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Word {
-    /// One of the names of the path that starts the construct, after any parentheses.
     Path(u32),
-    /// One of the names of that path, counted from its end.
     PathEnd(u32),
     Last,
-    /// What a statement binds, which is the first name before `:`, `=` or `in`.
     Bound,
-    /// What an import is called.
     Alias,
-    /// The name of a field in a literal of a structure.
     Label(u32),
 }
 
@@ -94,12 +87,10 @@ pub enum NameKind {
     Line,
 }
 
-/// A name that is in scope, with its declaration if a source writes it.
 #[derive(Debug, Clone)]
 pub(super) struct Binding {
     pub name: String,
     pub site: Option<Site>,
-    /// Where it can first be read.
     from: usize,
 }
 
@@ -125,7 +116,6 @@ impl Binding {
     }
 }
 
-/// The type parameters, or else the constant ones.
 pub(super) fn parameters(generics: &Generics, types: bool) -> Vec<Binding> {
     let params = generics.params.iter();
     let params = params.filter(|p| (p.kind == ParamKind::Type) == types);
@@ -148,14 +138,12 @@ pub(crate) enum Wanted {
 type Source = Protocol<Stmt, Type, Expr>;
 type Item = SetupItem<Stmt, Type, Expr>;
 
-/// The names of one role, and where the role itself is declared.
 #[derive(Debug, Clone)]
 pub(super) struct Party {
     pub span: Span,
     pub values: HashMap<String, Site>,
 }
 
-/// What the linker and the checker resolve, in the order in which they do.
 #[derive(Debug, Default)]
 pub(crate) struct Table {
     uses: Vec<(Site, Site)>,
@@ -164,7 +152,6 @@ pub(crate) struct Table {
     code: Vec<Span>,
     wanted: Vec<(Site, Wanted, Box<str>)>,
     selected: Vec<(Site, Span, Box<str>)>,
-    /// The type of each local that the checker declares, with the name of the local.
     types: Vec<(Site, String, String)>,
     values: Vec<(Site, String)>,
 }
@@ -195,8 +182,6 @@ impl Table {
         (self.visible).extend(helpers.map(|(name, code)| (Site::name(*name), *code)));
     }
 
-    /// The names that a module declares outside the bodies of its functions and roles. No file has
-    /// the text of an `embedded` module, which keeps only what others can name.
     pub(super) fn declare_items(
         &mut self,
         module: &ParsedModule,
@@ -311,7 +296,6 @@ impl Scope<'_> {
         self.locals.iter().rev().find(|local| local.name == name)
     }
 
-    /// The type parameter that `path` is or starts with, which the linker leaves to the checker.
     pub(super) fn type_param(&self, path: &str) -> Option<&Binding> {
         let first = path.split("::").next().unwrap_or(path);
         self.type_params.iter().find(|param| param.name == first)
@@ -323,8 +307,6 @@ impl Scope<'_> {
     }
 }
 
-/// What the statement `let name = value` binds. A helper of a role starts with a copy of each
-/// field that it changes, which keeps the declaration of the field.
 pub(super) fn let_binding(name: &str, value: &Expr, stmt: Span, scope: &Scope) -> Binding {
     let field = match value {
         Expr::Local { name: from, .. } if from.strip_suffix('@') == Some(name) => scope.local(from),
@@ -349,15 +331,12 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
     }
 
-    /// Records that the path `name` in the construct `at` names `item`.
     pub(super) fn uses_item(&mut self, name: &str, at: Span, scope: &Scope, item: Span) {
         let import = name.split_once("::").and_then(|(a, _)| scope.import(a));
         let word = u32::from(import.is_some());
         self.uses_name(Site::path(at, word), scope, Some(Site::name(item)));
     }
 
-    /// Records the import that the path `name` in the construct `at` starts with, whether the rest
-    /// of the path resolves or not.
     pub(super) fn uses_import(&mut self, name: &str, at: Span, scope: &Scope) {
         let import = name.split_once("::").and_then(|(a, _)| scope.import(a));
         self.uses_name(Site::path(at, 0), scope, import);
@@ -369,7 +348,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
     }
 
-    /// Makes `binding` a name of `scope`.
     pub(super) fn bind(
         &mut self,
         scope: &mut Scope,
@@ -402,7 +380,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
     }
 
-    /// Gives what a declaration of a role just bound the place of its name.
     pub(super) fn name_binding(&mut self, scope: &mut Scope, at: Span, extent: Span) {
         if let Some(bound) = scope.locals.last_mut() {
             bound.site = Some(Site::name(at));
@@ -435,7 +412,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         self.uses_name(Site::name(at), scope, line);
     }
 
-    /// Records the two names of `Role.value`.
     pub(super) fn uses_role_value(&mut self, role: &Expr, value: &str, at: Span, scope: &Scope) {
         let Expr::Local { name, span } = role else {
             return;
@@ -448,8 +424,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
     }
 
-    /// The names that each role has when the protocol ends. A message has one declaration, which
-    /// is that of the value at the role that sends it first.
     pub(super) fn parties(&self, protocol: &Source, scope: &Scope) -> Vec<Party> {
         let parties = protocol.roles.iter().map(|role| Party {
             span: role.span,
@@ -519,7 +493,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         self.uses_name(Site::name(role.span), scope, declared);
     }
 
-    /// Records a value of a role, where the code names it outside an expression.
     fn uses_value(&mut self, role: usize, name: &str, at: Span, scope: &Scope) {
         let declared = scope.parties[role].values.get(name).copied();
         self.uses_name(Site::name(at), scope, declared);
@@ -557,7 +530,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
     }
 
-    /// Records the names of roles, steps and values that no expression holds.
     pub(super) fn uses_of_protocol(&mut self, protocol: &Source, scope: &Scope) {
         if scope.embedded {
             return;
@@ -601,7 +573,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         self.uses_of_analysis(protocol, scope);
     }
 
-    /// Records the names in the `threat` block and the goals.
     fn uses_of_analysis(&mut self, protocol: &Source, scope: &Scope) {
         let mut roles: Vec<&Name> = Vec::new();
         let mut held: Vec<&HeldValue> = Vec::new();
@@ -668,7 +639,6 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
     }
 
-    /// Records that the names of `scope` from `first` on can be read in `extent`.
     pub(super) fn show(&mut self, scope: &Scope, first: usize, extent: Span) {
         if !scope.embedded {
             self.names.show(&scope.locals[first..], extent);
@@ -722,7 +692,6 @@ pub struct ResolvedNames {
     pub(super) code: Vec<Span>,
     pub(super) wanted: BTreeMap<usize, Wanted>,
     pub(super) selected: BTreeMap<usize, usize>,
-    /// The type of each local, or `None` if it has another each time the code is checked.
     pub(super) types: BTreeMap<usize, Option<String>>,
     pub(super) values: BTreeMap<usize, String>,
 }
@@ -741,7 +710,6 @@ impl<'s> Texts<'s> {
         }
     }
 
-    /// The tokens of the file at `offset`, and where the file starts.
     fn at(&self, offset: usize) -> (&[Token<'s>], usize) {
         let (base, _, text) = self.sources.file(offset);
         let tokens = self.tokens[&base].get_or_init(|| scan(text).unwrap_or_default());
@@ -803,7 +771,6 @@ fn after_parentheses(tokens: &[Token<'_>], first: usize) -> usize {
     first + rest.take_while(|t| t.kind == TokenKind::LParen).count()
 }
 
-/// The names of the path at `first`, whose parts `::` or a dot join.
 fn path<'t, 's>(
     tokens: &'t [Token<'s>],
     first: usize,
@@ -817,7 +784,6 @@ fn path<'t, 's>(
     names.map(|at| &tokens[at])
 }
 
-/// The names of the fields in the literal of a structure whose brace is at `open`.
 fn labels<'t, 's>(
     tokens: &'t [Token<'s>],
     open: usize,

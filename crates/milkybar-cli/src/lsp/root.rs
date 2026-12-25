@@ -24,7 +24,6 @@ pub struct Root {
     pub incomplete: bool,
     modules: Vec<ParsedModule>,
     names: ResolvedNames,
-    /// Where the operators that call a function of an `impl` start.
     operators: HashSet<usize>,
 }
 
@@ -165,7 +164,6 @@ impl Root {
         Some(item.map_or(declared, |(_, (_, item))| *item))
     }
 
-    /// Whether only `::` is between two names.
     fn joins(&self, end: usize, start: usize) -> bool {
         let (base, _, text) = self.sources().file(end);
         (text.get(end - base..start - base)).is_some_and(|between| between.trim() == "::")

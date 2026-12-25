@@ -34,7 +34,6 @@ pub enum Type {
 #[derive(Debug, Clone)]
 pub struct TypeName {
     text: String,
-    /// One more than the offset of the first character.
     at: Option<NonZeroU32>,
 }
 

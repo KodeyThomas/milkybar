@@ -147,7 +147,6 @@ struct Server<W> {
     phase: Phase,
     encoding: Encoding,
     nested_symbols: bool,
-    /// The first format that the client reads in a hover, if it shows any.
     hover: Option<&'static str>,
     completes: bool,
     documents: BTreeMap<String, Document>,
@@ -629,7 +628,6 @@ impl<W: Write> Server<W> {
         Ok(Json::Arr(found))
     }
 
-    /// The first root in which `find` gives a declaration for the position in `params`.
     fn name<T>(
         &self,
         params: &Json,
@@ -655,7 +653,6 @@ impl<W: Write> Server<W> {
         Ok(place.unwrap_or(Json::Null))
     }
 
-    /// The declaration of the name at the position, as its source writes it.
     fn hover(&self, params: &Json) -> Result<Json, String> {
         let format = self.hover.unwrap_or(PLAIN);
         let shown = self.name(params, Root::name_at)?;

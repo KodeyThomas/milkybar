@@ -8,7 +8,6 @@ use milkybar_lang::preview::{
 };
 use milkybar_source::scan::{Token, TokenKind, scan};
 
-/// The names that no source declares.
 const GIVEN: &str = "
     Self Option Some None Result Ok Err Vec Checked Bytes Int UInt nat usize bool bytes result
     u8 u16 u32 u64 u128 u256 i8 i16 i32 i64 i128 i256
@@ -48,8 +47,6 @@ fn roots() -> Vec<String> {
     roots
 }
 
-/// The file at `path`. A module of the library imports its neighbours by their place in `std/`,
-/// and only `std/algebra.mb` can implement a trait for every field.
 fn read(path: &str) -> Option<String> {
     let text = |path: &str| fs::read_to_string(repository().join(path)).ok();
     let Some(module) = path.strip_prefix("lib/lang/unified/") else {
@@ -67,7 +64,6 @@ fn load(root: &str, changed: &HashMap<String, String>) -> Loaded {
     })
 }
 
-/// The text of each file, with a new name for everything that the program declares in it.
 fn renamed(loaded: &Loaded, names: &ResolvedNames) -> HashMap<String, String> {
     let is_embedded = |mut offset: usize| {
         while let Some((_, declared)) = names.uses.get(&offset) {
@@ -96,7 +92,6 @@ fn renamed(loaded: &Loaded, names: &ResolvedNames) -> HashMap<String, String> {
     files.collect()
 }
 
-/// The code and the place of each error, by its line and what the line starts with.
 fn errors(loaded: &Loaded) -> Vec<(&'static str, String)> {
     let errors = loaded.checked.as_ref().err();
     let place = |offset: usize| {
@@ -237,7 +232,6 @@ fn program(text: &str) -> Loaded {
     })
 }
 
-/// The line and text of each use, with those of its declaration.
 fn resolved(text: &str) -> Vec<(String, String)> {
     let loaded = program(text);
     let place = |offset: usize| {

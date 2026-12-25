@@ -414,7 +414,6 @@ struct Checker<'a, N> {
 
     /// Those of the catalog that this program loads.
     groups: Vec<group::Group>,
-    /// Where to record the names that only types resolve, while the definitions are checked.
     names: Option<&'a mut Table>,
     /// That of the `group` line, while the roles of the protocol are checked.
     group: Option<group::Group>,
@@ -551,7 +550,6 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    /// Records the field that the code at `span` selects from the structure `id`.
     fn uses_field(&mut self, id: usize, field: &str, span: Span) {
         let declaration = self.struct_declaration(id);
         let (Some(names), Some(def)) = (&mut self.names, declaration) else {
@@ -564,7 +562,6 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    /// Records the type of the local `name`, which `at` declares.
     fn record_type(&mut self, at: Site, name: &str, ty: &Type<N>) {
         if self.names.is_some() {
             let ty = self.type_str(ty);

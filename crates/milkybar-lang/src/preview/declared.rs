@@ -7,7 +7,6 @@ use super::{Curve, GROUP_TYPES, TokenRole, token_roles};
 use crate::module::canonical;
 use crate::span::SourceMap;
 
-/// The longest initializer of a constant that is shown.
 const SHOWN: usize = 80;
 
 /// A file of a program that parses.
@@ -66,8 +65,6 @@ impl<'s> ParsedFile<'s> {
         self.tokens.get(at).and_then(word)
     }
 
-    /// What declares the name at the token `name`, without a body or the value of a local.
-    /// `last` is where the whole construct ends.
     fn extent(&self, kind: NameKind, last: usize, name: usize) -> Range<usize> {
         let before = |count: usize| self.tokens[name - count].span.start;
         match kind {
@@ -92,7 +89,6 @@ impl<'s> ParsedFile<'s> {
         }
     }
 
-    /// How many tokens of its statement are before the name of an item.
     fn words_before(&self, name: usize) -> usize {
         let is_edge = |token: &Token| {
             let kind = &token.kind;
@@ -164,7 +160,6 @@ impl<'s> ParsedFile<'s> {
         self.text.len()
     }
 
-    /// A constant without a long initializer, and its value unless one literal gives that.
     fn constant(&self, name: usize, extent: Range<usize>, value: Option<&String>) -> String {
         let is_value = |token: &Token| token.kind == TokenKind::Assign;
         let assign = self.tokens[name..].iter().position(is_value);
@@ -195,7 +190,6 @@ impl<'s> ParsedFile<'s> {
         }
     }
 
-    /// `ty` with the name that this file gives to each module in place of its path.
     fn unqualified(&self, ty: &str) -> String {
         let modules = self.sources.files().map(|(_, path, _)| format!("{path}::"));
         let mut names: Vec<_> = modules.map(|module| (module.clone(), module)).collect();

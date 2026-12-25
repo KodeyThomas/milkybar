@@ -1063,8 +1063,6 @@ impl<'a, N: Size> Checker<'a, N> {
         Some((kind, form))
     }
 
-    /// Records that the path `name` at `path` ends with the item of a type or a trait `declared`
-    /// there, and the associated types before it.
     fn uses_member(&mut self, name: &str, path: Span, declared: Option<Span>) {
         if self.names.is_none() {
             return;
@@ -1090,8 +1088,6 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    /// Records the item of a trait that each item of an `impl` supplies, and those that the bounds
-    /// name.
     pub(super) fn uses_interfaces(&mut self) {
         if self.names.is_none() {
             return;
