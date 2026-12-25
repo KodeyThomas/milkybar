@@ -135,3 +135,24 @@ fn every_page_shows_what_its_commands_do() {
         fs::remove_dir_all(&dir).expect("remove the directory of the page");
     }
 }
+
+#[test]
+fn every_example_of_the_library_reference_passes_its_tests() {
+    let name = "14b-library-reference.md";
+    let page = repo_root().join("docs/single-language").join(name);
+    let page = fs::read_to_string(page).expect("read the reference");
+    let dir = temp_path("reference", name);
+    fs::create_dir(&dir).expect("create a directory for the examples");
+    let mut ran = false;
+    for block in blocks(&page) {
+        if block.info == ["milkybar"] {
+            fs::write(dir.join("main.mb"), block.body.join("\n") + "\n")
+                .expect("write the example");
+            let (exit, output) = run(&dir, "milkybar test main.mb");
+            assert_eq!(exit, Some(0), "{name}:{}\n{output}", block.line);
+            ran = true;
+        }
+    }
+    assert!(ran, "{name} has no example");
+    fs::remove_dir_all(&dir).expect("remove the directory of the examples");
+}
