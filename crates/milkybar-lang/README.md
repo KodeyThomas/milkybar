@@ -3037,17 +3037,19 @@ imported `len` or `inv`. Locals, parameters and structure fields may have the na
 `random` and `reduce` are ordinary names. `len` is the only built-in allowed in a constant.
 
 Names for an editor. The linker and the checker record each name that they resolve with its
-declaration, in the `Table` of `preview/uses.rs`. A `Site` is the span of a construct and
-which word of it is the name, because the parser keeps no span for most names. `Loaded::names`
-finds the words in the text, so `check` pays only for the records. A record counts only if the
-text there is the name, which drops the names that `preview::expand` and the helpers of a role
-make up. No file has the text of an embedded module, so the table keeps only its items that
-others can name. A helper starts with a copy of each field that it changes, and the copy keeps
-the declaration of the field. A message is declared where the role that sends it first declares
-the value. `Table::visible` is where code can read a name alone, and `Wanted` is what the linker
-looks for at a name. `ParsedFile::offered` gives the names of that kind that are visible, and a
-local hides a constant or a generator of its name as in N3. A value that a protocol declares is
-visible to the code of its role from the statement after it.
+declaration, in the `Table` of `preview/uses.rs`. A `Site` is the span of a construct and which
+word of it is the name, because the parser keeps no span for most names. `Loaded::names` finds
+the words in the text, so `check` pays only for the records. A record counts only if the text
+there is the name, which drops the names that `preview::expand` and the helpers of a role make
+up. No file has the text of an embedded module, so the table keeps only its items that others
+can name. A helper starts with a copy of each field that it changes, and the copy keeps the
+declaration of the field. A message is declared where the role that sends it first declares the
+value. `Table::visible` is where code can read a name alone. `Table::shared` holds the names of
+a role once with every place of its code, so the table grows with the text and not with its
+square. `Wanted` is what the linker looks for at a name. `ParsedFile::offered` gives the names
+of that kind that are visible, and a local hides a constant or a generator of its name as in
+N3. A value that a protocol declares is visible to the code of its role from the statement
+after it.
 
 Labels. `secret T`, `public T` and `declassify(e, "reason")` become the same `ast` nodes
 as in [the legacy language](#secrets-ws14-design), so `check.rs` places the labels and

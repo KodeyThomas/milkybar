@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
+use super::uses::Shared;
 use super::{BindingKind, Declaration, Local, Protocol, SetupItem, Template, Trigger};
 use crate::ast::{Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, TypeArg};
 use crate::check::no_arguments;
@@ -818,8 +819,7 @@ pub(super) struct Expanded {
     pub funcs: Vec<FuncDef>,
     pub structs: Vec<StructDef>,
     pub errors: Vec<Diagnostic>,
-    /// The helpers and the fields that the code of a role can name, with the place of that code.
-    pub visible: Vec<(Span, Span)>,
+    pub shared: Vec<Shared<Span>>,
 }
 
 /// Turns the helpers of each role into functions of the fields that they use, and their calls into
@@ -917,12 +917,20 @@ pub(super) fn expand(
     }
     for (id, helpers) in roles.into_iter().enumerate() {
         let body = &all.bodies[id];
-        code[id].extend(helpers.iter().map(|helper| helper.function.body.span));
-        for helper in &helpers {
-            let at = helper.function.span;
-            (expanded.visible).extend(code[id].iter().map(|code| (at, *code)));
+        if !helpers.is_empty() {
+            let inside: Vec<_> = helpers.iter().map(|h| h.function.body.span).collect();
+            let mut code = std::mem::take(&mut code[id]);
+            code.extend(&inside);
+            let names = helpers.iter().map(|h| (h.function.span, 0)).collect();
             let fields = body.bindings.values().flatten();
-            (expanded.visible).extend(fields.map(|f| (f.span, helper.function.body.span)));
+            let fields = fields.map(|field| (field.span, 0)).collect();
+            expanded.shared.extend([
+                Shared { names, code },
+                Shared {
+                    names: fields,
+                    code: inside,
+                },
+            ]);
         }
         for Helper { mut function, .. } in helpers {
             let summary = &all.summaries[id][&function.name];

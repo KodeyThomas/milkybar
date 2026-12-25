@@ -144,11 +144,18 @@ pub(super) struct Party {
     pub values: HashMap<String, Site>,
 }
 
+#[derive(Debug)]
+pub(super) struct Shared<N> {
+    pub names: Vec<(N, usize)>,
+    pub code: Vec<Span>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Table {
     uses: Vec<(Site, Site)>,
     declared: Vec<(Site, NameKind, Span)>,
     visible: Vec<(Site, Span)>,
+    shared: Vec<Shared<Site>>,
     code: Vec<Span>,
     wanted: Vec<(Site, Wanted, Box<str>)>,
     selected: Vec<(Site, Span, Box<str>)>,
@@ -177,9 +184,13 @@ impl Table {
         self.selected.push((at, structure, field.into()));
     }
 
-    pub(super) fn show_helpers(&mut self, helpers: &[(Span, Span)]) {
-        let helpers = helpers.iter();
-        (self.visible).extend(helpers.map(|(name, code)| (Site::name(*name), *code)));
+    pub(super) fn show_helpers(&mut self, helpers: Vec<Shared<Span>>) {
+        let helpers = helpers.into_iter().map(|Shared { names, code }| {
+            let names = names.into_iter().map(|(at, from)| (Site::name(at), from));
+            let names = names.collect();
+            Shared { names, code }
+        });
+        self.shared.extend(helpers);
     }
 
     pub(super) fn declare_items(
@@ -653,23 +664,45 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
     }
 
-    pub(super) fn show_lines(&mut self, scope: &Scope, extent: Span) {
-        if scope.embedded {
+    pub(super) fn show_role(
+        &mut self,
+        scope: &Scope,
+        bindings: &[Binding],
+        code: Vec<Span>,
+        sent: &[Span],
+    ) {
+        if scope.embedded || code.is_empty() && sent.is_empty() {
             return;
         }
-        let generators = match &scope.group {
-            Some(Group::Declared { generators, .. }) => Some(generators.values()),
-            Some(Group::Failed) | None => None,
-        };
-        let generators = generators.into_iter().flatten().map(|(_, at)| *at);
-        let hash = scope.hash.iter().map(|(_, at)| *at);
-        let primitives = scope.primitives.iter().map(|((_, at), _)| *at);
-        let roles = scope.parties.iter().filter(|_| scope.global);
-        let roles = roles.map(|party| party.span);
-        let lines = generators.chain(hash).chain(primitives).chain(roles);
-        let lines = lines.map(|at| (Site::name(at), extent));
-        self.names.visible.extend(lines);
+        self.names.code.extend(&code);
+        let bindings = bindings.iter();
+        let bindings = bindings.filter_map(|binding| Some((binding.site?, binding.from)));
+        let names = lines(scope).map(|at| (Site::name(at), 0)).chain(bindings);
+        let names = names.collect();
+        let mut code = code;
+        code.extend(sent);
+        self.names.shared.push(Shared { names, code });
     }
+
+    pub(super) fn show_lines(&mut self, scope: &Scope, extent: Span) {
+        if !scope.embedded {
+            let lines = lines(scope).map(|at| (Site::name(at), extent));
+            self.names.visible.extend(lines);
+        }
+    }
+}
+
+fn lines(scope: &Scope) -> impl Iterator<Item = Span> {
+    let generators = match &scope.group {
+        Some(Group::Declared { generators, .. }) => Some(generators.values()),
+        Some(Group::Failed) | None => None,
+    };
+    let generators = generators.into_iter().flatten().map(|(_, at)| *at);
+    let hash = scope.hash.iter().map(|(_, at)| *at);
+    let primitives = scope.primitives.iter().map(|((_, at), _)| *at);
+    let roles = scope.parties.iter().filter(|_| scope.global);
+    let roles = roles.map(|party| party.span);
+    generators.chain(hash).chain(primitives).chain(roles)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -689,6 +722,7 @@ pub struct ResolvedNames {
     /// Each use with the start of its declaration, in the order of the text.
     pub uses: BTreeMap<usize, (Span, usize)>,
     pub(super) visible: Vec<(Span, Span)>,
+    pub(super) shared: Vec<Shared<Span>>,
     pub(super) code: Vec<Span>,
     pub(super) wanted: BTreeMap<usize, Wanted>,
     pub(super) selected: BTreeMap<usize, usize>,
@@ -837,6 +871,18 @@ impl Table {
                 names.visible.push((span, extent));
             }
         }
+        for Shared {
+            names: shared,
+            code,
+        } in &self.shared
+        {
+            let written = shared.iter();
+            let written = written.filter_map(|&(site, from)| Some((texts.find(site)?.1, from)));
+            names.shared.push(Shared {
+                names: written.collect(),
+                code: code.clone(),
+            });
+        }
         for (at, structure, field) in &self.selected {
             if is_written(*at)
                 && let Some((found, span)) = texts.find(*at)
@@ -871,5 +917,38 @@ impl Table {
             }
         }
         names
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+
+    use crate::preview;
+
+    fn recorded(helpers: usize) -> usize {
+        let mut role = String::new();
+        for at in 0..helpers {
+            writeln!(role, "state public s{at}: u64 = 0;").unwrap();
+            writeln!(
+                role,
+                "fn h{at}() -> u64 effects(state) {{ return s{at} + 1; }}"
+            )
+            .unwrap();
+        }
+        let text = format!("protocol P {{ role A {{ {role} }} role B {{ }} }}");
+        let loaded = preview::check("root.mb", |path| match path {
+            "root.mb" => Some(text.clone()),
+            _ => crate::module::std_file(path),
+        });
+        assert!(loaded.checked.is_ok());
+        let shared = loaded.names.shared.iter();
+        let shared: usize = shared.map(|s| s.names.len() + s.code.len()).sum();
+        shared + loaded.names.visible.len() + loaded.names.code.len()
+    }
+
+    #[test]
+    fn the_names_of_a_role_are_recorded_once() {
+        assert!(recorded(80) <= 2 * recorded(40));
     }
 }

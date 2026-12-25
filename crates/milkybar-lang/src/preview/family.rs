@@ -86,15 +86,18 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
             self.bind(scope, Binding::named(name, *at), NameKind::Local, *at);
         }
         self.uses_of_template(&template, scope);
+        let mut code = Vec::new();
         for item in &mut template.items {
-            self.show_code(scope, item.extent());
+            code.push(item.extent());
             self.link_role_item(item, 0, scope, None);
         }
         let bound = scope.locals.clone();
         for handler in &mut template.handlers {
             scope.locals.clone_from(&bound);
+            code.push(handler.extent);
             self.link_handler(handler, scope, None);
         }
+        self.show_role(scope, &bound, code, &[]);
         let hoisted = self.hoisted.drain(..);
         let hoisted = hoisted.map(|(_, draw)| SetupItem::Declare(draw));
         template.items.splice(0..0, hoisted);
@@ -139,12 +142,8 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
                 self.keep_generator(name, *name_span, scope);
                 self.link_members(members, scope);
                 self.link_type(ty, *ty_span, scope, false);
-                self.bind(
-                    scope,
-                    Binding::named(name, *name_span),
-                    NameKind::Local,
-                    *extent,
-                );
+                let binding = Binding::new(name, Site::name(*name_span), extent.end);
+                self.bind(scope, binding, NameKind::Local, *extent);
             }
         }
     }
@@ -163,6 +162,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         caller: Option<&Caller>,
     ) {
         scope.in_handler = true;
+        let outer = scope.locals.len();
         if let Trigger::Receive {
             name,
             name_span,
@@ -187,7 +187,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         for stmt in &mut handler.body {
             self.link_computation(stmt, handler.role, scope, caller);
         }
-        self.show_code(scope, handler.extent);
+        self.show(scope, outer, handler.extent);
         scope.in_handler = false;
     }
 

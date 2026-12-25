@@ -662,7 +662,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         );
         self.errors.extend(expanded.errors);
         if !embedded {
-            self.names.show_helpers(&expanded.visible);
+            self.names.show_helpers(expanded.shared);
         }
         parsed.funcs.extend(expanded.funcs);
         parsed.structs.extend(expanded.structs);
@@ -941,6 +941,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             scope.parties = self.parties(&protocol, scope);
             self.uses_of_protocol(&protocol, scope);
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
+            let mut code = vec![Vec::new(); protocol.roles.len()];
+            let mut sent = code.clone();
             for psk in &mut protocol.psks {
                 let (name, at) = &psk.name;
                 self.keep_generator(name, *at, scope);
@@ -952,7 +954,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             }
             for (role, item) in protocol.setup.iter_mut().flatten() {
                 std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                self.show_code(scope, item.extent());
+                code[*role].push(item.extent());
                 self.link_role_item(item, *role, scope, caller.as_ref());
                 std::mem::swap(&mut scope.locals, &mut bindings[*role]);
             }
@@ -984,7 +986,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                             (block.body).extend(draws.map(|(_, draw)| Local::Declare(draw)));
                             block.body.push(local);
                         }
-                        self.show_code(scope, block.extent);
+                        code[role].push(block.extent);
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
                     }
                     Action::Send(send) => {
@@ -999,9 +1001,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                             );
                         }
                         self.wants(&send.name, send.span, scope, Wanted::Local);
-                        if !scope.embedded {
-                            self.names.show(&bindings[send.from.id], send.span);
-                        }
+                        sent[send.from.id].push(send.span);
                         let received = &scope.parties[send.to.id].values;
                         bindings[send.to.id].push(match received.get(&send.name) {
                             Some(&site) => Binding::new(&send.name, site, send.span.end),
@@ -1012,7 +1012,16 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             }
             for handler in &mut protocol.handlers {
                 scope.locals.clone_from(&bindings[handler.role]);
+                code[handler.role].push(handler.extent);
                 self.link_handler(handler, scope, caller.as_ref());
+            }
+            for verify in &protocol.verifies {
+                if let Some(role) = verify.role {
+                    code[role.id].push(verify.extent);
+                }
+            }
+            for ((bindings, code), sent) in bindings.iter().zip(code).zip(&sent) {
+                self.show_role(scope, bindings, code, sent);
             }
             for verify in &mut protocol.verifies {
                 scope.global = verify.role.is_none();
@@ -1020,8 +1029,8 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                     scope.locals.clone_from(&bindings[role.id]);
                 } else {
                     scope.locals.clear();
+                    self.show_code(scope, verify.extent);
                 }
-                self.show_code(scope, verify.extent);
                 let role = verify.role.map_or(0, |role| role.id);
                 for stmt in &mut verify.asserts {
                     self.link_computation(stmt, role, scope, caller.as_ref());
@@ -1234,7 +1243,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 }
                 self.link_type(ty, *ty_span, scope, false);
                 self.refuse_draws(role, None);
-                let binding = Binding::named(name, *name_span);
+                let binding = Binding::new(name, Site::name(*name_span), span.end);
                 self.bind(scope, binding, NameKind::Local, *span);
             }
         }

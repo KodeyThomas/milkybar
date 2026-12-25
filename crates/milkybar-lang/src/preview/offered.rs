@@ -342,11 +342,16 @@ impl<'s> ParsedFile<'s> {
                 }
             }
         }
-        for &(name, extent) in names
-            .visible
-            .iter()
-            .filter(|(_, extent)| holds(*extent, at))
-        {
+        let shared = names.shared.iter().filter_map(|shared| {
+            let code = shared.code.iter().find(|code| holds(**code, at))?;
+            Some((&shared.names, code))
+        });
+        let shared = shared.flat_map(|(names, code)| {
+            let names = names.iter();
+            names.map(|&(name, from)| (name, Span::new(from.max(code.start), code.end)))
+        });
+        let visible = shared.chain(names.visible.iter().copied());
+        for (name, extent) in visible.filter(|(_, extent)| holds(*extent, at)) {
             let declared = names.declarations.get(&name.start);
             let kind = declared.map_or(NameKind::Local, |declared| declared.kind);
             let depth = match kind {
