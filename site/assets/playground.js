@@ -51,7 +51,6 @@
   const megabytes = (bytes) => (bytes / 1e6).toFixed(1);
   const sentence = (text) => text.replace(/[.\s]+$/, '');
 
-  /** Text of the tool in which a part between backticks is set as code. */
   const worded = (tag, className, text) => {
     const node = el(tag, className);
     text.split('`').forEach((piece, index) => {
@@ -436,7 +435,6 @@
     return parts;
   }
 
-  /** What the tool named as unchecked, with the command that would check it. */
   function left(printed, asked) {
     const { goals, properties, contracts: clauses } = read.uncheckedOf(printed);
     const group = (names, lead, advice) => {

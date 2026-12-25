@@ -43,7 +43,6 @@ function caption(attributes, file) {
   return `<span>${LANGUAGES[language] ?? 'Text'}</span>`;
 }
 
-/** The article with a bar on each code block, the mark of each verdict and the attacker's words in the attacker's colour. */
 function dressed(html, root) {
   const figures = [];
   const kept = html.replace(FIGURE, (_, attributes, file, inside) => {

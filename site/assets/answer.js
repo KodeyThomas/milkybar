@@ -79,7 +79,6 @@
     return { ok: summary ? summary.ok === true : null, warnings: summary ? Number(summary.warnings) || 0 : 0 };
   }
 
-  /** What the tool says it left unchecked: goals, properties and contracts, each as the tool named it. */
   function uncheckedOf(printed) {
     const left = { goals: [], properties: [], contracts: [] };
     for (const line of linesOf(printed)) {
