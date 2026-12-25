@@ -80,6 +80,14 @@
       status.textContent = '';
       return;
     }
+    const waiting = setTimeout(() => {
+      const wait = document.createElement('li');
+      wait.className = 'r-none';
+      wait.textContent = 'Loading the search index.';
+      list.replaceChildren(wait);
+      list.hidden = false;
+      status.textContent = wait.textContent;
+    }, 300);
     try {
       const find = await load();
       if (query === input.value.trim()) show(find(query, 12), query);
@@ -90,6 +98,10 @@
       failed.textContent = error.message;
       list.append(failed);
       list.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      status.textContent = error.message;
+    } finally {
+      clearTimeout(waiting);
     }
   };
 
@@ -115,12 +127,8 @@
   document.addEventListener('click', (event) => {
     if (!box.contains(event.target)) close();
   });
-  document.addEventListener('keydown', (event) => {
-    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
-    if (event.key === '/' && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      input.focus();
-    }
+  box.addEventListener('focusout', (event) => {
+    if (!box.contains(event.relatedTarget)) close();
   });
   box.hidden = false;
 

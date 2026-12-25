@@ -1,5 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { escapeHtml } from '../docs/highlight.js';
-import { foot, head, top } from './shell.js';
+import { PROGRAMS } from './playground.js';
+import { foot, head, mark, top } from './shell.js';
+
+const repository = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const laidOut = (source) => source.replace(/\/\/.*$/gm, '').replace(/\s+/g, '');
+const STARTS = new Map(PROGRAMS.map(({ id, path }) => [laidOut(readFileSync(join(repository, path), 'utf8')), id]));
 
 const LANGUAGES = {
   milkybar: 'Milkybar',
@@ -17,7 +25,15 @@ const LANGUAGES = {
   yaml: 'YAML',
 };
 
-const FIGURE = /<figure class="code"([^>]*)>(?:<figcaption>([\s\S]*?)<\/figcaption>)?/g;
+const FIGURE = /<figure class="code"([^>]*)>(?:<figcaption>([\s\S]*?)<\/figcaption>)?([\s\S]*?)<\/figure>/g;
+const VERDICT = new RegExp(`<code>(${Object.keys(mark).join('|')})</code>`, 'g');
+const ATTACKER = /\b(TAMPERED|DROPPED|VIOLATED|DERIVED|ATTACKER-CHOSEN)\b(?![^<]*>)/g;
+const PRINTED = ['console', 'text', ''];
+
+const textOf = (html) =>
+  html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(lt|gt|quot|#39|amp);/g, (_, name) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&' })[name]);
 
 function caption(attributes, file) {
   const [, language = ''] = attributes.match(/data-language="([^"]*)"/) ?? [];
@@ -27,12 +43,21 @@ function caption(attributes, file) {
   return `<span>${LANGUAGES[language] ?? 'Text'}</span>`;
 }
 
-const withBars = (html) =>
-  html.replace(
-    FIGURE,
-    (_, attributes, file) =>
-      `<figure class="code"${attributes}><figcaption class="code-h">${caption(attributes, file)}<span class="acts"></span></figcaption>`,
-  );
+/** The article with a bar on each code block, the mark of each verdict and the attacker's words in the attacker's colour. */
+function dressed(html, root) {
+  const figures = [];
+  const kept = html.replace(FIGURE, (_, attributes, file, inside) => {
+    const [, language = ''] = attributes.match(/data-language="([^"]*)"/) ?? [];
+    const start = language === 'milkybar' ? STARTS.get(laidOut(textOf(inside))) : undefined;
+    const link = start ? `<a href="${root}playground.html#${start}">Open in the playground</a>` : '';
+    const body = PRINTED.includes(language) ? inside.replace(ATTACKER, '<span class="alt">$1</span>') : inside;
+    figures.push(`<figure class="code"${attributes}><figcaption class="code-h">${caption(attributes, file)}<span class="acts">${link}</span></figcaption>${body}</figure>`);
+    return `<figure data-kept="${figures.length - 1}"></figure>`;
+  });
+  return kept
+    .replace(VERDICT, (_, word) => `<code class="word">${mark[word]}${word}</code>`)
+    .replace(/<figure data-kept="(\d+)"><\/figure>/g, (_, index) => figures[Number(index)]);
+}
 
 function links(pages) {
   const items = pages.map(({ title, href, current }) => {
@@ -81,15 +106,14 @@ ${top({ root, here })}
   <div class="doc-bar">
     <div class="search" data-script="${root}docs/search.js" data-base="${root}docs/" hidden>
       <input id="q" type="search" role="combobox" aria-label="Search the documentation" aria-expanded="false" aria-controls="q-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search the documentation">
-      <kbd aria-hidden="true">/</kbd>
-      <ul id="q-list" role="listbox" aria-label="Results" hidden></ul>
+      <ul id="q-list" role="listbox" aria-label="Results" tabindex="-1" hidden></ul>
       <p class="vh" role="status" id="q-status"></p>
     </div>
     <p class="jump"><a href="#all-pages">All pages</a>${jump}</p>
   </div>
   <main id="content" class="prose">
 <article>
-${withBars(html)}</article>
+${dressed(html, root)}</article>
 ${source}
 <nav class="pager" aria-label="Previous and next page">${neighbour(prev, 'prev', 'Previous')}${neighbour(next, 'next', 'Next')}</nav>
   </main>
