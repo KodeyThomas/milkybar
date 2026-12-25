@@ -25,12 +25,12 @@ rustup target add wasm32-wasip1
 site/build.sh                       # writes target/site
 ```
 
-It needs Node 20.19 or newer. The first run installs the two packages of the documentation generator with `npm ci --ignore-scripts`.
+It needs Node 20.19 or newer. The build installs the two packages of the documentation generator with `npm ci --ignore-scripts`, the first time and whenever the installed ones differ from the lock file.
 
 | Option | Effect |
 |---|---|
 | `--skip-engine` | Keep the tool of an earlier build. Compiling it to WebAssembly is the slow step. Without any tool, the playground shows its programs and says that it cannot run them. |
-| `--engine DIR` | Copy a tool that `node site/engine/build.js --out DIR` built |
+| `--engine DIR` | Copy a tool that `node site/engine/build.js --out DIR` built. A folder without one is refused. |
 | `--url URL` | The address that the site will have, such as `https://example.org/milkybar/`. Pages then name their own address and the card for link previews, and `404.html` uses absolute links. Without it, no page names an address. |
 | `--out DIR` | Another folder. The build replaces an earlier site there and refuses a folder that holds anything else. |
 
@@ -57,7 +57,11 @@ The programs of the playground are files of the repository, listed in `pages/pla
 scripts/check-site.sh               # or --skip-engine
 ```
 
-It compares the recording with the tool, builds the site, and runs the tests of `site/docs` and `site/test`. The tests follow every link and anchor, compare the output on the home page with the recording, and open each kind of page in Chromium: at 320, 390, 768, 1024 and 1440 px in both themes, without JavaScript, and under the content security policy below. They fail on an error in the console, a request to another host, a page that scrolls sideways, a control without a name, a target under 44 px, text under the AA contrast or dimmed by opacity, a focused control without an outline, or parts of the chart that overlap. The playground is also tried in a sandboxed frame, with scrollbars that take room, and with a tool that arrives late or not at all. They need Playwright with Chromium.
+Run it before you publish. It compares the recording with the tool, builds the site, runs [scripts/check-site-engine.sh](../scripts/check-site-engine.sh) on the tool of the playground, and runs the tests of `site/docs` and `site/test`.
+
+The tool of the playground must be the one that `build.json` describes: the same size and SHA-256, every part, its `licences.txt`, and no change to a source of the tool between the recorded commit and the present one. It must also print what the native tool prints. With `--skip-engine` a kept tool that fails any of this fails the check, so build it again. A site without any tool fails too, unless `--no-engine` says that it is meant to have none.
+
+ The tests follow every link and anchor, compare the output on the home page with the recording, and open each kind of page in Chromium: at 320, 390, 768, 1024 and 1440 px in both themes, without JavaScript, and under the content security policy below. They fail on an error in the console, a request to another host, a page that scrolls sideways, a control without a name, a target under 44 px, text under the AA contrast or dimmed by opacity, a focused control without an outline, or parts of the chart that overlap. The playground is also tried in a sandboxed frame, with scrollbars that take room, and with a tool that arrives late or not at all. No script of the site may read text as HTML, the fonts must have their licences beside them, and the policy below must be the one that the preview server sends. They need Playwright with Chromium.
 
 ## Preview
 

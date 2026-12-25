@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Compares the site's engine with the native tool in Node and in Chromium.
+# Checks that the site's engine is whole and built from the sources of this commit, and compares
+# it with the native tool in Node and in Chromium. scripts/check-site.sh runs it.
 # Needs `node site/engine/build.js`, a release build and Playwright with Chromium.
 set -euo pipefail
 
