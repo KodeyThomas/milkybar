@@ -1,6 +1,6 @@
 use std::fs;
 
-use super::{Workspace, text};
+use super::{Workspace, repo_root, text};
 
 #[test]
 fn n1_a_library_module_runs_its_own_tests_from_the_binary() {
@@ -30,5 +30,19 @@ fn n1_only_the_import_path_of_a_module_names_it() {
         let err = String::from_utf8(out.stderr).unwrap();
         let expected = format!("error: the library has no module `{path}`");
         assert!(err.starts_with(&expected), "{path}: {err}");
+    }
+}
+
+#[test]
+fn the_collections_options_and_results_hold_on_every_input_of_a_small_domain() {
+    let ws = Workspace::new("library-small");
+    let fixture = repo_root().join("crates/milkybar-cli/tests/fixtures/library/small.mb");
+    ws.write("small.mb", &fs::read_to_string(fixture).unwrap());
+    for engine in ["", " --interpreter"] {
+        let printed = ws.passes(&format!("test small.mb{engine}"));
+        assert!(
+            printed.ends_with("; 7 of 7 property(s) exhaustive\n"),
+            "{printed}"
+        );
     }
 }

@@ -1,0 +1,129 @@
+import "std/collections/array.mb" as array;
+import "std/collections/count.mb" as count;
+import "std/collections/slots.mb" as slots;
+import "std/collections/vec.mb" as vec;
+import "std/option.mb" as option;
+import "std/result.mb" as result;
+
+fn number<const N: usize>(bits: [bool; N]) -> u8 {
+    let mut total = 0u8;
+    for i in 0..N { total = total << 1 | bits[i] as u8; }
+    return total;
+}
+fn chosen<T>(kept: bool, value: T) -> Option<T> {
+    if kept { return Option::Some(value); }
+    return Option::None;
+}
+fn outcome(kept: bool, value: u8, error: u8) -> Result<u8, u8> {
+    if kept { return Result::Ok(value); }
+    return Result::Err(error);
+}
+fn list(items: [bool; 3], size: u64) -> Vec<bool, 4> {
+    let mut xs: Vec<bool, 4> = Vec::empty();
+    for i in 0..3 {
+        if i < size {
+            xs = result::unwrap_or(vec::append(xs, vec::from_array::<bool, 1, 1>([items[i]])), xs);
+        }
+    }
+    return xs;
+}
+
+property a_count_adds_one_for_each_true_flag(flags: [bool; 12]) {
+    let mut fewer = flags;
+    let mut total = count::count_true(flags);
+    for i in 0..12 {
+        fewer[i] = false;
+        let rest = count::count_true(fewer);
+        assert total == rest + flags[i] as u64;
+        total = rest;
+    }
+    assert total == 0;
+}
+
+property slots_count_what_is_filled(filled: [bool; 8]) {
+    let mut places: [Option<u8>; 8] = [Option::None; 8];
+    let mut free = 8u64;
+    for i in 0..8 {
+        places[7 - i] = chosen(filled[7 - i], 7);
+        if !filled[7 - i] { free = 7 - i; }
+    }
+    assert slots::count_filled(places) == count::count_true(filled);
+    assert slots::first_free(places) == chosen(free < 8, free);
+    assert slots::all_filled(places) == (free == 8);
+}
+
+property an_array_is_searched(order: [bool; 10], x: [bool; 2]) {
+    let value = number(x);
+    let mut xs = [0u8; 5];
+    for i in 0..5 { xs[i] = number([order[2 * i], order[2 * i + 1]]); }
+    let mut total = 0u64;
+    let mut first = 5u64;
+    for i in 0..5 {
+        if xs[4 - i] == value {
+            total = total + 1;
+            first = 4 - i;
+        }
+        assert array::reverse(xs)[i] == xs[4 - i];
+    }
+    assert array::count(xs, value) == total && array::contains(xs, value) == (total > 0);
+    assert array::find(xs, value) == chosen(first < 5, first);
+}
+
+property a_range_is_filled_or_copied_or_refused(from: [bool; 3], to: [bool; 3]) {
+    let start = number(from) as u64;
+    let end = number(to) as u64;
+    let xs = [10u8, 11, 12, 13, 14];
+    let mut filled = xs;
+    for i in 0..5 {
+        if start <= i && i < end { filled[i] = 9; }
+    }
+    assert array::fill(xs, start, end, 9) == chosen(start <= end && end <= 5, filled);
+    let part: Option<[u8; 2]> = array::copy_part(xs, start);
+    assert part == chosen(start <= 3, [number(from) + 10, number(from) + 11]);
+}
+
+property a_vec_takes_all_or_nothing(m: [bool; 2], n: [bool; 2], first: [bool; 3], second: [bool; 3]) {
+    let small = number(m) as u64;
+    let large = number(n) as u64;
+    let xs = list(first, small);
+    let ys = list(second, large);
+    let both = vec::append(xs, ys);
+    assert vec::length(xs) == small && vec::is_empty(xs) == (small == 0);
+    assert result::is_ok(both) == (small + large <= 4);
+    let all = result::unwrap_or(both, xs);
+    if result::is_err(both) {
+        assert result::err(both) == Option::Some(CapacityError::Full);
+    } else {
+        assert vec::length(all) == small + large;
+        for i in 0..large { assert all[small + i] == second[i]; }
+    }
+    let mut found = false;
+    let mut end: Option<bool> = Option::None;
+    for i in 0..small {
+        assert all[i] == first[i];
+        found = found || first[i];
+        end = Option::Some(first[i]);
+    }
+    assert vec::contains(xs, true) == found && vec::last(xs) == end;
+}
+
+property an_option_has_a_value_or_a_replacement(first: bool, second: bool, x: [bool; 2], y: [bool; 2]) {
+    let a = number(x);
+    let b = number(y);
+    let either = option::or(chosen(first, a), chosen(second, b));
+    assert option::is_some(chosen(first, a)) == first && option::is_none(chosen(first, a)) == !first;
+    assert option::unwrap_or(chosen(first, a), b) == option::unwrap_or(either, b);
+    assert either == chosen(first || second, option::unwrap_or(chosen(first, a), b));
+    assert option::ok_or(chosen(first, a), b) == outcome(first, a, b);
+}
+
+property a_result_has_a_value_or_an_error(kept: bool, x: [bool; 2], y: [bool; 2]) {
+    let a = number(x);
+    let b = number(y);
+    let found = outcome(kept, a, b);
+    let mut value = b;
+    if kept { value = a; }
+    assert result::is_ok(found) == kept && result::is_err(found) == !kept;
+    assert result::unwrap_or(found, b) == value;
+    assert result::ok(found) == chosen(kept, a) && result::err(found) == chosen(!kept, b);
+}
