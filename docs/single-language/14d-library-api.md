@@ -170,6 +170,39 @@ pub fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig
 pub fn bip340_verify(pk: bytes, msg: bytes, sig: bytes) -> bool;
 ```
 
+## `std/bytes.mb`
+
+Public, [source](../../lib/lang/unified/bytes.mb)
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub enum ReadError { TooShort, NotCanonical, TrailingBytes }
+
+pub struct Read<T> { value: T, next: u64 }
+pub struct Span { start: u64, next: u64 }
+
+pub fn from_array<const N: usize>(a: [u8; N]) -> bytes;
+pub fn fixed<const N: usize>(b: bytes) -> [u8; N];
+pub fn to_array<const N: usize>(b: bytes) -> Option<[u8; N]>;
+pub fn to_be<const B: usize>(x: UInt<B>) -> [u8; B / 8];
+pub fn to_le<const B: usize>(x: UInt<B>) -> [u8; B / 8];
+pub fn from_be<const B: usize>(wire: [u8; B / 8]) -> UInt<B>;
+pub fn from_le<const B: usize>(wire: [u8; B / 8]) -> UInt<B>;
+pub fn encode_be<const B: usize>(x: UInt<B>) -> bytes;
+pub fn encode_le<const B: usize>(x: UInt<B>) -> bytes;
+pub fn decode_be<const B: usize>(b: bytes) -> Option<UInt<B>>;
+pub fn decode_le<const B: usize>(b: bytes) -> Option<UInt<B>>;
+pub fn encode_prefixed_be<const B: usize>(body: bytes) -> bytes where B <= 64;
+pub fn encode_prefixed_le<const B: usize>(body: bytes) -> bytes where B <= 64;
+pub fn read<T: algebra::Codec>(b: bytes, at: u64) -> Result<Read<T>, ReadError>;
+pub fn read_array<const N: usize>(b: bytes, at: u64) -> Result<Read<[u8; N]>, ReadError>;
+pub fn read_le<const B: usize>(b: bytes, at: u64) -> Result<Read<UInt<B>>, ReadError>;
+pub fn read_prefixed_be<const B: usize>(b: bytes, at: u64) -> Result<Span, ReadError> where B <= 64;
+pub fn read_prefixed_le<const B: usize>(b: bytes, at: u64) -> Result<Span, ReadError> where B <= 64;
+pub fn finish<T>(b: bytes, at: u64, value: T) -> Result<T, ReadError>;
+```
+
 ## `std/chacha20_poly1305.mb`
 
 Advanced, [source](../../lib/lang/chacha20_poly1305.mb)
@@ -179,12 +212,57 @@ pub fn enc(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, m: bytes) -> secret
 pub fn dec(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> secret bytes;
 ```
 
+## `std/collections/array.mb`
+
+Public, [source](../../lib/lang/unified/collections/array.mb)
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub fn count<T: algebra::Equal, const N: usize>(xs: [T; N], x: T) -> u64;
+pub fn contains<T: algebra::Equal, const N: usize>(xs: [T; N], x: T) -> bool;
+pub fn find<T: algebra::Equal, const N: usize>(xs: [T; N], x: T) -> Option<u64>;
+pub fn fill<T, const N: usize>(xs: [T; N], start: u64, end: u64, x: T) -> Option<[T; N]>;
+pub fn reverse<T, const N: usize>(xs: [T; N]) -> [T; N];
+
+pub fn copy_part<T, const N: usize, const M: usize>(xs: [T; N], start: u64) -> Option<[T; M]>
+    where 1 <= M;
+```
+
 ## `std/collections/count.mb`
 
 Public, [source](../../lib/lang/collections/count.mb)
 
 ```milkybar
 pub fn count_true<const N: usize>(flags: [bool; N]) -> u64;
+```
+
+## `std/collections/slots.mb`
+
+Public, [source](../../lib/lang/collections/slots.mb)
+
+```milkybar
+pub fn count_filled<T, const N: usize>(slots: [Option<T>; N]) -> u64;
+pub fn first_free<T, const N: usize>(slots: [Option<T>; N]) -> Option<u64>;
+pub fn all_filled<T, const N: usize>(slots: [Option<T>; N]) -> bool;
+```
+
+## `std/collections/vec.mb`
+
+Public, [source](../../lib/lang/unified/collections/vec.mb)
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub fn length<T, const N: usize>(xs: Vec<T, N>) -> u64;
+pub fn is_empty<T, const N: usize>(xs: Vec<T, N>) -> bool;
+pub fn last<T, const N: usize>(xs: Vec<T, N>) -> Option<T>;
+pub fn append<T, const N: usize, const M: usize>(xs: Vec<T, N>, ys: Vec<T, M>) -> Result<Vec<T, N>, CapacityError>;
+
+pub fn from_array<T, const M: usize, const N: usize>(items: [T; M]) -> Vec<T, N>
+    where M <= N;
+
+pub fn contains<T: algebra::Equal, const N: usize>(xs: Vec<T, N>, x: T) -> bool;
 ```
 
 ## `std/curve.mb`
@@ -550,6 +628,18 @@ impl<T: algebra::Ring, const R: usize, const C: usize> algebra::Module for Matri
 }
 ```
 
+## `std/option.mb`
+
+Public, [source](../../lib/lang/option.mb)
+
+```milkybar
+pub fn is_some<T>(value: Option<T>) -> bool;
+pub fn is_none<T>(value: Option<T>) -> bool;
+pub fn unwrap_or<T>(value: Option<T>, fallback: T) -> T;
+pub fn or<T>(first: Option<T>, second: Option<T>) -> Option<T>;
+pub fn ok_or<T, E>(value: Option<T>, error: E) -> Result<T, E>;
+```
+
 ## `std/polynomial.mb`
 
 Public, [source](../../lib/lang/unified/polynomial.mb)
@@ -685,6 +775,18 @@ impl<const B: usize> Modular<B> {
     pub fn pow<const E: usize>(a: Self, e: UInt<E>) -> Self;
     pub fn inverse(a: Self) -> Result<Self, algebra::ArithmeticError>;
 }
+```
+
+## `std/result.mb`
+
+Public, [source](../../lib/lang/result.mb)
+
+```milkybar
+pub fn is_ok<T, E>(value: Result<T, E>) -> bool;
+pub fn is_err<T, E>(value: Result<T, E>) -> bool;
+pub fn unwrap_or<T, E>(value: Result<T, E>, fallback: T) -> T;
+pub fn ok<T, E>(value: Result<T, E>) -> Option<T>;
+pub fn err<T, E>(value: Result<T, E>) -> Option<E>;
 ```
 
 ## `std/ristretto255.mb`
