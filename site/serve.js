@@ -29,7 +29,7 @@ export const POLICY = [
   "img-src 'self'",
   "font-src 'self'",
   "connect-src 'self'",
-  "worker-src 'self'",
+  "worker-src 'self' blob:",
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');
@@ -41,7 +41,8 @@ export const HEADERS = {
 };
 
 /** Serves a built site below `prefix` with the headers that README.md asks a host for. */
-export function serve({ folder, prefix = '/', port = 0 }) {
+export function serve({ folder, prefix = '/', port = 0, policy = POLICY }) {
+  const headers = { ...HEADERS, 'content-security-policy': policy };
   const root = resolve(folder);
   const server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost');
@@ -51,11 +52,11 @@ export function serve({ folder, prefix = '/', port = 0 }) {
       if (path === null || !(path === root || path.startsWith(root + sep))) throw new Error('outside');
       const body = await readFile(path);
       const open = OPEN.includes(extname(path)) ? { 'access-control-allow-origin': '*' } : {};
-      response.writeHead(200, { ...HEADERS, ...open, 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' });
+      response.writeHead(200, { ...headers, ...open, 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' });
       response.end(body);
     } catch {
       const body = await readFile(join(root, '404.html')).catch(() => 'Not found');
-      response.writeHead(404, { ...HEADERS, 'content-type': TYPES['.html'] });
+      response.writeHead(404, { ...headers, 'content-type': TYPES['.html'] });
       response.end(body);
     }
   });
