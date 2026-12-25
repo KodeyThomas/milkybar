@@ -503,6 +503,11 @@ fn d6_7_the_file_sets_its_options_and_the_command_the_others() {
         "check --project milkybar.json --all --profile default",
         "`--profile` cannot be used with --project",
     );
+    refuses(
+        &ws,
+        "test --project milkybar.json --library",
+        "`--library` cannot be used with --project",
+    );
     let sampling = format!("--samples 4 --seed {ZERO_SEED}");
     let explicit = ws.passes(&format!("test src/small_cap.mb {CAP_FLAGS} {sampling}"));
     assert!(explicit.contains(&format!("sampled by uniform-v1 with seed {ZERO_SEED}")));

@@ -16,6 +16,8 @@ mod goals;
 mod json;
 #[path = "unified/laws.rs"]
 mod laws;
+#[path = "unified/library.rs"]
+mod library;
 #[path = "unified/mathematics.rs"]
 mod mathematics;
 #[path = "unified/project.rs"]

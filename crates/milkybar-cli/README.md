@@ -319,6 +319,9 @@ A passing test shows its gas, which a terminal also draws as bars. `--interprete
 instead and runs with the limits of `--fuel`, `--mem` and `--depth`, by default 10,000,000 units,
 64 MiB and 256 calls. It takes the code for `vm-isa-2`, as the VM does.
 
+`--library` tests a module of the standard library. The operand is its import path, and the source
+is the one inside `milkybar`, so `milkybar test --library std/option.mb` reads no file.
+
 A `where` filter restricts the inputs. It is a pure `bool` expression over them, evaluated
 before the body, and a false one excludes the input:
 

@@ -12,7 +12,14 @@ use crate::json::Json;
 
 const FORMAT: &str = "milkybar-project-1";
 const DEFAULT_OUT: &str = "build";
-const SET_BY_THE_FILE: [&str; 5] = ["--entry", "--profile", "--gas", "--out", "--stdin-filename"];
+const SET_BY_THE_FILE: [&str; 6] = [
+    "--entry",
+    "--profile",
+    "--gas",
+    "--out",
+    "--stdin-filename",
+    "--library",
+];
 
 /// A target of a valid project file. `root` and `out` include the directory of the file.
 #[derive(Debug)]

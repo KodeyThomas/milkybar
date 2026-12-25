@@ -207,6 +207,10 @@ const COMMANDS: &[Command] = &[
             GAS_FLAG,
             CONTRACTS_FLAG,
             switch(
+                "--library",
+                "test the module of the standard library that a program imports by this path",
+            ),
+            switch(
                 "--interpreter",
                 "run on the reference interpreter instead of the VM",
             ),

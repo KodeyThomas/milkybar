@@ -24,7 +24,7 @@ No flag chooses a language revision for a single source file. The compiler reads
 | Command | Flags | Machine-readable output |
 |---|---|---|
 | `check FILE` | `--all`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | [JSONL v2](#jsonl-v2-records) |
-| `test FILE` | `--interpreter`, `--fuel N`, `--mem N`, `--depth N`, `--max-cases N`, `--samples N`, `--sampler ID`, `--seed HEX`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
+| `test FILE` | `--library`, `--interpreter`, `--fuel N`, `--mem N`, `--depth N`, `--max-cases N`, `--samples N`, `--sampler ID`, `--seed HEX`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `build FILE --out DIR` | `--entry NAME`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 and a [build directory](#publish-and-load-a-build) |
 | `run FILE` or `run BUILD` | `--sessions N`, `--seed HEX`, `--tamper VAR`, `--drop VAR`, `--trace`, `--full-values`, `--events FILE`, `--event-limit N`, `--policy P`, `--contracts`, `--profile P`, `--gas N`, `--json`, `--stdin-filename PATH`, `--project FILE` | JSONL v2 |
 | `debug FILE` | None | Local debugger page opened in the default browser |

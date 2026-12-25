@@ -23,7 +23,7 @@ use milkybar_lang::property::{Domain, Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{
-    Diagnostic, InterpOptions, OpenCalls, Severity, SourceMap, Span, audit, contract, ir,
+    Diagnostic, InterpOptions, OpenCalls, Severity, SourceMap, Span, audit, contract, ir, module,
     pretty_type, secrecy,
 };
 use milkybar_lower::{
@@ -182,6 +182,7 @@ struct Request<'a> {
     command: &'a str,
     path: &'a str,
     stdin_filename: Option<&'a str>,
+    library: bool,
     action: Action<'a>,
     contracts: bool,
     json: bool,
@@ -192,6 +193,9 @@ impl<'a> Request<'a> {
         let path = args.operands[0].as_str();
         if args.has("--stdin-filename") && path != "-" {
             usage(cmd, "--stdin-filename can only be used with `-`");
+        }
+        if args.has("--library") && module::std_file(path).is_none() {
+            usage(cmd, &format!("the library has no module `{path}`"));
         }
         let out = args.value("--out").map(Path::new);
         Self::new(cmd, args, path, args.value("--entry"), out, || {
@@ -287,6 +291,7 @@ impl<'a> Request<'a> {
             command: cmd,
             path,
             stdin_filename: args.value("--stdin-filename"),
+            library: args.has("--library"),
             action,
             contracts,
             json: args.has("--json"),
@@ -294,11 +299,15 @@ impl<'a> Request<'a> {
     }
 
     fn fulfil(&self) -> i32 {
-        let (root, loaded) = load(
-            self.path,
-            self.stdin_filename,
-            self.action.max_integer_bits(),
-        );
+        let max_integer_bits = self.action.max_integer_bits();
+        let (root, loaded) = if self.library {
+            let loaded = preview::check_within(self.path, max_integer_bits, |path| {
+                module::std_file(path).into()
+            });
+            (self.path.to_string(), Ok(loaded))
+        } else {
+            load(self.path, self.stdin_filename, max_integer_bits)
+        };
         let stages = self.action.stages(loaded.as_ref().ok());
         let mut report = Report::begin(self.command, &root, stages, self.json);
         match loaded {
