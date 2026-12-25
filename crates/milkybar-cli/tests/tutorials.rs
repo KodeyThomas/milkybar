@@ -125,7 +125,7 @@ fn follow(page: &str, block: &Block, dir: &Path) -> bool {
     true
 }
 
-fn follow_pages(folder: &str) {
+fn follow_pages(folder: &str, prepare: impl Fn(&Path)) {
     let pages = repo_root().join(folder);
     let index = fs::read_to_string(pages.join("README.md")).expect("read the index");
     for entry in fs::read_dir(&pages).expect("read the pages") {
@@ -141,12 +141,23 @@ fn follow_pages(folder: &str) {
         let page = fs::read_to_string(&path).expect("read the page");
         let dir = temp_path("tutorial", &name);
         fs::create_dir(&dir).expect("create a directory for the page");
+        prepare(&dir);
         let mut ran = false;
         for block in blocks(&page) {
             ran |= follow(&name, &block, &dir);
         }
         assert!(ran, "{name} runs no command");
         fs::remove_dir_all(&dir).expect("remove the directory of the page");
+    }
+}
+
+fn copy_programs(dir: &Path) {
+    for entry in fs::read_dir(repo_root().join("examples/unified")).expect("read the programs") {
+        let path = entry.expect("read an entry of the programs").path();
+        if path.extension().is_some_and(|extension| extension == "mb") {
+            let name = path.file_name().expect("a file name");
+            fs::copy(&path, dir.join(name)).expect("copy a program");
+        }
     }
 }
 
@@ -173,7 +184,12 @@ fn every_example_of_the_library_reference_passes_its_tests() {
 
 #[test]
 fn every_page_shows_what_its_commands_do() {
-    follow_pages("docs/tutorials");
+    follow_pages("docs/tutorials", |_| ());
+}
+
+#[test]
+fn every_reference_page_shows_what_its_program_does() {
+    follow_pages("docs/reference", copy_programs);
 }
 
 #[test]

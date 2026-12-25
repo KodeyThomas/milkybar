@@ -148,12 +148,12 @@ A reference program is a small, complete and useful application of a published t
 | Item | Program | Shows | Blocked by |
 |---|---|---|---|
 | **2J1** Release log | A user checks that a software release is in a public log, with the Merkle tree hash of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) | Generic functions, hashes, exact bytes | [2K6](13b-standard-library.md#work-items), which owns the Merkle module |
-| **2J2** Shared expenses | Flatmates split bills and settle up without losing a cent | Fractions, distinct types, properties, messages | Nothing. 2K2 and 2E2 make it shorter. |
+| **2J2** Shared expenses | Done: [expenses.mb](../../examples/unified/expenses.mb) and [its page](../reference/shared-expenses.md), which [tutorials.rs](../../crates/milkybar-cli/tests/tutorials.rs) follows | Fractions, distinct types, properties, messages | Nothing. 2K2, 2E2 and 2G6 would [make it shorter](../reference/shared-expenses.md#what-was-awkward). |
 | **2J3** Sensor channel | A thermometer sends readings with a counter under a shared key. The server refuses altered and repeated ones. | Declared primitives, state, several sessions, goals | 2H1 to show it, 2E3 to test it, 2K8 for the counter check, 2G2 and 2G3 for the verdicts. 2G5 for repeated readings. |
 | **2J4** Committee vote | Five members sign votes, and three approvals open a fund | Families, signatures, timeouts, agreement of members | 2F1 to 2F3. 2G4 for more than one order. |
 | **2J5** Post-quantum handshake | The signed KEM exchange with ML-KEM | An unavailable scheme becoming available | 2H4 |
 
-2J2 can start first. 2J1 follows with the Merkle part of 2K6. Their obstacles should reorder the other items.
+2J2 is done. 2J1 follows with the Merkle part of 2K6. The obstacles of both should reorder the other items.
 
 **What each page reports**
 

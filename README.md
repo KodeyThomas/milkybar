@@ -131,6 +131,7 @@ The [attack engine reference](crates/milkybar-core/src/attack/README.md#what-the
 | You want to | Read |
 |---|---|
 | Learn the language | [Tutorials](docs/tutorials/README.md) |
+| Read a complete program and what is known about it | [Reference programs](docs/reference/README.md) |
 | Pick a command | [Choose how to check a program](docs/single-language/14a-capabilities.md) |
 | Look up a spelling or a gap | [Grammar](docs/single-language/12-grammar-reference.md), [known limitations](docs/single-language/12a-known-limitations.md) |
 | Know exactly what a program means | [Specification](docs/single-language/SPEC.md) |

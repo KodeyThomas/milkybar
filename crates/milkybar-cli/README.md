@@ -281,7 +281,8 @@ or a reason, `quota.mb`, whose role keeps a count for
 later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events),
 `packed.mb`, which sends field values in a byte order of its own, `parcel.mb`, which reads a
 record of several parts from bytes, and `reconstruct.mb`, `commit_reveal.mb` and
-`sign_up.mb`, whose roles are [families](#role-families).
+`sign_up.mb`, whose roles are [families](#role-families). `expenses.mb` splits bills with exact
+fractions and has [its own page](../../docs/reference/shared-expenses.md).
 Three roots import the mathematics library, with parameters far too small to be secure:
 `schnorr.mb` over a declared group, `ring_lwe.mb` over a quotient ring and `pairing.mb`
 over a declared curve.
