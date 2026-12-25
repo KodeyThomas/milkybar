@@ -65,11 +65,28 @@ fn matches(expected: &str, actual: &str) -> bool {
     ends.any(|end| matches(rest, &actual[end..]))
 }
 
+fn lines_match(expected: &[&str], actual: &[&str]) -> bool {
+    match expected {
+        [] => actual.is_empty(),
+        ["…", rest @ ..] => {
+            (0..=actual.len()).any(|skipped| lines_match(rest, &actual[skipped..]))
+        }
+        [first, rest @ ..] => (actual.split_first())
+            .is_some_and(|(line, after)| matches(first, line) && lines_match(rest, after)),
+    }
+}
+
 fn follow(page: &str, block: &Block, dir: &Path) -> bool {
     let at = format!("{page}:{}", block.line);
     let code = match block.info[..] {
         ["milkybar", file] => {
             fs::write(dir.join(file), block.body.join("\n") + "\n").expect("write the program");
+            return false;
+        }
+        ["milkybar", "from", file] => {
+            let source = fs::read_to_string(dir.join(file)).expect("read the program");
+            let quoted = block.body.join("\n") + "\n";
+            assert!(source.contains(&quoted), "{at}: {file} has no such lines");
             return false;
         }
         ["diff", file] => {
@@ -99,10 +116,8 @@ fn follow(page: &str, block: &Block, dir: &Path) -> bool {
         }
         let (exit, output) = run(dir, command);
         let actual: Vec<&str> = output.lines().collect();
-        let same = expected.len() == actual.len()
-            && (expected.iter().zip(&actual)).all(|(expected, actual)| matches(expected, actual));
         assert!(
-            same && exit == Some(code),
+            lines_match(&expected, &actual) && exit == Some(code),
             "{at}: {command}\nexit {exit:?}, want {code}\n--- page\n{}\n--- output\n{output}",
             expected.join("\n")
         );
@@ -110,12 +125,11 @@ fn follow(page: &str, block: &Block, dir: &Path) -> bool {
     true
 }
 
-#[test]
-fn every_page_shows_what_its_commands_do() {
-    let tutorials = repo_root().join("docs/tutorials");
-    let index = fs::read_to_string(tutorials.join("README.md")).expect("read the index");
-    for entry in fs::read_dir(&tutorials).expect("read the tutorials") {
-        let path = entry.expect("read a tutorial entry").path();
+fn follow_pages(folder: &str) {
+    let pages = repo_root().join(folder);
+    let index = fs::read_to_string(pages.join("README.md")).expect("read the index");
+    for entry in fs::read_dir(&pages).expect("read the pages") {
+        let path = entry.expect("read an entry of the folder").path();
         let name = path.file_name().expect("a file name").to_string_lossy();
         if name == "README.md" {
             continue;
@@ -155,4 +169,31 @@ fn every_example_of_the_library_reference_passes_its_tests() {
     }
     assert!(ran, "{name} has no example");
     fs::remove_dir_all(&dir).expect("remove the directory of the examples");
+}
+
+#[test]
+fn every_page_shows_what_its_commands_do() {
+    follow_pages("docs/tutorials");
+}
+
+#[test]
+fn a_line_of_dots_alone_stands_for_any_number_of_lines() {
+    let output = ["one", "two (gas 7)", "three"];
+    for page in [
+        &["one", "two (gas …)", "three"][..],
+        &["…", "three"],
+        &["one", "…", "three", "…"],
+        &["…"],
+    ] {
+        assert!(lines_match(page, &output), "{page:?}");
+    }
+    for page in [
+        &["one", "three"][..],
+        &["…", "two (gas …)"],
+        &["one", "…", "two (gas 8)", "…"],
+        &["one …", "three"],
+        &[],
+    ] {
+        assert!(!lines_match(page, &output), "{page:?}");
+    }
 }
