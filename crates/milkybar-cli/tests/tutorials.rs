@@ -2,7 +2,7 @@ mod common;
 
 use std::fs;
 use std::io::{Read, pipe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::{repo_root, temp_path};
@@ -179,6 +179,45 @@ fn every_example_of_the_library_reference_passes_its_tests() {
         }
     }
     assert!(ran, "{name} has no example");
+    fs::remove_dir_all(&dir).expect("remove the directory of the examples");
+}
+
+fn pages(dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).expect("read the directory");
+    let paths = entries.map(|entry| entry.expect("read an entry of the directory").path());
+    paths
+        .flat_map(|path| {
+            if path.is_dir() {
+                pages(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn every_example_of_the_library_api_passes_on_both_engines() {
+    let pages = pages(&repo_root().join("lib/lang/api"));
+    assert!(!pages.is_empty(), "no page has an example");
+    let dir = temp_path("api", "examples");
+    fs::create_dir(&dir).expect("create a directory for the examples");
+    for path in pages {
+        let page = fs::read_to_string(&path).expect("read the page");
+        let blocks = blocks(&page);
+        let [example] = &blocks[..] else {
+            panic!("{} has no single example", path.display());
+        };
+        fs::write(dir.join("main.mb"), example.body.join("\n") + "\n").expect("write the example");
+        for command in [
+            "milkybar fmt main.mb --check",
+            "milkybar test main.mb",
+            "milkybar test main.mb --interpreter --fuel 2000000000 --mem 268435456",
+        ] {
+            let (exit, output) = run(&dir, command);
+            assert_eq!(exit, Some(0), "{}: {command}\n{output}", path.display());
+        }
+    }
     fs::remove_dir_all(&dir).expect("remove the directory of the examples");
 }
 
