@@ -69,7 +69,7 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | | 2G3 agreement and signed exchange | L | The two channel tasks above can get a verdict |
 | | 2K6 cryptographic interfaces, 2K8 state helpers | M each | Failures are unmistakable, and replay checks are not rewritten |
 | | 2E3 hash in tests, 2J3 sensor channel | S + M | One program covers writing, running, testing and analysis |
-| | 2K5 mathematics, 2K9 testing, 2K11 API reference | M each | Every public function has a contract, an example and laws to test |
+| | 2K5 mathematics (done), 2K9 testing, 2K11 API reference | M each | Every public function has a contract, an example and laws to test |
 | **3 · Many parties** | 2F2 primitives in families | M | A committee can use `sig` and `mac` as two parties do |
 | | 2F3 contained rejection | M | A vote survives a bad ballot, and the run says so |
 | | 2G4 bounded event orders | L | More than one order is checked, with stated bounds |

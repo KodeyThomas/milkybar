@@ -27,6 +27,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 |---|---|---|
 | Write code that works over several number types | `std/algebra.mb` | [Mathematics](#mathematics) |
 | Use fractions, residues, vectors, polynomials or extension fields | `std/rational.mb` and [others](#mathematics) | [Mathematics](#mathematics) |
+| Find the polynomial through given points, or its value at zero | `std/polynomial.mb` | [Mathematics](#stdpolynomialmb) |
 | Use a prime-order group or your own curve | `std/groups/…`, `std/curve.mb` | [Groups, curves and encodings](#groups-curves-and-encodings) |
 | Count, find or copy elements, or fill a list up to a limit | `std/collections/…` | [Collections](#collections) |
 | Test, replace or convert an `Option` or a `Result` | `std/option.mb`, `std/result.mb` | [Options and results](#options-and-results) |
@@ -150,7 +151,7 @@ There isn't one error convention. Look up the operation.
 |---|---|---|
 | `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | `Result<T, CapacityError>` | `vec::append` | `match` on it. Nothing was added on `Full`. |
-| `Option<T>` | `merkle::prove`, inverses, curve points, codecs, `decode_bytes`, `to_array`, `decode_be`, `decode_le`, `Polynomial::degree`, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
+| `Option<T>` | `merkle::prove`, inverses, curve points, codecs, `decode_bytes`, `to_array`, `decode_be`, `decode_le`, `Polynomial::degree`, interpolation, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
 | `Option<T>` or `Result<T, ReplayError>` | `counter::next`, `counter::accept`, `quota::take`, `window::accept` | Assert that there is a value before you `set` the field. |
 | `Result<T, ReadError>` | The readers and `finish` of `std/bytes.mb` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | A structure with `ok: bool` | Signatures, ECDH, DHKEM, low-level arithmetic | Test `ok` before you read any other field. |
@@ -221,7 +222,7 @@ The length of a `bytes` is public, so you can test whether `aead::dec` returned 
 
 To publish a secret result, write `declassify(value, "reason")` ([E11](SPEC.md#secrecy-labels)). `milkybar audit` lists your releases and the ones in functions of imported modules. It counts those in the tests of imported modules without listing them.
 
-A function that branches on an argument refuses a secret one at the call. That includes `Field::inverse`, `multiply` and `power` for the scalar `k`, `Modular` operations, `Polynomial::degree` and decoders of the encoding wrappers. The secrecy check looks at what a secret can influence inside a program. It isn't a statement about your hardware or your protocol.
+A function that branches on an argument refuses a secret one at the call. That includes `Field::inverse`, `multiply` and `power` for the scalar `k`, `Modular` operations except `neg`, fractions, `Polynomial::degree` and decoders of the encoding wrappers. The secrecy check looks at what a secret can influence inside a program. It isn't a statement about your hardware or your protocol.
 
 ## Declared primitives and library calls
 
@@ -240,7 +241,16 @@ A protocol can declare a primitive, or call the module behind it. They aren't in
 
 ## Mathematics
 
-Associated functions are written through the type, as in `rational::Rational::add(a, b)`. Shape and capacity mismatches are compile errors. Checked integer elements and coefficients trap on overflow.
+Associated functions are written through the type, as in `rational::Rational::add(a, b)`. `scale` and `is_less` of fractions and the three functions for [interpolation](#stdpolynomialmb) belong to the module, as in `rational::is_less(a, b)`. Shape and capacity mismatches are compile errors.
+
+### How to read the tables
+
+Every function of these modules has a row with its domain, its errors and the parameters that accept a secret. [Library signatures](14d-library-api.md) has the types.
+
+- **Domain.** The values that give a result. The type already excludes the rest where the row says "every value".
+- **Errors.** What you get outside the domain. "None" means that the function neither returns an error nor traps. No function returns a zero or an empty value in place of an error.
+- **Secrets.** A secret in a listed parameter makes the result secret, and all listed ones may be secret at once. In any other parameter it's an error at the call (L0402). A [test](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") compares the column with the checker. If the result is an `Option` or a `Result`, a `match` on it is a branch and needs a release too.
+- **Elements.** For vectors, matrices, polynomials and quotients the tables assume elements that compute without a trap or a branch, such as named fields, `Residue` and `Binary`. Checked integers are different: `+`, `-`, `*` and all functions that use them trap on overflow, and refuse a secret because of that check. `a - b` adds the negation of b, so it also traps if an element of b is the smallest value of its type.
 
 ### `std/algebra.mb`
 
@@ -255,22 +265,211 @@ Associated functions are written through the type, as in `rational::Rational::ad
 | `sum(xs)`, `multiply(k, x)`, `power(x, k)` | Array sum, repeated addition and exponentiation |
 | `bytes_of`, `integer_of` | Big-endian conversion between `UInt<B>` and `[u8; N]`, used by other modules |
 
-The module implements the traits for unsigned integers (`Semiring`), signed integers (`Ring`) and named fields (`PrimeField`), and `Codec` for the built-in types. No module implements `Pairing`; [pairing.mb](../../examples/unified/pairing.mb) shows your own. See [M13](SPEC.md#traits-and-associated-items) and [M16](SPEC.md#operators-on-user-types).
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `sum(xs)` of fields | Every value; an empty array gives zero | None | `xs` |
+| `sum(xs)` of integers | Every partial sum from the left fits | Traps on overflow | — |
+| `multiply(k, x)` of a field | Every value. k is an unsigned integer. | None | `x` |
+| `multiply(k, x)` of an integer | k·x fits, and (k + 1)·x too if k is even and not 0 | Traps on overflow | — |
+| `power(x, k)` of a field | Every value; k = 0 gives one | None | `x` |
+| `power(x, k)` of an integer | xᵏ fits, and xᵏ⁺¹ too if k is even | Traps on overflow | — |
+| `bytes_of(x)` | Every value. The N bytes are the lowest ones, with zeros in front if there are more than x has. | None | `x` |
+| `integer_of(bytes)` | Every value. Bytes above the width of the result are dropped. | None | `bytes` |
+| `add(a, b)` of fields | Every value | None | `a`, `b` |
+| `add(a, b)` of integers | The sum fits | Traps on overflow | — |
+| `mul(a, b)` of fields | Every value | None | `a`, `b` |
+| `mul(a, b)` of integers | The product fits | Traps on overflow | — |
+| `neg(a)` of a field | Every value | None | `a` |
+| `neg(a)` of an integer | Signed, and not the smallest value | Traps on overflow | — |
+| `equal(a, b)` | Every value | None | `a`, `b` |
+| `inverse(a)` | A field element other than zero | `None` for zero | — |
+| `value(a)` | Every field element | None | `a` |
+| `encode(value)` of `bool`, an unsigned integer, a field or `Bytes<N>` | Every value | None: always `Some` | `value` |
+| `encode(value)` of a signed integer | Every value | None: always `Some` | — |
+| `encode(value)` of an array, distinct type or transparent structure | Every part has an encoding | `None` | — |
+| `decode(wire)` of an integer or `Bytes<N>` | Every value | None: always `Some` | `wire` |
+| `decode(wire)` of a field or `bool` | A field element below the modulus, or a byte 0 or 1 | `None` | — |
+| `decode(wire)` of an array, distinct type or transparent structure | Every part decodes to a value with the same encoding | `None` | — |
+
+`equal` compares arrays, distinct types, structures and enums part by part. It refuses a secret if a part does, such as a `bytes` or a `Rational`.
+
+The module implements the traits for unsigned integers (`Semiring`), signed integers (`Ring`) and named fields (`PrimeField`), and `Codec` for the built-in types. No module implements `Pairing`; [pairing.mb](../../examples/unified/pairing.mb) shows your own. See [M13](SPEC.md#traits-and-associated-items) and [M16](SPEC.md#operators-on-user-types). `scale`, `generator` and `pair` depend on the type that implements them. `zero()` and `one()` have no parameters and can't fail.
 
 ### Number and polynomial types
 
-| Module and type | Exports | Failure and limits |
-|---|---|---|
-| `std/rational.mb`: `Rational<Int<B>>`, trait `SignedInteger` | `new(n, d)`, `numerator`, `denominator`, `add`, `sub`, `mul`, `div`, `neg`; `==`; `Codec` | `Result` with `ZeroDenominator`, `DivisionByZero` or `OutOfRange`. None traps. [M6](SPEC.md#rings-and-fractions) |
-| `std/residue.mb`: `Residue<M>`, M ≥ 2 | `new`, `reduce`, `value`; `+ - * ==`; `Codec` | `new` gives `NotCanonical`. No division (case C29). [M5](SPEC.md#rings-and-fractions), [M22](SPEC.md#wide-moduli) |
-| `std/residue.mb`: `Modular<B>` | `new(x, m)`, `reduce(x, m)`, `value`, `modulus`, `add`, `sub`, `mul`, `equal`, `neg`, `pow`, `inverse` | `Result` with `InvalidModulus`, `NotCanonical`, `ModulusMismatch` or `NotInvertible`; `neg` and `pow` can't fail. No operators or `Codec`. Large `pow` can exceed the gas limit. [M23](SPEC.md#runtime-moduli) |
-| `std/linear.mb`: `Vector<T, N>`, field `coords` | `from_array`, `dot`; `+ -` and scaling as `T` allows | [M8](SPEC.md#vectors-and-matrices) |
-| `std/linear.mb`: `Matrix<T, R, C>`, field `rows` | `from_rows`, `transpose`, `apply`, `mul`; `+ -` and scaling as `T` allows | [M8](SPEC.md#vectors-and-matrices) |
-| `std/polynomial.mb`: `Polynomial<T, N>`, field `coeffs` | `from_coeffs`, `degree`, `evaluate`, `mul`; `+ -` and scaling as `T` allows | `degree` is `None` for zero. `mul` gives capacity N + M − 1. [M9](SPEC.md#polynomials) |
-| `std/quotient.mb`: trait `Modulus`, `Quotient<P>`, field `coeffs` | `Base`, `DEGREE`, `tail()`; `from_coeffs`; `+ - *`, scaling; over a field `inverse` and `/` | `inverse` gives `None`; `/` then traps. Irreducibility isn't checked. [M18](SPEC.md#quotient-rings-and-extension-fields) |
-| `std/binary.mb`: `Binary<F>`, F ≥ 2 | `new`, `reduce`, `value`; `+ - * / ==`, `inverse`; `Codec` | `new` gives `NotCanonical`; `inverse` gives `None`; `/` then traps. Irreducibility isn't checked. [M24](SPEC.md#binary-fields) |
-
 The [library README](../../lib/lang/README.md) gives costs for the large cases.
+
+#### `std/rational.mb`
+
+`Rational<Int<B>>` is an exact fraction in lowest terms with a positive denominator ([M6](SPEC.md#rings-and-fractions)). Nothing traps. The other operators don't apply, since each operation can fail. The trait `SignedInteger` only says that the parts are signed integers.
+
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `new(n, d)` | d ≠ 0, and the lowest terms fit | `ZeroDenominator`, `OutOfRange` | — |
+| `numerator(a)` | Every value | None | `a` |
+| `denominator(a)` | Every value. The result is at least 1. | None | `a` |
+| `add(a, b)` | The result fits. 2B is at most `max_integer_bits`. | `OutOfRange`; a compile error for a wider B | — |
+| `sub(a, b)` | As `add` | As `add` | — |
+| `mul(a, b)` | The result fits | `OutOfRange` | — |
+| `div(a, b)` | b ≠ 0, and the result fits | `DivisionByZero`, `OutOfRange` | — |
+| `neg(a)` | The numerator isn't the smallest `Int<B>` | `OutOfRange` | — |
+| `scale(k, a)` | The integer k times a fits | `OutOfRange` | — |
+| `is_less(a, b)` | Every value. 2B is at most `max_integer_bits`. | None; a compile error for a wider B | — |
+| `a == b` | Every value | None | — |
+| `encode(value)` | Every value | None: always `Some` | — |
+| `decode(wire)` | Lowest terms, a denominator of at least 1, and zero as 0/1 | `None` | — |
+
+A recipe for four, cooked for three, is scaled by 3/4. No amount is rounded:
+
+```milkybar
+import "std/rational.mb" as rational;
+
+test "three eighths of a litre are three quarters of a half" {
+    let half = rational::Rational::new(1i32, 2);
+    let share = rational::Rational::new(3i32, 4);
+    let milk = match half {
+        Result::Ok(q) => match share {
+            Result::Ok(r) => rational::Rational::mul(q, r),
+            Result::Err(e) => Result::Err(e)
+        },
+        Result::Err(e) => Result::Err(e)
+    };
+    assert milk == rational::Rational::new(3, 8);
+}
+```
+
+[recipe.mb](../../examples/unified/recipe.mb) scales the whole recipe, multiplies an amount by a number of days and checks whether there is enough milk.
+
+#### `std/residue.mb`
+
+`Residue<M>`, M ≥ 2, has its modulus in the type ([M5](SPEC.md#rings-and-fractions), [M22](SPEC.md#wide-moduli)). It has no division (case C29). `Modular<B>` carries a modulus that is known only at run time ([M23](SPEC.md#runtime-moduli)). It has no operators and no `Codec`, and a large `pow` can exceed the gas limit.
+
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `Residue::new(x)` | x < M | `NotCanonical` | — |
+| `Residue::reduce(x)` | Every unsigned integer | None | `x` |
+| `Residue::value(a)` | Every value | None | `a` |
+| `a + b` | Every value | None | `a`, `b` |
+| `a - b` | Every value | None | `a`, `b` |
+| `-a` | Every value | None | `a` |
+| `a * b` | Every value | None | `a`, `b` |
+| `a == b` | Every value | None | `a`, `b` |
+| `Residue::encode(value)` | Every value | None: always `Some` | `value` |
+| `Residue::decode(wire)` | Bytes of an integer below M | `None` | — |
+| `Modular::new(x, m)` | m ≥ 2 and x < m | `InvalidModulus`, then `NotCanonical` | — |
+| `Modular::reduce(x, m)` | m ≥ 2 | `InvalidModulus` | — |
+| `Modular::value(a)` | Every value | None | `a` |
+| `Modular::modulus(a)` | Every value | None | `a` |
+| `Modular::add(a, b)` | Equal moduli | `ModulusMismatch` | — |
+| `Modular::sub(a, b)` | Equal moduli | `ModulusMismatch` | — |
+| `Modular::mul(a, b)` | Equal moduli | `ModulusMismatch` | — |
+| `Modular::equal(a, b)` | Equal moduli | `ModulusMismatch` | — |
+| `Modular::neg(a)` | Every value | None | `a` |
+| `Modular::pow(a, e)` | Every value; e = 0 gives one | None | — |
+| `Modular::inverse(a)` | No common factor with the modulus | `NotInvertible` | — |
+
+#### `std/linear.mb`
+
+`Vector<T, N>` has the field `coords` and `Matrix<T, R, C>` the field `rows` ([M8](SPEC.md#vectors-and-matrices)). `Vector::dot` is the dot product and `Matrix::apply` the product of a matrix and a vector. A dimension may be 0. With integers, sums start at zero and run in index order, and every partial sum has to fit.
+
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `Vector::from_array(coords)` | Any length and element type | None | `coords` |
+| `Vector::dot(a, b)` | Equal lengths; length 0 gives zero | None | `a`, `b` |
+| `Matrix::from_rows(rows)` | Any shape and element type | None | `rows` |
+| `Matrix::transpose(a)` | Any shape and element type | None | `a` |
+| `Matrix::apply(a, x)` | One coordinate for each column | None | `a`, `x` |
+| `Matrix::mul(a, b)` | As many rows in b as columns in a | None | `a`, `b` |
+| `a + b` | Equal shapes | None | `a`, `b` |
+| `a - b` | Equal shapes, elements with a negation | None | `a`, `b` |
+| `-a` | Elements with a negation | None | `a` |
+| `k * a` | k has the type of the elements, a `Ring` | None | `k`, `a` |
+| `a == b` | Equal shapes | None | `a`, `b` |
+
+#### `std/polynomial.mb`
+
+`Polynomial<T, N>` has N coefficients in ascending order in the field `coeffs` ([M9](SPEC.md#polynomials)). With integers, `evaluate` starts at the highest coefficient, and every step has to fit.
+
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `from_coeffs(coeffs)` | N ≥ 1 | A compile error for N = 0 | `coeffs` |
+| `degree(a)` | Any polynomial but zero | `None` for zero | — |
+| `evaluate(a, x)` | Every value | None | `a`, `x` |
+| `mul(a, b)` | Any capacities N and M. The result has N + M − 1. | None | `a`, `b` |
+| `interpolate(xs, ys)` | N ≥ 1 different points | `None` for a repeated point | `ys` |
+| `interpolate_at(xs, ys, x)` | As `interpolate`, and any x | `None` for a repeated point | `ys` |
+| `weights_at(xs, x)` | As `interpolate`, and any x | `None` for a repeated point | `x` |
+| `a + b` | Equal capacities | None | `a`, `b` |
+| `a - b` | Equal capacities, coefficients with a negation | None | `a`, `b` |
+| `-a` | Coefficients with a negation | None | `a` |
+| `k * a` | k has the type of the coefficients, a `Ring` | None | `k`, `a` |
+| `a == b` | Equal capacities | None | `a`, `b` |
+
+Interpolation needs a `Field`. N points with different `xs` belong to exactly one polynomial of capacity N, and its degree is below N:
+
+- `interpolate` returns that polynomial.
+- `interpolate_at` returns its value at `x` without the coefficients. At `x = 0` this is the secret of a Shamir scheme.
+- `weights_at` returns the N Lagrange weights for `x`, which don't depend on `ys`. The sum of each weight times its `ys[i]` is the value at `x`.
+
+A repeated point gives `None` even if its two values agree. Over a `Quotient` or `Binary` that isn't a field, `None` can also mean that the difference of two points has no inverse. If `ys` are secret, use `weights_at`: its result is public for public points, and the sum needs no branch.
+
+```milkybar
+import "std/linear.mb" as linear;
+import "std/polynomial.mb" as poly;
+
+field F = 17u256;
+
+fn opened(weights: [F; 3], shares: secret [F; 3]) -> secret F {
+    return linear::Vector::dot(linear::Vector::from_array(weights), linear::Vector::from_array(shares));
+}
+
+test "three shares open the secret" {
+    let holders: [F; 3] = [1, 2, 5];
+    assert poly::interpolate_at(holders, [14, 3, 16], 0) == Option::Some(10);
+    assert match poly::weights_at(holders, 0) {
+        Option::Some(weights) => declassify(opened(weights, [14, 3, 16]), "opened") == 10,
+        Option::None => false
+    };
+    assert poly::interpolate_at::<F, 3>([1, 2, 1], [14, 3, 14], 0) == Option::None;
+}
+```
+
+[safe.mb](../../examples/unified/safe.mb) opens a safe with the shares of any three holders.
+
+#### `std/quotient.mb`
+
+`Quotient<P>` is a ring of polynomials modulo the monic polynomial that P names through the trait `Modulus`: `Base`, `DEGREE` and `tail()`, the coefficients below the leading one ([M18](SPEC.md#quotient-rings-and-extension-fields)). An element has the field `coeffs`. Only an irreducible modulus gives a field, which nothing checks.
+
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `from_coeffs(coeffs)` | `DEGREE` coefficients, at least 1 | None | `coeffs` |
+| `a + b` | Every value | None | `a`, `b` |
+| `a - b` | Every value | None | `a`, `b` |
+| `-a` | Every value | None | `a` |
+| `a * b` | Every value | None | `a`, `b` |
+| `k * a` | k in `Base` | None | `k`, `a` |
+| `a / b` | `Base` is a `Field`, and b has an inverse | Traps | `a` |
+| `inverse(a)` | `Base` is a `Field`, and a shares no factor with the modulus | `None` | — |
+| `a == b` | Every value | None | `a`, `b` |
+
+#### `std/binary.mb`
+
+`Binary<F>`, F ≥ 2, holds polynomials over GF(2) modulo the one whose coefficients are the bits of F ([M24](SPEC.md#binary-fields)). Only an irreducible F gives a field, which nothing checks.
+
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `new(x)` | x < 2ᵏ for degree k | `NotCanonical` | — |
+| `reduce(x)` | Every unsigned integer | None | `x` |
+| `value(a)` | Every value | None | `a` |
+| `a + b` | Every value | None | `a`, `b` |
+| `a - b` | Every value. The same as `a + b`. | None | `a`, `b` |
+| `-a` | Every value. The result is a. | None | `a` |
+| `a * b` | Every value | None | `a`, `b` |
+| `a / b` | b has an inverse | Traps | `a` |
+| `inverse(a)` | a shares no factor with F | `None` | — |
+| `a == b` | Every value | None | `a`, `b` |
+| `encode(value)` | Every value | None: always `Some` | `value` |
+| `decode(wire)` | Bytes of an integer below 2ᵏ | `None` | — |
 
 ## Groups, curves and encodings
 
@@ -282,6 +481,22 @@ The [library README](../../lib/lang/README.md) gives costs for the large cases.
 | `std/encoding.mb` | `BigEndian<F>` and `LittleEndian<F>` with `new`, `value`, `Equal`, `Codec`; `decode_bytes<T>(wire)` | Decoding gives `None` for a wrong length or a non-canonical value. On the `default` profile a payload is limited to about 1,000 bytes. [M25](SPEC.md#canonical-encodings) |
 
 In a protocol with a `group` line you already have `Scalar` and `Point`. Elsewhere, import the group module and write `g::Scalar` ([M21](SPEC.md#legacy-group-declarations), case C73). `scan` doesn't model an imported group that no `group` line names. For encodings in use, see [packed.mb](../../examples/unified/packed.mb).
+
+### `std/curve.mb`
+
+The columns are those of [Mathematics](#how-to-read-the-tables). The errors assume that `Base` is a field of a characteristic other than 2 and 3, in which every element but zero has an inverse. Nothing checks this. In characteristic 2, doubling a point with y ≠ 0 traps.
+
+| Function | Domain | Errors | Accepts a secret as |
+|---|---|---|---|
+| `new(x, y)` | A point on the curve and, unless the cofactor is 1, in the subgroup | `None` | — |
+| `coordinates(p)` | Every point but the identity | `None` for the identity | `p` |
+| `a + b` | Every point | None | — |
+| `a - b` | Every point | None | — |
+| `-a` | Every point | None | — |
+| `k * a` | k in `Scalar`, every point | None | — |
+| `a == b` | Every point | None | `a`, `b` |
+| `encode(value)` | Every point but the identity | `None` for the identity | — |
+| `decode(wire)` | The byte 4, then a valid point as for `new` | `None` | — |
 
 ## Collections
 
@@ -622,24 +837,24 @@ Each entry links to its test or script. Hover over a link for the name to look f
 
 | Module | Class | Runs on | Engines agree | Reference | Exhaustive | Secret-safe | Known to `scan` |
 |---|---|---|---|---|---|---|---|
-| `algebra` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | none | none | none | none |
-| `binary` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [small rings](../../crates/milkybar-proto/tests/quotient.rs "m24_small_binary_rings_agree_with_polynomial_arithmetic") | [polynomial arithmetic in Rust](../../crates/milkybar-proto/tests/quotient.rs "m24_small_binary_rings_agree_with_polynomial_arithmetic") | [inverses in 13 rings of degree 1 to 8](../../crates/milkybar-proto/tests/quotient.rs "m24_small_binary_rings_agree_with_polynomial_arithmetic") | checker: [`reduce`, `+` and `*`](../../crates/milkybar-proto/tests/quotient.rs "only_an_inverse_or_a_check_of_a_secret_needs_a_release") | none |
+| `algebra` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | none | none | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
+| `binary` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [small rings](../../crates/milkybar-proto/tests/quotient.rs "m24_small_binary_rings_agree_with_polynomial_arithmetic") | [polynomial arithmetic in Rust](../../crates/milkybar-proto/tests/quotient.rs "m24_small_binary_rings_agree_with_polynomial_arithmetic") | [inverses in 13 rings of degree 1 to 8](../../crates/milkybar-proto/tests/quotient.rs "m24_small_binary_rings_agree_with_polynomial_arithmetic") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
 | `bytes` | Public | [both](../../crates/milkybar-proto/tests/library_bytes.rs "the_tests_of_the_module_and_of_the_label_printer_agree_on_both_engines") | [its tests](../../crates/milkybar-proto/tests/library_bytes.rs "the_tests_of_the_module_and_of_the_label_printer_agree_on_both_engines"), [a record with a structure](../../crates/milkybar-proto/tests/library_bytes.rs "a_structure_is_read_at_an_offset_or_refused_with_a_reason") | [integers from Rust](../../crates/milkybar-proto/tests/library_bytes.rs "integers_have_the_bytes_that_rust_gives_them") of 16 to 128 bits | [every `u8`, and prefixed fields of 0 to 255 bytes](../../crates/milkybar-cli/tests/unified/records.rs "property any_length(size: u8)") | checker: [the conversions](../../crates/milkybar-proto/tests/library_bytes.rs "a_secret_reaches_no_sink_in_a_conversion"), trace: [a key in a record](../../crates/milkybar-lower/tests/constant_time.rs "a_key_in_a_record_is_moved_in_constant_time") | none |
 | `collections/array` | Public | [both](../../crates/milkybar-proto/tests/collections.rs "each_collection_module_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/collections.rs "each_collection_module_agrees_on_the_interpreter_and_the_vm") | none | none | checker: [all but `find`](../../crates/milkybar-proto/tests/collections.rs "e10_a_collection_helper_takes_a_secret_only_where_it_does_not_branch") | none |
 | `collections/count` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh), [a role](../../crates/milkybar-proto/tests/collections.rs "a_role_and_a_test_count_flags_of_any_length") | none | none | checker: [five secret flags](../../crates/milkybar-proto/tests/collections.rs "counting_secret_flags_does_not_branch_on_them") | none |
 | `collections/slots` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | none | none | none | none |
 | `collections/vec` | Public | [both](../../crates/milkybar-proto/tests/collections.rs "each_collection_module_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/collections.rs "each_collection_module_agrees_on_the_interpreter_and_the_vm") | none | none | checker: [the element that `contains` looks for](../../crates/milkybar-proto/tests/collections.rs "e10_a_collection_helper_takes_a_secret_only_where_it_does_not_branch") | none |
-| `curve` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [multiples](../../crates/milkybar-proto/tests/curve.rs "m19_a_curve_agrees_with_every_multiple_of_its_generator") | [affine formulas in Rust](../../crates/milkybar-proto/tests/curve.rs "m19_a_curve_agrees_with_every_multiple_of_its_generator") | [every multiple of a generator of order 11](../../crates/milkybar-proto/tests/curve.rs "m19_a_curve_agrees_with_every_multiple_of_its_generator") | none | none |
+| `curve` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [multiples](../../crates/milkybar-proto/tests/curve.rs "m19_a_curve_agrees_with_every_multiple_of_its_generator") | [affine formulas in Rust](../../crates/milkybar-proto/tests/curve.rs "m19_a_curve_agrees_with_every_multiple_of_its_generator") | [every multiple of a generator of order 11](../../crates/milkybar-proto/tests/curve.rs "m19_a_curve_agrees_with_every_multiple_of_its_generator") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
 | `encoding` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/collections.rs "m25_a_wrapper_fixes_the_byte_order_of_a_field") | [byte orders](../../crates/milkybar-proto/tests/collections.rs "m25_a_wrapper_fixes_the_byte_order_of_a_field") | none | none | checker: [encoding a wrapped secret](../../crates/milkybar-proto/tests/collections.rs "a_wrapped_secret_is_encoded_without_a_branch") | none |
 | `groups/ristretto255` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), interpreter with [more fuel](12a-known-limitations.md#interpreter-budget) | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [protocols](../../crates/milkybar-proto/tests/group.rs "a_group_protocol_matches_the_kept_text_and_the_oracle") | [protocol runtime in Rust](../../crates/milkybar-proto/tests/group.rs "a_group_protocol_matches_the_kept_text_and_the_oracle") | none | checker: [products with a secret scalar](../../crates/milkybar-proto/tests/group.rs "secrecy_accepts_products_with_a_generator_and_refuses_to_send_other_secrets") | as a [`group` line](../../crates/milkybar-cli/tests/scan_cli.rs "c119_login_and_its_changes_have_the_verdicts_of_j7"), [not by import](../../crates/milkybar-cli/tests/scan_cli.rs "m19_no_goal_of_a_protocol_over_an_imported_group_is_decided") |
 | `groups/secp256k1` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), interpreter with [more fuel](12a-known-limitations.md#interpreter-budget) | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [protocols](../../crates/milkybar-proto/tests/group.rs "m21_a_secp256k1_protocol_matches_the_kept_text_and_the_oracle") | [protocol runtime in Rust](../../crates/milkybar-proto/tests/group.rs "m21_a_secp256k1_protocol_matches_the_kept_text_and_the_oracle") | none | checker: [products with a secret scalar](../../crates/milkybar-proto/tests/group.rs "e3_secrecy_judges_products_over_secp256k1_alike") | as a [`group` line](../../scripts/check-examples.sh "examples/primitives/expected.txt") |
-| `linear` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/linear.rs "products_and_transposition_keep_rows_and_columns_apart") | [products and shapes](../../crates/milkybar-proto/tests/linear.rs "products_and_transposition_keep_rows_and_columns_apart") | none | none | none | none |
+| `linear` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/linear.rs "products_and_transposition_keep_rows_and_columns_apart") | [products and shapes](../../crates/milkybar-proto/tests/linear.rs "products_and_transposition_keep_rows_and_columns_apart") | none | none | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
 | `merkle` | Public | [both](../../crates/milkybar-proto/tests/merkle.rs "the_tests_of_the_module_and_of_the_release_log_agree_on_both_engines") | [its tests](../../crates/milkybar-proto/tests/merkle.rs "the_tests_of_the_module_and_of_the_release_log_agree_on_both_engines"), [trees of up to 30 entries](../../crates/milkybar-proto/tests/merkle.rs "trees_of_up_to_30_entries_have_the_roots_and_proofs_of_the_definition"), [proofs of up to 30 hashes](../../crates/milkybar-proto/tests/merkle.rs "a_proof_of_up_to_30_hashes_is_checked_at_any_64_bit_index") | [roots and proofs from Python](../../scripts/gen-merkle-vectors.py "root_from"), [others from Rust](../../crates/milkybar-proto/tests/merkle.rs "trees_of_up_to_30_entries_have_the_roots_and_proofs_of_the_definition") | [four entries: the proof of one is accepted for its own entry and index only](../../examples/unified/release_log.mb "property a_proof_is_for_one_entry_and_one_index") | checker: [an entry and a hash](../../crates/milkybar-proto/tests/merkle.rs "an_entry_and_a_hash_may_be_secret") | none |
 | `option` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | none | none | checker: [a fallback, a second option and an error](../../crates/milkybar-lang/tests/preview_library.rs "e10_an_option_or_a_result_is_public_and_what_replaces_it_may_be_secret") | none |
-| `polynomial` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [five pairs of capacities](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [arithmetic modulo 17 in Rust](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | none | checker: [`+`, scaling, `mul` and `evaluate`](../../crates/milkybar-proto/tests/polynomial.rs "only_the_degree_of_a_secret_needs_a_release") | none |
-| `quotient` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [five degrees](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [polynomial arithmetic in Rust](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [inverses in 12 rings of at most 27 elements](../../crates/milkybar-proto/tests/quotient.rs "m18_an_element_has_an_inverse_exactly_when_it_shares_no_factor_with_the_modulus") | checker: [`-`, `*` and scaling](../../crates/milkybar-proto/tests/quotient.rs "only_an_inverse_or_a_check_of_a_secret_needs_a_release") | none |
-| `rational` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [81 pairs of `i8` fractions](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [exact fractions in Rust](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | none | none | none |
-| `residue` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [runtime moduli](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [integer arithmetic in Rust](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [`+`, `-`, `*` and `==` on every pair modulo 2, 3, 12 and 16](../../crates/milkybar-proto/tests/residue.rs "a_ring_of_residues_agrees_with_integer_arithmetic") | checker: [`reduce`, `+`, `-` and `*`](../../crates/milkybar-proto/tests/residue.rs "a_secret_residue_is_computed_without_a_branch_and_sent_only_by_a_release") | none |
+| `polynomial` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [five pairs of capacities](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [arithmetic modulo 17 in Rust](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field"), [interpolation modulo a 61-bit prime in Rust](../../crates/milkybar-proto/tests/polynomial.rs "interpolation_agrees_with_the_formula_of_lagrange") | [interpolation through 1 to 3 points over a field of 5](../../crates/milkybar-proto/tests/polynomial.rs "every_polynomial_over_a_small_field_is_found_from_its_points") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
+| `quotient` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [five degrees](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [polynomial arithmetic in Rust](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [inverses in 12 rings of at most 27 elements](../../crates/milkybar-proto/tests/quotient.rs "m18_an_element_has_an_inverse_exactly_when_it_shares_no_factor_with_the_modulus") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
+| `rational` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [81 pairs of `i8` fractions](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [exact fractions in Rust](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs"), also for [`scale` and `is_less`](../../crates/milkybar-proto/tests/rational.rs "a_multiple_and_an_order_agree_with_exact_fractions") | none | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
+| `residue` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [runtime moduli](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [integer arithmetic in Rust](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [`+`, `-`, `*` and `==` on every pair modulo 2, 3, 12 and 16](../../crates/milkybar-proto/tests/residue.rs "a_ring_of_residues_agrees_with_integer_arithmetic") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
 | `result` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | none | none | checker: [a fallback](../../crates/milkybar-lang/tests/preview_library.rs "e10_an_option_or_a_result_is_public_and_what_replaces_it_may_be_secret") | none |
 | `state/counter` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh), [a role](../../crates/milkybar-proto/tests/state.rs "a_thermometer_reading_with_an_old_counter_is_refused_after_a_restart") | none | [every pair of `u8`](../../crates/milkybar-cli/tests/unified/state.rs "property a_counter_only_rises") | checker: [no parameter takes a secret](../../crates/milkybar-proto/tests/library_state.rs "e10_the_state_helpers_take_only_public_values") | none |
 | `state/quota` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh), [a role](../../crates/milkybar-proto/tests/state.rs "a_refused_number_or_amount_leaves_the_window_and_the_quota") | none | [every pair of `u8` with six limits](../../crates/milkybar-cli/tests/unified/state.rs "property a_quota_is_never_exceeded") | checker: [no parameter takes a secret](../../crates/milkybar-proto/tests/library_state.rs "e10_the_state_helpers_take_only_public_values") | none |
