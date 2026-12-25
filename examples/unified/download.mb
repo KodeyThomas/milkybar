@@ -1,0 +1,50 @@
+import "std/bytes.mb" as wire;
+import "std/crypto/hash.mb" as hash;
+
+const SIZE: usize = 41;
+const FILE: [u8; SIZE] = b"Weather map, 24 December, 6 C, light snow";
+const PUBLISHED: [u8; 32] = b"\x47\x5d\x98\x09\x09\x83\x22\xe1\xdb\x89\x98\xd8\x82\x49\x67\xb3\x93\x63\x4e\x8f\x7d\xb4\x9f\x8f\x63\x00\x01\x53\x5c\xa7\x1a\xce";
+
+fn is_published(file: bytes, digest: [u8; 32]) -> bool {
+    return hash::sha256(file) == digest;
+}
+
+protocol Download {
+    role Mirror { let file: [u8; SIZE] = FILE; }
+    role Reader {}
+
+    step fetch {
+        Mirror -> Reader: file;
+        Reader { let intact = is_published(wire::from_array(file), PUBLISHED); }
+        Reader -> Mirror: intact;
+    }
+
+    verify Reader { assert intact; }
+    verify Mirror { assert intact; }
+}
+
+test "the published file is accepted" {
+    assert is_published(wire::from_array(FILE), PUBLISHED);
+}
+
+test "a file with a changed first, middle or last byte is refused" {
+    for part in 0..3 {
+        let i = part * (SIZE / 2);
+        let mut file = FILE;
+        file[i] = file[i] ^ 1;
+        assert !is_published(wire::from_array(file), PUBLISHED);
+    }
+}
+
+test "a file of another length is refused" {
+    let file = wire::from_array(FILE);
+    assert !is_published(b"", PUBLISHED);
+    assert !is_published(file[0..SIZE - 1], PUBLISHED);
+    assert !is_published(file + b"\x00", PUBLISHED);
+}
+
+test "the digest of another algorithm is refused" {
+    let file = wire::from_array(FILE);
+    assert !is_published(file, hash::sha3_256(file));
+    assert !is_published(file, hash::keccak_256(file));
+}

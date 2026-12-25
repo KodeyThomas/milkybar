@@ -7,6 +7,7 @@
     { "name": "booking", "root": "booking.mb" },
     { "name": "checkout", "root": "checkout.mb" },
     { "name": "commit_reveal", "root": "commit_reveal.mb" },
+    { "name": "download", "root": "download.mb" },
     { "name": "expenses", "root": "expenses.mb" },
     { "name": "jobs", "root": "jobs.mb" },
     { "name": "packed", "root": "packed.mb" },

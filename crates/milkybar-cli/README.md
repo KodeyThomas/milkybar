@@ -282,7 +282,8 @@ or a reason, `quota.mb`, whose role keeps a count for
 later sessions, `thermometer.mb`, whose display refuses a reading with an old counter,
 `jobs.mb`, whose roles have [handlers](#handlers-and-events),
 `packed.mb`, which sends field values in a byte order of its own, `parcel.mb`, which reads a
-record of several parts from bytes, and `reconstruct.mb`, `commit_reveal.mb` and
+record of several parts from bytes, `download.mb`, which compares a file with its published
+SHA-256 digest, and `reconstruct.mb`, `commit_reveal.mb` and
 `sign_up.mb`, whose roles are [families](#role-families). `recipe.mb` scales a recipe with exact
 fractions, and `safe.mb` opens a safe by interpolating shares. `expenses.mb` splits bills with exact
 fractions and has [its own page](../../docs/reference/shared-expenses.md), and so does

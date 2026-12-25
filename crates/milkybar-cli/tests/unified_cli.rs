@@ -3,6 +3,8 @@ mod builds;
 mod common;
 #[path = "unified/diagnostics.rs"]
 mod diagnostics;
+#[path = "unified/download.rs"]
+mod download;
 #[path = "unified/event_declarations.rs"]
 mod event_declarations;
 #[path = "unified/events.rs"]

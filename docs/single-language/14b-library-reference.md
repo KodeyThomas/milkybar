@@ -758,7 +758,7 @@ No failure says why. A wrong tag, a short ciphertext and a plaintext that isn't 
 
 **Your part.** Never use a nonce twice with one key. Use fresh `randomness` for each encapsulation, and a fresh `aux` if you can. Derive a key from a `shared_secret` instead of using it directly. A digest shows that a file matches, not who published it. To send an ECDSA signature, send the `Option<Signature>` that `sign` gives, with `reveal`. A `Signature` travels as 72 bytes, the DER and then zeros. A delivery with another length or padding is rejected, and `verify(key, message, ecdsa::der(signature))` judges the rest. ECDSA accepts high S, so a valid signature can be changed into another valid one.
 
-**Limits.** On the `default` profile an array in a call is limited to about 1,000 bytes, which bounds N well below 8,160. The [library README](../../lib/lang/README.md) has the cost of each function and its standard.
+**Limits.** On the `default` profile an array in a call is limited to about 1,000 bytes, which bounds N well below 8,160. The [library README](../../lib/lang/README.md) has the cost of each function and its standard. [download.mb](../../examples/unified/download.mb) is a complete program.
 
 `scan` has no theory for these calls. In a protocol with goals, use a [declared primitive](#declared-primitives-and-library-calls).
 
