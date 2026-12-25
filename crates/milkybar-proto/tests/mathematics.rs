@@ -2,17 +2,14 @@ mod common;
 
 use std::fmt::Write;
 
-use common::session::{load, program, text};
+use common::secrets::{self, Case, MATHEMATICS, accepted, case, sinks};
+use common::session::program;
 use milkybar_lang::module::std_file;
-use milkybar_lang::{InterpOptions, TrapKind, codes, secrecy};
+use milkybar_lang::{InterpOptions, TrapKind};
 use milkybar_lower::{
     CompiledTestOutcome, DifferentialVerdict, InterpTestOutcome, run_tests_differential,
 };
 use milkybar_vm::Profile;
-
-const PAGE: &str = include_str!("../../../docs/single-language/14b-library-reference.md");
-
-const HEADER: &str = "| Function | Domain | Errors | Accepts a secret as |";
 
 const HEAD: &str = "import \"std/algebra.mb\" as algebra;
 import \"std/rational.mb\" as rational;
@@ -65,27 +62,6 @@ type Pt = curve::Point<Toy>;
 type EvenPt = curve::Point<Even>;
 ";
 
-struct Case {
-    row: &'static str,
-    parameters: &'static str,
-    result: &'static str,
-    call: &'static str,
-}
-
-const fn case(
-    row: &'static str,
-    parameters: &'static str,
-    result: &'static str,
-    call: &'static str,
-) -> Case {
-    Case {
-        row,
-        parameters,
-        result,
-        call,
-    }
-}
-
 const ALGEBRA: &[Case] = &[
     case("`sum(xs)` of fields", "xs: [F; 3]", "F", "algebra::sum(xs)"),
     case(
@@ -125,175 +101,199 @@ const ALGEBRA: &[Case] = &[
         "u16",
         "algebra::integer_of(bytes)",
     ),
-    case("`add(a, b)` of fields", "a: F, b: F", "F", "F::add(a, b)"),
+    case("`field::add(a, b)`", "a: F, b: F", "F", "F::add(a, b)"),
     case(
-        "`add(a, b)` of integers",
+        "`UInt::add(a, b)`, `Int::add(a, b)`",
         "a: u8, b: u8",
         "u8",
         "u8::add(a, b)",
     ),
     case(
-        "`add(a, b)` of integers",
+        "`UInt::add(a, b)`, `Int::add(a, b)`",
         "a: i8, b: i8",
         "i8",
         "i8::add(a, b)",
     ),
-    case("`mul(a, b)` of fields", "a: F, b: F", "F", "F::mul(a, b)"),
+    case("`field::mul(a, b)`", "a: F, b: F", "F", "F::mul(a, b)"),
     case(
-        "`mul(a, b)` of integers",
+        "`UInt::mul(a, b)`, `Int::mul(a, b)`",
         "a: u8, b: u8",
         "u8",
         "u8::mul(a, b)",
     ),
     case(
-        "`mul(a, b)` of integers",
+        "`UInt::mul(a, b)`, `Int::mul(a, b)`",
         "a: i8, b: i8",
         "i8",
         "i8::mul(a, b)",
     ),
-    case("`neg(a)` of a field", "a: F", "F", "F::neg(a)"),
-    case("`neg(a)` of an integer", "a: i8", "i8", "i8::neg(a)"),
+    case("`field::neg(a)`", "a: F", "F", "F::neg(a)"),
+    case("`Int::neg(a)`", "a: i8", "i8", "i8::neg(a)"),
     case(
-        "`equal(a, b)`",
+        "`Equal::equal(a, b)` of a built-in type other than `bytes`, or of a type whose parts all accept a secret",
         "a: F, b: F",
         "bool",
         "algebra::Equal::equal(a, b)",
     ),
     case(
-        "`equal(a, b)`",
+        "`Equal::equal(a, b)` of a built-in type other than `bytes`, or of a type whose parts all accept a secret",
         "a: i8, b: i8",
         "bool",
         "algebra::Equal::equal(a, b)",
     ),
     case(
-        "`equal(a, b)`",
+        "`Equal::equal(a, b)` of a built-in type other than `bytes`, or of a type whose parts all accept a secret",
         "a: [u8; 2], b: [u8; 2]",
         "bool",
         "algebra::Equal::equal(a, b)",
     ),
     case(
-        "`equal(a, b)`",
+        "`Equal::equal(a, b)` of a built-in type other than `bytes`, or of a type whose parts all accept a secret",
         "a: Pair, b: Pair",
         "bool",
         "algebra::Equal::equal(a, b)",
     ),
     case(
-        "`equal(a, b)`",
+        "`Equal::equal(a, b)` of a built-in type other than `bytes`, or of a type whose parts all accept a secret",
         "a: Option<F>, b: Option<F>",
         "bool",
         "algebra::Equal::equal(a, b)",
     ),
-    case("`inverse(a)`", "a: F", "Option<F>", "F::inverse(a)"),
     case(
-        "`value(a)`",
+        "`Equal::equal(a, b)` of a built-in type other than `bytes`, or of a type whose parts all accept a secret",
+        "a: Bytes<2>, b: Bytes<2>",
+        "bool",
+        "algebra::Equal::equal(a, b)",
+    ),
+    case(
+        "`Equal::equal(a, b)` of `bytes`, or of a type with a part that refuses a secret, such as a `Rational`",
+        "a: bytes, b: bytes",
+        "bool",
+        "algebra::Equal::equal(a, b)",
+    ),
+    case(
+        "`Equal::equal(a, b)` of `bytes`, or of a type with a part that refuses a secret, such as a `Rational`",
+        "a: Option<bytes>, b: Option<bytes>",
+        "bool",
+        "algebra::Equal::equal(a, b)",
+    ),
+    case(
+        "`Equal::equal(a, b)` of `bytes`, or of a type with a part that refuses a secret, such as a `Rational`",
+        "a: Fraction, b: Fraction",
+        "bool",
+        "algebra::Equal::equal(a, b)",
+    ),
+    case("`field::inverse(a)`", "a: F", "Option<F>", "F::inverse(a)"),
+    case(
+        "`field::value(a)`",
         "a: F",
         "u256",
         "algebra::PrimeField::value(a)",
     ),
     case(
-        "`encode(value)` of `bool`, an unsigned integer, a field or `Bytes<N>`",
+        "`bool::encode(value)`, `UInt::encode(value)`, `field::encode(value)`, `Bytes::encode(value)`",
         "value: F",
         "Option<[u8; 1]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of `bool`, an unsigned integer, a field or `Bytes<N>`",
+        "`bool::encode(value)`, `UInt::encode(value)`, `field::encode(value)`, `Bytes::encode(value)`",
         "value: u8",
         "Option<[u8; 1]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of `bool`, an unsigned integer, a field or `Bytes<N>`",
+        "`bool::encode(value)`, `UInt::encode(value)`, `field::encode(value)`, `Bytes::encode(value)`",
         "value: bool",
         "Option<[u8; 1]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of `bool`, an unsigned integer, a field or `Bytes<N>`",
+        "`bool::encode(value)`, `UInt::encode(value)`, `field::encode(value)`, `Bytes::encode(value)`",
         "value: Bytes<2>",
         "Option<[u8; 2]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of a signed integer",
+        "`Int::encode(value)`",
         "value: i8",
         "Option<[u8; 1]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of an array, distinct type or transparent structure",
+        "`Codec::encode(value)` of an array, distinct type or transparent structure",
         "value: [u8; 2]",
         "Option<[u8; 2]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of an array, distinct type or transparent structure",
+        "`Codec::encode(value)` of an array, distinct type or transparent structure",
         "value: [F; 2]",
         "Option<[u8; 2]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of an array, distinct type or transparent structure",
+        "`Codec::encode(value)` of an array, distinct type or transparent structure",
         "value: Id",
         "Option<[u8; 1]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`encode(value)` of an array, distinct type or transparent structure",
+        "`Codec::encode(value)` of an array, distinct type or transparent structure",
         "value: Pair",
         "Option<[u8; 2]>",
         "algebra::Codec::encode(value)",
     ),
     case(
-        "`decode(wire)` of an integer or `Bytes<N>`",
+        "`UInt::decode(wire)`, `Int::decode(wire)`, `Bytes::decode(wire)`",
         "wire: [u8; 1]",
         "Option<u8>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of an integer or `Bytes<N>`",
+        "`UInt::decode(wire)`, `Int::decode(wire)`, `Bytes::decode(wire)`",
         "wire: [u8; 1]",
         "Option<i8>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of an integer or `Bytes<N>`",
+        "`UInt::decode(wire)`, `Int::decode(wire)`, `Bytes::decode(wire)`",
         "wire: [u8; 2]",
         "Option<Bytes<2>>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of a field or `bool`",
+        "`field::decode(wire)`, `bool::decode(wire)`",
         "wire: [u8; 1]",
         "Option<F>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of a field or `bool`",
+        "`field::decode(wire)`, `bool::decode(wire)`",
         "wire: [u8; 1]",
         "Option<bool>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of an array, distinct type or transparent structure",
+        "`Codec::decode(wire)` of an array, distinct type or transparent structure",
         "wire: [u8; 2]",
         "Option<[u8; 2]>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of an array, distinct type or transparent structure",
+        "`Codec::decode(wire)` of an array, distinct type or transparent structure",
         "wire: [u8; 2]",
         "Option<[F; 2]>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of an array, distinct type or transparent structure",
+        "`Codec::decode(wire)` of an array, distinct type or transparent structure",
         "wire: [u8; 1]",
         "Option<Id>",
         "algebra::Codec::decode(wire)",
     ),
     case(
-        "`decode(wire)` of an array, distinct type or transparent structure",
+        "`Codec::decode(wire)` of an array, distinct type or transparent structure",
         "wire: [u8; 2]",
         "Option<Pair>",
         "algebra::Codec::decode(wire)",
@@ -302,49 +302,49 @@ const ALGEBRA: &[Case] = &[
 
 const RATIONAL: &[Case] = &[
     case(
-        "`new(n, d)`",
+        "`Rational::new(n, d)`",
         "n: i8, d: i8",
         "Result<Fraction, Error>",
         "Fraction::new(n, d)",
     ),
     case(
-        "`numerator(a)`",
+        "`Rational::numerator(a)`",
         "a: Fraction",
         "i8",
         "Fraction::numerator(a)",
     ),
     case(
-        "`denominator(a)`",
+        "`Rational::denominator(a)`",
         "a: Fraction",
         "i8",
         "Fraction::denominator(a)",
     ),
     case(
-        "`add(a, b)`",
+        "`Rational::add(a, b)`",
         "a: Fraction, b: Fraction",
         "Result<Fraction, Error>",
         "Fraction::add(a, b)",
     ),
     case(
-        "`sub(a, b)`",
+        "`Rational::sub(a, b)`",
         "a: Fraction, b: Fraction",
         "Result<Fraction, Error>",
         "Fraction::sub(a, b)",
     ),
     case(
-        "`mul(a, b)`",
+        "`Rational::mul(a, b)`",
         "a: Fraction, b: Fraction",
         "Result<Fraction, Error>",
         "Fraction::mul(a, b)",
     ),
     case(
-        "`div(a, b)`",
+        "`Rational::div(a, b)`",
         "a: Fraction, b: Fraction",
         "Result<Fraction, Error>",
         "Fraction::div(a, b)",
     ),
     case(
-        "`neg(a)`",
+        "`Rational::neg(a)`",
         "a: Fraction",
         "Result<Fraction, Error>",
         "Fraction::neg(a)",
@@ -361,15 +361,20 @@ const RATIONAL: &[Case] = &[
         "bool",
         "rational::is_less(a, b)",
     ),
-    case("`a == b`", "a: Fraction, b: Fraction", "bool", "a == b"),
     case(
-        "`encode(value)`",
+        "`Rational::equal(a, b)`, `a == b`",
+        "a: Fraction, b: Fraction",
+        "bool",
+        "a == b",
+    ),
+    case(
+        "`Rational::encode(value)`",
         "value: Fraction",
         "Option<[u8; 2]>",
         "Fraction::encode(value)",
     ),
     case(
-        "`decode(wire)`",
+        "`Rational::decode(wire)`",
         "wire: [u8; 2]",
         "Option<Fraction>",
         "Fraction::decode(wire)",
@@ -385,11 +390,26 @@ const RESIDUE: &[Case] = &[
     ),
     case("`Residue::reduce(x)`", "x: u8", "Hour", "Hour::reduce(x)"),
     case("`Residue::value(a)`", "a: Hour", "u256", "Hour::value(a)"),
-    case("`a + b`", "a: Hour, b: Hour", "Hour", "a + b"),
+    case(
+        "`Residue::add(a, b)`, `a + b`",
+        "a: Hour, b: Hour",
+        "Hour",
+        "a + b",
+    ),
     case("`a - b`", "a: Hour, b: Hour", "Hour", "a - b"),
-    case("`-a`", "a: Hour", "Hour", "-a"),
-    case("`a * b`", "a: Hour, b: Hour", "Hour", "a * b"),
-    case("`a == b`", "a: Hour, b: Hour", "bool", "a == b"),
+    case("`Residue::neg(a)`, `-a`", "a: Hour", "Hour", "-a"),
+    case(
+        "`Residue::mul(a, b)`, `a * b`",
+        "a: Hour, b: Hour",
+        "Hour",
+        "a * b",
+    ),
+    case(
+        "`Residue::equal(a, b)`, `a == b`",
+        "a: Hour, b: Hour",
+        "bool",
+        "a == b",
+    ),
     case(
         "`Residue::encode(value)`",
         "value: Hour",
@@ -477,33 +497,68 @@ const LINEAR: &[Case] = &[
         "M",
         "linear::Matrix::mul(a, b)",
     ),
-    case("`a + b`", "a: V, b: V", "V", "a + b"),
-    case("`a + b`", "a: M, b: M", "M", "a + b"),
+    case(
+        "`Vector::add(a, b)`, `Matrix::add(a, b)`, `a + b`",
+        "a: V, b: V",
+        "V",
+        "a + b",
+    ),
+    case(
+        "`Vector::add(a, b)`, `Matrix::add(a, b)`, `a + b`",
+        "a: M, b: M",
+        "M",
+        "a + b",
+    ),
     case("`a - b`", "a: V, b: V", "V", "a - b"),
     case("`a - b`", "a: M, b: M", "M", "a - b"),
-    case("`-a`", "a: V", "V", "-a"),
-    case("`-a`", "a: M", "M", "-a"),
-    case("`k * a`", "k: F, a: V", "V", "k * a"),
-    case("`k * a`", "k: F, a: M", "M", "k * a"),
+    case(
+        "`Vector::neg(a)`, `Matrix::neg(a)`, `-a`",
+        "a: V",
+        "V",
+        "-a",
+    ),
+    case(
+        "`Vector::neg(a)`, `Matrix::neg(a)`, `-a`",
+        "a: M",
+        "M",
+        "-a",
+    ),
+    case(
+        "`Vector::scale(k, a)`, `Matrix::scale(k, a)`, `k * a`",
+        "k: F, a: V",
+        "V",
+        "k * a",
+    ),
+    case(
+        "`Vector::scale(k, a)`, `Matrix::scale(k, a)`, `k * a`",
+        "k: F, a: M",
+        "M",
+        "k * a",
+    ),
     case("`a == b`", "a: V, b: V", "bool", "a == b"),
 ];
 
 const POLYNOMIAL: &[Case] = &[
     case(
-        "`from_coeffs(coeffs)`",
+        "`Polynomial::from_coeffs(coeffs)`",
         "coeffs: [F; 3]",
         "Poly",
         "Poly::from_coeffs(coeffs)",
     ),
-    case("`degree(a)`", "a: Poly", "Option<u64>", "Poly::degree(a)"),
     case(
-        "`evaluate(a, x)`",
+        "`Polynomial::degree(a)`",
+        "a: Poly",
+        "Option<u64>",
+        "Poly::degree(a)",
+    ),
+    case(
+        "`Polynomial::evaluate(a, x)`",
         "a: Poly, x: F",
         "F",
         "Poly::evaluate(a, x)",
     ),
     case(
-        "`mul(a, b)`",
+        "`Polynomial::mul(a, b)`",
         "a: Poly, b: Poly",
         "poly::Polynomial<F, 5>",
         "poly::Polynomial::mul(a, b)",
@@ -526,54 +581,104 @@ const POLYNOMIAL: &[Case] = &[
         "Option<[F; 3]>",
         "poly::weights_at(xs, x)",
     ),
-    case("`a + b`", "a: Poly, b: Poly", "Poly", "a + b"),
+    case(
+        "`Polynomial::add(a, b)`, `a + b`",
+        "a: Poly, b: Poly",
+        "Poly",
+        "a + b",
+    ),
     case("`a - b`", "a: Poly, b: Poly", "Poly", "a - b"),
-    case("`-a`", "a: Poly", "Poly", "-a"),
-    case("`k * a`", "k: F, a: Poly", "Poly", "k * a"),
+    case("`Polynomial::neg(a)`, `-a`", "a: Poly", "Poly", "-a"),
+    case(
+        "`Polynomial::scale(k, a)`, `k * a`",
+        "k: F, a: Poly",
+        "Poly",
+        "k * a",
+    ),
     case("`a == b`", "a: Poly, b: Poly", "bool", "a == b"),
 ];
 
 const QUOTIENT: &[Case] = &[
     case(
-        "`from_coeffs(coeffs)`",
+        "`Quotient::from_coeffs(coeffs)`",
         "coeffs: [F; 2]",
         "Ext",
         "Ext::from_coeffs(coeffs)",
     ),
-    case("`a + b`", "a: Ext, b: Ext", "Ext", "a + b"),
+    case(
+        "`Quotient::add(a, b)`, `a + b`",
+        "a: Ext, b: Ext",
+        "Ext",
+        "a + b",
+    ),
     case("`a - b`", "a: Ext, b: Ext", "Ext", "a - b"),
-    case("`-a`", "a: Ext", "Ext", "-a"),
-    case("`a * b`", "a: Ext, b: Ext", "Ext", "a * b"),
-    case("`k * a`", "k: F, a: Ext", "Ext", "k * a"),
+    case("`Quotient::neg(a)`, `-a`", "a: Ext", "Ext", "-a"),
+    case(
+        "`Quotient::mul(a, b)`, `a * b`",
+        "a: Ext, b: Ext",
+        "Ext",
+        "a * b",
+    ),
+    case(
+        "`Quotient::scale(k, a)`, `k * a`",
+        "k: F, a: Ext",
+        "Ext",
+        "k * a",
+    ),
     case("`a / b`", "a: Ext, b: Ext", "Ext", "a / b"),
-    case("`inverse(a)`", "a: Ext", "Option<Ext>", "Ext::inverse(a)"),
+    case(
+        "`Quotient::inverse(a)`",
+        "a: Ext",
+        "Option<Ext>",
+        "Ext::inverse(a)",
+    ),
     case("`a == b`", "a: Ext, b: Ext", "bool", "a == b"),
 ];
 
 const BINARY: &[Case] = &[
-    case("`new(x)`", "x: u16", "Result<Byte, Error>", "Byte::new(x)"),
-    case("`reduce(x)`", "x: u16", "Byte", "Byte::reduce(x)"),
-    case("`value(a)`", "a: Byte", "u256", "Byte::value(a)"),
-    case("`a + b`", "a: Byte, b: Byte", "Byte", "a + b"),
+    case(
+        "`Binary::new(x)`",
+        "x: u16",
+        "Result<Byte, Error>",
+        "Byte::new(x)",
+    ),
+    case("`Binary::reduce(x)`", "x: u16", "Byte", "Byte::reduce(x)"),
+    case("`Binary::value(a)`", "a: Byte", "u256", "Byte::value(a)"),
+    case(
+        "`Binary::add(a, b)`, `a + b`",
+        "a: Byte, b: Byte",
+        "Byte",
+        "a + b",
+    ),
     case("`a - b`", "a: Byte, b: Byte", "Byte", "a - b"),
-    case("`-a`", "a: Byte", "Byte", "-a"),
-    case("`a * b`", "a: Byte, b: Byte", "Byte", "a * b"),
+    case("`Binary::neg(a)`, `-a`", "a: Byte", "Byte", "-a"),
+    case(
+        "`Binary::mul(a, b)`, `a * b`",
+        "a: Byte, b: Byte",
+        "Byte",
+        "a * b",
+    ),
     case("`a / b`", "a: Byte, b: Byte", "Byte", "a / b"),
     case(
-        "`inverse(a)`",
+        "`Binary::inverse(a)`",
         "a: Byte",
         "Option<Byte>",
         "Byte::inverse(a)",
     ),
-    case("`a == b`", "a: Byte, b: Byte", "bool", "a == b"),
     case(
-        "`encode(value)`",
+        "`Binary::equal(a, b)`, `a == b`",
+        "a: Byte, b: Byte",
+        "bool",
+        "a == b",
+    ),
+    case(
+        "`Binary::encode(value)`",
         "value: Byte",
         "Option<[u8; 1]>",
         "Byte::encode(value)",
     ),
     case(
-        "`decode(wire)`",
+        "`Binary::decode(wire)`",
         "wire: [u8; 1]",
         "Option<Byte>",
         "Byte::decode(wire)",
@@ -581,26 +686,41 @@ const BINARY: &[Case] = &[
 ];
 
 const CURVE: &[Case] = &[
-    case("`new(x, y)`", "x: F, y: F", "Option<Pt>", "Pt::new(x, y)"),
     case(
-        "`coordinates(p)`",
+        "`Point::new(x, y)`",
+        "x: F, y: F",
+        "Option<Pt>",
+        "Pt::new(x, y)",
+    ),
+    case(
+        "`Point::coordinates(p)`",
         "p: Pt",
         "Option<curve::Coordinates<F>>",
         "Pt::coordinates(p)",
     ),
-    case("`a + b`", "a: Pt, b: Pt", "Pt", "a + b"),
+    case("`Point::add(a, b)`, `a + b`", "a: Pt, b: Pt", "Pt", "a + b"),
     case("`a - b`", "a: Pt, b: Pt", "Pt", "a - b"),
-    case("`-a`", "a: Pt", "Pt", "-a"),
-    case("`k * a`", "k: Zr, a: Pt", "Pt", "k * a"),
-    case("`a == b`", "a: Pt, b: Pt", "bool", "a == b"),
+    case("`Point::neg(a)`, `-a`", "a: Pt", "Pt", "-a"),
     case(
-        "`encode(value)`",
+        "`Point::scale(k, a)`, `k * a`",
+        "k: Zr, a: Pt",
+        "Pt",
+        "k * a",
+    ),
+    case(
+        "`Point::equal(a, b)`, `a == b`",
+        "a: Pt, b: Pt",
+        "bool",
+        "a == b",
+    ),
+    case(
+        "`Point::encode(value)`",
         "value: Pt",
         "Option<[u8; 3]>",
         "Pt::encode(value)",
     ),
     case(
-        "`decode(wire)`",
+        "`Point::decode(wire)`",
         "wire: [u8; 3]",
         "Option<Pt>",
         "Pt::decode(wire)",
@@ -618,95 +738,11 @@ const MODULES: [(&str, &[Case]); 8] = [
     ("curve", CURVE),
 ];
 
-fn sinks(case: &Case, secret: &[&str], label: &str) -> Vec<(&'static str, String)> {
-    let mut parameters = case.parameters.to_string();
-    for name in secret {
-        parameters = parameters.replace(&format!("{name}: "), &format!("{name}: secret "));
-    }
-    let source = format!(
-        "{HEAD}fn f({parameters}) {{ let r: {label} {} = {}; }}",
-        case.result, case.call
-    );
-    let program = load(&source).unwrap_or_else(|errors| panic!("{}: {errors:?}", case.call));
-    (secrecy::check(&program.checked().program).iter())
-        .map(|found| (found.code, text(&source, found.span).to_string()))
-        .collect()
-}
-
-fn names(case: &Case) -> Vec<&'static str> {
-    (case.parameters.split(", "))
-        .filter_map(|parameter| parameter.split_once(": "))
-        .map(|(name, _)| name)
-        .collect()
-}
-
-fn accepted(case: &Case) -> Vec<&'static str> {
-    let refused = (codes::SECRET_IN_CALLEE, case.call.to_string());
-    let mut accepted = names(case);
-    accepted.retain(|name| {
-        let found = sinks(case, &[name], "secret");
-        assert!(
-            found.iter().all(|sink| *sink == refused),
-            "{}: {found:?}",
-            case.call
-        );
-        found.is_empty()
-    });
-    if !accepted.is_empty() {
-        assert_eq!(sinks(case, &accepted, "secret"), [], "{}", case.call);
-        let kept = [(codes::SECRET_TO_PUBLIC, case.call.to_string())];
-        assert_eq!(sinks(case, &accepted, "public"), kept);
-    }
-    accepted
-}
-
-fn operator(name: &str) -> &str {
-    match name {
-        "add" => "a + b",
-        "neg" => "-a",
-        "mul" => "a * b",
-        "scale" => "k * a",
-        "equal" => "a == b",
-        _ => name,
-    }
-}
-
-fn page_rows(module: &str) -> Vec<(String, String)> {
-    let (_, section) = PAGE
-        .split_once(&format!("# `std/{module}.mb`\n"))
-        .unwrap_or_else(|| panic!("no section for {module}"));
-    let section = section.split_once("\n#").map_or(section, |(text, _)| text);
-    let (_, table) = section.split_once(HEADER).expect("a table of functions");
-    (table.lines().skip(2))
-        .map_while(|line| line.strip_prefix("| ")?.strip_suffix(" |"))
-        .map(|row| {
-            let cells: Vec<_> = row.split(" | ").collect();
-            let [function, domain, errors, secrets] = cells[..] else {
-                panic!("{row}");
-            };
-            assert!(!domain.is_empty() && !errors.is_empty(), "{row}");
-            (function.to_string(), secrets.to_string())
-        })
-        .collect()
-}
-
 #[test]
 fn the_library_page_says_which_parameters_accept_a_secret() {
+    assert_eq!(MODULES.map(|(module, _)| module), MATHEMATICS);
     for (module, cases) in MODULES {
-        let mut expected = Vec::new();
-        for case in cases {
-            let accepted = accepted(case);
-            let secrets = if accepted.is_empty() {
-                "—".to_string()
-            } else {
-                format!("`{}`", accepted.join("`, `"))
-            };
-            let row = (case.row.to_string(), secrets);
-            if !expected.contains(&row) {
-                expected.push(row);
-            }
-        }
-        assert_eq!(page_rows(module), expected, "{module}");
+        secrets::check(module, HEAD, cases);
     }
 }
 
@@ -763,7 +799,7 @@ fn checked_integers_in_a_container_refuse_a_secret() {
         ),
     ];
     for case in CASES {
-        assert!(accepted(case).is_empty(), "{}", case.call);
+        assert!(accepted(HEAD, case).is_empty(), "{}", case.call);
     }
 }
 
@@ -774,7 +810,10 @@ fn equality_refuses_a_secret_if_a_part_does() {
             let parameters = format!("a: {ty}, b: {ty}").leak();
             let equal = case("", parameters, "bool", "algebra::Equal::equal(a, b)");
             for name in ["a", "b"] {
-                assert!(!sinks(&equal, &[name], "secret").is_empty(), "{ty}: {name}");
+                assert!(
+                    !sinks(HEAD, &equal, &[name], "secret").is_empty(),
+                    "{ty}: {name}"
+                );
             }
         }
     }
@@ -792,12 +831,7 @@ fn the_library_page_lists_every_function() {
         let path = format!("std/{module}.mb");
         let text = std_file(&path).expect("a module");
         let (source, _) = text.split_once("\ntest ").expect("a test");
-        let rows = page_rows(module);
-        let mut types: Vec<_> = (source.lines())
-            .filter(|line| line.starts_with("impl") && !line.contains(" for "))
-            .filter_map(implemented_type)
-            .collect();
-        types.dedup();
+        let rows = secrets::rows(module);
         let mut in_trait = false;
         let mut owner = "";
         for line in source.lines() {
@@ -813,15 +847,13 @@ fn the_library_page_lists_every_function() {
             if !public || rest.contains("()") {
                 continue;
             }
-            let call = if types.len() > 1 && head.starts_with(' ') {
+            let call = if head.starts_with(' ') {
                 format!("`{owner}::{name}(")
             } else {
                 format!("`{name}(")
             };
-            let listed = rows.iter().any(|(row, _)| {
-                row.starts_with(&call) || (in_trait && *row == format!("`{}`", operator(name)))
-            });
-            assert!(listed, "{path}: {owner} {name}");
+            let listed = rows.iter().any(|(row, _)| row.contains(&call));
+            assert!(listed, "{path}: {call}");
         }
     }
 }

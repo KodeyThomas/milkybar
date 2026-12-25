@@ -2,7 +2,7 @@ mod common;
 
 use common::session::program;
 use milkybar_lang::module::std_file;
-use milkybar_lang::{InterpOptions, codes, preview, secrecy};
+use milkybar_lang::{InterpOptions, TrapKind, codes, preview, secrecy};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
 use milkybar_vm::Profile;
 
@@ -93,4 +93,36 @@ fn f({parameters}) -> {result} {{ return laws::{call}; }}"
             "{call}: {found:?}"
         );
     }
+}
+
+#[test]
+fn a_law_of_checked_integers_traps_on_overflow_and_refuses_a_secret() {
+    let source = "import \"std/testing/laws.mb\" as laws;
+fn add(a: secret u8) -> bool { return laws::add_is_commutative(a, 1); }
+test \"fits\" { assert laws::add_is_commutative(254u8, 1); }
+test \"overflows\" { assert laws::add_is_commutative(255u8, 1); }";
+    let whole = program(source);
+    let checked = &whole.checked().program;
+    let found = secrecy::check(checked);
+    assert!(!found.is_empty());
+    assert!(found.iter().all(|d| d.code == codes::SECRET_IN_CALLEE));
+    let profile = Profile::default_profile();
+    let report = run_tests_differential(checked, &profile, &InterpOptions::default());
+    for test in &report.tests {
+        assert_eq!(test.verdict, DifferentialVerdict::Agree, "{test:?}");
+    }
+    let [fits, overflows] = &report.tests[..] else {
+        panic!("{report:?}");
+    };
+    assert!(matches!(
+        fits.interpreter,
+        Some(InterpTestOutcome::Ok { .. })
+    ));
+    assert!(matches!(
+        overflows.interpreter,
+        Some(InterpTestOutcome::Trap {
+            kind: TrapKind::ArithmeticOverflow,
+            ..
+        })
+    ));
 }

@@ -4,6 +4,7 @@ pub mod events;
 pub mod expected;
 pub mod passing;
 pub mod replay;
+pub mod secrets;
 pub mod session;
 
 use std::path::Path;
