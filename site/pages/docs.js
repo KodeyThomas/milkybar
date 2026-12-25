@@ -104,7 +104,7 @@ ${top({ root, here })}
 <div class="wrap doc">
   <div class="doc-bar">
     <div class="search" data-script="${root}docs/search.js" data-base="${root}docs/" hidden>
-      <input id="q" type="search" role="combobox" aria-label="Search the documentation" aria-expanded="false" aria-controls="q-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search the documentation">
+      <input id="q" type="search" role="combobox" aria-label="Search the documentation" aria-expanded="false" aria-controls="q-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search the docs">
       <ul id="q-list" role="listbox" aria-label="Results" tabindex="-1" hidden></ul>
       <p class="vh" role="status" id="q-status"></p>
     </div>

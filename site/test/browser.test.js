@@ -321,6 +321,30 @@ test('the search of the documentation works from the keyboard', { skip: !built }
   await context.close();
 });
 
+test('a placeholder is whole in its field at every width', { skip: !built }, async () => {
+  for (const path of ['docs/index.html', 'docs/library.html', 'playground.html']) {
+    for (const width of WIDTHS) {
+      const { context, page, problems } = await opened({ width, path });
+      const cut = await page.evaluate(() => {
+        const pen = document.createElement('canvas').getContext('2d');
+        return [...document.querySelectorAll('input[placeholder], textarea[placeholder]')]
+          .filter((field) => field.getClientRects().length > 0)
+          .flatMap((field) => {
+            const style = getComputedStyle(field, '::placeholder');
+            const box = getComputedStyle(field);
+            pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            const room = field.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight);
+            const needed = Math.max(...field.placeholder.split('\n').map((line) => pen.measureText(line).width));
+            return needed > room ? [`"${field.placeholder}" needs ${Math.ceil(needed)} px of ${Math.floor(room)}`] : [];
+          });
+      });
+      assert.deepEqual(cut, [], `${path} at ${width} px`);
+      assert.deepEqual(problems, []);
+      await context.close();
+    }
+  }
+});
+
 test('a code block of the documentation can be copied', { skip: !built }, async () => {
   const { context, page } = await opened({ path: 'docs/tutorials/first-program.html' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
