@@ -1,6 +1,7 @@
 use milkybar_core::{codes, span};
+use milkybar_host::build::described;
 use milkybar_lang::codes::is_secrecy;
-use milkybar_lang::preview::{Checked, Claim, Compromise, HeldValue};
+use milkybar_lang::preview::Checked;
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{Severity, SourceMap};
 use milkybar_proto::plan::{Plan, Program, as_written};
@@ -77,50 +78,6 @@ pub fn scan(args: &Args) -> ! {
 
 fn has_handlers(checked: &Checked) -> bool {
     (checked.protocol.as_ref()).is_some_and(|protocol| protocol.event_driven)
-}
-
-/// A goal in the words of the engine.
-pub fn described(claim: &Claim) -> String {
-    let held = |held: &HeldValue| format!("{}.{}", held.role.text, held.value.text);
-    match claim {
-        Claim::Secrecy { value, compromise } => {
-            let mode = match compromise {
-                None => String::new(),
-                Some(Compromise::Forward { after_step: None }) => " forward".into(),
-                Some(Compromise::Forward {
-                    after_step: Some(step),
-                }) => format!(" forward after step {}", step.text),
-                Some(Compromise::Healing { after_step }) => {
-                    format!(" healing after step {}", after_step.text)
-                }
-            };
-            format!("secrecy {}{mode}", held(value))
-        }
-        Claim::Agreement {
-            verifier,
-            peer,
-            values,
-            injective,
-        } => {
-            let values: Vec<_> = values.iter().map(|value| value.text.as_str()).collect();
-            format!(
-                "agreement {} accepts with {} on {{{}}}{}",
-                verifier.text,
-                peer.text,
-                values.join(", "),
-                if *injective { "" } else { " non_injective" }
-            )
-        }
-        Claim::Soundness { verifier, value } => {
-            format!(
-                "soundness {} accepts => knows {}",
-                verifier.text,
-                held(value)
-            )
-        }
-        Claim::ZeroKnowledge(value) => format!("zero_knowledge {}", held(value)),
-        Claim::Never(_) => "never { .. }".into(),
-    }
 }
 
 fn unsupported(plan: &Plan, sources: &SourceMap) -> Option<String> {

@@ -1,7 +1,6 @@
 mod declared;
 mod earlier;
 
-use milkybar_host::json::Json;
 use milkybar_lang::preview::{Curve, Members};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::events::{
@@ -10,12 +9,12 @@ use milkybar_proto::events::{
 use milkybar_proto::manifest::EVENT_FORMAT_2;
 use milkybar_proto::{Backend, DRAW_LEN};
 
+use super::sidecar::{sha256_hex, sidecar_path};
 use super::{
     Bundle, Files, Invalid, arg_lens, closed, flag, index, result_len, state_fields, text,
     unsupported,
 };
-use crate::exec::sidecar_path;
-use crate::lower::hex_of;
+use crate::json::Json;
 
 const USED_LEN: usize = 8;
 const ROUTE_LEN: u64 = 4;
@@ -255,7 +254,7 @@ impl Bundle {
             }
             if let Some((path, digest)) = self::artifact(json)?
                 && let Some(artifact) = self.artifacts.get(path)
-                && hex_of(&artifact.verified.artifact_hash()) != format!("0x{digest}")
+                && sha256_hex(&artifact.verified.artifact_hash()) != digest
             {
                 return Err(format!("`{path}` is not the artifact in the event manifest").into());
             }

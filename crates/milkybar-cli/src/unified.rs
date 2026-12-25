@@ -17,6 +17,11 @@ use std::time::Instant;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
+use milkybar_host::build::sidecar::{map_path, sidecar_path};
+use milkybar_host::build::{
+    self, BYTECODE, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, RoleNonce, SOURCE_MAP, described,
+    unsupported,
+};
 use milkybar_host::json::escaped;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{self, Checked, Loaded, group};
@@ -41,22 +46,18 @@ use milkybar_source::Stage;
 use milkybar_vm::verifier::{ISA_VERSION, RejectReason};
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
-use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
+use crate::exec::{ArtifactSidecar, sidecar_json};
 use crate::flags::{Args, usage};
 use crate::lower::hex_of;
 use crate::options::{faults, named_profile};
 use crate::timing::{phase, work_counts};
 use crate::tty::print_gas;
-pub use bundle::LANGUAGE_NAMES;
 pub use fuzz::fuzz;
 pub use scan::scan;
 
-use bundle::RoleNonce;
-use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
-pub(crate) use bundle::{Invalid, unsupported};
+use bundle::{Draft, Payload};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
-use scan::described;
 use session::{Entries, Entry, Faults, MAX_SESSIONS, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
@@ -1702,7 +1703,7 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
     let stages = vec![Stage::Verify, Stage::Execute];
     let mut report = Report::begin("run", &dir.to_string_lossy(), stages, json);
     let nowhere = SourceMap::default();
-    let opened = bundle::open(dir).and_then(|bundle| match bundle.kind {
+    let opened = build::open(dir).and_then(|bundle| match bundle.kind {
         Kind::Protocol => Ok(bundle),
         Kind::Function => Err(unsupported(format!(
             "`{}` is a function build and has no session to run",
@@ -1713,13 +1714,13 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
         Ok(bundle) => bundle,
         Err(e) => {
             let message = escaped(&e.message);
-            let invalid = Finding::unplaced(e.status, codes::INVALID_ARTIFACT, message);
+            let invalid = Finding::unplaced(e.status.into(), codes::INVALID_ARTIFACT, message);
             report.settle(Stage::Verify, &[invalid], &nowhere);
             return report.finish();
         }
     };
     report.settle(Stage::Verify, &[], &nowhere);
-    let has_handlers = bundle.events().is_some();
+    let has_handlers = bundle.machine.is_some();
     if let Err(refused) = takes_events(&bundle.entry, has_handlers, supply) {
         report.settle(Stage::Execute, &[refused], &nowhere);
         return report.finish();
@@ -1737,12 +1738,12 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
         bundle.root()
     );
     report.leave_goals(std::mem::take(&mut bundle.goals), help);
-    let findings = if let Some((runnable, supply)) = bundle.events().zip(supply) {
+    let findings = if let Some((runnable, supply)) = events::Runnable::built(&bundle).zip(supply) {
         let run = runnable.run(&bundle.profile, session.seed, supply);
         report.transcript(&run.transcript, session.full_values);
         runnable.findings(run.troubles, &bundle.profile)
     } else {
-        let runnable = bundle.runnable();
+        let runnable = Runnable::built(&bundle);
         let encoding = |message| bundle.message_encoding(message);
         let ran = run_sessions(
             &mut report,

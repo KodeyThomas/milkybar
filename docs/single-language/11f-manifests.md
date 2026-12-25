@@ -95,7 +95,7 @@ D5 implements every row, with the related sites of calls that [D4](11e-diagnosti
 
 ## Implementation
 
-1. [exec.rs](../../crates/milkybar-cli/src/exec.rs) writes and reads every format. One reader turns all versions into the same value. The older ones have no sites, only lines of the root.
+1. [exec.rs](../../crates/milkybar-cli/src/exec.rs) writes the entry manifests and maps, and [sidecar.rs](../../crates/milkybar-host/src/build/sidecar.rs) reads every format. One reader turns all versions into the same value. The older ones have no sites, only lines of the root.
 2. A [source map without text](../../crates/milkybar-lang/src/span.rs) holds the files of a build and the lines and columns of their recorded sites. The code that prints a diagnostic takes it like the sources of a run.
 3. [session.rs](../../crates/milkybar-cli/src/unified/session.rs) turns the cause of a failure into a finding, for a run from source and for a build. Both find the open calls through [`Sites`](../../crates/milkybar-lower/src/lib.rs), by the second execution of D4.
 4. The [scaling baseline](01b-scaling.md#gate) records the new sizes. The line tables and the passes over an artifact stay the same in number. A function build has one more file, its map.

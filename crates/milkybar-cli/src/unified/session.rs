@@ -5,6 +5,7 @@ use std::fmt::Write;
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::runtime::Fault;
+use milkybar_host::build::Bundle;
 use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
@@ -32,6 +33,19 @@ pub struct Entry<'a> {
 
 pub type Entries<'a> = HashMap<&'a str, Entry<'a>>;
 
+pub fn built_entries(bundle: &Bundle) -> Entries<'_> {
+    (bundle.parts())
+        .map(|(symbol, sidecar, code)| {
+            let entry = Entry {
+                manifest: &sidecar.manifest,
+                code,
+                has_sites: sidecar.code.has_sites(),
+            };
+            (symbol, entry)
+        })
+        .collect()
+}
+
 impl Entry<'_> {
     /// Where the source declares what it runs.
     pub fn declared(&self) -> Option<Span> {
@@ -55,6 +69,23 @@ pub struct Runnable<'a> {
     pub unencodable: HashMap<(&'a str, u64), usize>,
     /// The site where each message is sent, if it is known.
     pub sent: HashMap<usize, Span>,
+}
+
+impl<'a> Runnable<'a> {
+    pub fn built(bundle: &'a Bundle) -> Self {
+        Self {
+            protocol: &bundle.entry,
+            sources: &bundle.sources,
+            schedule: bundle.schedule(),
+            entries: built_entries(bundle),
+            draw_lens: bundle.draws.clone(),
+            draw_sites: HashMap::new(),
+            unencodable: (bundle.unencodable.iter())
+                .map(|((symbol, tag), &message)| ((symbol.as_str(), *tag), message))
+                .collect(),
+            sent: bundle.sent.clone(),
+        }
+    }
 }
 
 pub const MAX_SESSIONS: usize = 1_000;

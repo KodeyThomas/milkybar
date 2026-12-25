@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
+use milkybar_host::build::{LANGUAGE_NAMES, is_identifier};
 use milkybar_host::json::Json;
 use milkybar_vm::Profile;
 
 use super::Request;
-use super::bundle::LANGUAGE_NAMES;
 use crate::flags::{Args, usage};
 
 const FORMAT: &str = "milkybar-project-1";
@@ -202,11 +202,6 @@ fn is_relative_path(path: &str) -> bool {
 fn is_target_name(name: &str) -> bool {
     let valid = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
     !name.is_empty() && name.bytes().all(valid)
-}
-
-pub fn is_identifier(name: &str) -> bool {
-    let valid = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    !name.starts_with(|c: char| c.is_ascii_digit()) && !name.is_empty() && name.bytes().all(valid)
 }
 
 fn gas_limit(text: &str) -> Option<u64> {

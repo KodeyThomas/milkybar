@@ -1,14 +1,13 @@
 use std::cmp::Reverse;
 
-use milkybar_host::json::Json;
 use milkybar_lang::SourceMap;
 use milkybar_lang::preview::group::without_module;
 use milkybar_lang::preview::{Claim, HeldValue, Name, PrimitiveKind};
 use milkybar_proto::events::{Field, Machine, Role, Trigger};
 
-use super::super::{is_identifier, read_claims};
+use super::super::{described, is_identifier, read_claims};
 use super::{Invalid, closed, flag, index, text, unsupported};
-use crate::unified::described;
+use crate::json::Json;
 
 /// What version 2 has besides the fields of version 1.
 pub(super) const FIELDS: [&str; 3] = ["primitives", "goals", "threat"];

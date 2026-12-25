@@ -4,6 +4,7 @@ use std::fs;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
+use milkybar_host::build::Bundle;
 use milkybar_host::json::Json;
 use milkybar_lang::SourceMap;
 use milkybar_proto::events::{
@@ -16,7 +17,7 @@ use rand_core::RngCore;
 
 use super::project::Object;
 use super::report::{Finding, Status};
-use super::session::{Cause, Entries, Entry, call, is_exhausted};
+use super::session::{Cause, Entries, Entry, built_entries, call, is_exhausted};
 use crate::lower::parse_hex_bytes;
 
 const FORMAT: &str = "milkybar-events-1";
@@ -88,6 +89,21 @@ pub struct Runnable<'a> {
     /// The slots of the draw that rejects an entry with this tag for want of them.
     pub draws: HashMap<(&'a str, u64), usize>,
     pub backend: &'static Backend,
+}
+
+impl<'a> Runnable<'a> {
+    /// The build of a protocol with handlers.
+    pub fn built(bundle: &'a Bundle) -> Option<Self> {
+        Some(Self {
+            machine: bundle.machine.as_ref()?,
+            sources: &bundle.sources,
+            entries: built_entries(bundle),
+            draws: (bundle.draw_tags.iter())
+                .map(|((symbol, tag), &slots)| ((symbol.as_str(), *tag), slots))
+                .collect(),
+            backend: bundle.backend,
+        })
+    }
 }
 
 pub struct Trouble {

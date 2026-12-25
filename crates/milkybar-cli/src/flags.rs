@@ -1,8 +1,9 @@
 use std::fmt::Write as _;
 use std::process;
 
+use milkybar_host::build::LANGUAGE_NAMES;
+
 use crate::diag::Color;
-use crate::unified::LANGUAGE_NAMES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {

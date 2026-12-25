@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Write};
 
+use milkybar_host::build;
 use milkybar_host::json::Json;
 use milkybar_lang::property::UNIFORM_V1;
 use milkybar_lang::{Diagnostic, Severity, SourceMap, Span};
@@ -25,6 +26,15 @@ impl Status {
             Self::Unsupported => "unsupported",
             Self::Limited => "limited",
             Self::Incomplete => "incomplete",
+        }
+    }
+}
+
+impl From<build::Status> for Status {
+    fn from(status: build::Status) -> Self {
+        match status {
+            build::Status::Failed => Self::Failed,
+            build::Status::Unsupported => Self::Unsupported,
         }
     }
 }

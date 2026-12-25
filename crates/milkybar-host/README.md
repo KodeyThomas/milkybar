@@ -54,6 +54,13 @@ out-of-gas, a `REVERT` without a protocol tag at its origin or a harness
 error ends the whole run as `Unknown`, naming the role, entry, session and, for
 a trap, the line in the root or in an imported module. Never a pass, never a rejection.
 
+## Builds
+
+`build::open` reads the directory that `milkybar build` publishes and checks all of it before it
+returns a `Bundle`: the digests, the formats, the bytecode, and that the manifests agree. `run` of
+the command line and [milkybar-role](../milkybar-role/README.md) share it. Only the command line
+writes builds.
+
 ## Networks and draws
 
 `Network::deliver(session, message, sent)` returns `Delivery::Deliver(bytes)`
