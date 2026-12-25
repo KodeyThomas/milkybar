@@ -1,19 +1,10 @@
+import "std/collections/slots.mb" as slots;
 import "std/option.mb" as option;
 
 const HOLDERS: usize = 5;
 const THRESHOLD: usize = 3;
 
 field F = 17u256;
-
-fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
-    let mut n = 0u64;
-    for i in 0..N {
-        if option::is_some(slots[i]) {
-            n = n + 1u64;
-        }
-    }
-    return n;
-}
 
 fn point(i: u64) -> F {
     return F::reduce((i + 1u64) as u256);
@@ -61,7 +52,7 @@ pub role Collector<const N: usize, const T: usize>(peer holders[N])
         assert parsed.ok;
         assert !option::is_some(shares[j]);
         set shares[j] = Option::Some(parsed.v);
-        if filled(shares) == T {
+        if slots::count_filled(shares) == T {
             set opened = Option::Some(secret_at_zero(shares));
         }
     }

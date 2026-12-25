@@ -605,7 +605,12 @@ fn c89_an_early_or_wrong_opening_stops_the_replay() {
     let replayed = |rest: &[Event]| replay(COMMIT_REVEAL, &[&start[..], rest].concat());
 
     let early = replayed(&[opens(2, 0, 9, &ELEVENS)]);
-    rejected_at(COMMIT_REVEAL, &early, 3, "assert filled(commits) == N");
+    rejected_at(
+        COMMIT_REVEAL,
+        &early,
+        3,
+        "assert slots::count_filled(commits) == N",
+    );
     assert_eq!(values(&early, 1), [None; 3]);
     assert_eq!(early.messages.len(), 2);
 

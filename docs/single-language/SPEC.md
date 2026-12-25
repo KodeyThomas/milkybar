@@ -2628,7 +2628,7 @@ The second row is the point. Comparing the payload with the index detects an inc
 
 `knows F[*].name as keys: [T; N];` imports the public setup binding `name` from every member of F, in index order and including the importing instance. `knows p.name as key: T;` imports from one endpoint. The source must be a role-level `public` binding of type T. Reject an import of a `secret` or `state` binding. Evaluate all instances' own setup bindings first, then copy imports once. An initializer cannot read an import. Imports arrive out of band and are never network events, so their correctness is a trust assumption of the run.
 
-The following changes authenticate the holders of [the reconstruction program](#worked-program-threshold-reconstruction). They use its import and declarations, and add `import "std/ed25519_sig.mb" as ed;`, `import "std/hmac_sha256.mb" as hmac;` and `import "std/sha256.mb" as sha;`. First the shared definitions.
+The following changes authenticate the holders of [the reconstruction program](#worked-program-threshold-reconstruction). They use its imports and declarations, and add `import "std/ed25519_sig.mb" as ed;`, `import "std/hmac_sha256.mb" as hmac;` and `import "std/sha256.mb" as sha;`. First the shared definitions.
 
 ```milkybar
 struct SignedShare { raw: u256, sig: [u8; 64] }
@@ -2681,7 +2681,7 @@ on receive(m: SignedShare) from holders[*] as j {
     assert ed::ed25519_verify(hmac::bytes32(keys[j]), share_statement(j, parsed.v), signature_bytes(m.sig));
     assert !option::is_some(shares[j]);
     set shares[j] = Option::Some(parsed.v);
-    if filled(shares) == T {
+    if slots::count_filled(shares) == T {
         set opened = Option::Some(secret_at_zero(shares));
     }
 }
@@ -2859,25 +2859,16 @@ Record the three effective limits in the nested event format of O9. The profile 
 
 ### Worked program: threshold reconstruction
 
-This complete root reconstructs a secret from any T of N Shamir shares. The dealt polynomial is x² + 3x + 10 over the 17-element field, so the secret at zero is 10. It is written in the source to make the trace reproducible. A real dealer draws its coefficients. Member i holds the value at i + 1. Shares are public here because reconstruction opens them. The library module `std/option.mb` has [helpers](14b-library-reference.md#options-and-results) for `Option`, and the next program uses it too.
+This complete root reconstructs a secret from any T of N Shamir shares. The dealt polynomial is x² + 3x + 10 over the 17-element field, so the secret at zero is 10. It is written in the source to make the trace reproducible. A real dealer draws its coefficients. Member i holds the value at i + 1. Shares are public here because reconstruction opens them. The library modules `std/option.mb` and `std/collections/slots.mb` have helpers for [options](14b-library-reference.md#options-and-results) and for [slots](14b-library-reference.md#collections), and the next program uses them too.
 
 ```milkybar
+import "std/collections/slots.mb" as slots;
 import "std/option.mb" as option;
 
 const HOLDERS: usize = 5;
 const THRESHOLD: usize = 3;
 
 field F = 17u256;
-
-fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
-    let mut n = 0u64;
-    for i in 0..N {
-        if option::is_some(slots[i]) {
-            n = n + 1u64;
-        }
-    }
-    return n;
-}
 
 fn point(i: u64) -> F {
     return F::reduce((i + 1u64) as u256);
@@ -2925,7 +2916,7 @@ pub role Collector<const N: usize, const T: usize>(peer holders[N])
         assert parsed.ok;
         assert !option::is_some(shares[j]);
         set shares[j] = Option::Some(parsed.v);
-        if filled(shares) == T {
+        if slots::count_filled(shares) == T {
             set opened = Option::Some(secret_at_zero(shares));
         }
     }
@@ -2966,6 +2957,7 @@ The last two rows follow from H10. The duplicate check stops one member from cou
 In this complete root each party commits to a drawn byte and opens it only after holding every commitment. The commitment covers the owner's index, so copying another party's commitment does not help.
 
 ```milkybar
+import "std/collections/slots.mb" as slots;
 import "std/option.mb" as option;
 import "std/sha256.mb" as sha;
 
@@ -2973,16 +2965,6 @@ const PARTIES: usize = 3;
 
 type Commitment = distinct [u8; 32];
 struct Opening { value: u8, blind: [u8; 32] }
-
-fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
-    let mut n = 0u64;
-    for i in 0..N {
-        if option::is_some(slots[i]) {
-            n = n + 1u64;
-        }
-    }
-    return n;
-}
 
 fn commit_to(owner: u64, value: u8, blind: [u8; 32]) -> Commitment {
     let label: [u8; 32] = b"milkybar/example/commit-reveal/1";
@@ -3031,7 +3013,7 @@ pub role Member<const N: usize>(index me, peer group[N])
         set mask = r;
         set commits[me] = Option::Some(own);
         send own to group[*];
-        if filled(commits) == N {
+        if slots::count_filled(commits) == N {
             set values[me] = Option::Some(open_value(v));
             send opening(v, r) to group[*];
         }
@@ -3040,14 +3022,14 @@ pub role Member<const N: usize>(index me, peer group[N])
     on receive(c: Commitment) from group[*] as j {
         assert !option::is_some(commits[j]);
         set commits[j] = Option::Some(c);
-        if filled(commits) == N {
+        if slots::count_filled(commits) == N {
             set values[me] = Option::Some(open_value(mine));
             send opening(mine, mask) to group[*];
         }
     }
 
     on receive(o: Opening) from group[*] as j {
-        assert filled(commits) == N;
+        assert slots::count_filled(commits) == N;
         assert !option::is_some(values[j]);
         assert holds(commits[j], commit_to(j, o.value, o.blind));
         set values[j] = Option::Some(o.value);
@@ -3057,7 +3039,7 @@ pub role Member<const N: usize>(index me, peer group[N])
 protocol CommitReveal {
     role Party[PARTIES] = Member<PARTIES>(group = Party);
 
-    verify Party { assert filled(values) == PARTIES; }
+    verify Party { assert slots::count_filled(values) == PARTIES; }
 }
 ```
 
