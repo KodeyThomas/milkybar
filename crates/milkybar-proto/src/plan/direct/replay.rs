@@ -237,6 +237,7 @@ impl Program {
             unrepresented: Vec::new(),
             leaks: Vec::new(),
             warnings: Vec::new(),
+            role_nonces: Vec::new(),
         }))
     }
 }

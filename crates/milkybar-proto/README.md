@@ -263,7 +263,7 @@ The translation differs from the source in these ways (K2):
   `ast::MAX_EXPAND_DEPTH` and `ast::MAX_EXPAND_NODES`. A call beyond these limits, in a
   `verify` block or of any other function is an opaque value that depends on every argument.
 - If such a body has a binding, E3 makes the result public only if every argument is. The analyzer
-  itself says which bindings are public (`analyze_with_public_expansions`). If a result is public although an
+  itself says which bindings are public (`analyze_with_details`). If a result is public although an
   argument is not, the analysis runs again on a copy of the tree with an opaque value of all
   arguments in its place. `Plan::engine_input` keeps the body, which is what the program computes.
 - A generator that the `group` lines of another module declare is no generator of the protocol, even
@@ -291,7 +291,8 @@ The tree also holds the `threat` block and every goal, in source order (`plan/en
 Each struct is taken apart field by field, so a new setting cannot be left out unnoticed. A mutable
 value that one of them names is bound under its name at the end of the last step, if no send bound it
 before. The analyzer uses the session counts for `M0502`, where a role that
-the block does not list has the largest one (J2), and reports the warnings `M0801` and
+the block does not list has the largest one (J2). `Plan::nonces_reused_in` gives the same errors for
+another count, which `run --sessions` needs. The analyzer also reports the warnings `M0801` and
 `M0803`. `tests/goals.rs` compares the block and the goals with the kept ones of the legacy parser,
 and gives the tree to the engine for the verdicts of J7.
 

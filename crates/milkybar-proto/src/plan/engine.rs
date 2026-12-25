@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use milkybar_core::analyzer::{self, RESERVED_NAMES};
+use milkybar_core::analyzer::{self, Analysis, RESERVED_NAMES, RoleNonce};
 use milkybar_core::ast::{
     self, AssertStmt, BinaryOp, BindingStmt, ExprKind, Ident, LocalStmt, MAX_EXPAND_DEPTH,
     MAX_EXPAND_NODES, PrimKind, RoleBlock, RoleItem, StepItem, UnaryOp,
@@ -38,6 +38,7 @@ pub(super) struct Checked {
     pub unrepresented: Vec<Unrepresented>,
     pub leaks: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
+    pub role_nonces: Vec<RoleNonce>,
 }
 
 struct Translated<'a> {
@@ -85,12 +86,16 @@ pub(super) fn check(
     }
     let mut calls = std::mem::take(&mut labels.calls);
     let mut judged = Cow::Borrowed(&labels.input);
-    let found = loop {
-        let (found, public) = analyzer::analyze_with_public_expansions(&judged);
+    let (found, role_nonces) = loop {
+        let Analysis {
+            diagnostics,
+            public_expansions: public,
+            role_nonces,
+        } = analyzer::analyze_with_details(&judged);
         let (exposed, kept): (Vec<_>, Vec<_>) =
             (calls.into_iter()).partition(|call| call.exposes(&public));
         if exposed.is_empty() {
-            break found;
+            break (diagnostics, role_nonces);
         }
         calls = kept;
         for binding in bindings_mut(judged.to_mut()) {
@@ -140,6 +145,7 @@ pub(super) fn check(
             unrepresented,
             leaks: errors,
             warnings,
+            role_nonces,
         })
     } else {
         Err(in_order(errors, warnings))

@@ -8,7 +8,9 @@ mod sequence;
 mod updates;
 mod walk;
 
+use milkybar_core::analyzer::RoleNonce;
 use milkybar_core::ast;
+use milkybar_core::codes::NONCE_REUSE;
 use milkybar_lang::draws;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
@@ -44,6 +46,7 @@ pub struct Plan {
     /// The secrecy errors, which only [`Program::with_leaks`] keeps.
     pub leaks: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
+    role_nonces: Vec<RoleNonce>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +272,7 @@ impl Plan {
             unrepresented,
             leaks,
             warnings,
+            role_nonces,
         } = engine::check(protocol, program, &algebra, &declared, &flow.assignments)?;
         Ok(Self {
             types: reprs.iter().map(Repr::storage).collect(),
@@ -280,6 +284,17 @@ impl Plan {
             unrepresented,
             leaks,
             warnings,
+            role_nonces,
+        })
+    }
+
+    /// The `M0502` errors that a threat model with this many sessions of every role would add.
+    pub fn nonces_reused_in(&self, sessions: usize) -> impl Iterator<Item = Diagnostic> {
+        let reused = self.role_nonces.iter().filter(move |_| sessions > 1);
+        reused.map(move |shared| {
+            let at = Span::new(shared.span.start, shared.span.end);
+            let message = shared.reuse_in(sessions).replace('$', "");
+            Diagnostic::error(NONCE_REUSE, message, at)
         })
     }
 

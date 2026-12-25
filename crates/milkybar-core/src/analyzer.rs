@@ -249,6 +249,7 @@ struct Ctx<'a> {
     diags: Vec<Diagnostic>,
     bindings: Vec<Binding>,
     nonces: Vec<NonceState>,
+    role_nonces: Vec<RoleNonce>,
     groups: Vec<Group>,
     group_generator_by_name: HashMap<String, usize>,
     roles: Vec<Role>,
@@ -265,15 +266,49 @@ pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     Ctx::analyzed(proto).finish()
 }
 
-pub fn analyze_with_public_expansions(proto: &Protocol) -> (Vec<Diagnostic>, HashSet<String>) {
-    let ctx = Ctx::analyzed(proto);
-    let public = (ctx.bindings.iter().enumerate())
+/// A nonce declared at role level that masks a sent value, which is safe in one session only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleNonce {
+    pub nonce: String,
+    pub role: String,
+    pub masked: String,
+    pub span: crate::span::Span,
+}
+
+impl RoleNonce {
+    pub fn reuse_in(&self, sessions: usize) -> String {
+        let Self {
+            nonce,
+            role,
+            masked,
+            ..
+        } = self;
+        format!(
+            "nonce `{nonce}` is declared at role level, so all {sessions} sessions of `{role}` reuse it to mask `{masked}` (key-recovery risk); declare it inside the step that uses it"
+        )
+    }
+}
+
+pub struct Analysis {
+    pub diagnostics: Vec<Diagnostic>,
+    pub public_expansions: HashSet<String>,
+    /// Those that no diagnostic names, because the threat model has one session of their role.
+    pub role_nonces: Vec<RoleNonce>,
+}
+
+pub fn analyze_with_details(proto: &Protocol) -> Analysis {
+    let mut ctx = Ctx::analyzed(proto);
+    let public_expansions = (ctx.bindings.iter().enumerate())
         .filter(|(id, binding)| {
             ctx.is_expansion_binding(*id) && binding.flow.as_ref().is_some_and(Flow::is_public)
         })
         .map(|(_, binding)| binding.name.clone())
         .collect();
-    (ctx.finish(), public)
+    Analysis {
+        public_expansions,
+        role_nonces: std::mem::take(&mut ctx.role_nonces),
+        diagnostics: ctx.finish(),
+    }
 }
 
 impl<'a> Ctx<'a> {
@@ -306,6 +341,7 @@ impl<'a> Ctx<'a> {
             diags: Vec::new(),
             bindings: Vec::new(),
             nonces: Vec::new(),
+            role_nonces: Vec::new(),
             groups: Vec::new(),
             group_generator_by_name: HashMap::new(),
             roles: Vec::new(),
@@ -1437,7 +1473,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn nonce_shared_by_sessions(&self, nonce_id: NonceId) -> Option<(String, u32)> {
+    fn role_that_declares(&self, nonce_id: NonceId) -> Option<String> {
         let binding = self.bindings.iter().find(|b| {
             b.kind == BindingKind::Nonce
                 && b.flow
@@ -1445,14 +1481,13 @@ impl<'a> Ctx<'a> {
                     .is_some_and(|f| f.affine.contains_key(&nonce_id))
         })?;
         let role = &self.roles.get(binding.role)?.name;
-        let sessions = self.proto.threat.as_ref()?.sessions_of(role);
         let role_level = self.proto.roles.iter().any(|r| {
             r.name.name == *role
                 && r.items.iter().any(|item| {
                     matches!(item, ast::RoleItem::Binding(stmt) if binding.source.as_ref() == Some(stmt))
                 })
         });
-        (role_level && sessions > 1).then(|| (role.clone(), sessions))
+        role_level.then(|| role.clone())
     }
 
     fn nonce_binding_name(&self, nonce_id: NonceId) -> String {
@@ -2527,15 +2562,21 @@ impl<'a> Ctx<'a> {
             }
             match self.nonces[nonce_id].clone() {
                 NonceState::Unused => {
-                    if let Some((role, sessions)) = self.nonce_shared_by_sessions(nonce_id) {
-                        let nonce_name = self.nonce_binding_name(nonce_id);
-                        self.discipline(codes::NONCE_REUSE,
-                            format!(
-                                "nonce `{nonce_name}` is declared at role level, so all {sessions} sessions of `{role}` reuse it to mask `{name}` (key-recovery risk); declare it inside the step that uses it"
-                            ),
-                            v.span,
-                        );
-                        return;
+                    if let Some(role) = self.role_that_declares(nonce_id) {
+                        let threat = self.proto.threat.as_ref();
+                        let sessions = threat.map_or(1, |t| t.sessions_of(&role));
+                        let shared = RoleNonce {
+                            nonce: self.nonce_binding_name(nonce_id),
+                            role,
+                            masked: name.clone(),
+                            span: v.span,
+                        };
+                        if sessions > 1 {
+                            let message = shared.reuse_in(sessions as usize);
+                            self.discipline(codes::NONCE_REUSE, message, v.span);
+                            return;
+                        }
+                        self.role_nonces.push(shared);
                     }
                     self.nonces[nonce_id] = NonceState::LinearlyConsumed { binding_id };
                 }
