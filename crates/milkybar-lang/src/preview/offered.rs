@@ -125,15 +125,14 @@ impl<'s> ParsedFile<'s> {
         let mut near = (self.tokens.iter().enumerate().skip(first)).take(2);
         let touched = near.find(|(_, token)| word(token).is_some() && token.span.start <= at);
         let Some((token, _)) = touched else {
-            if !self.is_open_to_a_value(names, at) {
-                return Vec::new();
-            }
-            let place = Place {
-                wanted: Wanted::Value,
-                starts_path: false,
-                has_dot: false,
-            };
-            return self.in_scope(names, modules, offset, place);
+            return self.open_to(names, at).map_or_else(Vec::new, |wanted| {
+                let place = Place {
+                    wanted,
+                    starts_path: false,
+                    has_dot: false,
+                };
+                self.in_scope(names, modules, offset, place)
+            });
         };
         let start = self.start(token);
         if names.declarations.contains_key(&start) {
@@ -169,17 +168,17 @@ impl<'s> ParsedFile<'s> {
         })
     }
 
-    fn is_open_to_a_value(&self, names: &ResolvedNames, at: usize) -> bool {
+    fn open_to(&self, names: &ResolvedNames, at: usize) -> Option<Wanted> {
         let next = self.tokens.partition_point(|token| token.span.end <= at);
         let is_inside = (self.tokens.get(next)).is_some_and(|token| token.span.start < at);
         let place = self.base + at;
         if next == 0 || is_inside || !names.code.iter().any(|code| holds(*code, place)) {
-            return false;
+            return None;
         }
         let before = &self.tokens[next - 1];
         let gap = &self.text[before.span.end..at];
         if (gap.rsplit('\n').next()).is_some_and(|line| line.contains("//")) {
-            return false;
+            return None;
         }
         let mut closed = 0usize;
         let open = (0..next)
@@ -195,15 +194,35 @@ impl<'s> ParsedFile<'s> {
                     is_open
                 }
                 _ => false,
-            });
+            })?;
         let is_after = |kinds: [TokenKind; 3]| kinds.contains(&before.kind);
-        open.is_some_and(|open| match self.tokens[open].kind {
-            TokenKind::LBrace => {
-                self.roles[open] == TokenRole::Plain
-                    && is_after([TokenKind::LBrace, TokenKind::RBrace, TokenKind::Semicolon])
-            }
-            _ => is_after([TokenKind::LParen, TokenKind::LBracket, TokenKind::Comma]),
-        })
+        if self.tokens[open].kind == TokenKind::LBrace {
+            let starts_statement = self.roles[open] == TokenRole::Plain
+                && is_after([TokenKind::LBrace, TokenKind::RBrace, TokenKind::Semicolon]);
+            return starts_statement.then_some(Wanted::Value);
+        }
+        if !is_after([TokenKind::LParen, TokenKind::LBracket, TokenKind::Comma]) {
+            return None;
+        }
+        if open + 1 == next && self.is_call(names, open) {
+            return Some(Wanted::Value);
+        }
+        let next = self.base + self.tokens.get(next)?.span.start;
+        match names.wanted.get(&next)? {
+            Wanted::Call | Wanted::Value => Some(Wanted::Value),
+            wanted @ (Wanted::Type | Wanted::Constant) => Some(*wanted),
+            _ => None,
+        }
+    }
+
+    fn is_call(&self, names: &ResolvedNames, open: usize) -> bool {
+        let Some(mut first) = open.checked_sub(1) else {
+            return false;
+        };
+        while first >= 2 && self.tokens[first - 1].kind == TokenKind::ColonColon {
+            first -= 2;
+        }
+        names.wanted.get(&self.start(first)) == Some(&Wanted::Call)
     }
 
     fn fields<'a>(&self, names: &ResolvedNames, field: usize) -> Vec<Offered<'a>>

@@ -1465,6 +1465,61 @@ fn d8_11_a_role_offers_what_it_knows_at_a_step() {
 }
 
 #[test]
+fn d8_11_an_open_position_offers_what_the_place_takes() {
+    let uri = "file:///d8/brackets.mb";
+    let text = "const TWO: usize = 2;
+struct Own { half: u8 }
+enum Kind { Full(u8), Empty }
+fn sum(a: u64, b: u64) -> u64 { return a + b; }
+fn typed(own: Own) -> u8 { let t: [ Own; TWO] = [own, own]; let u: [  u8; 2] = [1, 2]; return 1; }
+fn matched(k: Kind) -> u8 { return match k { Kind::Full(  n) => n, Kind::Empty => 0 }; }
+fn called(x: u64) -> u64 { let t = [ x,  x]; return sum( 1, t[0]); }
+protocol Desk {
+    role A {
+        state public s: [ u8; 2] = [0, 0];
+        state public last: u64 = 0;
+        on receive( raw: u64) from B { set last = sum(  raw, 1); }
+    }
+    role B { on timeout { send 1u64 to A; } }
+}
+";
+    let types = vec![("Kind", 7), ("Own", 7)];
+    let with = |more: &[(&'static str, u64)]| {
+        let items = [("Kind", 7), ("Own", 7), ("TWO", 12)];
+        let functions = ["called", "matched", "sum", "typed"].map(|name| (name, 3));
+        let mut offered: Vec<_> = (items.iter().chain(&functions).chain(more))
+            .copied()
+            .collect();
+        offered.sort_unstable();
+        offered
+    };
+    let asked = [
+        ("let t: [", types),
+        ("let u: [ ", vec![]),
+        ("Full( ", vec![]),
+        ("let t = [", with(&[("x", 6)])),
+        ("[ x, ", with(&[("x", 6)])),
+        ("return sum(", with(&[("t", 6), ("x", 6)])),
+        ("state public s: [", vec![]),
+        ("on receive(", vec![]),
+        ("last = sum( ", with(&[("last", 6), ("raw", 6), ("s", 6)])),
+    ];
+    for encoding in [Utf8, Utf16] {
+        let requests = asked.iter().zip(1..).map(|((before, _), id)| {
+            let (line, start) = position(text, before, encoding);
+            at(id, COMPLETION, uri, (line, start + before.len() as u64))
+        });
+        let session = session_from(
+            announcing(encoding, r#"{"completion":{}}"#),
+            [open(uri, text)].into_iter().chain(requests),
+        );
+        for ((before, offered), id) in asked.iter().zip(1..) {
+            assert_eq!(&completed(&session, id), offered, "{before}");
+        }
+    }
+}
+
+#[test]
 fn d8_11_only_a_client_that_completes_is_offered_names() {
     let session = session(Utf8, [at(1, COMPLETION, "file:///d8/none.mb", (0, 0))]);
     let capabilities = session.answer(0).get("capabilities").unwrap();
