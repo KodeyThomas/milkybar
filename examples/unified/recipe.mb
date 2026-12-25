@@ -1,0 +1,107 @@
+import "std/algebra.mb" as algebra;
+import "std/rational.mb" as rational;
+import "std/result.mb" as result;
+
+type Fraction = rational::Rational<i32>;
+type Amount = Result<Fraction, algebra::ArithmeticError>;
+
+const FLOUR: u64 = 0;
+const MILK: u64 = 1;
+const EGGS: u64 = 2;
+const SALT: u64 = 3;
+
+fn pancakes_for_four() -> [Amount; 4] {
+    let mut amounts = [Fraction::new(250, 1); 4];
+    amounts[MILK] = Fraction::new(1, 2);
+    amounts[EGGS] = Fraction::new(3, 1);
+    amounts[SALT] = Fraction::new(1, 3);
+    return amounts;
+}
+
+fn portion(amount: Amount, share: Fraction) -> Amount {
+    return match amount {
+        Result::Ok(whole) => Fraction::mul(whole, share),
+        Result::Err(e) => Result::Err(e)
+    };
+}
+
+fn scaled(recipe: [Amount; 4], share: Amount) -> [Amount; 4] {
+    let mut amounts = recipe;
+    for i in 0..4 {
+        amounts[i] = match share {
+            Result::Ok(q) => portion(recipe[i], q),
+            Result::Err(e) => Result::Err(e)
+        };
+    }
+    return amounts;
+}
+
+fn for_days(days: i32, amount: Amount) -> Amount {
+    return match amount {
+        Result::Ok(q) => rational::scale(days, q),
+        Result::Err(e) => Result::Err(e)
+    };
+}
+
+fn is_enough(needed: Amount, have: Amount) -> bool {
+    return match needed {
+        Result::Ok(least) => match have {
+            Result::Ok(q) => !rational::is_less(q, least),
+            Result::Err(e) => false
+        },
+        Result::Err(e) => false
+    };
+}
+
+protocol Supper {
+    role Host { let guests = 3i32; }
+    role Cook { let milk = Fraction::new(2, 5); }
+
+    step plan {
+        Host -> Cook: guests;
+        Cook {
+            let amounts = scaled(pancakes_for_four(), Fraction::new(guests, 4));
+            let enough = is_enough(amounts[MILK], milk);
+        }
+        Cook -> Host: amounts;
+        Cook -> Host: enough;
+    }
+
+    verify Cook { assert amounts[FLOUR] == Fraction::new(375, 2); }
+    verify Host { assert enough && amounts[EGGS] == Fraction::new(9, 4); }
+}
+
+test "three quarters of a recipe are exact" {
+    let amounts = scaled(pancakes_for_four(), Fraction::new(3, 4));
+    assert amounts[FLOUR] == Fraction::new(375, 2);
+    assert amounts[MILK] == Fraction::new(3, 8);
+    assert amounts[EGGS] == Fraction::new(9, 4);
+    assert amounts[SALT] == Fraction::new(1, 4);
+    assert scaled(amounts, Fraction::new(4, 3)) == pancakes_for_four();
+}
+
+test "three eighths of a litre fit into two fifths" {
+    assert is_enough(Fraction::new(3, 8), Fraction::new(2, 5));
+    assert is_enough(Fraction::new(2, 5), Fraction::new(2, 5));
+    assert !is_enough(Fraction::new(5, 12), Fraction::new(2, 5));
+}
+
+test "an amount that was refused is never enough" {
+    let half = Fraction::new(1, 2);
+    let refused = Fraction::new(1, -2147483648);
+    assert result::is_err(refused);
+    assert !is_enough(refused, half);
+    assert !is_enough(half, refused);
+    assert !is_enough(refused, refused);
+}
+
+test "eight days take three litres" {
+    assert for_days(8, Fraction::new(3, 8)) == Fraction::new(3, 1);
+}
+
+test "a refusal names its reason" {
+    let nobody = scaled(pancakes_for_four(), Fraction::new(3, 0));
+    assert result::err(nobody[SALT]) == Option::Some(algebra::ArithmeticError::ZeroDenominator);
+    let crowd = scaled(pancakes_for_four(), Fraction::new(2147483647, 4));
+    assert result::err(crowd[FLOUR]) == Option::Some(algebra::ArithmeticError::OutOfRange);
+}
