@@ -47,4 +47,5 @@ std/sha512.mb                     sha512.mb                         advanced
 std/state/counter.mb              state/counter.mb                  public
 std/state/quota.mb                state/quota.mb                    public
 std/state/window.mb               state/window.mb                   public
+std/testing/laws.mb               unified/testing/laws.mb           public
 std/x25519.mb                     x25519.mb                         advanced

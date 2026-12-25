@@ -960,6 +960,54 @@ pub fn empty<const W: usize>() -> Window<W>;
 pub fn accept<const W: usize>(window: Window<W>, value: u64) -> Result<Window<W>, ReplayError>;
 ```
 
+## `std/testing/laws.mb`
+
+Public, [source](../../lib/lang/unified/testing/laws.mb)
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub fn equal_is_reflexive<T: algebra::Equal>(a: T) -> bool;
+pub fn equal_is_symmetric<T: algebra::Equal>(a: T, b: T) -> bool;
+pub fn equal_is_transitive<T: algebra::Equal>(a: T, b: T, c: T) -> bool;
+pub fn add_is_commutative<T: algebra::Additive + algebra::Equal>(a: T, b: T) -> bool;
+pub fn add_is_associative<T: algebra::Additive + algebra::Equal>(a: T, b: T, c: T) -> bool;
+pub fn zero_is_neutral<T: algebra::Additive + algebra::Equal>(a: T) -> bool;
+pub fn neg_is_inverse<T: algebra::AdditiveGroup + algebra::Equal>(a: T) -> bool;
+pub fn mul_is_commutative<T: algebra::Semiring + algebra::Equal>(a: T, b: T) -> bool;
+pub fn mul_is_associative<T: algebra::Semiring + algebra::Equal>(a: T, b: T, c: T) -> bool;
+pub fn one_is_neutral<T: algebra::Semiring + algebra::Equal>(a: T) -> bool;
+pub fn mul_distributes<T: algebra::Semiring + algebra::Equal>(a: T, b: T, c: T) -> bool;
+pub fn zero_absorbs<T: algebra::Semiring + algebra::Equal>(a: T) -> bool;
+pub fn one_is_not_zero<T: algebra::Semiring + algebra::Equal>() -> bool;
+pub fn inverse_is_exact<T: algebra::Field + algebra::Equal>(a: T) -> bool;
+pub fn only_zero_has_no_inverse<T: algebra::Field + algebra::Equal>(a: T) -> bool;
+pub fn scale_distributes<T: algebra::Module + algebra::Equal>(k: T::Scalar, x: T, y: T) -> bool;
+pub fn scale_adds<T: algebra::Module + algebra::Equal>(j: T::Scalar, k: T::Scalar, x: T) -> bool;
+
+pub fn scale_is_associative<T: algebra::Module + algebra::Equal>(
+    j: T::Scalar,
+    k: T::Scalar,
+    x: T
+) -> bool;
+
+pub fn scale_by_one_is_neutral<T: algebra::Module + algebra::Equal>(x: T) -> bool;
+pub fn order_cancels<T: algebra::Group>(x: T) -> bool;
+pub fn generator_is_not_zero<T: algebra::Group>() -> bool;
+
+pub fn pair_is_bilinear<E: algebra::Pairing>(
+    j: E::Scalar,
+    k: E::Scalar,
+    p: E::G1,
+    q: E::G2
+) -> bool;
+
+pub fn pair_of_generators_is_not_zero<E: algebra::Pairing>() -> bool;
+pub fn encoding_returns<T: algebra::Codec + algebra::Equal>(a: T) -> bool;
+pub fn decoding_is_canonical<T: algebra::Codec>(wire: [u8; T::SIZE]) -> bool;
+pub fn equal_matches_encoding<T: algebra::Codec + algebra::Equal>(a: T, b: T) -> bool;
+```
+
 ## `std/x25519.mb`
 
 Advanced, [source](../../lib/lang/x25519.mb)

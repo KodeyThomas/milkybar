@@ -36,6 +36,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Hash | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Authenticate, derive keys or encrypt | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
 | Agree on a key | `std/x25519.mb`, `std/dhkem_x25519_hkdf_sha256.mb`, `std/ecdh_secp256k1.mb` | [Key agreement](#key-agreement) |
+| Test your own number, group or message type | `std/testing/laws.mb` | [Laws for your own types](#laws-for-your-own-types) |
 | Sign and verify | `std/ed25519_sig.mb`, `std/bip340.mb`, `std/ecdsa_secp256k1.mb` | [Signatures](#signatures) |
 
 If your program is a protocol with goals, start with [declared primitives](#declared-primitives-and-library-calls) instead. `scan` has a theory for those, not for library code.
@@ -46,7 +47,7 @@ Being able to import a module doesn't make it a supported interface. Each one ha
 
 | Class | Modules | What to expect |
 |---|---|---|
-| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `result`, `state/counter`, `state/quota`, `state/window` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, helpers for collections, options, results and bytes, and Merkle trees |
+| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `result`, `state/counter`, `state/quota`, `state/window`, `testing/laws` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, helpers for collections, options, results and bytes, and Merkle trees, and laws to test |
 | Advanced, schemes | `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). Their names and [errors](#check-how-it-fails) differ from scheme to scheme until [2K6](13b-standard-library.md#work-items) settles them. |
 | Advanced, arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You have to get encodings, subgroup checks and variable-time functions right yourself. |
 | Internal | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs |
@@ -432,6 +433,64 @@ test "a late number is accepted once" {
 
 [thermometer.mb](../../examples/unified/thermometer.mb) refuses a recorded reading after a restart. The [library README](../../lib/lang/README.md) has the gas.
 
+## Laws for your own types
+
+`std/testing/laws.mb` states what the [traits](#stdalgebramb) leave unsaid. A trait fixes the signature of `add`, not that `a + b` equals `b + a` ([M7](SPEC.md#which-laws-may-a-generic-function-assume)). Each function is one law. It returns whether the law holds for the values that you pass, and nothing about other values. Call it in a [property](SPEC.md#properties):
+
+```milkybar
+import "std/algebra.mb" as algebra;
+import "std/testing/laws.mb" as laws;
+
+struct Money { cents: u32 }
+
+impl algebra::Additive for Money {
+    fn zero() -> Self { return Money { cents: 0 }; }
+    fn add(a: Self, b: Self) -> Self { return Money { cents: a.cents + b.cents }; }
+}
+
+property order_does_not_matter(a: u8, b: u8) {
+    assert laws::add_is_commutative(Money { cents: a as u32 }, Money { cents: b as u32 });
+}
+```
+
+| Trait | Law | True if |
+|---|---|---|
+| `Equal` | `equal_is_reflexive(a)` | `a == a` |
+| | `equal_is_symmetric(a, b)` | `a == b` and `b == a` give the same answer |
+| | `equal_is_transitive(a, b, c)` | `a == c`, or `a == b` and `b == c` aren't both true |
+| `Additive` | `add_is_associative(a, b, c)` | `(a + b) + c == a + (b + c)` |
+| | `zero_is_neutral(a)` | `zero + a == a` and `a + zero == a` |
+| `AdditiveGroup` | `neg_is_inverse(a)` | `-a + a == zero` and `a + -a == zero` |
+| `Semiring`, `Module` | `add_is_commutative(a, b)` | `a + b == b + a` |
+| `Semiring` | `mul_is_associative(a, b, c)` | `(a * b) * c == a * (b * c)` |
+| | `one_is_neutral(a)` | `one * a == a` and `a * one == a` |
+| | `mul_distributes(a, b, c)` | `a * (b + c) == a * b + a * c` and `(a + b) * c == a * c + b * c` |
+| | `zero_absorbs(a)` | `zero * a == zero` and `a * zero == zero` |
+| `Field` | `mul_is_commutative(a, b)` | `a * b == b * a` |
+| | `one_is_not_zero::<T>()` | `one != zero` |
+| | `inverse_is_exact(a)` | `inverse(a)` is `None`, or an `i` with `i * a == one` and `a * i == one` |
+| | `only_zero_has_no_inverse(a)` | `inverse(a)` is `None` exactly if `a == zero` |
+| `Module` | `scale_distributes(k, x, y)` | `k * (x + y) == k * x + k * y` |
+| | `scale_adds(j, k, x)` | `(j + k) * x == j * x + k * x` |
+| | `scale_is_associative(j, k, x)` | `(j * k) * x == j * (k * x)` |
+| | `scale_by_one_is_neutral(x)` | `one * x == x` for the `one` of the scalars |
+| `Group` | `order_cancels(x)` | Adding up `Scalar::MODULUS` copies of `x` gives `zero` |
+| | `generator_is_not_zero::<T>()` | `generator != zero` |
+| `Pairing` | `pair_is_bilinear::<E>(j, k, p, q)` | `pair(j * p, k * q) == (j * k) * pair(p, q)` |
+| | `pair_of_generators_is_not_zero::<E>()` | The pair of the two generators isn't `zero` |
+| `Codec` | `encoding_returns(a)` | `encode(a)` is `Some`, and `decode` of it gives `a` |
+| | `decoding_is_canonical::<T>(wire)` | `decode(wire)` is `None`, or a value that encodes to `wire` |
+| | `equal_matches_encoding(a, b)` | `a == b` exactly if `encode(a) == encode(b)` |
+
+- **Which laws a type needs.** Those of its trait and of every trait that this one requires, as [M7](SPEC.md#which-laws-may-a-generic-function-assume) lists them. The bounds of a function ask for less: `add_is_commutative` accepts any `Additive`, but joining lists is an addition too, and its order matters.
+- **Some hold without saying much.** `equal_is_transitive` is true for any three different values, `inverse_is_exact` for `None` and `decoding_is_canonical` for refused bytes. Random samples of a large type hit little else, so add a small domain where you can. For a large encoding, encode a sampled value, change its bytes and pass them to `decoding_is_canonical`.
+- **Exact and partial types.** A checked integer or your own `assert` can stop inside a law, and then the property fails with that input. Keep the inputs in range. `Rational` and `Modular` return a `Result` and implement no trait of a ring.
+- **No encoding.** `encoding_returns` is false for a value without one, such as the identity of a curve. Leave it out with `where`.
+- **Opaque types.** A property can't sample one. Build it from sampled parts.
+- **Secrets.** A law takes a secret where the operations of the type do, except those that join two conditions: `equal_is_transitive`, `zero_is_neutral`, `neg_is_inverse`, `one_is_neutral`, `mul_distributes`, `zero_absorbs`, the two about `inverse`, `encoding_returns` and `decoding_is_canonical`. The answer is secret if an argument is.
+
+A passing law is a test result, `exhaustive` or `sampled` as the [report](SPEC.md#reproducible-sampling) says. It is never a proof, and `scan` doesn't read it.
+
 ## Hashes
 
 | Module | Exports |
@@ -599,6 +658,7 @@ Each entry links to its test or script. Hover over a link for the name to look f
 | `secp256k1` | Advanced | [both](../../scripts/check-lower-libs.sh), interpreter with [more fuel](12a-known-limitations.md#interpreter-budget) | [its tests](../../scripts/check-lower-libs.sh) | [generated vectors](../../scripts/check-lang-libs.sh "secp256k1") | none | trace: [`pmul`](../../crates/milkybar-lower/tests/constant_time.rs "secp256k1_pmul_trace_is_independent_of_the_scalar") | none |
 | `sha256` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [FIPS 180-4 examples](../../lib/lang/sha256.mb "sha256: FIPS 180-4 examples"), [compression in Rust](../../crates/milkybar-lower/tests/prims.rs "hash_prims_agree_three_ways") | none | trace: [the three `sha256_hmac32` functions](../../scripts/check-lower-libs.sh "ct_sha256_hmac32_4") | as [`hash`](../../crates/milkybar-core/src/attack/symmetric_tests.rs "primitives/hash_commit") |
 | `sha512` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [FIPS 180-4 examples](../../lib/lang/sha512.mb "sha512: FIPS 180-4 examples"), [compression in Rust](../../crates/milkybar-lower/tests/prims.rs "hash_prims_agree_three_ways") | none | none | none |
+| `testing/laws` | Public | [both](../../crates/milkybar-proto/tests/laws.rs "the_tests_of_the_module_agree_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/laws.rs "the_tests_of_the_module_agree_on_the_interpreter_and_the_vm") | none | none | checker: [laws of one comparison](../../crates/milkybar-proto/tests/laws.rs "e10_a_law_takes_a_secret_unless_it_joins_two_conditions") | none |
 | `x25519` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [RFC 7748 examples](../../lib/lang/x25519.mb "x25519: RFC 7748 section 5.2") | none | trace: [both functions](../../scripts/check-lower-libs.sh "ct_x25519_base") | none |
 
 - The RFC and FIPS examples of the hashes, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519` and `dhkem_x25519_hkdf_sha256` are inside each module's own tests. No pinned external file covers these modules.

@@ -255,6 +255,25 @@ W is the width of an unsigned integer, so 8, 16, 32, 64, 128 or a multiple of 25
 
 [`examples/unified/thermometer.mb`](../../examples/unified/thermometer.mb) refuses a reading with an old counter after a restart.
 
+**Laws.** `unified/testing/laws.mb`, imported as `std/testing/laws.mb`, has one function for each law of the traits in `algebra.mb`. The [library reference](../../docs/single-language/14b-library-reference.md#laws-for-your-own-types) lists them with the exact equation, and says which parameters accept a secret. Each is pure and returns whether the law holds for the values given. None traps by itself, but an operation of the type can, such as a checked addition. A `true` says nothing about other values.
+
+The cost is that of the operations of the type and of comparing the results. In gas, with building the operands included:
+
+| Law | Small | Large |
+|---|---:|---:|
+| `equal_is_transitive` | 3,018 (`Vector<F, 4>`) | 125,103 (`Vector<F, 200>`) |
+| `add_is_commutative` | 5,716 | 254,507 |
+| `add_is_associative` | 10,276 | 465,140 |
+| `neg_is_inverse` | 8,934 | 400,975 |
+| `scale_is_associative` | 6,563 | 284,094 |
+| `encoding_returns` | 22,600 | 1,067,682 |
+| `equal_matches_encoding` | 15,729 | 723,310 |
+| `mul_is_commutative` | 17,027 (`Residue<12>`) | 331,019 (`Residue<2^256>`) |
+| `mul_is_associative` | 28,361 | 656,345 |
+| `mul_distributes` | 36,397 | 978,373 |
+
+`order_cancels` takes two additions for each bit of the scalar's storage, 1,188,009 gas for the generator of Ristretto255. The self-tests cover a field, a toy group with a pairing, an addition that breaks two laws and a decoder that isn't canonical.
+
 How a failure is reported depends on the module. Most fallible operations outside `unified/` return a struct with an `ok` flag, verification and comparison functions return `bool`, `chacha20_poly1305::dec` and `mb_sealed::open` return empty bytes, and the unified modules return `Option` or `Result`. The `mbs_` adapters return fixed arrays and drop `ok`. Each file has standalone self-tests, which `milkybar test lib/lang/sha256.mb` runs on the VM. On the reference interpreter (`--interpreter`) some tests of the curve, signature and `prims.mb` files need [more than its default fuel](../../docs/single-language/12a-known-limitations.md#interpreter-budget). CI runs these two with higher ceilings:
 
 ```sh

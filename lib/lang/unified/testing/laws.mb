@@ -1,0 +1,229 @@
+import "../algebra.mb" as algebra;
+
+pub fn equal_is_reflexive<T: algebra::Equal>(a: T) -> bool {
+    return a == a;
+}
+
+pub fn equal_is_symmetric<T: algebra::Equal>(a: T, b: T) -> bool {
+    return (a == b) == (b == a);
+}
+
+pub fn equal_is_transitive<T: algebra::Equal>(a: T, b: T, c: T) -> bool {
+    return !(a == b && b == c) || a == c;
+}
+
+pub fn add_is_commutative<T: algebra::Additive + algebra::Equal>(a: T, b: T) -> bool {
+    return a + b == b + a;
+}
+
+pub fn add_is_associative<T: algebra::Additive + algebra::Equal>(a: T, b: T, c: T) -> bool {
+    return (a + b) + c == a + (b + c);
+}
+
+pub fn zero_is_neutral<T: algebra::Additive + algebra::Equal>(a: T) -> bool {
+    return T::zero() + a == a && a + T::zero() == a;
+}
+
+pub fn neg_is_inverse<T: algebra::AdditiveGroup + algebra::Equal>(a: T) -> bool {
+    return -a + a == T::zero() && a + -a == T::zero();
+}
+
+pub fn mul_is_commutative<T: algebra::Semiring + algebra::Equal>(a: T, b: T) -> bool {
+    return a * b == b * a;
+}
+
+pub fn mul_is_associative<T: algebra::Semiring + algebra::Equal>(a: T, b: T, c: T) -> bool {
+    return (a * b) * c == a * (b * c);
+}
+
+pub fn one_is_neutral<T: algebra::Semiring + algebra::Equal>(a: T) -> bool {
+    return T::one() * a == a && a * T::one() == a;
+}
+
+pub fn mul_distributes<T: algebra::Semiring + algebra::Equal>(a: T, b: T, c: T) -> bool {
+    return a * (b + c) == a * b + a * c && (a + b) * c == a * c + b * c;
+}
+
+pub fn zero_absorbs<T: algebra::Semiring + algebra::Equal>(a: T) -> bool {
+    return T::zero() * a == T::zero() && a * T::zero() == T::zero();
+}
+
+pub fn one_is_not_zero<T: algebra::Semiring + algebra::Equal>() -> bool {
+    return T::one() != T::zero();
+}
+
+pub fn inverse_is_exact<T: algebra::Field + algebra::Equal>(a: T) -> bool {
+    return match T::inverse(a) {
+        Option::Some(i) => i * a == T::one() && a * i == T::one(),
+        Option::None => true
+    };
+}
+
+pub fn only_zero_has_no_inverse<T: algebra::Field + algebra::Equal>(a: T) -> bool {
+    return (T::inverse(a) == Option::None) == (a == T::zero());
+}
+
+pub fn scale_distributes<T: algebra::Module + algebra::Equal>(k: T::Scalar, x: T, y: T) -> bool {
+    return T::scale(k, x + y) == T::scale(k, x) + T::scale(k, y);
+}
+
+pub fn scale_adds<T: algebra::Module + algebra::Equal>(j: T::Scalar, k: T::Scalar, x: T) -> bool {
+    return T::scale(j + k, x) == T::scale(j, x) + T::scale(k, x);
+}
+
+pub fn scale_is_associative<T: algebra::Module + algebra::Equal>(
+    j: T::Scalar,
+    k: T::Scalar,
+    x: T
+) -> bool {
+    return T::scale(j * k, x) == T::scale(j, T::scale(k, x));
+}
+
+pub fn scale_by_one_is_neutral<T: algebra::Module + algebra::Equal>(x: T) -> bool {
+    return T::scale(T::Scalar::one(), x) == x;
+}
+
+pub fn order_cancels<T: algebra::Group>(x: T) -> bool {
+    return algebra::multiply(T::Scalar::value(-T::Scalar::one()), x) + x == T::zero();
+}
+
+pub fn generator_is_not_zero<T: algebra::Group>() -> bool {
+    return T::generator() != T::zero();
+}
+
+pub fn pair_is_bilinear<E: algebra::Pairing>(
+    j: E::Scalar,
+    k: E::Scalar,
+    p: E::G1,
+    q: E::G2
+) -> bool {
+    return E::pair(E::G1::scale(j, p), E::G2::scale(k, q)) == E::GT::scale(j * k, E::pair(p, q));
+}
+
+pub fn pair_of_generators_is_not_zero<E: algebra::Pairing>() -> bool {
+    return E::pair(E::G1::generator(), E::G2::generator()) != E::GT::zero();
+}
+
+pub fn encoding_returns<T: algebra::Codec + algebra::Equal>(a: T) -> bool {
+    return match T::encode(a) {
+        Option::Some(wire) => T::decode(wire) == Option::Some(a),
+        Option::None => false
+    };
+}
+
+pub fn decoding_is_canonical<T: algebra::Codec>(wire: [u8; T::SIZE]) -> bool {
+    return match T::decode(wire) {
+        Option::Some(a) => T::encode(a) == Option::Some(wire),
+        Option::None => true
+    };
+}
+
+pub fn equal_matches_encoding<T: algebra::Codec + algebra::Equal>(a: T, b: T) -> bool {
+    return (a == b) == (T::encode(a) == T::encode(b));
+}
+
+field F = 5u256;
+
+struct Kept {
+    first: F
+}
+
+impl algebra::Additive for Kept {
+    fn zero() -> Self {
+        return Kept { first: 0 };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return a;
+    }
+}
+
+struct Clock {
+    hour: F
+}
+
+impl algebra::Additive for Clock {
+    fn zero() -> Self {
+        return Clock { hour: 0 };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return Clock { hour: a.hour + b.hour };
+    }
+}
+
+impl algebra::AdditiveGroup for Clock {
+    fn neg(a: Self) -> Self {
+        return Clock { hour: -a.hour };
+    }
+}
+
+impl algebra::Module for Clock {
+    type Scalar = F;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return Clock { hour: k * x.hour };
+    }
+}
+
+impl algebra::Group for Clock {
+    fn generator() -> Self {
+        return Clock { hour: 1 };
+    }
+}
+
+struct Product {}
+
+impl algebra::Pairing for Product {
+    type Scalar = F;
+    type G1 = Clock;
+    type G2 = Clock;
+    type GT = Clock;
+    fn pair(p: Self::G1, q: Self::G2) -> Self::GT {
+        return Clock { hour: p.hour * q.hour };
+    }
+}
+
+opaque struct Loose {
+    value: F
+}
+
+impl algebra::Codec for Loose {
+    const SIZE: usize = 1;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return algebra::Codec::encode(value.value);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        return Option::Some(Loose { value: F::reduce(wire[0] as u256) });
+    }
+}
+
+test "a field satisfies the laws of its traits" {
+    let a: F = 2;
+    assert(equal_is_reflexive(a) && equal_is_symmetric(a, 3) && equal_is_transitive(a, a, a));
+    assert(add_is_commutative(a, 4) && add_is_associative(a, 3, 4));
+    assert(zero_is_neutral(a) && neg_is_inverse(a));
+    assert(mul_is_commutative(a, 3) && mul_is_associative(a, 3, 4) && mul_distributes(a, 3, 4));
+    assert(one_is_neutral(a) && zero_absorbs(a) && one_is_not_zero::<F>());
+    assert(inverse_is_exact(a) && inverse_is_exact(F::zero()));
+    assert(only_zero_has_no_inverse(a) && only_zero_has_no_inverse(F::zero()));
+}
+
+test "a group and a pairing satisfy theirs" {
+    let x = Clock { hour: 3 };
+    let y = Clock { hour: 4 };
+    assert(scale_distributes(2, x, y) && scale_adds(2, 4, x) && scale_is_associative(2, 4, x));
+    assert(scale_by_one_is_neutral(x) && order_cancels(x) && generator_is_not_zero::<Clock>());
+    assert(pair_is_bilinear::<Product>(2, 3, x, y) && pair_of_generators_is_not_zero::<Product>());
+}
+
+test "an addition that keeps one operand breaks the laws" {
+    let a = Kept { first: 1 };
+    let b = Kept { first: 2 };
+    assert(add_is_commutative(a, a) && !add_is_commutative(a, b));
+    assert(!zero_is_neutral(a) && zero_is_neutral(Kept::zero()));
+    assert(add_is_associative(a, b, a));
+}
+
+test "a decoder that reduces is not canonical" {
+    assert(encoding_returns(4u16) && equal_matches_encoding(4u16, 5) && encoding_returns(true));
+    assert(decoding_is_canonical::<bool>([2]) && decoding_is_canonical::<F>([5]));
+    assert(decoding_is_canonical::<Loose>([4]) && !decoding_is_canonical::<Loose>([5]));
+}

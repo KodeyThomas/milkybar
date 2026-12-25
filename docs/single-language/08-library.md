@@ -30,6 +30,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 | `std/quotient.mb` | `Modulus`, `Quotient<P>` | [M18](SPEC.md#quotient-rings-and-extension-fields) | Quotient rings and binary fields (A12) |
 | `std/binary.mb` | `Binary<F>` | [M24](SPEC.md#binary-fields) | Quotient rings and binary fields (A12) |
 | `std/curve.mb` | `Curve`, `Coordinates<T>`, `Point<C>` | [M19](SPEC.md#groups-and-curves) | Groups and pairings (A13) |
+| `std/testing/laws.mb` | The laws of the interfaces, as functions for a property | [M7](SPEC.md#which-laws-may-a-generic-function-assume), [F5](SPEC.md#properties) | Phase 2 ([2K9](13b-standard-library.md#work-items)) |
 | `std/groups/ristretto255.mb`, `std/groups/secp256k1.mb` | The catalog types behind the legacy `group` clause | [M21](SPEC.md#legacy-group-declarations) | Groups and pairings (A13) |
 | `std/state/counter.mb`, `quota.mb`, `window.mb` | The next value of a counter, a quota or a replay window that a role keeps | [R4](SPEC.md#protocols), [V1](SPEC.md#execution) | Phase 2 ([2K8](13b-standard-library.md#work-items)) |
 
