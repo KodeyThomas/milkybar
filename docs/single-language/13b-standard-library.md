@@ -8,7 +8,7 @@
 
 ## Goal
 
-An author should find an ordinary operation in `std/`, see its errors and cost, and use it without reading its source. Helpers, error handling, module classes and one interface for the cryptography are in place. Every item still needs a description with an example, and the evidence has gaps.
+An author should find an ordinary operation in `std/`, see its errors and cost, and use it without reading its source. Helpers, error handling, module classes and one interface for the cryptography are in place. Every item still needs a description with an example.
 
 **Library first.** If Milkybar code can do it, do not change the compiler. What Milkybar code cannot do is listed under [language blockers](#language-blockers) and decided there, not inside a library change.
 
@@ -82,7 +82,7 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | **2K9** Testing | P1 | None, it's done | Done: [`std/testing/laws.mb`](14b-library-reference.md#laws-for-your-own-types) states the laws of each trait, and [laws.rs](../../crates/milkybar-cli/tests/unified/laws.rs) tests the library's types with them. It has no fixed test inputs, since no two tests shared any. | — |
 | **2K10** Iterators | P2 | Loops use an index | Perhaps a bounded iterator trait, if it beats `for` in two real programs | 2K3, [blockers](#language-blockers) |
 | **2K11** API reference | P1 | [Signatures](14d-library-api.md) are generated. Limits are still prose in one long file. | A description and an example that CI runs for each item of that page | 2K1 |
-| **2K12** Conformance suite | P0 | The [table](14b-library-reference.md#what-the-tests-show) is done. Different scripts and tests still check the modules, some only by their own tests. | One run for every public module, and the [gaps](#gaps-in-the-evidence) closed | 2K1 |
+| **2K12** Conformance suite | P0 | None, it's done | Done: [check-lower-libs.sh](../../scripts/check-lower-libs.sh) runs every module of the manifest on both engines, prints one row for each and fails for one without a complete run. A [test](../../crates/milkybar-lang/tests/stdlib_manifest/docs.rs) checks that each link of the [table](14b-library-reference.md#what-the-tests-show) names a test that exists, in a file that uses the module. For `scan`, the file only has to contain the name. Whether the named test uses the module, or shows what the cell claims, is left to review. | 2K1 |
 
 ### Examples and acceptance
 
@@ -103,12 +103,12 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 
 ## Gaps in the evidence
 
-The [library policy](14b-library-reference.md#library-policy) and the [evidence for each module](14b-library-reference.md#what-the-tests-show) are in the library reference. These gaps are left for 2K12:
+The [library policy](14b-library-reference.md#library-policy) and the [evidence for each module](14b-library-reference.md#what-the-tests-show) are in the library reference. 2K12 closed the gaps listed here before:
 
-| Modules | Gap |
-|---|---|
-| `algebra`, `linear`, `encoding`, `collections/count` | Expected values written by hand, not by an independent implementation |
-| Everything in `unified/` | [check-lower-libs.sh](../../scripts/check-lower-libs.sh) leaves it out, so it has no pinned gas |
+- `algebra`, `linear`, `encoding` and `collections/count` have [expected values](../../crates/milkybar-proto/tests/mathematics/vectors.txt) from exact arithmetic in Python, printed by [gen-math-vectors.py](../../scripts/gen-math-vectors.py).
+- The modules in `unified/` have [pinned gas](../../lib/lang/test-gas-isa2.txt) like the others.
+
+What has no evidence reads "none" in the table.
 
 Two limits belong next to any example:
 

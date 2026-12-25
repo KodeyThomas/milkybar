@@ -61,7 +61,7 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | | 2H1 several sessions (done) | S | `quota.mb` shows its third request being refused |
 | | 2F1 checks across members | S–M | "All members agree" can be written and checked after a run |
 | | 2G7 timing on hardware | S | Which operations keep their timing on a real processor is measured, not assumed |
-| | 2K1 library policy (done), 2K12 library evidence | S + M | An author knows which modules to use and what supports them |
+| | 2K1 library policy (done), 2K12 library evidence (done) | S + M | An author knows which modules to use and what supports them |
 | | 2K2 `Option` and `Result`, 2K3 collections, 2K4 bytes (done) | S + M + M | Examples stop defining `is_some`, `filled` and byte loops again |
 | | 2J2 expenses, 2J1 inclusion proof with its part of 2K6 (done) | M each | Two complete programs show the language at its strongest |
 | **2 · One real channel** | 2G1 passive network | S | Honest-network goals are not given up for forged messages |

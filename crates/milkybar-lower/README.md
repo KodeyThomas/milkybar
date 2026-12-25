@@ -588,13 +588,12 @@ takes the generic window, about 19M), and SHA-256 of a 64-byte message costs
 
 ## Library coverage
 
-`scripts/check-lower-libs.sh` lowers every standalone `lib/lang` library,
-every `examples/lang` program and every bundle of `lib/lang/bundles.txt`
-(its last file with `--bundle NAME`, which loads the line's files as modules
-and keeps only the last file's tests), runs each `test` block on the
+`scripts/check-lower-libs.sh` lowers every module of `lib/lang/manifest.txt`
+and every `examples/lang` program, runs each `test` block on the
 interpreter and on the VM, and fails on
-any disagreement or lowering error. CI runs it on every pull request and every
-push to `main`.
+any disagreement or lowering error. It prints one row for each module and fails
+if one has no test or did not run to the end. CI runs it on every pull request
+and every push to `main`.
 
 `tests/fuzz.rs` generates 256 seeded programs (four test blocks each) over
 structs, nested arrays, `bytes` concatenation, slices, indexed writes and

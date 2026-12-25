@@ -13,6 +13,8 @@ const REFERENCE: &str = "docs/single-language/14b-library-reference.md";
 const LIBRARY_TESTS: &str = "../../scripts/check-lower-libs.sh";
 const COLUMNS: usize = 8;
 const ENGINE_COLUMNS: [usize; 2] = [2, 3];
+const TRACE_COLUMN: usize = 6;
+const SCAN_COLUMN: usize = 7;
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -92,13 +94,81 @@ fn class(name: &str) -> Class {
     }
 }
 
-fn check_links(cell: &str, source: &str, may_cite_all_tests: bool) -> Result<(), String> {
+fn is_test(text: &str, function: &str) -> bool {
+    let Some((before, _)) = text.split_once(&format!("\nfn {function}(")) else {
+        return false;
+    };
+    let mut attributes = before
+        .lines()
+        .rev()
+        .take_while(|line| line.starts_with("#["));
+    attributes.any(|line| line == "#[test]")
+}
+
+fn trace_wrapper<'a>(script: &'a str, name: &str) -> Option<&'a str> {
+    (script.lines()).find(|line| line.contains(&format!("fn {name}(")))
+}
+
+fn is_vector_suite(script: &str, name: &str) -> bool {
+    script.lines().any(|line| {
+        let row = line.split_once("_table=\"").map_or(line, |(_, row)| row);
+        let mut fields = row.split(' ');
+        fields.next() == Some(name) && fields.next().is_some_and(|n| n.parse::<u32>().is_ok())
+    })
+}
+
+fn has_evidence(path: &str, text: &str, name: &str) -> bool {
+    let extension = Path::new(path).extension().and_then(OsStr::to_str);
+    match extension {
+        _ if name.starts_with("property ") => text.contains(&format!("{name}(")),
+        Some("rs") => is_test(text, name),
+        Some("mb") => text.contains(&format!("test \"{name}\"")),
+        Some("py") => text.contains(&format!("\ndef {name}(")),
+        _ if name.starts_with("ct_") => trace_wrapper(text, name).is_some(),
+        _ => is_vector_suite(text, name),
+    }
+}
+
+fn mentions(text: &str, module: &str, source: &str) -> bool {
+    let declared = module.strip_prefix("groups/").is_some_and(|group| {
+        let group = group.trim_end_matches(".mb");
+        text.contains("group G = ") && text.to_lowercase().contains(group)
+    });
+    let imported = [
+        format!("std/{module}"),
+        format!("lib/lang/{source}"),
+        format!("\"{source}\""),
+    ];
+    declared || imported.iter().any(|name| text.contains(name))
+}
+
+fn covers(file: &Path, text: &str, name: &str, module: &str, source: &str) -> bool {
+    if name.starts_with("ct_") {
+        return trace_wrapper(text, name).is_some_and(|line| {
+            mentions(line, module, source)
+                || line
+                    .trim_start_matches("ct_entries='")
+                    .starts_with(&format!("{source}:"))
+        });
+    }
+    let directory = file.parent().expect("a file is in a directory");
+    let mut included = (text.split("include_str!(\"").skip(1))
+        .filter_map(|rest| rest.split_once("\")"))
+        .map(|(path, _)| directory.join(path))
+        .filter(|path| path.extension().is_some_and(|e| e == "mb"));
+    file.ends_with(Path::new("lib/lang").join(source))
+        || mentions(text, module, source)
+        || included.any(|path| mentions(&read(&path), module, source))
+}
+
+fn check_links(cell: &str, module: &str, source: &str, column: usize) -> Result<(), String> {
     let mut evidence = 0;
     for link in cell.split("](").skip(1) {
         let (link, _) = link.split_once(')').ok_or("a link has no end")?;
         let (target, name) = link.split_once(' ').unwrap_or((link, ""));
         let (path, heading) = target.split_once('#').unwrap_or((target, ""));
-        let text = read(&repository().join(DOCS).join(path));
+        let file = repository().join(DOCS).join(path);
+        let text = read(&file);
         if !heading.is_empty() {
             let heading = heading.replace('-', " ");
             let mut headings = text.lines().filter_map(|line| line.strip_prefix('#'));
@@ -113,15 +183,17 @@ fn check_links(cell: &str, source: &str, may_cite_all_tests: bool) -> Result<(),
         }
         let name = name.trim_matches('"');
         if name.is_empty() {
-            if path != LIBRARY_TESTS || !may_cite_all_tests {
+            if path != LIBRARY_TESTS || !ENGINE_COLUMNS.contains(&column) {
                 return Err(format!("the link to {path} names no test"));
             }
-            if source.starts_with("unified/") {
-                return Err(format!("{path} does not run `{source}`"));
+        } else if column == SCAN_COLUMN {
+            if !text.contains(name) {
+                return Err(format!("{path} does not name `{name}`"));
             }
-        }
-        if !text.contains(name) {
-            return Err(format!("{path} does not name `{name}`"));
+        } else if !has_evidence(path, &text, name) {
+            return Err(format!("{path} has no test `{name}`"));
+        } else if !covers(&file, &text, name, module, source) {
+            return Err(format!("`{name}` in {path} does not use the module"));
         }
         evidence += 1;
     }
@@ -205,7 +277,7 @@ fn the_reference_has_the_evidence_for_every_public_and_advanced_module() {
         };
         for (column, cell) in row.iter().enumerate().skip(2) {
             if *cell != "none" {
-                check_links(cell, source, ENGINE_COLUMNS.contains(&column))
+                check_links(cell, &module, source, column)
                     .unwrap_or_else(|why| panic!("`{module}`: `{cell}`: {why}"));
             }
         }
@@ -224,46 +296,96 @@ fn the_reference_has_the_evidence_for_every_public_and_advanced_module() {
 
 #[test]
 fn a_link_that_shows_nothing_about_its_module_is_rejected() {
+    let [engines, _] = ENGINE_COLUMNS;
     let all = "[both](../../scripts/check-lower-libs.sh)";
-    assert_eq!(check_links(all, "keccak.mb", true), Ok(()));
-    let one = "trace: [`mac`](../../scripts/check-lower-libs.sh \"ct_mac\")";
-    assert_eq!(check_links(one, "hmac_sha256.mb", false), Ok(()));
-    for (cell, source, may_cite_all_tests, why) in [
-        (all, "unified/linear.mb", true, "does not run"),
-        (all, "keccak.mb", false, "names no test"),
+    let mac = "trace: [`mac`](../../scripts/check-lower-libs.sh \"ct_mac\")";
+    let linear =
+        |name: &str| format!("[products](../../crates/milkybar-proto/tests/linear.rs{name})");
+    let law = |name: &str| {
+        format!("[laws](../../crates/milkybar-cli/tests/fixtures/laws/library.mb \"{name}\")")
+    };
+    let vectors = |file: &str, name: &str| format!("[vectors](../../scripts/{file} \"{name}\")");
+    let libs = |name: &str| vectors("check-lang-libs.sh", name);
+    let signatures = |name: &str| vectors("check-lang-signatures.py", name);
+    let products = linear(" \"products_and_transposition_keep_rows_and_columns_apart\"");
+    for (cell, module, source, column) in [
+        (all, "keccak.mb", "keccak.mb", engines),
+        (all, "linear.mb", "unified/linear.mb", engines),
+        (mac, "hmac_sha256.mb", "hmac_sha256.mb", TRACE_COLUMN),
+        (&products, "linear.mb", "unified/linear.mb", engines),
         (
-            "[both](../../crates/milkybar-proto/tests/linear.rs)",
+            &law("property vectors"),
+            "linear.mb",
             "unified/linear.mb",
-            true,
-            "names no test",
+            engines,
+        ),
+        (&libs("keccak_f"), "keccak.mb", "keccak.mb", engines),
+        (
+            &libs("ristretto255"),
+            "ristretto255.mb",
+            "ristretto255.mb",
+            engines,
         ),
         (
-            "[both](../../crates/milkybar-proto/tests/linear.rs \"no_such_test\")",
-            "unified/linear.mb",
-            true,
-            "does not name `no_such_test`",
+            &signatures("suite_bip340"),
+            "bip340.mb",
+            "bip340.mb",
+            engines,
+        ),
+    ] {
+        assert_eq!(check_links(cell, module, source, column), Ok(()), "{cell}");
+    }
+    for (cell, column, why) in [
+        (all, TRACE_COLUMN, "names no test"),
+        (mac, TRACE_COLUMN, "does not use the module"),
+        (&linear(""), engines, "names no test"),
+        (
+            &linear(" \"no_such_test\""),
+            engines,
+            "has no test `no_such_test`",
+        ),
+        (&linear(" \"refused\""), engines, "has no test `refused`"),
+        (&law("property vector"), engines, "has no test"),
+        (
+            "[examples](../../lib/lang/sha256.mb \"sha256: FIPS\")",
+            engines,
+            "has no test",
+        ),
+        (
+            "[both](../../scripts/check-lower-libs.sh \"failures\")",
+            engines,
+            "has no test",
+        ),
+        (&libs("keccak"), engines, "has no test"),
+        (&signatures("bip340"), engines, "has no test"),
+        (
+            "[wide](../../crates/milkybar-proto/tests/residue.rs \"a_runtime_modulus_agrees_with_integer_arithmetic\")",
+            engines,
+            "does not use the module",
+        ),
+        (
+            "[examples](../../lib/lang/sha256.mb \"sha256: FIPS 180-4 examples\")",
+            engines,
+            "does not use the module",
         ),
         (
             "[every matrix](../../README.md \"a\")",
-            "unified/linear.mb",
-            false,
+            engines,
             "is not a test or a script",
         ),
         (
             "[more fuel](12a-known-limitations.md#interpreter-budget)",
-            "ed25519.mb",
-            true,
+            engines,
             "no link to a test",
         ),
         (
             "[more fuel](12a-known-limitations.md#no-such-heading)",
-            "ed25519.mb",
-            true,
+            engines,
             "has no heading",
         ),
-        ("yes", "ed25519.mb", true, "no link to a test"),
+        ("yes", engines, "no link to a test"),
     ] {
-        let error = check_links(cell, source, may_cite_all_tests).expect_err(cell);
+        let error = check_links(cell, "linear.mb", "unified/linear.mb", column).expect_err(cell);
         assert!(error.contains(why), "{cell}: {error}");
     }
 }
