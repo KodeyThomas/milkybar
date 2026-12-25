@@ -195,6 +195,38 @@ There is no consistency proof between two sizes of a list (section 2.1.4).
 
 The expected roots and proofs come from [gen-merkle-vectors.py](../../scripts/gen-merkle-vectors.py), which follows the recursive definitions in the text of the RFC, while the module works level by level. The RFC has no test vectors for them, and none from elsewhere was downloaded to compare. [merkle.rs](../../crates/milkybar-proto/tests/merkle.rs) has the same definitions in Rust, for trees of up to 30 entries and proofs for up to 2^63 + 2^20 + 1. Both were written for this repository.
 
+**Cryptographic interfaces.** `crypto/`, and `unified/crypto/` for those that import `std/bytes.mb`, hold the modules `std/crypto/hash.mb` and `std/crypto/KIND/SCHEME.mb`. Each calls the scheme module of this directory, adds sizes to the types and gives every kind of scheme the same names. None has an algorithm of its own. `N` is a number of bytes. Gas is on the `default` profile, for a message of 0 and of 1,024 bytes unless the row says otherwise.
+
+| Function | Refuses | Takes a secret | Gas |
+|---|---|---|---|
+| `hash::sha256(message: bytes) -> [u8; 32]` (FIPS 180-4) | Nothing | Yes, and the digest is then secret | 59,000, 588,000 |
+| `hash::sha512(message) -> [u8; 64]` (FIPS 180-4) | Nothing | As `sha256` | 110,000, 607,000 |
+| `hash::sha3_256(message)` (FIPS 202), `hash::keccak_256(message)` (original Keccak) | Nothing | As `sha256` | 17,000, 355,000 |
+| `mac::tag(key: [u8; N], message: bytes) -> [u8; 32]` (RFC 2104) | N = 0, at compile time | Both. The tag is always secret. | 237,000, 766,000 |
+| `mac::verify(key, message, expected: [u8; 32]) -> bool` | `false` for another tag | All. The answer is released. | 239,000, 769,000 |
+| `kdf::extract(salt: bytes, input: bytes) -> [u8; 32]` (RFC 5869) | Nothing | Both. The key is always secret. | 245,000 for 32 bytes each |
+| `kdf::expand::<N>(key: [u8; 32], info: bytes) -> [u8; N]` | N = 0 or N > 8,160, at compile time | Both. The output is always secret. | 256,000 for N = 32, 3,912,000 for 480 |
+| `kdf::derive::<N>(salt, input, info) -> [u8; N]`, `extract` then `expand` | As `expand` | All. The output is always secret. | 502,000 for N = 32, 4,170,000 for 480 |
+| `aead::seal(key: [u8; 32], nonce: [u8; 12], ad: bytes, message: bytes) -> bytes` (RFC 8439), the ciphertext and then a tag of 16 bytes | Nothing | All. The result is always secret, so release it to send it. | 315,000, 5,125,000 |
+| `aead::can_open(key, nonce, ad, sealed: bytes) -> bool` | `false` if the tag is wrong or missing | All. The answer is released. | 638,000, 5,126,000 |
+| `aead::open(key, nonce, ad, sealed) -> bytes` | A failed assertion where `can_open` is `false` | All. The message is always secret. | 638,000, 5,126,000 |
+| `aead::open_array::<N>(key, nonce, ad, sealed) -> Opened<N>`, `opened(result) -> bool`, `message(result) -> [u8; N]` | `opened` is `false` as for `can_open`, and for a message that is not N bytes long. `message` then fails an assertion. | All. `opened` is public, `message` always secret. | 639,000 for N = 0, 2,865,000 for 480 |
+| `exchange::public_key(secret_key: [u8; 32]) -> [u8; 32]` (RFC 7748) | Nothing | Yes, and the result is then secret | 398,000 |
+| `exchange::agree(secret_key, public_key: [u8; 32]) -> Agreement`, `agreed(result) -> bool`, `shared_secret(result) -> [u8; 32]` | `agreed` is `false` for an all-zero shared secret. `shared_secret` then fails an assertion. | Both. `agreed` is released, `shared_secret` always secret. | 398,000 |
+| `kem::public_key(secret_key: [u8; 32])`, `kem::ciphertext(public_key: [u8; 32], randomness: [u8; 32])`, both `-> [u8; 32]` (RFC 9180, 4.1) | Nothing | Yes, and the result is then secret | 400,000 |
+| `kem::encapsulate(public_key, randomness) -> Agreement`, `kem::decapsulate(secret_key, ciphertext: [u8; 32]) -> Agreement`, `agreed(result)`, `key(result) -> [u8; 32]` | As the exchange, with `key` | Both. `agreed` is released, `key` always secret. | 1,373,000 |
+| `ed25519::public_key(secret_key: [u8; 32]) -> [u8; 32]` (RFC 8032) | Nothing | Yes, and the result is then secret | 197,000 |
+| `ed25519::sign(secret_key, message: bytes) -> [u8; 64]` | Nothing | Both, and the signature is then secret | 595,000, 1,589,000 |
+| `bip340::public_key(secret_key: [u8; 32]) -> Option<[u8; 32]>` | `None` for a secret key of 0 or at least the group order | Yes. The key is released. | 90,000 |
+| `bip340::sign(secret_key, message: bytes, aux: [u8; 32]) -> Option<[u8; 64]>` | As `public_key` | The key and `aux`, and the whole `Option` is then secret. Not the message. | 844,000, 1,902,000 |
+| `ecdsa::public_key(secret_key: [u8; 32]) -> Option<[u8; 33]>`, a compressed point | As BIP 340 | Yes, and the whole `Option` is then secret | 109,000 |
+| `ecdsa::sign(secret_key, message: bytes) -> Option<Signature>` (SHA-256, RFC 6979), `der(signature) -> bytes` | As BIP 340 | The key. The signature is released. Not the message. | 1,328,000, 1,858,000 |
+| `verify(public_key, message: bytes, signature) -> bool` of the three signature modules. The key has 32 bytes, or 33 for ECDSA. The signature is `[u8; 64]`, or strict DER in `bytes` for ECDSA. | `false` for every malformed or wrong input | No | Ed25519 392,000, 890,000. BIP 340 357,000, 887,000. ECDSA 170,000, 700,000. |
+
+An array of more than about 1,000 bytes does not fit in a call on the `default` profile (V0004), so N ends there and not at 8,160. An empty message differs from a refused one: when `dec` returns nothing for 16 bytes, `can_open`, `open` and `open_array` seal the empty message again and compare the tags in constant time. An ECDSA `Signature` is opaque: `der` gives its bytes, and its `Codec` is that DER followed by zeros, 72 bytes in all. Decoding refuses a length above 72 and any other padding, and leaves the rest to `verify`, which also accepts high S.
+
+`tests/library_crypto.rs` of `milkybar-proto` compares each function with the module underneath and with vectors of other implementations. [`scripts/gen-crypto-vectors.py`](../../scripts/gen-crypto-vectors.py) prints its pinned file `tests/crypto/vectors.txt` with Python's `hashlib` and `hmac` and the `cryptography` package. An import is ordinary code for `scan`, so a protocol with goals uses the [declared primitives](../../docs/single-language/14b-library-reference.md#declared-primitives-and-library-calls).
+
 **Collections.** `collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`, the number of true flags in an array of any length, 0 for an empty one. It accepts every input, never traps, and has no branch on a flag, so its control flow depends only on N. The cost grows linearly with N, about 250 gas for each flag. The result is secret if a flag is. An array of `bool` has no entry layout, so call it from a role, a function or a test; it cannot be built as an entry. [`examples/unified/quorum.mb`](../../examples/unified/quorum.mb) imports it.
 
 `collections/array.mb`, `collections/vec.mb` and `collections/slots.mb` hold the common loops over an array `[T; N]`, a `Vec<T, N>` ([T5](../../docs/single-language/SPEC.md#constructing-and-inspecting-values)) and an array of options. N may be 0 and an element may have any type, but elements that are or contain `bytes` run [only on the interpreter](../../docs/single-language/12a-known-limitations.md#language). `count`, `find` and `contains` need `T: algebra::Equal`, which every type with `==` has, and compare opaque elements with their own `equal`. No function traps by itself.

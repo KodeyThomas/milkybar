@@ -28,9 +28,10 @@ The [manifest](../../lib/lang/manifest.txt) lists every module. About half of th
 | `merkle` | The Merkle tree hash of RFC 9162 with inclusion proofs, added by 2K6 | Public |
 | `testing/laws` | The laws of the traits in `algebra`, to call in a property, added by 2K9 | Public |
 | `option`, `result` | Helpers for `Option` and `Result`, added by 2K2 | Public |
-| `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Advanced, public after 2K6 |
-| `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Schemes over `bytes` and arrays | Advanced, public after 2K6 |
-| `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | Signatures and key agreement, each with its own result types | Advanced, public after 2K6 |
+| `crypto/hash` and `crypto/{mac,kdf,aead,exchange,kem,signature}/…` | One typed interface for each kind of scheme, added by 2K6 | Public |
+| `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Advanced |
+| `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Schemes over `bytes` and arrays | Advanced |
+| `ed25519_sig`, `bip340`, `ecdsa_secp256k1`, `ecdh_secp256k1` | Signatures and key agreement, each with its own result types | Advanced |
 | `ed25519`, `secp256k1`, `ristretto255` | Field, scalar and point arithmetic on `u256`, with constant-time and variable-time versions | Advanced |
 | `prims` | The operations that the VM runs as precompiles | Internal |
 | `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Formats and adapters for compiled protocols | Internal |
@@ -42,7 +43,7 @@ The [manifest](../../lib/lang/manifest.txt) lists every module. About half of th
 
 - **Internals are open.** Except for the last row, an author can import every internal module. No tutorial, no example of the specification and no program in `examples/unified` does.
 - **Errors take five forms:** `Option`, `Result`, `Checked`, structures with an `ok` field, and an empty buffer.
-- **One form is ambiguous.** `dec` of `chacha20_poly1305` returns an empty buffer for a failed check and also for a valid empty message. The declared `aead` is not affected, since its plaintext always starts with a type byte ([Y8](SPEC.md#declared-primitives)).
+- **One form is ambiguous.** `dec` of `chacha20_poly1305` returns an empty buffer for a failed check and also for a valid empty message. `crypto/aead/chacha20_poly1305` tells them apart. The declared `aead` is not affected, since its plaintext always starts with a type byte ([Y8](SPEC.md#declared-primitives)).
 - **Small helpers are copied.** Conversion from `[u8; 32]` to `bytes` exists in `hmac_sha256` and in `mb_wire`. `eq32` exists in `ed25519` and in `keccak`.
 - **Evidence is uneven.** See the [table](14b-library-reference.md#what-the-tests-show) and its [gaps](#gaps-in-the-evidence).
 
@@ -55,7 +56,9 @@ std/option.mb   std/result.mb                    2K2
 std/collections/{count,array,vec,slots}.mb       2K3
 std/bytes.mb    std/encoding.mb                  2K4
 std/algebra.mb  std/rational.mb  ...             2K5, paths unchanged
-std/crypto/{hash,mac,kdf,aead,signature}.mb      2K6
+std/crypto/hash.mb                               2K6
+std/crypto/{mac,kdf,aead,exchange}/...           2K6
+std/crypto/{kem,signature}/...                   2K6
 std/merkle.mb   std/protocol/...                 2K6, 2K7
 std/state/...   std/testing/...                  2K8, 2K9
 ```
@@ -71,7 +74,7 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | **2K3** Arrays and bounded collections | P0 | [reconstruct.mb](../../examples/unified/reconstruct.mb) and [commit_reveal.mb](../../examples/unified/commit_reveal.mb) still define `filled`. `slots::count_filled` replaces it once 2K2 has changed the same lines. | Done: `std/collections/array.mb`, `vec.mb` and `slots.mb`. [Library reference](14b-library-reference.md#collections), [sign_up.mb](../../examples/unified/sign_up.mb), [collections.rs](../../crates/milkybar-proto/tests/collections.rs) | 2K2, for `filled` only |
 | **2K4** Bytes and serialization | P0 | None, it's done | Done in [`std/bytes.mb`](../../lib/lang/unified/bytes.mb): exact conversions, integers in both byte orders, length-prefixed fields and a checked reader. [parcel.mb](../../examples/unified/parcel.mb) reads a record with it. Tests are in [library_bytes.rs](../../crates/milkybar-proto/tests/library_bytes.rs) and [records.rs](../../crates/milkybar-cli/tests/unified/records.rs). | — |
 | **2K5** Mathematics | P1 | None, it's done | Done: the [library reference](14b-library-reference.md#mathematics) has the domain, errors and secret parameters of every function, and a [test](../../crates/milkybar-proto/tests/mathematics.rs) checks them. Interpolation is new in `std/polynomial.mb`, `scale` and `is_less` in `std/rational.mb`. [recipe.mb](../../examples/unified/recipe.mb), [safe.mb](../../examples/unified/safe.mb) | — |
-| **2K6** Cryptographic interfaces | P1 | Names, sizes and errors differ by scheme | Thin, typed interfaces over the existing code. The Merkle part is done: [`std/merkle.mb`](14b-library-reference.md#merkle-trees), with tests in [merkle.rs](../../crates/milkybar-proto/tests/merkle.rs). It has no consistency proofs. | 2K2, 2K4, 2K12 |
+| **2K6** Cryptographic interfaces | P1 | A review by a cryptographer | Done: [`std/crypto/`](14b-library-reference.md#cryptography) over the existing code, with tests in [library_crypto.rs](../../crates/milkybar-proto/tests/library_crypto.rs), and [`std/merkle.mb`](14b-library-reference.md#merkle-trees), with tests in [merkle.rs](../../crates/milkybar-proto/tests/merkle.rs). The tree has no consistency proofs. | 2K2, 2K4, 2K12 |
 | **2K7** Protocols and sessions | P1 | Message envelopes and common roles are rewritten each time | Session and sequence fields, transcript helpers, a few role templates | 2K3, 2K4. 2F2 for templates with primitives. |
 | **2K8** Persistent state | P1 | None, it's done | Done: [`std/state/counter.mb`, `quota.mb` and `window.mb`](14b-library-reference.md#persistent-state). [thermometer.mb](../../examples/unified/thermometer.mb) uses the counter. Tests are in [library_state.rs](../../crates/milkybar-proto/tests/library_state.rs) and [state.rs](../../crates/milkybar-proto/tests/state.rs). | — |
 | **2K9** Testing | P1 | None, it's done | Done: [`std/testing/laws.mb`](14b-library-reference.md#laws-for-your-own-types) states the laws of each trait, and [laws.rs](../../crates/milkybar-cli/tests/unified/laws.rs) tests the library's types with them. It has no fixed test inputs, since no two tests shared any. | — |
@@ -102,7 +105,6 @@ The [library policy](14b-library-reference.md#library-policy) and the [evidence 
 
 | Modules | Gap |
 |---|---|
-| `sha256`, `sha512`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | No pinned external file. Add larger sets with invalid inputs. |
 | `algebra`, `linear`, `encoding`, `collections/count` | Expected values written by hand, not by an independent implementation |
 | Everything in `unified/` | [check-lower-libs.sh](../../scripts/check-lower-libs.sh) leaves it out, so it has no pinned gas |
 
@@ -139,7 +141,7 @@ One item owns each piece of work. The others use it.
 | Early return | 2E2 | Uses the experience from 2K2 |
 | Hash in tests | 2E3 | 2K9 builds on it |
 | Merkle functions | 2K6 | [2J1](13a-phase-two-work.md#j-reference-implementations) is the program that proves them useful |
-| Decryption that returns an `Option` | 2F3 for the declared `aead`, 2K6 for the library function | Same meaning and same silence about the cause |
+| Decryption that reports failure as a value | 2F3 for the declared `aead`. 2K6 did the library function, without an `Option`, for a [reason](14b-library-reference.md#cryptography). | Same meaning and same silence about the cause |
 | Primitives in templates | 2F2 | 2K7 waits for it where a template signs or encrypts |
 | Analysis of persistent state | 2G5 | 2K8 offers functions and claims no verdict |
 | Wider property inputs | 2G6 | 2K9 offers laws, not generators |

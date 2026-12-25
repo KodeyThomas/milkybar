@@ -1,0 +1,49 @@
+import "../../bytes.mb" as wire;
+import "../../hkdf_sha256.mb" as hkdf;
+
+pub fn extract(salt: secret bytes, input: secret bytes) -> secret [u8; 32] {
+    return hkdf::extract(salt, input);
+}
+
+pub fn expand<const N: usize>(key: secret [u8; 32], info: bytes) -> secret [u8; N]
+    where 1 <= N, N <= 8160
+{
+    return wire::fixed(hkdf::expand(wire::from_array(key), info, N));
+}
+
+pub fn derive<const N: usize>(salt: secret bytes, input: secret bytes, info: bytes) -> secret [u8; N]
+    where 1 <= N, N <= 8160
+{
+    return expand(extract(salt, input), info);
+}
+
+test "RFC 5869 test case 1" {
+    let salt: bytes = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c";
+    let input = wire::from_array([11u8; 22]);
+    let info: bytes = b"\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9";
+    let key = extract(salt, input);
+    assert(declassify(key, "a test vector is public") == b"\x07\x77\x09\x36\x2c\x2e\x32\xdf\x0d\xdc\x3f\x0d\xc4\x7b\xba\x63\x90\xb6\xc7\x3b\xb5\x0f\x9c\x31\x22\xec\x84\x4a\xd7\xc2\xb3\xe5");
+    let output: [u8; 42] = expand(key, info);
+    assert(declassify(output, "a test vector is public") == b"\x3c\xb2\x5f\x25\xfa\xac\xd5\x7a\x90\x43\x4f\x64\xd0\x36\x2f\x2a\x2d\x2d\x0a\x90\xcf\x1a\x5a\x4c\x5d\xb0\x2d\x56\xec\xc4\xc5\xbf\x34\x00\x72\x08\xd5\xb8\x87\x18\x58\x65");
+    let derived: [u8; 42] = derive(salt, input, info);
+    assert(declassify(derived == output, "a test vector is public"));
+}
+
+test "RFC 5869 test case 3, without salt and info" {
+    let derived: [u8; 42] = derive(b"", wire::from_array([11u8; 22]), b"");
+    assert(declassify(derived, "a test vector is public") == b"\x8d\xa4\xe7\x75\xa5\x63\xc1\x8f\x71\x5f\x80\x2a\x06\x3c\x5a\x31\xb8\xa1\x1f\x5c\x5e\xe1\x87\x9e\xc3\x45\x4e\x5f\x3c\x73\x8d\x2d\x9d\x20\x13\x95\xfa\xa4\xb6\x1a\x96\xc8");
+}
+
+test "a shorter output is the start of a longer one, and another info gives another key" {
+    let key = extract(b"salt", b"input");
+    let one: [u8; 1] = expand(key, b"door");
+    let block: [u8; 32] = expand(key, b"door");
+    let more: [u8; 33] = expand(key, b"door");
+    let window: [u8; 32] = expand(key, b"window");
+    let mut different = one[0] ^ more[0];
+    for i in 0..32 {
+        different = different | (block[i] ^ more[i]);
+    }
+    assert(declassify(different == 0, "a test vector is public"));
+    assert(declassify(block != window, "a test vector is public"));
+}

@@ -87,7 +87,7 @@ A function build has no session, so `run` refuses it. `lower exec` runs its entr
 
 `bip340.mb`, `ecdh_secp256k1.mb`, `ecdsa_secp256k1.mb`, `ed25519.mb`, `ed25519_sig.mb`, `mbs_bip340.mb`, `mbs_ed25519.mb`, `prims.mb`, `secp256k1.mb`
 
-The tests of the other modules outside `unified/` fit the default, including those of `x25519.mb` and `dhkem_x25519_hkdf_sha256.mb`. None ran out of memory. Several tests of the two group modules in `unified/groups` need more fuel too.
+The tests of the other modules outside `unified/` fit the default, including those of `x25519.mb` and `dhkem_x25519_hkdf_sha256.mb`. None ran out of memory. Several tests of the two group modules in `unified/groups` and of the modules in `unified/crypto/signature` need more fuel too.
 
 The higher values that CI passes, such as `--fuel 2000000000` on the [library page](../../lib/lang/README.md), are ceilings chosen for its scripts. They aren't measurements of what a test needs. The VM needs no option.
 

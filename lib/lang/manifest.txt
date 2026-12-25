@@ -12,6 +12,15 @@ std/collections/count.mb          collections/count.mb              public
 std/collections/slots.mb          collections/slots.mb              public
 std/collections/vec.mb            unified/collections/vec.mb        public
 std/counter.mb                    counter.mb                        internal
+std/crypto/aead/chacha20_poly1305.mb  unified/crypto/aead/chacha20_poly1305.mb  public
+std/crypto/exchange/x25519.mb     crypto/exchange/x25519.mb         public
+std/crypto/hash.mb                crypto/hash.mb                    public
+std/crypto/kdf/hkdf_sha256.mb     unified/crypto/kdf/hkdf_sha256.mb  public
+std/crypto/kem/dhkem_x25519_hkdf_sha256.mb  crypto/kem/dhkem_x25519_hkdf_sha256.mb  public
+std/crypto/mac/hmac_sha256.mb     unified/crypto/mac/hmac_sha256.mb  public
+std/crypto/signature/bip340.mb    unified/crypto/signature/bip340.mb  public
+std/crypto/signature/ecdsa_secp256k1.mb  unified/crypto/signature/ecdsa_secp256k1.mb  public
+std/crypto/signature/ed25519.mb   unified/crypto/signature/ed25519.mb  public
 std/curve.mb                      unified/curve.mb                  public
 std/dhkem_x25519_hkdf_sha256.mb   dhkem_x25519_hkdf_sha256.mb       advanced
 std/ecdh_secp256k1.mb             ecdh_secp256k1.mb                 advanced

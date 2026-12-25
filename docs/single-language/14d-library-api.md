@@ -265,6 +265,124 @@ pub fn from_array<T, const M: usize, const N: usize>(items: [T; M]) -> Vec<T, N>
 pub fn contains<T: algebra::Equal, const N: usize>(xs: Vec<T, N>, x: T) -> bool;
 ```
 
+## `std/crypto/aead/chacha20_poly1305.mb`
+
+Public, [source](../../lib/lang/unified/crypto/aead/chacha20_poly1305.mb)
+
+```milkybar
+pub opaque struct Opened<const N: usize>;
+
+pub fn seal(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, message: bytes) -> secret bytes;
+pub fn can_open(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, sealed: bytes) -> bool;
+pub fn open(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, sealed: bytes) -> secret bytes;
+pub fn open_array<const N: usize>(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, sealed: bytes) -> Opened<N>;
+pub fn opened<const N: usize>(result: Opened<N>) -> bool;
+pub fn message<const N: usize>(result: Opened<N>) -> secret [u8; N];
+```
+
+## `std/crypto/exchange/x25519.mb`
+
+Public, [source](../../lib/lang/crypto/exchange/x25519.mb)
+
+```milkybar
+pub opaque struct Agreement;
+
+pub fn public_key(secret_key: secret [u8; 32]) -> [u8; 32];
+pub fn agree(secret_key: secret [u8; 32], public_key: [u8; 32]) -> Agreement;
+pub fn agreed(result: Agreement) -> bool;
+pub fn shared_secret(result: Agreement) -> secret [u8; 32];
+```
+
+## `std/crypto/hash.mb`
+
+Public, [source](../../lib/lang/crypto/hash.mb)
+
+```milkybar
+pub fn sha256(message: bytes) -> [u8; 32];
+pub fn sha512(message: bytes) -> [u8; 64];
+pub fn sha3_256(message: bytes) -> [u8; 32];
+pub fn keccak_256(message: bytes) -> [u8; 32];
+```
+
+## `std/crypto/kdf/hkdf_sha256.mb`
+
+Public, [source](../../lib/lang/unified/crypto/kdf/hkdf_sha256.mb)
+
+```milkybar
+pub fn extract(salt: secret bytes, input: secret bytes) -> secret [u8; 32];
+
+pub fn expand<const N: usize>(key: secret [u8; 32], info: bytes) -> secret [u8; N]
+    where 1 <= N, N <= 8160;
+
+pub fn derive<const N: usize>(salt: secret bytes, input: secret bytes, info: bytes) -> secret [u8; N]
+    where 1 <= N, N <= 8160;
+```
+
+## `std/crypto/kem/dhkem_x25519_hkdf_sha256.mb`
+
+Public, [source](../../lib/lang/crypto/kem/dhkem_x25519_hkdf_sha256.mb)
+
+```milkybar
+pub opaque struct Agreement;
+
+pub fn public_key(secret_key: secret [u8; 32]) -> [u8; 32];
+pub fn ciphertext(public_key: [u8; 32], randomness: secret [u8; 32]) -> [u8; 32];
+pub fn encapsulate(public_key: [u8; 32], randomness: secret [u8; 32]) -> Agreement;
+pub fn decapsulate(secret_key: secret [u8; 32], ciphertext: [u8; 32]) -> Agreement;
+pub fn agreed(result: Agreement) -> bool;
+pub fn key(result: Agreement) -> secret [u8; 32];
+```
+
+## `std/crypto/mac/hmac_sha256.mb`
+
+Public, [source](../../lib/lang/unified/crypto/mac/hmac_sha256.mb)
+
+```milkybar
+pub fn tag<const N: usize>(key: secret [u8; N], message: bytes) -> secret [u8; 32] where 1 <= N;
+pub fn verify<const N: usize>(key: secret [u8; N], message: bytes, expected: [u8; 32]) -> bool where 1 <= N;
+```
+
+## `std/crypto/signature/bip340.mb`
+
+Public, [source](../../lib/lang/unified/crypto/signature/bip340.mb)
+
+```milkybar
+pub fn public_key(secret_key: secret [u8; 32]) -> Option<[u8; 32]>;
+pub fn sign(secret_key: secret [u8; 32], message: bytes, aux: secret [u8; 32]) -> Option<[u8; 64]>;
+pub fn verify(public_key: [u8; 32], message: bytes, signature: [u8; 64]) -> bool;
+```
+
+## `std/crypto/signature/ecdsa_secp256k1.mb`
+
+Public, [source](../../lib/lang/unified/crypto/signature/ecdsa_secp256k1.mb)
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub opaque struct Signature;
+
+impl algebra::Equal for Signature;
+
+impl algebra::Codec for Signature {
+    const SIZE: usize = 72;
+}
+
+pub fn public_key(secret_key: secret [u8; 32]) -> Option<[u8; 33]>;
+pub fn sign(secret_key: secret [u8; 32], message: bytes) -> Option<Signature>;
+pub fn der(signature: Signature) -> bytes;
+pub fn verify(public_key: [u8; 33], message: bytes, signature: bytes) -> bool;
+```
+
+## `std/crypto/signature/ed25519.mb`
+
+Public, [source](../../lib/lang/unified/crypto/signature/ed25519.mb)
+
+```milkybar
+pub fn public_key(secret_key: secret [u8; 32]) -> [u8; 32];
+pub fn sign(secret_key: secret [u8; 32], message: bytes) -> [u8; 64];
+pub fn verify(public_key: [u8; 32], message: bytes, signature: [u8; 64]) -> bool;
+```
+
 ## `std/curve.mb`
 
 Public, [source](../../lib/lang/unified/curve.mb)

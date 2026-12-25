@@ -1,0 +1,37 @@
+import "../../bytes.mb" as wire;
+import "../../hmac_sha256.mb" as hmac;
+
+pub fn tag<const N: usize>(key: secret [u8; N], message: bytes) -> secret [u8; 32] where 1 <= N {
+    return hmac::mac(wire::from_array(key), message);
+}
+
+pub fn verify<const N: usize>(key: secret [u8; N], message: bytes, expected: [u8; 32]) -> bool where 1 <= N {
+    return declassify(tag(key, message) == expected, "whether a tag is right is observable");
+}
+
+test "RFC 4231 test cases 1, 2 and 6" {
+    let first = tag([11u8; 20], b"Hi There");
+    assert(declassify(first, "a test vector is public") == b"\xb0\x34\x4c\x61\xd8\xdb\x38\x53\x5c\xa8\xaf\xce\xaf\x0b\xf1\x2b\x88\x1d\xc2\x00\xc9\x83\x3d\xa7\x26\xe9\x37\x6c\x2e\x32\xcf\xf7");
+    let second = tag::<4>(b"Jefe", b"what do ya want for nothing?");
+    assert(declassify(second, "a test vector is public") == b"\x5b\xdc\xc1\x46\xbf\x60\x75\x4e\x6a\x04\x24\x26\x08\x95\x75\xc7\x5a\x00\x3f\x08\x9d\x27\x39\x83\x9d\xec\x58\xb9\x64\xec\x38\x43");
+    let long = tag([170u8; 131], b"Test Using Larger Than Block-Size Key - Hash Key First");
+    assert(declassify(long, "a test vector is public") == b"\x60\xe4\x31\x59\x1e\xe0\xb6\x7f\x0d\x8a\x26\xaa\xcb\xf5\xb7\x7f\x8e\x0b\xc6\x21\x37\x28\xc5\x14\x05\x46\x04\x0f\x0e\xe3\x7f\x54");
+}
+
+test "only the tag of this message under this key is right" {
+    let key = [7u8; 32];
+    let right = tag(key, b"reading 21");
+    assert(verify(key, b"reading 21", right));
+    assert(!verify(key, b"reading 22", right) && !verify(key, b"", right));
+    assert(!verify([8u8; 32], b"reading 21", right) && !verify(key, b"reading 21", [0; 32]));
+}
+
+test "a tag with one changed bit is refused" {
+    let key = [7u8; 32];
+    let right = tag(key, b"reading 21");
+    for i in 0..2 {
+        let mut changed = right;
+        changed[31 * i] = changed[31 * i] ^ 128;
+        assert(!verify(key, b"reading 21", changed));
+    }
+}

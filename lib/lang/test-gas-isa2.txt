@@ -9,6 +9,13 @@ lib/lang/collections/slots.mb: slots: none to all of four: 16965
 lib/lang/collections/slots.mb: first_free: the first of several and the last: 3515
 lib/lang/counter.mb: a counter is eight big-endian bytes: 16750
 lib/lang/counter.mb: a counter reaches its maximum: 282
+lib/lang/crypto/exchange/x25519.mb: RFC 7748 section 6.1: 2400577
+lib/lang/crypto/exchange/x25519.mb: a public key of small order is refused: 1208422
+lib/lang/crypto/hash.mb: published digests: 213771
+lib/lang/crypto/hash.mb: a changed message has another digest: 455783
+lib/lang/crypto/kem/dhkem_x25519_hkdf_sha256.mb: RFC 9180 appendix A.1.1: 3559159
+lib/lang/crypto/kem/dhkem_x25519_hkdf_sha256.mb: a key or a ciphertext of small order is refused: 2757755
+lib/lang/crypto/kem/dhkem_x25519_hkdf_sha256.mb: another ciphertext gives another key: 3559225
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys: 843395
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 encapsulation: 1396422
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation: 1396422

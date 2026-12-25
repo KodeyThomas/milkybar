@@ -1,0 +1,119 @@
+import "../../algebra.mb" as algebra;
+import "../../bytes.mb" as wire;
+import "../../collections/array.mb" as array;
+import "../../ecdsa_secp256k1.mb" as scheme;
+
+const LONGEST: usize = 72;
+
+pub opaque struct Signature { padded: [u8; LONGEST] }
+
+fn length(padded: [u8; LONGEST]) -> u64 {
+    return 2 + (padded[1] as u64);
+}
+
+impl algebra::Equal for Signature {
+    fn equal(a: Self, b: Self) -> bool {
+        return a.padded == b.padded;
+    }
+}
+
+impl algebra::Codec for Signature {
+    const SIZE: usize = 72;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return Option::Some(value.padded);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let used = length(wire);
+        if used > LONGEST {
+            return Option::None;
+        }
+        let mut padding = 0u8;
+        for i in used..LONGEST {
+            padding = padding | wire[i];
+        }
+        if padding != 0 {
+            return Option::None;
+        }
+        return Option::Some(Signature { padded: wire });
+    }
+}
+
+pub fn public_key(secret_key: secret [u8; 32]) -> Option<[u8; 33]> {
+    let key = scheme::ecdsa_public_key(wire::from_array(secret_key));
+    if !key.ok {
+        return Option::None;
+    }
+    return array::copy_part(key.e.b, 0);
+}
+
+pub fn sign(secret_key: secret [u8; 32], message: bytes) -> Option<Signature> {
+    let signature = scheme::ecdsa_sign(wire::from_array(secret_key), message);
+    if !signature.ok {
+        return Option::None;
+    }
+    return Option::Some(Signature { padded: signature.b });
+}
+
+pub fn der(signature: Signature) -> bytes {
+    return wire::from_array(signature.padded)[0..length(signature.padded)];
+}
+
+pub fn verify(public_key: [u8; 33], message: bytes, signature: bytes) -> bool {
+    return scheme::ecdsa_verify(wire::from_array(public_key), message, signature);
+}
+
+test "the public key of the secret key 1" {
+    let mut secret_key = [0u8; 32];
+    secret_key[31] = 1;
+    assert(public_key(secret_key) == Option::Some(b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98"));
+}
+
+test "a pinned signature verifies" {
+    let signer: [u8; 33] = b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98";
+    assert(verify(signer, b"abc", b"\x30\x44\x02\x20\x75\x60\x1b\x13\x85\x90\x9e\xa6\x98\xe3\xfd\x6e\x26\xe5\xfa\x51\x05\x12\x7b\xd2\x29\x9d\x3a\xb0\xb9\xd9\xf9\x3d\xf5\xb8\xb9\x9c\x02\x20\x28\xae\x7c\xc8\xf9\x69\xe6\xb6\xfb\x1f\xea\xc4\x77\x81\x8a\x75\xa4\x6e\x8c\x36\x4e\x88\xdf\xdc\x98\x80\xe1\xa5\x17\x5c\x4b\xd1"));
+}
+
+test "a signature for another message is refused" {
+    let signer: [u8; 33] = b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98";
+    assert(!verify(signer, b"abd", b"\x30\x44\x02\x20\x75\x60\x1b\x13\x85\x90\x9e\xa6\x98\xe3\xfd\x6e\x26\xe5\xfa\x51\x05\x12\x7b\xd2\x29\x9d\x3a\xb0\xb9\xd9\xf9\x3d\xf5\xb8\xb9\x9c\x02\x20\x28\xae\x7c\xc8\xf9\x69\xe6\xb6\xfb\x1f\xea\xc4\x77\x81\x8a\x75\xa4\x6e\x8c\x36\x4e\x88\xdf\xdc\x98\x80\xe1\xa5\x17\x5c\x4b\xd1"));
+}
+
+test "another length is no signature" {
+    let signer: [u8; 33] = b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98";
+    let signature: bytes = b"\x30\x44\x02\x20\x75\x60\x1b\x13\x85\x90\x9e\xa6\x98\xe3\xfd\x6e\x26\xe5\xfa\x51\x05\x12\x7b\xd2\x29\x9d\x3a\xb0\xb9\xd9\xf9\x3d\xf5\xb8\xb9\x9c\x02\x20\x28\xae\x7c\xc8\xf9\x69\xe6\xb6\xfb\x1f\xea\xc4\x77\x81\x8a\x75\xa4\x6e\x8c\x36\x4e\x88\xdf\xdc\x98\x80\xe1\xa5\x17\x5c\x4b\xd1";
+    assert(!verify([0; 33], b"abc", signature) && !verify(signer, b"abc", b""));
+    assert(!verify(signer, b"abc", signature[0..len(signature) - 1]));
+    assert(!verify(signer, b"abc", signature + b"\x00"));
+}
+
+test "a secret key outside 1 to n - 1 is refused" {
+    let key: [u8; 32] = b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xba\xae\xdc\xe6\xaf\x48\xa0\x3b\xbf\xd2\x5e\x8c\xd0\x36\x41\x41";
+    assert(public_key(key) == Option::None && sign(key, b"") == Option::None);
+    assert(public_key([0; 32]) == Option::None && sign([0; 32], b"") == Option::None);
+}
+
+test "a signature has one encoding, and changed padding has none" {
+    for last in 1..71 {
+        let mut padded = [0u8; LONGEST];
+        padded[1] = last as u8;
+        padded[1 + last] = padded[1 + last] | 1;
+        let found: Option<Signature> = algebra::Codec::decode(padded);
+        let same = match found {
+            Option::Some(signature) => len(der(signature)) == 2 + last && algebra::Codec::encode(signature) == Option::Some(padded),
+            Option::None => false
+        };
+        assert(same);
+        padded[1] = padded[1] - 1;
+        let shorter: Option<Signature> = algebra::Codec::decode(padded);
+        assert(last == 1 || shorter == Option::None);
+    }
+}
+
+test "a length above 72 is refused" {
+    for past in 71..256 {
+        let mut padded = [0u8; LONGEST];
+        padded[1] = past as u8;
+        let found: Option<Signature> = algebra::Codec::decode(padded);
+        assert(found == Option::None);
+    }
+}

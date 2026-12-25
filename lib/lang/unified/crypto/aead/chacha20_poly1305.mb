@@ -1,0 +1,100 @@
+import "../../bytes.mb" as wire;
+import "../../chacha20_poly1305.mb" as aead;
+
+const TAG: usize = 16;
+
+pub opaque struct Opened<const N: usize> {
+    ok: bool,
+    message: secret [u8; N]
+}
+
+fn accepted(key: [u8; 32], nonce: [u8; 12], ad: bytes, sealed: bytes, message: bytes) -> bool {
+    if len(message) > 0 {
+        return true;
+    }
+    if len(sealed) != TAG {
+        return false;
+    }
+    let expected: [u8; TAG] = wire::fixed(aead::enc(key, nonce, ad, b""));
+    return declassify(expected == wire::fixed(sealed), "whether a message opens is observable");
+}
+
+pub fn seal(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, message: bytes) -> secret bytes {
+    return aead::enc(key, nonce, ad, message);
+}
+
+pub fn can_open(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, sealed: bytes) -> bool {
+    return accepted(key, nonce, ad, sealed, aead::dec(key, nonce, ad, sealed));
+}
+
+pub fn open(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, sealed: bytes) -> secret bytes {
+    let message = aead::dec(key, nonce, ad, sealed);
+    assert(accepted(key, nonce, ad, sealed, message));
+    return message;
+}
+
+pub fn open_array<const N: usize>(key: secret [u8; 32], nonce: [u8; 12], ad: bytes, sealed: bytes) -> Opened<N> {
+    let message = aead::dec(key, nonce, ad, sealed);
+    if len(message) != N || !accepted(key, nonce, ad, sealed, message) {
+        return Opened { ok: false, message: [0; N] };
+    }
+    return Opened { ok: true, message: wire::fixed(message) };
+}
+
+pub fn opened<const N: usize>(result: Opened<N>) -> bool {
+    return result.ok;
+}
+
+pub fn message<const N: usize>(result: Opened<N>) -> secret [u8; N] {
+    assert(result.ok);
+    return result.message;
+}
+
+test "RFC 8439 section 2.8.2" {
+    let key: [u8; 32] = b"\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f";
+    let nonce: [u8; 12] = b"\x07\x00\x00\x00\x40\x41\x42\x43\x44\x45\x46\x47";
+    let ad: bytes = b"\x50\x51\x52\x53\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7";
+    let text: bytes = b"\x4c\x61\x64\x69\x65\x73\x20\x61\x6e\x64\x20\x47\x65\x6e\x74\x6c\x65\x6d\x65\x6e\x20\x6f\x66\x20\x74\x68\x65\x20\x63\x6c\x61\x73\x73\x20\x6f\x66\x20\x27\x39\x39\x3a\x20\x49\x66\x20\x49\x20\x63\x6f\x75\x6c\x64\x20\x6f\x66\x66\x65\x72\x20\x79\x6f\x75\x20\x6f\x6e\x6c\x79\x20\x6f\x6e\x65\x20\x74\x69\x70\x20\x66\x6f\x72\x20\x74\x68\x65\x20\x66\x75\x74\x75\x72\x65\x2c\x20\x73\x75\x6e\x73\x63\x72\x65\x65\x6e\x20\x77\x6f\x75\x6c\x64\x20\x62\x65\x20\x69\x74\x2e";
+    let sealed: bytes = b"\xd3\x1a\x8d\x34\x64\x8e\x60\xdb\x7b\x86\xaf\xbc\x53\xef\x7e\xc2\xa4\xad\xed\x51\x29\x6e\x08\xfe\xa9\xe2\xb5\xa7\x36\xee\x62\xd6\x3d\xbe\xa4\x5e\x8c\xa9\x67\x12\x82\xfa\xfb\x69\xda\x92\x72\x8b\x1a\x71\xde\x0a\x9e\x06\x0b\x29\x05\xd6\xa5\xb6\x7e\xcd\x3b\x36\x92\xdd\xbd\x7f\x2d\x77\x8b\x8c\x98\x03\xae\xe3\x28\x09\x1b\x58\xfa\xb3\x24\xe4\xfa\xd6\x75\x94\x55\x85\x80\x8b\x48\x31\xd7\xbc\x3f\xf4\xde\xf0\x8e\x4b\x7a\x9d\xe5\x76\xd2\x65\x86\xce\xc6\x4b\x61\x16\x1a\xe1\x0b\x59\x4f\x09\xe2\x6a\x7e\x90\x2e\xcb\xd0\x60\x06\x91";
+    assert(declassify(seal(key, nonce, ad, text), "a test vector is public") == sealed);
+    assert(can_open(key, nonce, ad, sealed));
+    assert(declassify(open(key, nonce, ad, sealed), "a test vector is public") == text);
+    let result: Opened<114> = open_array(key, nonce, ad, sealed);
+    assert(opened(result));
+    assert(declassify(message(result), "a test vector is public") == wire::fixed(text));
+}
+
+test "an empty message opens and a changed one does not" {
+    let key = [1u8; 32];
+    let nonce = [2u8; 12];
+    let empty = seal(key, nonce, b"note", b"");
+    assert(len(empty) == TAG && can_open(key, nonce, b"note", empty));
+    assert(len(open(key, nonce, b"note", empty)) == 0);
+    let nothing: Opened<0> = open_array(key, nonce, b"note", empty);
+    assert(opened(nothing) && len(wire::from_array(message(nothing))) == 0);
+    for i in 0..2 {
+        let mut changed = empty;
+        changed[15 * i] = changed[15 * i] ^ 1;
+        let refused: Opened<0> = open_array(key, nonce, b"note", changed);
+        assert(!can_open(key, nonce, b"note", changed) && !opened(refused));
+    }
+    assert(!can_open(key, nonce, b"other", empty) && !can_open([3; 32], nonce, b"note", empty));
+    assert(!can_open(key, [3; 12], b"note", empty) && !can_open(key, nonce, b"note", b""));
+}
+
+test "a message opens only as an array of its own size" {
+    let key = [1u8; 32];
+    let nonce = [2u8; 12];
+    let sealed = seal(key, nonce, b"", b"four");
+    let none: Opened<0> = open_array(key, nonce, b"", sealed);
+    let three: Opened<3> = open_array(key, nonce, b"", sealed);
+    let four: Opened<4> = open_array(key, nonce, b"", sealed);
+    let five: Opened<5> = open_array(key, nonce, b"", sealed);
+    assert(!opened(none) && !opened(three) && opened(four) && !opened(five));
+    assert(declassify(message(four), "a test vector is public") == b"four");
+    for end in 0..len(sealed) {
+        let cut: Opened<4> = open_array(key, nonce, b"", sealed[0..end]);
+        assert(!can_open(key, nonce, b"", sealed[0..end]) && !opened(cut));
+    }
+    assert(!can_open(key, nonce, b"", sealed + b"\x00"));
+}

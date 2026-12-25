@@ -1,0 +1,62 @@
+import "../../dhkem_x25519_hkdf_sha256.mb" as kem;
+
+pub opaque struct Agreement {
+    ok: bool,
+    key: secret [u8; 32]
+}
+
+fn agreement(shared: kem::Shared) -> Agreement {
+    return Agreement { ok: shared.ok, key: shared.k };
+}
+
+pub fn public_key(secret_key: secret [u8; 32]) -> [u8; 32] {
+    return kem::pk(secret_key);
+}
+
+pub fn ciphertext(public_key: [u8; 32], randomness: secret [u8; 32]) -> [u8; 32] {
+    return kem::encaps(public_key, randomness);
+}
+
+pub fn encapsulate(public_key: [u8; 32], randomness: secret [u8; 32]) -> Agreement {
+    return agreement(kem::key(public_key, randomness));
+}
+
+pub fn decapsulate(secret_key: secret [u8; 32], ciphertext: [u8; 32]) -> Agreement {
+    return agreement(kem::decaps(secret_key, ciphertext));
+}
+
+pub fn agreed(result: Agreement) -> bool {
+    return result.ok;
+}
+
+pub fn key(result: Agreement) -> secret [u8; 32] {
+    assert(result.ok);
+    return result.key;
+}
+
+test "RFC 9180 appendix A.1.1" {
+    let secret_key: [u8; 32] = b"\x46\x12\xc5\x50\x26\x3f\xc8\xad\x58\x37\x5d\xf3\xf5\x57\xaa\xc5\x31\xd2\x68\x50\x90\x3e\x55\xa9\xf2\x3f\x21\xd8\x53\x4e\x8a\xc8";
+    let randomness: [u8; 32] = b"\x52\xc4\xa7\x58\xa8\x02\xcd\x8b\x93\x6e\xce\xea\x31\x44\x32\x79\x8d\x5b\xaf\x2d\x7e\x92\x35\xdc\x08\x4a\xb1\xb9\xcf\xa2\xf7\x36";
+    let recipient = public_key(secret_key);
+    let sent = ciphertext(recipient, randomness);
+    assert(recipient == b"\x39\x48\xcf\xe0\xad\x1d\xdb\x69\x5d\x78\x0e\x59\x07\x71\x95\xda\x6c\x56\x50\x6b\x02\x73\x29\x79\x4a\xb0\x2b\xca\x80\x81\x5c\x4d");
+    assert(sent == b"\x37\xfd\xa3\x56\x7b\xdb\xd6\x28\xe8\x86\x68\xc3\xc8\xd7\xe9\x7d\x1d\x12\x53\xb6\xd4\xea\x6d\x44\xc1\x50\xf7\x41\xf1\xbf\x44\x31");
+    let ours = encapsulate(recipient, randomness);
+    let theirs = decapsulate(secret_key, sent);
+    assert(agreed(ours) && agreed(theirs));
+    assert(declassify(key(ours), "a test vector is public") == b"\xfe\x0e\x18\xc9\xf0\x24\xce\x43\x79\x9a\xe3\x93\xc7\xe8\xfe\x8f\xce\x9d\x21\x88\x75\xe8\x22\x7b\x01\x87\xc0\x4e\x7d\x2e\xa1\xfc");
+    assert(declassify(key(ours) == key(theirs), "a test vector is public"));
+}
+
+test "a key or a ciphertext of small order is refused" {
+    assert(!agreed(encapsulate([0; 32], [8; 32])));
+    assert(!agreed(decapsulate([7; 32], [0; 32])));
+}
+
+test "another ciphertext gives another key" {
+    let secret_key = [7u8; 32];
+    let recipient = public_key(secret_key);
+    let theirs = decapsulate(secret_key, ciphertext(recipient, [9; 32]));
+    assert(agreed(theirs));
+    assert(declassify(key(theirs) != key(encapsulate(recipient, [8; 32])), "a test vector is public"));
+}
