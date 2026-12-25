@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 
 use milkybar_lang::preview::{
-    self, ModuleText, NameDeclaration, NameKind, ParsedModule, ResolvedNames, Symbol,
+    self, ModuleText, NameDeclaration, NameKind, ParsedFile, ParsedModule, ResolvedNames, Symbol,
 };
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{SourceMap, Span};
@@ -183,6 +183,20 @@ impl Root {
                 .get(&named)
                 .is_some_and(|d| matches!(d.kind, NameKind::Local | NameKind::Parameter));
         (!is_operand).then_some(named)
+    }
+
+    /// The name at `offset` alone, and where it is declared.
+    pub fn name_at(&self, offset: usize) -> Option<(Span, usize)> {
+        if let Some(start) = self.declared_at(offset) {
+            return Some((self.declaration(start)?.span, start));
+        }
+        let (_, name) = self.names.uses.range(..=offset).next_back()?;
+        touches(name.0, offset).then_some(*name)
+    }
+
+    /// The source of the declaration at `start`, as [`ParsedFile::declaration`] gives it.
+    pub fn written(&self, start: usize) -> Option<String> {
+        ParsedFile::at(self.sources(), start)?.declaration(&self.names, start)
     }
 
     pub fn declared_at(&self, offset: usize) -> Option<usize> {

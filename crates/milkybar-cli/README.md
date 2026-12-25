@@ -1311,6 +1311,7 @@ An editor that adds an argument of its own, such as `--stdio`, has to be told no
 | `textDocument/documentSymbol` | the items of the module, and the roles and steps of its protocol |
 | `textDocument/definition` | the declaration of a name, or nothing if it is in `std/`, which has no file |
 | `textDocument/references` | the uses of a name in the roots that are checked |
+| `textDocument/hover` | the declaration of the name, as its source writes it |
 | `textDocument/formatting` | one edit that gives the open document the layout of [`fmt`](#milkybar-fmt), or none if the layout is the same or the document does not parse |
 
 - The roots are the targets of the [project file](#project-files) `milkybar.json` in each
@@ -1332,6 +1333,10 @@ An editor that adds an argument of its own, such as `--stdio`, has to be told no
   their items, fields, variants, parameters, locals, imports, roles, steps, messages and state.
   The alias in `rules::accepted` stands for `accepted`, and a message for the value that its
   sender declared. `x` in `x + y` has no definition if the operator calls a function of an `impl`.
+- A hover shows the signature of a function, without its body, and the type of a local. If the
+  source writes no type for the local, it is the one that `check` finds, without a label. A hover
+  never shows what a local is set to, and adds the value of a constant that is computed. Only an
+  editor that announces hovers is offered them.
 - A document that does not parse has no symbols, no names and no formatting edit. A name that does
   not resolve hides no other, except the fields and the items of types in that root. A type error
   hides only what depends on that type.

@@ -379,6 +379,30 @@ fn d8_9_a_name_leads_to_its_declaration_in_both_encodings() {
     }
 }
 
+/// What a client that reads positions in `encoding` announces about `feature` of `textDocument`.
+fn announcing(encoding: &str, feature: &str) -> String {
+    format!(
+        r#"{{"general":{{"positionEncodings":["{encoding}"]}},"textDocument":{{"{feature}":{{}}}}}}"#
+    )
+}
+
+#[test]
+fn d8_10_a_hover_shows_a_declaration_in_both_encodings() {
+    let (_copy, _, program) = named();
+    for (encoding, start) in ENCODINGS {
+        let mut server = Server::offering(None, &announcing(encoding, "hover"));
+        server.open(&program);
+        let hover = server.request("textDocument/hover", &asked(&program, 1, start));
+        let contents = hover.get("contents").unwrap();
+        let value = "pub const LIMIT: u8 = 1 + 2\n// = 3";
+        assert_eq!(contents.get("value"), Ok(&value.into()), "{encoding}");
+        assert_eq!(contents.get("kind"), Ok(&"plaintext".into()));
+        let place = located(&program, 1, start);
+        assert_eq!(hover.get("range"), place.get("range"), "{encoding}");
+        server.stop();
+    }
+}
+
 #[test]
 fn d8_7_a_malformed_header_ends_the_process() {
     for (input, status) in [("Content-Type: x\r\n\r\n{}", 2), ("", 1)] {

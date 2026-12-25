@@ -103,14 +103,15 @@ const REFERENCES: &str = "textDocument/references";
 struct Session(Vec<Json>);
 
 fn session(encoding: Encoding, messages: impl IntoIterator<Item = Json>) -> Session {
+    session_from(initialize(encoding), messages)
+}
+
+fn session_from(first: Json, messages: impl IntoIterator<Item = Json>) -> Session {
     let last = [
         request(900, "shutdown", Json::Null),
         message("exit", Json::Null),
     ];
-    let messages = [initialize(encoding)]
-        .into_iter()
-        .chain(messages)
-        .chain(last);
+    let messages = [first].into_iter().chain(messages).chain(last);
     let input: Vec<u8> = messages.flat_map(framed).collect();
     let mut output = Vec::new();
     assert_eq!(serve(&input[..], &mut output), 0);
@@ -1211,4 +1212,98 @@ fn d8_9_references_cross_files_and_include_the_declaration() {
         let total = from(&program, ("mut ", "total"));
         assert_eq!(total.len(), 4);
     }
+}
+
+/// The first message of a client that announces `features` of `textDocument`.
+fn announcing(encoding: Encoding, features: &str) -> Json {
+    let encoding = encoding.name();
+    let params = format!(
+        r#"{{"capabilities":{{"general":{{"positionEncodings":["{encoding}"]}},"textDocument":{features}}}}}"#
+    );
+    request(0, "initialize", Json::parse_any(&params).unwrap())
+}
+
+const HOVER: &str = "textDocument/hover";
+
+const HOVERED: &str = "import \"std/algebra.mb\" as algebra;
+const WIDTH: usize = 4 * 8;
+fn mix(key: secret [u8; WIDTH], pad: u8) -> secret u8 {
+    let half: secret u8 = key[0] ^ 77;
+    let twice = half ^ pad;
+    return twice;
+}
+fn squared(x: u32) -> u32 { return algebra::power(x, 2u256); }
+test \"\u{1d11e}\" { let shown = WIDTH; assert shown == 32; }
+";
+
+#[test]
+fn d8_10_hover_shows_a_declaration_and_no_value_of_a_local() {
+    let uri = "file:///d8/hover.mb";
+    let hovered = [
+        ("; ", "WIDTH", "const WIDTH: usize = 4 * 8\n// = 32"),
+        ("= ", "key", "key: secret [u8; WIDTH]"),
+        ("^ ", "pad", "pad: u8"),
+        ("= ", "half", "let half: secret u8"),
+        ("return ", "twice", "let twice: u8"),
+        (
+            "fn ",
+            "mix",
+            "fn mix(key: secret [u8; WIDTH], pad: u8) -> secret u8",
+        ),
+        ("return ", "algebra", "import \"std/algebra.mb\" as algebra"),
+        ("assert ", "shown", "let shown: u64"),
+    ];
+    for (encoding, format) in [(Utf8, "markdown"), (Utf16, "plaintext")] {
+        let place = |(before, name): (&str, &str)| {
+            let (line, start) = position(HOVERED, &format!("{before}{name}"), encoding);
+            (line, start + before.len() as u64)
+        };
+        let requests = (hovered.iter().zip(1..))
+            .map(|((before, name, _), id)| at(id, HOVER, uri, place((before, name))));
+        let features = format!(r#"{{"hover":{{"contentFormat":["{format}"]}}}}"#);
+        let last = [
+            at(80, HOVER, uri, place(("algebra::", "power"))),
+            at(81, HOVER, uri, place(("", "return"))),
+        ];
+        let session = session_from(
+            announcing(encoding, &features),
+            [open(uri, HOVERED)].into_iter().chain(requests).chain(last),
+        );
+        assert!(
+            session.shown(uri, 1).is_empty(),
+            "{:?}",
+            session.shown(uri, 1)
+        );
+        let capabilities = session.answer(0).get("capabilities").unwrap();
+        assert_eq!(capabilities.get("hoverProvider"), Ok(&Json::Bool(true)));
+        let contents = |id| {
+            let contents = session.answer(id).get("contents").unwrap();
+            assert_eq!(text_of(contents, "kind"), format);
+            let value = text_of(contents, "value");
+            let fenced = value.strip_prefix("```milkybar\n");
+            let inside = fenced.and_then(|value| value.strip_suffix("\n```"));
+            assert_eq!(inside.is_some(), format == "markdown");
+            inside.unwrap_or(value)
+        };
+        for ((_, name, declared), id) in hovered.iter().zip(1..) {
+            assert_eq!(contents(id), *declared);
+            let range = session.answer(id).get("range").unwrap();
+            assert_eq!(&selected(HOVERED, range, encoding), name);
+        }
+        assert!(
+            contents(80).starts_with("pub fn power<"),
+            "{}",
+            contents(80)
+        );
+        assert_eq!(session.answer(81), &Json::Null);
+    }
+}
+
+#[test]
+fn d8_10_only_a_client_that_shows_hovers_is_offered_them() {
+    let session = session(Utf8, [at(1, HOVER, "file:///d8/none.mb", (0, 0))]);
+    let capabilities = session.answer(0).get("capabilities").unwrap();
+    assert_eq!(capabilities.get("hoverProvider"), Ok(&Json::Bool(false)));
+    let refused = session.0[session.index(1)].get("error").unwrap();
+    assert_eq!(refused.get("code").unwrap().to_string(), "-32601");
 }

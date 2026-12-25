@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{Checker, LocalInfo, Scope, TypedItem};
 use crate::constant::Size;
-use crate::preview::{BindingKind, Declaration, Protocol, SetupItem, draw_len};
+use crate::preview::{BindingKind, Declaration, Protocol, SetupItem, Site, draw_len};
 use crate::span::{Diagnostic, Span};
 use crate::{ast, codes, draws, ir};
 
@@ -182,6 +182,7 @@ impl<N: Size> Checker<'_, N> {
                         .push(self.with_declarations(error, &[&wanted, &ty]));
                 }
                 self.check_drawn(&ty, *ty_span);
+                self.record_type(Site::name(*name_span), name, &ty);
                 self.declare_once(scope, name, ty.clone(), *span);
                 Some(Declaration::Draw {
                     kind: *kind,

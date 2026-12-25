@@ -3,7 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use milkybar_lang::module::std_file;
-use milkybar_lang::preview::{self, Loaded, ResolvedNames, Symbol, TokenRole};
+use milkybar_lang::preview::{
+    self, Loaded, NameKind, ParsedFile, ResolvedNames, Symbol, TokenRole,
+};
 use milkybar_source::scan::{TokenKind, scan};
 
 /// The names that no source declares.
@@ -331,4 +333,102 @@ fn an_error_hides_only_the_names_that_do_not_resolve() {
 #[test]
 fn a_module_that_does_not_parse_has_no_names() {
     assert_eq!(resolved("fn f(a: u8) -> u8 { return a; } fn"), []);
+}
+
+#[test]
+fn every_declaration_can_be_shown_and_no_local_shows_its_value() {
+    for root in roots() {
+        let loaded = load(&root, &HashMap::new());
+        let names = loaded.names();
+        let mut files: HashMap<usize, Option<ParsedFile>> = HashMap::new();
+        for (start, declaration) in &names.declarations {
+            let (base, _, text) = loaded.sources.file(*start);
+            let file = files.entry(base);
+            let file = file.or_insert_with(|| ParsedFile::at(&loaded.sources, *start));
+            let name = &text[start - base..declaration.span.end - base];
+            let shown = file
+                .as_ref()
+                .and_then(|file| file.declaration(&names, *start));
+            let shown = shown.unwrap_or_else(|| panic!("{root}: {name}"));
+            assert!(shown.contains(name), "{root}: {name} in {shown}");
+            if declaration.kind == NameKind::Local {
+                assert!(!shown.contains('='), "{root}: {shown}");
+            }
+        }
+    }
+}
+
+const SHOWN: &str = "import \"lib.mb\" as lib;
+const WIDTH: usize = 4 * 8;
+const MASK: u8 = 31;
+pub struct Key { bits: secret [u8; WIDTH], tag: Option<u8> }
+fn least<T: lib::Doubled<Out = u8>, const N: usize>(key: Key, items: [T; N]) -> u8
+    requires N > 0
+{
+    let first = lib::Pair { left: MASK, right: 1 };
+    let mut total = 0u8;
+    for i in 0..N { total = total ^ T::doubled(items[i]); }
+    return match key.tag { Option::Some(tag) => tag, Option::None => total ^ first.left };
+}
+protocol Hidden {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    role Alice { secret a = random(Scalar); public A = a * G; }
+    role Bob { }
+    step send { Alice { let wide: u64 = 7; } Alice -> Bob: A; }
+}
+role Member<const N: usize>(index me, peer group[N], peer leader) {
+    state secret mine: u8 = 0u8;
+    on receive(note: u8) from group[*] as j { set mine = note; }
+}
+";
+
+#[test]
+fn a_declaration_is_shown_as_it_is_written() {
+    let loaded = program(SHOWN);
+    assert!(loaded.checked.is_ok(), "{:?}", loaded.checked.err());
+    let names = loaded.names();
+    let file = ParsedFile::at(&loaded.sources, 0).unwrap();
+    let shown = names.declarations.keys();
+    let shown: Vec<_> = shown
+        .take_while(|start| **start < SHOWN.len())
+        .map(|start| file.declaration(&names, *start).unwrap())
+        .collect();
+    let function = "fn least<T: lib::Doubled<Out = u8>, const N: usize>\
+        (key: Key, items: [T; N]) -> u8\n    requires N > 0";
+    assert_eq!(
+        shown,
+        [
+            "import \"lib.mb\" as lib",
+            "const WIDTH: usize = 4 * 8\n// = 32",
+            "const MASK: u8 = 31",
+            "pub struct Key { bits: secret [u8; WIDTH], tag: Option<u8> }",
+            "bits: secret [u8; WIDTH]",
+            "tag: Option<u8>",
+            function,
+            "T: lib::Doubled<Out = u8>",
+            "const N: usize",
+            "key: Key",
+            "items: [T; N]",
+            "let first: lib::Pair",
+            "let mut total: u8",
+            "i: u64",
+            "tag: u8",
+            "protocol Hidden",
+            "group G = Ristretto255 encoding ristretto255 hash sha256",
+            "role Alice",
+            "secret a: Scalar",
+            "public A: Point",
+            "role Bob",
+            "step send",
+            "let wide: u64",
+            "role Member<const N: usize>(index me, peer group[N], peer leader)",
+            "const N: usize",
+            "me: u64",
+            "peer group[N]",
+            "peer leader",
+            "state secret mine: u8",
+            "note: u8",
+            "j: u64",
+        ]
+    );
 }

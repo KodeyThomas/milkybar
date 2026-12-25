@@ -1,4 +1,5 @@
 pub mod counter;
+mod declared;
 mod element;
 pub(crate) mod family;
 mod goal;
@@ -38,6 +39,7 @@ use crate::visit::visit_block;
 use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, events, ir};
 
+pub use declared::ParsedFile;
 pub use element::Element;
 pub(crate) use family::Template;
 pub use family::{Instance, MAX_ROLE_INSTANCES};

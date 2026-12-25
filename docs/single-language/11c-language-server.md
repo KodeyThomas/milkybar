@@ -19,10 +19,11 @@
 | `textDocument/documentSymbol` | Functions, types, constants, tests, properties, the protocol, its roles and steps | Parsed module |
 | `textDocument/definition` | The declaration of a name | The [uses](../../crates/milkybar-lang/src/preview/uses.rs) that the linker and the checker resolve |
 | `textDocument/references` | Every use of a declared name in the roots the server has checked | The same uses |
+| `textDocument/hover` | The declaration of a name as its source writes it, with the type of a local and the value of a computed constant | The same uses and the checker's types |
 
 A name is that of a type, constant, function, trait, item of a trait or an `impl`, field, variant, parameter, local, import, role, step, message, state field or line of a protocol.
 
-Hover, completion and rename come later. A rename that misses one use breaks a program, and a root that the server has not checked can have one.
+Completion and rename come later. A rename that misses one use breaks a program, and a root that the server has not checked can have one.
 
 ## Which roots are checked
 
@@ -64,6 +65,9 @@ The server selects `utf-8` if the client offers it, because this is the byte off
 | The alias in a path leads where the path does. The name after `as` lists the uses of the alias. | [N1](SPEC.md#names) | D8-2, D8-9 |
 | A message that a role receives and a value that it imports are declared where the first role declares them. An item of an `impl` is a use of the one in its trait. | [N4](SPEC.md#names) | D8-9 |
 | A parameter or a local that is the first operand of an operator that calls a function has no definition, which `an_operator_names_no_function` fixes. Its references are listed. | [N4](SPEC.md#names) | — |
+| A hover is the text of the declaration, up to the body of a function or a role. A local with no written type shows the one that the checker finds, or none if a generic program gives it several. That type has no label, because secrecy is checked after types. | [N4](SPEC.md#names), [E3](SPEC.md#effects) | D8-10 |
+| A hover shows no value of a local, secret or not. A constant shows its initializer, unless that is long, and the value if it is computed. | [E3](SPEC.md#effects), [M12](SPEC.md#constant-parameters) | D8-10 |
+| Only a client that announces hovers is offered them. | — | D8-10 |
 | It reads standard input and the source files of its roots only. It opens no network connection. | — | D8-1 |
 | A request before `initialize`, an unknown request and a cancelled one get the protocol's error codes. A malformed header ends the process with a nonzero status. | — | D8-7 |
 
@@ -96,3 +100,4 @@ Test the server in process with recorded messages, and once as a real process. U
 | D8-7 | Send a request before `initialize`, an unknown method, a cancelled request, `shutdown` with `exit`, `exit` alone and a header without a length | The protocol's error codes, then exit status 0, 1 and nonzero |
 | D8-8 | Put a type error in one function of a file and ask for the definition of another | The definition is found |
 | D8-9 | Rename every declared name and its recorded uses at once, in every tracked root. Ask for the definition and the references of each kind of name across two files, after a character of two UTF-16 units, in both encodings. | Each root gives the same findings as before. Every definition and reference covers the name. |
+| D8-10 | Hover over each kind of name, a secret local set from a literal and a constant that is computed. Ask for every declaration in every tracked root. | The declaration of each, in the format that the client reads first. No local shows what it is set to. |

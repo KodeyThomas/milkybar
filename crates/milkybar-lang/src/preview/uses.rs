@@ -19,7 +19,7 @@ enum Word {
     /// One of the names of that path, counted from its end.
     PathEnd(u32),
     Last,
-    /// What a `let` or a `for` binds.
+    /// What a statement binds, which is the first name before `:`, `=` or `in`.
     Bound,
     /// What an import is called.
     Alias,
@@ -150,6 +150,9 @@ pub(crate) struct Table {
     visible: Vec<(Site, Span)>,
     /// The structures whose fields the code at a place selects.
     selected: Vec<(Site, Span)>,
+    /// The type of each local that the checker declares, with the name of the local.
+    types: Vec<(Site, String, String)>,
+    values: Vec<(Site, String)>,
 }
 
 impl Table {
@@ -159,6 +162,14 @@ impl Table {
 
     pub fn declare(&mut self, site: Site, kind: NameKind, extent: Span) {
         self.declared.push((site, kind, extent));
+    }
+
+    pub fn typed(&mut self, local: Site, name: &str, ty: String) {
+        self.types.push((local, name.to_string(), ty));
+    }
+
+    pub fn valued(&mut self, constant: Site, value: String) {
+        self.values.push((constant, value));
     }
 
     pub fn select(&mut self, at: Site, structure: Span) {
@@ -647,6 +658,9 @@ pub struct ResolvedNames {
     pub visible: Vec<(usize, Span)>,
     /// Each selected field, whether it exists or not, with the declaration of the structure.
     pub selected: BTreeMap<usize, (Span, usize)>,
+    /// The type of each local, or `None` if it has another each time the code is checked.
+    pub(super) types: BTreeMap<usize, Option<String>>,
+    pub(super) values: BTreeMap<usize, String>,
 }
 
 struct Texts<'s> {
@@ -686,9 +700,15 @@ impl<'s> Texts<'s> {
                 inside.filter(|token| word(token).is_some()).last()?
             }
             Word::Bound => {
-                let mut inside = tokens[first..].iter().take_while(|t| t.span.end <= end);
-                inside.find(|token| matches!(word(token), Some("let" | "for")))?;
-                inside.find(|token| word(token) != Some("mut"))?
+                let inside = tokens[first..].iter().take_while(|t| t.span.end <= end);
+                let binds = |next: &Token| {
+                    matches!(next.kind, TokenKind::Colon | TokenKind::Assign)
+                        || word(next) == Some("in")
+                };
+                let mut pairs = inside.clone().zip(inside.skip(1));
+                pairs
+                    .find(|(token, next)| word(token).is_some() && binds(next))?
+                    .0
             }
             Word::Alias => {
                 let mut rest = tokens[first..].iter();
@@ -707,7 +727,7 @@ impl<'s> Texts<'s> {
     }
 }
 
-fn word<'t>(token: &'t Token<'_>) -> Option<&'t str> {
+pub(super) fn word<'t>(token: &'t Token<'_>) -> Option<&'t str> {
     match &token.kind {
         TokenKind::Ident(name) => Some(name),
         _ => None,
@@ -787,6 +807,23 @@ impl Table {
         for &(at, structure) in self.selected.iter().filter(|(at, _)| is_written(*at)) {
             if let Some((_, span)) = texts.find(at) {
                 names.selected.insert(span.start, (span, structure.start));
+            }
+        }
+        for (local, name, ty) in &self.types {
+            if let Some((_, span)) = texts.find(*local).filter(|(found, _)| found == name) {
+                let known = names.types.entry(span.start);
+                known
+                    .and_modify(|known| {
+                        if known.as_ref() != Some(ty) {
+                            *known = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(ty.clone()));
+            }
+        }
+        for (constant, value) in &self.values {
+            if let Some((_, span)) = texts.find(*constant) {
+                names.values.insert(span.start, value.clone());
             }
         }
         names

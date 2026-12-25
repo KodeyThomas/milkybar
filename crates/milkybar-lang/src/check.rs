@@ -564,6 +564,16 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
+    /// Records the type of the local `name`, which `at` declares.
+    fn record_type(&mut self, at: Site, name: &str, ty: &Type<N>) {
+        if self.names.is_some() {
+            let ty = self.type_str(ty);
+            if let Some(names) = &mut self.names {
+                names.typed(at, name, ty);
+            }
+        }
+    }
+
     fn uses_labels(&mut self, id: usize, fields: &[(String, ast::Expr)], span: Span) {
         let declaration = self.struct_declaration(id);
         let (Some(names), Some(def)) = (&mut self.names, declaration) else {
@@ -1351,6 +1361,20 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn eval_const_decl(&mut self, c: &ast::ConstDef) {
+        let evaluated = self.consts.len();
+        self.eval_const_item(c);
+        if let (Some(names), Some(constant)) = (&mut self.names, self.consts.get(evaluated)) {
+            let value = match &constant.value {
+                ConstValue::Bool(value) => Some(value.to_string()),
+                value => const_integer::<u64>(value).map(|(value, _)| value.to_string()),
+            };
+            if let Some(value) = value {
+                names.valued(Site::name(c.span), value);
+            }
+        }
+    }
+
+    fn eval_const_item(&mut self, c: &ast::ConstDef) {
         if c.ty.is_named(crate::USIZE) && !self.is_type(crate::USIZE) {
             if let Some(n) = self.exact_size(&c.value, "`usize` constant") {
                 self.consts.push(ir::ConstDef {
@@ -2469,6 +2493,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 let vty = ir::expr_type(&value);
                 let final_ty = declared.unwrap_or(vty);
+                self.record_type(Site::bound(*span), name, &final_ty);
                 if !scope.declare(
                     name,
                     LocalInfo {
@@ -2585,6 +2610,7 @@ impl<'a, N: Size> Checker<'a, N> {
                         (start, end)
                     };
                 let st = ir::expr_type(&start);
+                self.record_type(Site::bound(*span), var, &st);
                 scope.push();
                 scope.declare(
                     var,

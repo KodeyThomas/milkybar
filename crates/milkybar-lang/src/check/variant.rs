@@ -8,6 +8,7 @@ use crate::constant::Size;
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, ConstValue};
+use crate::preview::Site;
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type, Variant};
 use crate::u256::U256;
@@ -474,6 +475,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut bindings = Vec::with_capacity(fields.len());
         for (field, (name, at)) in fields.zip(arm.bindings.iter().flatten()) {
             let ty = self.structs[id].fields[field].1.clone();
+            self.record_type(Site::name(*at), name, &ty);
             let info = LocalInfo {
                 ty: ty.clone(),
                 mutable: false,

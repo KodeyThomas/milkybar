@@ -10,7 +10,7 @@ use crate::constant::Size;
 use crate::ir;
 use crate::preview::family::PeerBinding;
 use crate::preview::{
-    Instance, MAX_ROLE_INSTANCES, Members, Protocol, RoleRef, SetupItem, Template,
+    Instance, MAX_ROLE_INSTANCES, Members, Protocol, RoleRef, SetupItem, Site, Template,
 };
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type};
@@ -458,6 +458,7 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn declare_index(&mut self, template: &Template, scope: &mut Scope<N>) {
         if let Some((name, at)) = &template.index {
+            self.record_type(Site::name(*at), name, &Type::U(Bits::B64));
             self.declare_once(scope, name, Type::U(Bits::B64), *at);
         }
     }

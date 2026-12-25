@@ -22,6 +22,8 @@ const NOT_INITIALIZED: i32 = -32002;
 const CANCELLED: i32 = -32800;
 const INTERNAL_ERROR: i32 = -32603;
 
+const PLAIN: &str = "plaintext";
+
 const PROJECT_FILE: &str = "milkybar.json";
 
 const MALFORMED_INPUT: i32 = 2;
@@ -145,6 +147,8 @@ struct Server<W> {
     phase: Phase,
     encoding: Encoding,
     nested_symbols: bool,
+    /// The first format that the client reads in a hover, if it shows any.
+    hover: Option<&'static str>,
     documents: BTreeMap<String, Document>,
     roots: BTreeMap<String, Root>,
     /// The project files of the workspace folders, whether they exist or not.
@@ -167,6 +171,7 @@ pub fn serve(input: impl Read, output: impl Write) -> i32 {
         phase: Phase::Created,
         encoding: Encoding::Utf16,
         nested_symbols: false,
+        hover: None,
         documents: BTreeMap::new(),
         roots: BTreeMap::new(),
         projects: Vec::new(),
@@ -267,6 +272,7 @@ impl<W: Write> Server<W> {
             "textDocument/documentSymbol" => Self::symbols,
             "textDocument/definition" => Self::definition,
             "textDocument/references" => Self::references,
+            "textDocument/hover" if self.hover.is_some() => Self::hover,
             _ => {
                 let message = format!("unknown request `{method}`");
                 return Ok(Err(Failure::new(METHOD_NOT_FOUND, message)));
@@ -295,6 +301,16 @@ impl<W: Write> Server<W> {
             "hierarchicalDocumentSymbolSupport",
         ];
         self.nested_symbols = capability(&nested) == Some(&Json::Bool(true));
+        self.hover = capability(&["textDocument", "hover"]).map(|hover| {
+            let formats = hover.get("contentFormat").and_then(Json::arr);
+            let formats = formats.unwrap_or_default().iter();
+            let known = |format: &Json| {
+                ["markdown", PLAIN]
+                    .into_iter()
+                    .find(|f| *format == (*f).into())
+            };
+            formats.filter_map(known).next().unwrap_or(PLAIN)
+        });
         let synchronization = Json::obj([
             ("openClose", Json::Bool(true)),
             ("change", 1.into()),
@@ -307,6 +323,7 @@ impl<W: Write> Server<W> {
             ("definitionProvider", Json::Bool(true)),
             ("referencesProvider", Json::Bool(true)),
             ("documentFormattingProvider", Json::Bool(true)),
+            ("hoverProvider", Json::Bool(self.hover.is_some())),
         ]);
         let server = Json::obj([
             ("name", "milkybar".into()),
@@ -603,11 +620,11 @@ impl<W: Write> Server<W> {
     }
 
     /// The first root in which `find` gives a declaration for the position in `params`.
-    fn name(
+    fn name<T>(
         &self,
         params: &Json,
-        find: impl Fn(&Root, usize) -> Option<usize>,
-    ) -> Result<Option<(&Root, usize)>, String> {
+        find: impl Fn(&Root, usize) -> Option<T>,
+    ) -> Result<Option<(&Root, T)>, String> {
         let path = path_of(params.get("textDocument")?.get("uri")?.str()?);
         let position = params.get("position")?;
         let at = (
@@ -626,6 +643,24 @@ impl<W: Write> Server<W> {
             .name(params, Root::defined_at)?
             .and_then(|(root, start)| self.span_location(root, root.declaration(start)?.span));
         Ok(place.unwrap_or(Json::Null))
+    }
+
+    /// The declaration of the name at the position, as its source writes it.
+    fn hover(&self, params: &Json) -> Result<Json, String> {
+        let format = self.hover.unwrap_or(PLAIN);
+        let shown = self.name(params, Root::name_at)?;
+        let shown = shown.and_then(|(root, (span, start))| {
+            let written = root.written(start)?;
+            let value = if format == PLAIN {
+                written
+            } else {
+                format!("```milkybar\n{written}\n```")
+            };
+            let contents = Json::obj([("kind", format.into()), ("value", value.into())]);
+            let range = root.range(span, self.encoding)?;
+            Some(Json::obj([("contents", contents), ("range", range)]))
+        });
+        Ok(shown.unwrap_or(Json::Null))
     }
 
     fn span_location(&self, root: &Root, span: Span) -> Option<Json> {

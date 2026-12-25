@@ -8,7 +8,7 @@ use crate::constant::Size;
 use crate::draws::most_of;
 use crate::events::{NOW, SEND, SEND_TO_EVERY, Sent, is_send, sends, sent};
 use crate::ir::{self, Expr, Stmt};
-use crate::preview::{Handler, Members, Protocol, Role, RoleRef, Trigger};
+use crate::preview::{Handler, Members, Protocol, Role, RoleRef, Site, Trigger};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type};
 use crate::u256::U256;
@@ -80,6 +80,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 self.check_encodings(&ty, *ty_span);
                 self.declare_once(&mut scope, name, ty.clone(), *name_span);
                 if let Some((sender, at)) = sender {
+                    self.record_type(Site::name(*at), sender, &Type::U(Bits::B64));
                     self.declare_once(&mut scope, sender, Type::U(Bits::B64), *at);
                 }
                 let (from, members) = source?;
