@@ -1,5 +1,5 @@
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use milkybar_lang::preview::{MAX_ROLE_INSTANCES, Members};
 use milkybar_vm::Profile;
@@ -81,7 +81,7 @@ pub struct Route {
     /// One member without an index is one that the sending entry computes.
     pub members: Members<Option<u64>>,
     /// The type as an event names it.
-    pub ty: Rc<str>,
+    pub ty: Arc<str>,
     pub encoding: Encoding,
 }
 
@@ -297,8 +297,8 @@ pub struct Dispatch {
 pub struct Message {
     pub from: usize,
     pub to: usize,
-    pub ty: Rc<str>,
-    pub payload: Rc<[u8]>,
+    pub ty: Arc<str>,
+    pub payload: Arc<[u8]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -594,7 +594,7 @@ impl Machine {
                 }
             };
             let (value, after) = (after.split_at_checked(route.encoding.len())).ok_or_else(bad)?;
-            let payload: Rc<[u8]> = route.encoding.pack(value).ok_or_else(bad)?.into();
+            let payload: Arc<[u8]> = route.encoding.pack(value).ok_or_else(bad)?.into();
             messages.extend(to.filter(|&to| to != from).map(|to| Message {
                 from,
                 to,
