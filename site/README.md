@@ -47,7 +47,9 @@ node site/pages/record.js --check   # fail if the tool prints something else now
 
 Read the difference before you commit a new recording: the text around the output may no longer be true.
 
-The programs of the playground are files of the repository, listed in `pages/playground.js`. Choose ones whose scan ends in seconds.
+The home page shows the output in a pipe and says so, because a terminal draws the same answers differently.
+
+The programs of the playground are files of the repository, listed in `pages/playground.js`. Choose ones whose scan ends in seconds. A code block of the documentation that holds one of these programs, whatever its layout, gets a link to the playground.
 
 ## Check
 
@@ -55,7 +57,7 @@ The programs of the playground are files of the repository, listed in `pages/pla
 scripts/check-site.sh               # or --skip-engine
 ```
 
-It compares the recording with the tool, builds the site, and runs the tests of `site/docs` and `site/test`. The tests follow every link and anchor, compare the output on the home page with the recording, and open each kind of page in Chromium: at 320, 390, 768, 1024 and 1440 px in both themes, without JavaScript, and under the content security policy below. They fail on an error in the console, a request to another host, a page that scrolls sideways, a control without a name, a target under 44 px, text under the AA contrast, or a focused control without an outline. They need Playwright with Chromium.
+It compares the recording with the tool, builds the site, and runs the tests of `site/docs` and `site/test`. The tests follow every link and anchor, compare the output on the home page with the recording, and open each kind of page in Chromium: at 320, 390, 768, 1024 and 1440 px in both themes, without JavaScript, and under the content security policy below. They fail on an error in the console, a request to another host, a page that scrolls sideways, a control without a name, a target under 44 px, text under the AA contrast or dimmed by opacity, a focused control without an outline, or parts of the chart that overlap. The playground is also tried in a sandboxed frame, with scrollbars that take room, and with a tool that arrives late or not at all. They need Playwright with Chromium.
 
 ## Preview
 
@@ -78,27 +80,28 @@ Upload `target/site` as it is. Any host of static files will do. Build with `--u
 **Policy.** The site needs exactly this:
 
 ```text
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
 
-`'wasm-unsafe-eval'` lets the playground compile the tool, `connect-src` lets it download the tool, and `worker-src` lets it run the tool off the page. The pages have no inline script and no inline style. Add `frame-ancestors` to say who may put the site in a frame.
+`'wasm-unsafe-eval'` lets the playground compile the tool, `connect-src` lets it download the tool, and `worker-src` lets it run the tool off the page. `blob:` in `worker-src` is needed only in a frame without an origin, which cannot start a worker from a file. The pages have no inline script and no inline style. Add `frame-ancestors` to say who may put the site in a frame.
 
-**Frames.** The pages also work in a frame with `sandbox="allow-scripts"`. Such a frame has no origin, so the browser refuses it the fonts and the download of the tool unless the host sends `Access-Control-Allow-Origin: *` for `.woff2` and `.wasm.gz`. Without that header the text falls back to the fonts of the system, the playground loads the tool from `engine/parts/` instead, and the console names each refusal. This case was tried without a policy.
+**Frames.** The pages also work in a frame with `sandbox="allow-scripts"`, with this policy or with a wider one. Such a frame has no origin, so the browser refuses it the fonts and the download of the tool unless the host sends `Access-Control-Allow-Origin: *` for `.woff2` and `.wasm.gz`. Without that header the text falls back to the fonts of the system, the playground loads the tool from `engine/parts/` instead, and the console names each refusal. A policy without `'wasm-unsafe-eval'`, or without `blob:` for the workers of such a frame, stops the playground: it then shows its programs and says that the browser refused to run the tool. The tests open the playground in such a frame under the policy above, under one with inline scripts, and under one without WebAssembly.
 
 ## Design rules
 
 The home page puts the reader in the attacker's seat on a wire between a prover and a verifier. The rest of the site is quiet. The debugger has the same rules in [gui/DESIGN.md](../gui/DESIGN.md).
 
-1. **Colour belongs to the wire.** `R` is teal (`--commit`), `s` is magenta (`--response`), and nothing else has a hue: links, buttons and headings are ink on an indigo-tinted ground.
+1. **Colour belongs to the wire.** `R` is teal (`--commit`), `s` is magenta (`--response`), and nothing else has a hue: links, buttons and headings are ink on an indigo-tinted ground. The documentation leaves `R` and `s` uncoloured, because in another program the same letters name other values.
 2. **Red is the attacker's hand.** `--altered` marks a changed message, a primed value such as `R'`, and the words `TAMPERED`, `DROPPED` and `VIOLATED`. It is never an error colour: a diagnostic is ink. The one exception is a flowchart of the documentation whose text names its colours, which also uses `--caution`.
 3. **Two typefaces.** Geist for what a person reads, Ioskeley Mono for what the machine reads or prints. Ligatures are off, so `->` and `==` look as they are typed. A printed verdict is the only large mono text.
 4. **Everything shown was printed.** No output is typed by hand, shortened or tidied. Text from the tool reaches a page as text, never as HTML.
-5. **A verdict comes with its reason.** `HOLDS` is shown with its bounds or its rule, and `UNKNOWN`, `VACUOUS` and `UNSUPPORTED` with the words "no assurance". A verdict has a shape as well as a word: disc, grain, ring, dash, dashed square.
-6. **Flat.** No shadows and no gradients except the hard stop that cuts a dropped wire. Panels 12 px, switches 10 px, plates 7 px. A 1 px line only between rows of one kind. No label above a heading.
-7. **A document first.** Reading works without JavaScript, the chart included, since its switches are radio buttons and CSS. Every control is at least 44 px high, focus is a 2 px ink outline, and the one moving dot stops under `prefers-reduced-motion`.
-8. **Both themes.** The system decides. A host can set `data-theme="light"` or `"dark"` on the root element. The pages have no switch of their own.
+5. **A verdict comes with its reason.** `HOLDS` is shown with its bounds or its rule, and `UNKNOWN`, `VACUOUS` and `UNSUPPORTED` with the words "no assurance". A verdict has a shape as well as a word: disc, grain, ring, dash, dashed square. The documentation puts the shape before each verdict word that stands alone in code. What a command leaves unchecked is shown where the answer is, never only in the raw output.
+6. **Flat.** No shadows and no gradients except the hard stop that cuts a dropped wire. Panels 12 px, switches 10 px, plates 7 px. A 1 px line only between rows of one kind. No label above a heading. Nothing is dimmed with opacity. A code block that is cut at its right edge has a dotted line there until it is scrolled to its end.
+7. **Nothing moves under the pointer.** The chart keeps the height of its tallest state, so a switch stays where it was pressed.
+8. **A document first.** Reading works without JavaScript, the chart included, since its switches are radio buttons and CSS. Every control is at least 44 px high, focus is a 2 px ink outline, and the one moving dot stops under `prefers-reduced-motion`.
+9. **Both themes.** The system decides. A host can set `data-theme="light"` or `"dark"` on the root element. The pages have no switch of their own.
 
 The name is shared with a chocolate bar of an unrelated company. Nothing on the site may borrow from that product.
 
