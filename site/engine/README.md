@@ -18,12 +18,19 @@ The build uses its own Cargo profile, which it gives on the command line, so the
 | `parts/*.js` | The same bytes as scripts, for a page that cannot fetch them |
 | `worker.js` | The worker. A page that cannot load it, such as one in a sandboxed frame, starts the same script from a `blob:` |
 | `build.json` | The commit, whether the sources had changes that are not in it, the compiler, the sizes and the SHA-256 of the program |
+| `licences.txt` | The copyright notices and licence texts of everything in the program |
 
 The files find each other through relative URLs. A page needs only the script:
 
 ```html
 <script src="engine/engine.js"></script>
 ```
+
+## Licences
+
+The program holds code of other projects, and several of their licences ask that a copy of the notice goes with a binary. [licences.js](licences.js) writes `licences.txt` from four sources: the `LICENSE` of this repository, the licence files of each crate that Cargo links for this target, the notices that the Rust toolchain ships for its standard library, and the licence files of wasi-libc in [notices/wasi-libc](notices/wasi-libc). The build stops if a crate has no licence file or the toolchain has no notices.
+
+The toolchain links wasi-libc into the program but ships no notice for it. The files in `notices/wasi-libc` are copies from the main branch of `WebAssembly/wasi-libc`: its `LICENSE`, the three licence texts that it names, the `COPYRIGHT` of musl and the `LICENSE` of cloudlibc. Compare them with the release that the toolchain used when the toolchain changes.
 
 ## Interface
 
@@ -134,5 +141,7 @@ cargo build --release --locked -p milkybar-cli
 node site/engine/build.js
 scripts/check-site-engine.sh
 ```
+
+The tests first compare the files with `build.json`: the size and SHA-256 of the program, the parts, the scripts, `licences.txt`, and that no source of the tool changed after the recorded commit.
 
 [cases.js](test/cases.js) lists programs and commands. Each must give the same bytes, exit code and files in Node, in Chromium and by the native tool. The tests in Chromium need `playwright`. They also cover `stop()`, a sandboxed frame, a policy, a page from disk, wrong answers of a server and a browser without WebAssembly or workers.

@@ -161,6 +161,7 @@ test('the playground starts from files of the repository', () => {
   assert.match(unescaped(html), /Your file is not sent anywhere\. Use test keys, not live ones\./);
   assert.match(html, /<main id="content" class="wrap play" data-engine="(built|none)">/);
   assert.equal(/data-engine="built"/.test(html), /<script src="engine\/engine\.js"/.test(html));
+  assert.equal(/data-engine="built"/.test(html), /<a href="engine\/licences\.txt">/.test(html));
   assert.doesNotMatch(unescaped(html), /Both secrecy goals break/);
 });
 
@@ -237,6 +238,8 @@ test('an engine is copied only from a folder that holds one', async () => {
     mkdirSync(made);
     await assert.rejects(build({ out, engine: made }), /holds no engine/);
     writeFileSync(join(made, 'build.json'), record);
+    await assert.rejects(build({ out, engine: made }), /without its licences\.txt/);
+    writeFileSync(join(made, 'licences.txt'), 'MIT');
     assert.equal((await build({ out, engine: made })).engine, '0123456789abcdef');
     assert.equal((await build({ out, engine: join(out, 'engine') })).engine, '0123456789abcdef', 'the engine of the output is kept');
     assert.equal(readFileSync(join(out, 'engine/build.json'), 'utf8'), record);

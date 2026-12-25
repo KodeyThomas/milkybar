@@ -45,6 +45,9 @@ export async function build({ out = join(root, 'target/site'), url, engine = 'bu
     cpSync(engine, built, { recursive: true });
   }
   const record = join(built, 'build.json');
+  if (existsSync(record) && !existsSync(join(built, 'licences.txt'))) {
+    throw new BuildError([`${built} has a tool without its licences.txt. Build it again with 'node site/engine/build.js'`]);
+  }
 
   const recorded = JSON.parse(readFileSync(RECORDED, 'utf8'));
   const pages = {

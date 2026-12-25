@@ -156,7 +156,7 @@ ${top({ here: 'playground' })}
       </div>
     </section>
   </div>
-  <p class="made" id="made"></p>
+  <p class="made"><span id="made"></span>${engine ? ' <a href="engine/licences.txt">Licences of the code in the tool</a>' : ''}</p>
   <template id="marks">${Object.entries(mark).map(([word, svg]) => svg.replace('<svg ', `<svg data-verdict="${word}" `)).join('')}</template>
 </main>
 ${foot({ scripts: ['docs/highlight.js', 'assets/programs.js', ...(engine ? ['engine/engine.js'] : []), 'assets/answer.js', 'assets/playground.js'] })}`;

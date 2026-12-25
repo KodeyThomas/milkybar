@@ -7,16 +7,18 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { classicScript } from '../docs/classic.js';
+import { licences } from './licences.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
-const TARGET = 'wasm32-wasip1';
+export const TARGET = 'wasm32-wasip1';
 const FILE = 'milkybar.wasm.gz';
 const RECORD = 'build.json';
+const LICENCES = 'licences.txt';
 const PART_SIZE = 384 * 1024;
 const MEMORY_LIMIT = 1 << 30;
 const STACK_SIZE = 4 << 20;
-const SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates', 'gui', 'lib'];
+export const SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates', 'gui', 'lib'];
 
 const FAST = ['curve25519-dalek', 'k256', 'crypto-bigint', 'sha2', 'milkybar-core', 'milkybar-vm'];
 
@@ -79,6 +81,7 @@ function partScripts(gzip) {
 /** Writes the engine of the working tree to `out`, in place of an earlier one. */
 export function build({ out = join(root, 'target/site/engine') } = {}) {
   const source = commit();
+  const notices = licences(TARGET);
   const wasm = readFileSync(compiled());
   const gzip = gzipSync(wasm, { level: 9 });
   const parts = partScripts(gzip);
@@ -91,6 +94,7 @@ export function build({ out = join(root, 'target/site/engine') } = {}) {
     gzipSize: gzip.length,
     sha256: createHash('sha256').update(wasm).digest('hex'),
     parts: parts.map(([name]) => name),
+    licences: LICENCES,
   };
   const worker = workerScript();
   const defaults = `{
@@ -113,6 +117,7 @@ export function build({ out = join(root, 'target/site/engine') } = {}) {
     ['engine.js', engine],
     ['worker.js', worker],
     [RECORD, `${JSON.stringify(record, null, 2)}\n`],
+    [LICENCES, notices],
     ...parts,
   ];
   for (const [name, content] of files) writeFileSync(join(out, name), content);
