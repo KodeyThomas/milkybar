@@ -223,6 +223,15 @@ pub struct Entry {
     pub on_demand: Option<usize>,
 }
 
+impl Entry {
+    /// The arguments of an entry that does not draw on demand.
+    pub fn args<'a>(&self, state: &'a [u8], inbox: &'a [u8], rand: &'a [u8]) -> Vec<&'a [u8]> {
+        let state = self.takes_state.then_some(state);
+        let others = [inbox, rand].into_iter().filter(|bytes| !bytes.is_empty());
+        state.into_iter().chain(others).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Role {
     pub name: String,

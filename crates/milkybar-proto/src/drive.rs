@@ -5,7 +5,7 @@ use milkybar_lower::RejectTag;
 use crate::encoding::Encoding;
 use crate::events::Halt;
 use crate::{
-    AssertSite, Backend, Call, DRAW_LEN, EntryKind, Generated, GlobalVerify, Message, Role,
+    AssertSite, Backend, Call, DRAW_LEN, Entry, EntryKind, Generated, GlobalVerify, Message, Role,
 };
 
 /// Where an entry stopped, as the engine that ran it tells. `Generated::site` finds the assertion.
@@ -34,6 +34,9 @@ impl<S> Stop<S> {
 /// Yields the slots of a draw. It is asked each time a draw is made, in the order of the draws in
 /// the source, or in the order of execution for an entry that draws on demand.
 pub type Draws<'a, B = [u8; DRAW_LEN]> = dyn FnMut(usize) -> Result<B, String> + 'a;
+
+/// The number of a message and its bytes on the network.
+pub type Sent = (usize, Vec<u8>);
 
 pub type Network<'a> = dyn FnMut(usize, &[u8]) -> Option<Vec<u8>> + 'a;
 
@@ -279,15 +282,7 @@ impl Schedule<'_> {
             accepted: vec![false; n],
             global: None,
         };
-        let is_setup = |call: &Call| {
-            matches!(
-                self.roles[call.role].entries[call.entry].kind,
-                EntryKind::Setup(_)
-            )
-        };
-        let steps =
-            (self.calls.iter().position(|call| !is_setup(call))).unwrap_or(self.calls.len());
-        let (before, steps) = self.calls.split_at(steps);
+        let (before, steps) = self.setup_and_steps();
         let mut drawn = Vec::new();
         let mut known = |message, sent: &[u8]| network(0, message, sent);
         self.play(before, &mut setup, &mut drawn, host, &mut known)?;
@@ -304,6 +299,18 @@ impl Schedule<'_> {
         Ok(())
     }
 
+    /// The calls that run once, and then those of each session.
+    pub fn setup_and_steps(&self) -> (&[Call], &[Call]) {
+        let is_setup = |call: &Call| {
+            matches!(
+                self.roles[call.role].entries[call.entry].kind,
+                EntryKind::Setup(_)
+            )
+        };
+        let steps = self.calls.iter().position(|call| !is_setup(call));
+        self.calls.split_at(steps.unwrap_or(self.calls.len()))
+    }
+
     /// Copies the persistent fields of every role from the end of a session to the setup, from
     /// which the next one starts.
     fn carry<S>(&self, from: &Session<S>, to: &mut Session<S>) {
@@ -312,11 +319,62 @@ impl Schedule<'_> {
             let (Some(from), Some(to)) = states else {
                 continue;
             };
-            for field in role.state.iter().filter(|field| field.persistent) {
-                let bytes = field.offset..field.offset + self.backend.state_len(field.ty);
-                to[bytes.clone()].copy_from_slice(&from[bytes]);
-            }
+            self.carry_fields(role, from, to);
         }
+    }
+
+    /// Copies the persistent fields of `role` from one of its states to another.
+    pub fn carry_fields(&self, role: &Role, from: &[u8], to: &mut [u8]) {
+        for field in role.state.iter().filter(|field| field.persistent) {
+            let bytes = field.offset..field.offset + self.backend.state_len(field.ty);
+            to[bytes.clone()].copy_from_slice(&from[bytes]);
+        }
+    }
+
+    fn buffer_len(&self, message: usize) -> usize {
+        self.backend.wire_len(self.messages[message].ty)
+    }
+
+    fn encoding_with_variants(&self, message: usize) -> Option<&Encoding> {
+        self.variants.get(message).and_then(Option::as_ref)
+    }
+
+    /// Adds what the network carries of a message to the inbox of an entry. There is none if it
+    /// has the wrong form.
+    pub fn unpack(&self, message: usize, wire: &[u8], inbox: &mut Vec<u8>) -> Option<()> {
+        match self.encoding_with_variants(message) {
+            Some(encoding) => encoding.unpack(wire, inbox),
+            None if wire.len() == self.buffer_len(message) => {
+                inbox.extend(wire);
+                Some(())
+            }
+            None => None,
+        }
+    }
+
+    /// The state in the result of an entry, and each message as the network carries it.
+    pub fn outcome<'o>(
+        &self,
+        role: &Role,
+        entry: &Entry,
+        out: &'o [u8],
+    ) -> Result<(&'o [u8], Vec<Sent>), String> {
+        if out.len() != role.state_len + entry.outbox_len {
+            return Err(format!("{}: result is {} bytes", entry.symbol, out.len()));
+        }
+        let (state, outbox) = out.split_at(role.state_len);
+        let sent = entry.outbox.iter().map(|slot| {
+            let message = slot.message;
+            let bytes = &outbox[slot.offset..slot.offset + self.buffer_len(message)];
+            let bytes = match self.encoding_with_variants(message) {
+                Some(encoding) => encoding.pack(bytes).ok_or_else(|| {
+                    format!("{}: message {message} has an unknown variant", entry.symbol)
+                })?,
+                None => bytes.to_vec(),
+            };
+            Ok((message, bytes))
+        });
+        Ok((state, sent.collect::<Result<_, String>>()?))
     }
 
     fn play<S, B: AsRef<[u8]>>(
@@ -333,8 +391,6 @@ impl Schedule<'_> {
             wanted,
             draws,
         } = host;
-        let wire_len = |message: usize| self.backend.wire_len(self.messages[message].ty);
-        let variants = |message: usize| self.variants.get(message).and_then(Option::as_ref);
         for call in calls {
             let role = &self.roles[call.role];
             let e = &role.entries[call.entry];
@@ -347,15 +403,7 @@ impl Schedule<'_> {
             for slot in &e.inbox {
                 match &s.delivered[slot.message] {
                     Some(bytes) => {
-                        let read = match variants(slot.message) {
-                            Some(encoding) => encoding.unpack(bytes, &mut inbox).is_some(),
-                            None if bytes.len() == wire_len(slot.message) => {
-                                inbox.extend(bytes);
-                                true
-                            }
-                            None => false,
-                        };
-                        if !read {
+                        if self.unpack(slot.message, bytes, &mut inbox).is_none() {
                             unreadable = unreadable.or(Some(slot.message));
                         }
                     }
@@ -391,16 +439,7 @@ impl Schedule<'_> {
                     break Err(malformed(message));
                 }
                 let given_bytes = (given as u64).to_be_bytes();
-                let mut args: Vec<&[u8]> = Vec::new();
-                if e.takes_state {
-                    args.push(state);
-                }
-                if !inbox.is_empty() {
-                    args.push(&inbox);
-                }
-                if !rand.is_empty() {
-                    args.push(&rand);
-                }
+                let mut args = e.args(state, &inbox, &rand);
                 if e.on_demand.is_some() {
                     args.push(&given_bytes);
                 }
@@ -420,25 +459,12 @@ impl Schedule<'_> {
             match result {
                 Ok(_) if e.kind == EntryKind::Verify => s.accepted[call.role] = true,
                 Ok(out) => {
-                    if out.len() != role.state_len + e.outbox_len {
-                        return Err(format!("{}: result is {} bytes", e.symbol, out.len()));
+                    let (state, sent) = self.outcome(role, e, &out)?;
+                    for (message, bytes) in sent {
+                        s.delivered[message] = network(message, &bytes);
+                        s.sent[message] = Some(bytes);
                     }
-                    for slot in &e.outbox {
-                        let at = role.state_len + slot.offset;
-                        let bytes = &out[at..at + wire_len(slot.message)];
-                        let bytes = match variants(slot.message) {
-                            Some(encoding) => encoding.pack(bytes).ok_or_else(|| {
-                                format!(
-                                    "{}: message {} has an unknown variant",
-                                    e.symbol, slot.message
-                                )
-                            })?,
-                            None => bytes.to_vec(),
-                        };
-                        s.delivered[slot.message] = network(slot.message, &bytes);
-                        s.sent[slot.message] = Some(bytes);
-                    }
-                    s.states[call.role] = Some(out[..role.state_len].to_vec());
+                    s.states[call.role] = Some(state.to_vec());
                 }
                 Err(Stop::Reject(site)) => s.aborted[call.role] = Some(Abort::Rejected(site)),
                 Err(Stop::Fault(f)) => return Err(f),
@@ -474,7 +500,7 @@ impl Schedule<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Channel, Entry, NOGROUP, Slot, Ty};
+    use crate::{Channel, NOGROUP, Slot, Ty};
 
     const BUFFER: usize = 7;
 
