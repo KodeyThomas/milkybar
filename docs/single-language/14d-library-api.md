@@ -840,6 +840,20 @@ pub fn add_array<const N: usize>(transcript: bytes, part: [u8; N]) -> bytes;
 pub fn add_integer<const B: usize>(transcript: bytes, x: UInt<B>) -> bytes;
 ```
 
+## `std/protocol/vote.mb`
+
+Advanced, [source](../../lib/lang/unified/protocol/vote.mb)
+
+```milkybar
+pub enum Undecided { Open, Tie }
+
+pub fn session_of(topic: bytes, fresh: [u8; 32]) -> [u8; 32];
+pub fn outcome<const N: usize>(ballots: [Option<u64>; N]) -> Result<u64, Undecided>;
+
+pub role Voter<const N: usize, const OPTIONS: usize>(index me, peer host, peer group[N])
+    where 1 <= OPTIONS;
+```
+
 ## `std/quotient.mb`
 
 Public, [source](../../lib/lang/unified/quotient.mb)

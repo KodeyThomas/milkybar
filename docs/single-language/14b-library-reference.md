@@ -34,7 +34,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Convert `bytes`, or read a record from them | `std/bytes.mb` | [Bytes and records](#bytes-and-records) |
 | Prove that an entry is in a list, given one hash of the whole list | `std/merkle.mb` | [Merkle trees](#merkle-trees) |
 | Count, limit or refuse repeats in a `state` field | `std/state/…` | [Persistent state](#persistent-state) |
-| Number the messages of a session, or build the bytes to sign | `std/protocol/…` | [Messages](#messages) |
+| Number the messages of a session, build the bytes to sign, or hold a vote | `std/protocol/…` | [Messages and votes](#messages-and-votes) |
 | Hash, authenticate, derive keys, encrypt, agree on a key or sign | `std/crypto/…` | [Cryptography](#cryptography) |
 | Hash in several steps, or use SHAKE256 | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Do the same with keys and sizes that vary at run time | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
@@ -54,6 +54,7 @@ Being able to import a module doesn't make it a supported interface. Each one ha
 | Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `protocol/envelope`, `protocol/transcript`, `result`, `state/counter`, `state/quota`, `state/window`, `testing/laws` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, Merkle trees, laws to test, and helpers for collections, options, results, bytes, messages and persistent state |
 | Advanced, schemes | `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). Their names and [errors](#check-how-it-fails) differ from scheme to scheme. Prefer [`std/crypto/`](#cryptography), which calls them. |
 | Advanced, arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You have to get encodings, subgroup checks and variable-time functions right yourself. |
+| Advanced, roles | `protocol/vote` | A role template without authentication. Its interface can change when templates can use [declared primitives](13b-standard-library.md#language-blockers). |
 | Internal | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs |
 | Internal, closed to your code | `counter`, `groups/none` | An import is refused as unsupported. Use `Counter` and `hash` directly. |
 
@@ -763,16 +764,17 @@ No failure says why. A wrong tag, a short ciphertext and a plaintext that isn't 
 
 `scan` has no theory for these calls. In a protocol with goals, use a [declared primitive](#declared-primitives-and-library-calls).
 
-## Messages
+## Messages and votes
 
-`std/protocol/transcript.mb` and `std/protocol/envelope.mb` hold what most protocols write by hand.
+`std/protocol/transcript.mb` and `std/protocol/envelope.mb` hold what most protocols write by hand. `std/protocol/vote.mb` is a role that uses both.
 
 | Module | Exports | Failure and limits |
 |---|---|---|
 | `std/protocol/transcript.mb` | `begin(label)`, `add(transcript, part)`, `add_array(transcript, part)`, `add_integer(transcript, x)` | Bytes to hash or sign. Each part has its length in front, so different lists of parts never give the same bytes. |
 | `std/protocol/envelope.mb` | `Header` with `session`, `sequence` and `sender`; `Envelope<T>` with `header` and `body`; `check(header, session, sender, last) -> Result<u64, Refusal>`; `add_header(statement, header)` | `Refusal` is `OtherSession`, `OtherMember`, `Repeat` or `Skipped`. |
+| `std/protocol/vote.mb` | `role Voter<N, OPTIONS>(index me, peer host, peer group[N])`, `session_of(topic, fresh)`, `outcome(ballots) -> Result<u64, Undecided>` | `Undecided` is `Open` or `Tie`. The role rejects a repeated or misdirected ballot, which stops the run. Each vote needs a `host` of its own, because the session belongs to the host. |
 
-The transcript functions and `add_header` take secrets, and the result is then secret. `check` branches on every argument, so it takes none. The digest of this statement is what a member would sign:
+The transcript functions, `add_header` and `session_of` take secrets, and the result is then secret. `check` and `outcome` branch on every argument, so they take none. The digest of this statement is what a member would sign:
 
 ```milkybar
 import "std/protocol/envelope.mb" as envelope;
@@ -798,7 +800,9 @@ test "a reading counts once and only in its session" {
 }
 ```
 
-The sender index is a claim, not an identity ([H10](SPEC.md#which-participant-is-this)). To authenticate a sender, sign the statement in your role ([H11](SPEC.md#which-participant-is-this)). The [library README](../../lib/lang/README.md) has the exact bytes, the cost and the limits.
+[club_date.mb](../../examples/unified/club_date.mb) and [club_budget.mb](../../examples/unified/club_budget.mb) are two protocols in which three members vote with the same `Voter`.
+
+**`Voter` authenticates nobody.** The sender index is a claim, not an identity ([H10](SPEC.md#which-participant-is-this)), so a forged ballot counts and takes the place of the genuine one. A send to the group isn't an agreed broadcast ([H12](SPEC.md#sending-to-a-family)), so two honest members can accept different results. To authenticate a sender, sign the statement in a role of your own ([H11](SPEC.md#which-participant-is-this)). The [library README](../../lib/lang/README.md) has the exact bytes, the cost and the rest of these limits.
 
 ## Hashes
 
@@ -974,6 +978,7 @@ Each entry links to its test or script. Hover over a link for the name to look f
 | `hkdf_sha256` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [RFC 5869 examples](../../lib/lang/hkdf_sha256.mb "hkdf_sha256: RFC 5869 #1"), [pinned file](../../crates/milkybar-proto/tests/library_crypto.rs "hkdf_has_the_pinned_keys") | none | trace: [`extract` and `expand`](../../scripts/check-lower-libs.sh "ct_expand") | as [`kdf`](../../crates/milkybar-core/src/attack/symmetric_tests.rs "primitives/kdf_labels") |
 | `hmac_sha256` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [RFC 4231 examples](../../lib/lang/hmac_sha256.mb "hmac_sha256: RFC 4231 #1"), [pinned file](../../crates/milkybar-proto/tests/library_crypto.rs "hmac_has_the_pinned_tags_and_refuses_others") | none | trace: [`mac`](../../scripts/check-lower-libs.sh "ct_mac") | as [`mac`](../../crates/milkybar-core/src/attack/symmetric_tests.rs "primitives/kdf_labels") |
 | `keccak` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [NIST, XKCP and Keccak team vectors](../../scripts/check-lang-libs.sh "keccak") | none | none | none |
+| `protocol/vote` | Advanced | [both](../../crates/milkybar-proto/tests/library_protocol.rs "the_tests_of_the_protocol_modules_agree_on_both_engines") | [its tests](../../crates/milkybar-proto/tests/library_protocol.rs "the_tests_of_the_protocol_modules_agree_on_both_engines"), [two protocols](../../crates/milkybar-proto/tests/library_protocol.rs "two_protocols_run_one_voting_role") | [the session digest in Rust](../../crates/milkybar-proto/tests/library_protocol.rs "two_protocols_run_one_voting_role") | none | checker: [`session_of`](../../crates/milkybar-proto/tests/library_protocol.rs "e10_a_transcript_takes_a_secret_and_keeps_its_label") | none |
 | `ristretto255` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [RFC 9496 and generated vectors](../../scripts/check-lang-libs.sh "ristretto255") | none | trace: [`rist_encode`](../../crates/milkybar-lower/tests/constant_time.rs "ristretto255_encode_of_a_secret_multiple_is_constant_time") | none |
 | `secp256k1` | Advanced | [both](../../scripts/check-lower-libs.sh), interpreter with [more fuel](12a-known-limitations.md#interpreter-budget) | [its tests](../../scripts/check-lower-libs.sh) | [generated vectors](../../scripts/check-lang-libs.sh "secp256k1") | none | trace: [`pmul`](../../crates/milkybar-lower/tests/constant_time.rs "secp256k1_pmul_trace_is_independent_of_the_scalar") | none |
 | `sha256` | Advanced | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | [FIPS 180-4 examples](../../lib/lang/sha256.mb "sha256: FIPS 180-4 examples"), [compression in Rust](../../crates/milkybar-lower/tests/prims.rs "hash_prims_agree_three_ways"), [pinned file](../../crates/milkybar-proto/tests/library_crypto.rs "hashes_have_the_pinned_digests") | none | trace: [the three `sha256_hmac32` functions](../../scripts/check-lower-libs.sh "ct_sha256_hmac32_4") | as [`hash`](../../crates/milkybar-core/src/attack/symmetric_tests.rs "primitives/hash_commit") |

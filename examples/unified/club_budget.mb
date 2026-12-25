@@ -1,0 +1,31 @@
+import "std/collections/array.mb" as array;
+import "std/collections/slots.mb" as slots;
+import "std/protocol/vote.mb" as vote;
+
+const MEMBERS: usize = 3;
+const ANSWERS: usize = 2;
+const YES: u64 = 1;
+
+fn approved(ballots: [Option<u64>; MEMBERS]) -> bool {
+    return slots::all_filled(ballots) && 2 * array::count(ballots, Option::Some(YES)) > MEMBERS;
+}
+
+protocol ClubBudget {
+    role Club {
+        secret fresh: [u8; 32] = random([u8; 32]);
+        public session: [u8; 32] = declassify(vote::session_of(b"club/budget", fresh), "a session is public");
+    }
+
+    role Member[MEMBERS] = vote::Voter<MEMBERS, ANSWERS>(host = Club, group = Member);
+
+    verify Member { assert approved(ballots); }
+}
+
+test "more than half of the club approves" {
+    assert approved([Option::Some(1), Option::Some(0), Option::Some(1)]);
+    assert !approved([Option::Some(1), Option::Some(0), Option::Some(0)]);
+}
+
+test "the budget waits for every ballot" {
+    assert !approved([Option::Some(1), Option::Some(1), Option::None]);
+}

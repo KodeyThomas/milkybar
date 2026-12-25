@@ -328,7 +328,7 @@ The cost is that of the operations of the type and of comparing the results. In 
 
 `order_cancels` takes two additions for each bit of the scalar's storage, 1,188,009 gas for the generator of Ristretto255. The self-tests cover a field, a toy group with a pairing, an addition that breaks two laws and a decoder that isn't canonical. `crates/milkybar-cli/tests/unified/laws.rs` plants a mistake for every law and tests the types of this library.
 
-**Messages.** `protocol/transcript.mb` builds the bytes to hash or sign, and `protocol/envelope.mb` says which session, sender and position a message claims. They need no declared primitive and authenticate nobody.
+**Messages and votes.** `protocol/transcript.mb` builds the bytes to hash or sign, `protocol/envelope.mb` says which session, sender and position a message claims, and `protocol/vote.mb` is a voting role built on both. They need no declared primitive and authenticate nobody.
 
 | `std/protocol/transcript.mb` | Result | Accepts a secret as |
 |---|---|---|
@@ -348,7 +348,23 @@ Each part is its length in four big-endian bytes, then its bytes. So two lists o
 
 `Refusal` names the first thing that is wrong, in this order: `OtherSession`, `OtherMember`, `Repeat` for a number up to `last`, `Skipped` for one that leaves a gap. `check` never traps, also at 2^64 - 1. Pass the sender index of the handler as `sender`. The header doesn't name the receiver or the kind of message. Add them to what you sign if they can vary.
 
-Gas of one call on the VM, for a small and a large size in bytes:
+| `std/protocol/vote.mb` | Result | Accepts a secret as |
+|---|---|---|
+| `role Voter<N, OPTIONS>(index me, peer host, peer group[N])` | One of N members who each cast one ballot for an option below `OPTIONS` | — |
+| `session_of(topic: bytes, fresh: [u8; 32]) -> [u8; 32]` | The SHA-256 digest of a transcript of the label `milkybar/std/vote/session/1`, the topic and `fresh` | both |
+| `outcome(ballots: [Option<u64>; N]) -> Result<u64, Undecided>` | The option with the most ballots. `Open` while a ballot is missing, `Tie` if two options lead. | — |
+
+`Voter` has the public field `ballots`, one slot for each member. It imports `host.session`, so the role bound to `host` declares `public session: [u8; 32]`. A `u64` from `host` is the member's own choice, which goes to the whole group as an `Envelope<u64>`. The role rejects a ballot of another session, one that names another member than its source, a second ballot of a member, any sequence number but 0 and an option that doesn't exist. A rejection stops the run ([H9](../../docs/single-language/SPEC.md#delivery-policies)). Give each run fresh random bytes and each vote its own topic, or a ballot of one vote is good in another. The session belongs to the host, so two votes in one protocol need two host roles, each with its own topic.
+
+What `Voter` doesn't do:
+
+- **It doesn't authenticate a ballot.** The sender index is a claim, not an identity ([H10](../../docs/single-language/SPEC.md#which-participant-is-this)). Whoever can deliver an event as `Member[2]` votes for that member, and the genuine ballot is then the repeat. The session is public, so it's no password.
+- **It doesn't make the members agree.** A send to a family is separate messages, not an agreed broadcast ([H12](../../docs/single-language/SPEC.md#sending-to-a-family)). A dishonest member can send two ballots, and two honest ones can accept different results.
+- **It doesn't hide a ballot,** and the last to vote sees the others. [`commit_reveal.mb`](../../examples/unified/commit_reveal.mb) shows how to hide a value until all are fixed.
+
+To authenticate a ballot, write a role of your own that signs it, as [H11](../../docs/single-language/SPEC.md#which-participant-is-this) shows. [`club_date.mb`](../../examples/unified/club_date.mb) and [`club_budget.mb`](../../examples/unified/club_budget.mb) are two protocols with this role.
+
+Gas of one call on the VM, for a small and a large size in bytes, or in members for `outcome`:
 
 | Call | Small | Large |
 |---|---:|---:|
@@ -356,10 +372,12 @@ Gas of one call on the VM, for a small and a large size in bytes:
 | `transcript::add` | 4,305 (1) | 5,186 (480) |
 | `transcript::add_array` | 5,517 (1) | 111,837 (480) |
 | `transcript::add_integer` | 6,152 (1) | 23,511 (32) |
+| `vote::session_of` | 117,481 (1) | 365,263 (480) |
+| `vote::outcome` | 6,335 (3) | 447,801 (40) |
 | `envelope::check` | 6,082 | |
 | `envelope::add_header` | 33,896 | |
 
-The cost grows linearly with the length of a part. On the `default` profile a part from an array has at most about 1,000 bytes.
+The cost of `outcome` grows with the square of N, the others linearly. On the `default` profile a part from an array has at most about 1,000 bytes, and a club at most about 500 members. A vote of N members takes N² dispatches, so 100 members need all of the default event limit.
 
 How a failure is reported depends on the module. Most fallible operations outside `unified/` return a struct with an `ok` flag, verification and comparison functions return `bool`, `chacha20_poly1305::dec` and `mb_sealed::open` return empty bytes, and the unified modules return `Option` or `Result`. The `mbs_` adapters return fixed arrays and drop `ok`. Each file has standalone self-tests, which `milkybar test lib/lang/sha256.mb` runs on the VM. On the reference interpreter (`--interpreter`) some tests of the curve, signature and `prims.mb` files need [more than its default fuel](../../docs/single-language/12a-known-limitations.md#interpreter-budget). CI runs these two with higher ceilings:
 

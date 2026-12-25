@@ -1,0 +1,25 @@
+import "std/protocol/vote.mb" as vote;
+import "std/result.mb" as result;
+
+const MEMBERS: usize = 3;
+const DATES: usize = 4;
+
+protocol ClubDate {
+    role Club {
+        secret fresh: [u8; 32] = random([u8; 32]);
+        public session: [u8; 32] = declassify(vote::session_of(b"club/date", fresh), "a session is public");
+    }
+
+    role Member[MEMBERS] = vote::Voter<MEMBERS, DATES>(host = Club, group = Member);
+
+    verify Member { assert result::is_ok(vote::outcome(ballots)); }
+}
+
+test "two members decide the date" {
+    assert vote::outcome([Option::Some(2), Option::Some(0), Option::Some(2)]) == Result::Ok(2);
+}
+
+test "three different dates decide nothing" {
+    let ballots = [Option::Some(0u64), Option::Some(1), Option::Some(2)];
+    assert vote::outcome(ballots) == Result::Err(vote::Undecided::Tie);
+}

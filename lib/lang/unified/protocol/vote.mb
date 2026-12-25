@@ -1,0 +1,97 @@
+import "../collections/array.mb" as array;
+import "../collections/slots.mb" as slots;
+import "../option.mb" as option;
+import "../sha256.mb" as sha;
+import "envelope.mb" as envelope;
+import "transcript.mb" as transcript;
+
+pub enum Undecided { Open, Tie }
+
+pub fn session_of(topic: bytes, fresh: [u8; 32]) -> [u8; 32] {
+    let labelled = transcript::add(transcript::begin(b"milkybar/std/vote/session/1"), topic);
+    return sha::sha256_msg(transcript::add_array(labelled, fresh));
+}
+
+pub fn outcome<const N: usize>(ballots: [Option<u64>; N]) -> Result<u64, Undecided> {
+    let mut leader: Result<u64, Undecided> = Result::Err(Undecided::Open);
+    if !slots::all_filled(ballots) {
+        return leader;
+    }
+    let mut most = 0u64;
+    for i in 0..N {
+        let votes = array::count(ballots, ballots[i]);
+        let choice = option::ok_or(ballots[i], Undecided::Open);
+        if votes > most {
+            most = votes;
+            leader = choice;
+        } else if votes == most && leader != choice {
+            leader = Result::Err(Undecided::Tie);
+        }
+    }
+    return leader;
+}
+
+fn last_from(ballot: Option<u64>) -> Option<u64> {
+    return match ballot {
+        Option::Some(choice) => Option::Some(0),
+        Option::None => Option::None
+    };
+}
+
+pub role Voter<const N: usize, const OPTIONS: usize>(index me, peer host, peer group[N])
+    where 1 <= OPTIONS
+{
+    knows host.session as session: [u8; 32];
+    state public ballots: [Option<u64>; N] = [Option::None; N];
+
+    on receive(choice: u64) from host {
+        assert choice < OPTIONS;
+        assert option::is_none(ballots[me]);
+        set ballots[me] = Option::Some(choice);
+        let header = envelope::Header { session: session, sequence: 0, sender: me };
+        send envelope::Envelope { header: header, body: choice } to group[*];
+    }
+
+    on receive(ballot: envelope::Envelope<u64>) from group[*] as member {
+        let checked = envelope::check(ballot.header, session, member, last_from(ballots[member]));
+        assert checked != Result::Err(envelope::Refusal::OtherSession);
+        assert checked != Result::Err(envelope::Refusal::OtherMember);
+        assert checked != Result::Err(envelope::Refusal::Repeat);
+        assert checked == Result::Ok(0);
+        assert ballot.body < OPTIONS;
+        set ballots[member] = Option::Some(ballot.body);
+    }
+}
+
+test "the choice with the most ballots wins" {
+    assert(outcome([Option::Some(4)]) == Result::Ok(4));
+    assert(outcome([Option::Some(0), Option::Some(2), Option::Some(2)]) == Result::Ok(2));
+    assert(outcome([Option::Some(2), Option::Some(0), Option::Some(2)]) == Result::Ok(2));
+    assert(outcome([Option::Some(2), Option::Some(2), Option::Some(0)]) == Result::Ok(2));
+    assert(outcome([Option::Some(7); 5]) == Result::Ok(7));
+}
+
+test "a vote is open until every ballot is in" {
+    let none: [Option<u64>; 0] = [];
+    assert(outcome(none) == Result::Err(Undecided::Open));
+    assert(outcome([Option::None; 3]) == Result::Err(Undecided::Open));
+    assert(outcome([Option::Some(2), Option::Some(2), Option::None]) == Result::Err(Undecided::Open));
+}
+
+test "choices with equally many ballots are a tie" {
+    let tie: Result<u64, Undecided> = Result::Err(Undecided::Tie);
+    assert(outcome([Option::Some(0), Option::Some(1)]) == tie);
+    assert(outcome([Option::Some(0), Option::Some(1), Option::Some(2)]) == tie);
+    assert(outcome([Option::Some(0), Option::Some(1), Option::Some(0), Option::Some(1)]) == tie);
+    let later = [Option::Some(0u64), Option::Some(1), Option::Some(2), Option::Some(2)];
+    assert(outcome(later) == Result::Ok(2));
+}
+
+test "a session has the digest of another encoder" {
+    let mut fresh = [0u8; 32];
+    for i in 0..32 {
+        fresh[i] = i as u8;
+    }
+    assert(session_of(b"date", fresh) == b"\xf4\x24\xa7\x53\x69\xd3\xd3\x0e\xb0\x9d\x53\x61\x51\xb7\x3f\x5c\x99\x10\x39\x71\xbc\x5d\x52\xc0\xfb\xf8\x8e\x28\x19\xf9\x66\x93");
+    assert(session_of(b"", fresh) == b"\x06\x60\x32\xc2\xca\x6c\x64\xd2\x71\x21\x23\x72\xa5\x9c\x17\x03\x1d\x6d\x39\x4f\xa9\x40\xe3\xb1\xcc\xb6\xfd\x17\x0e\x78\xcf\x86");
+}

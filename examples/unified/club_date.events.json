@@ -1,0 +1,8 @@
+{
+  "format": "milkybar-events-1",
+  "events": [
+    { "tick": 1, "to": "Member[0]", "on": "receive", "from": "Club", "type": "u64", "payload": "0000000000000002" },
+    { "tick": 2, "to": "Member[1]", "on": "receive", "from": "Club", "type": "u64", "payload": "0000000000000000" },
+    { "tick": 3, "to": "Member[2]", "on": "receive", "from": "Club", "type": "u64", "payload": "0000000000000002" }
+  ]
+}

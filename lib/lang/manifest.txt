@@ -47,6 +47,7 @@ std/polynomial.mb                 unified/polynomial.mb             public
 std/prims.mb                      prims.mb                          internal
 std/protocol/envelope.mb          unified/protocol/envelope.mb      public
 std/protocol/transcript.mb        unified/protocol/transcript.mb    public
+std/protocol/vote.mb              unified/protocol/vote.mb          advanced
 std/quotient.mb                   unified/quotient.mb               public
 std/rational.mb                   unified/rational.mb               public
 std/residue.mb                    unified/residue.mb                public

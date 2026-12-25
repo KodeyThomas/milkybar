@@ -22,7 +22,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 |---|---|---|---|
 | `std/algebra.mb` | Interfaces, `Codec`, `sum`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
 | `std/collections/array.mb`, `vec.mb`, `slots.mb` | Counting, searching and copying in `[T; N]`, `Vec<T, N>` and `[Option<T>; N]` | [T5](SPEC.md#constructing-and-inspecting-values), [E10](SPEC.md#secrecy-labels) | Phase 2 ([2K3](13b-standard-library.md#work-items)) |
-| `std/protocol/envelope.mb`, `transcript.mb` | Message headers, and bytes to hash or sign | [H10](SPEC.md#which-participant-is-this) | Phase 2 ([2K7](13b-standard-library.md#work-items)) |
+| `std/protocol/envelope.mb`, `transcript.mb`, `vote.mb` | Message headers, bytes to hash or sign, and a voting role | [H5](SPEC.md#role-families-and-composition), [H10](SPEC.md#which-participant-is-this), [H12](SPEC.md#sending-to-a-family) | Phase 2 ([2K7](13b-standard-library.md#work-items)) |
 | `std/linear.mb` | `Vector<T, N>`, `Matrix<T, R, C>` | [M8](SPEC.md#vectors-and-matrices), [M16](SPEC.md#operators-on-user-types) | Vectors and matrices (A9) |
 | `std/rational.mb` | `SignedInteger`, `Rational<I>` | [M6](SPEC.md#rings-and-fractions) | Rational numbers (A8) |
 | `std/encoding.mb` | `BigEndian<F>`, `LittleEndian<F>`, `decode_bytes` | [M25](SPEC.md#canonical-encodings) | Collections and codecs (D3) |

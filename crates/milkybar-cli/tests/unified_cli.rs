@@ -32,6 +32,8 @@ mod state;
 mod stream;
 #[path = "unified/transcripts.rs"]
 mod transcripts;
+#[path = "unified/votes.rs"]
+mod votes;
 
 use std::collections::BTreeMap;
 use std::fs;
