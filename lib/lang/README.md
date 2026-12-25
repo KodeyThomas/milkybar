@@ -328,6 +328,39 @@ The cost is that of the operations of the type and of comparing the results. In 
 
 `order_cancels` takes two additions for each bit of the scalar's storage, 1,188,009 gas for the generator of Ristretto255. The self-tests cover a field, a toy group with a pairing, an addition that breaks two laws and a decoder that isn't canonical. `crates/milkybar-cli/tests/unified/laws.rs` plants a mistake for every law and tests the types of this library.
 
+**Messages.** `protocol/transcript.mb` builds the bytes to hash or sign, and `protocol/envelope.mb` says which session, sender and position a message claims. They need no declared primitive and authenticate nobody.
+
+| `std/protocol/transcript.mb` | Result | Accepts a secret as |
+|---|---|---|
+| `begin(label: bytes) -> bytes` | A transcript with the domain label as its first part | `label` |
+| `add(transcript: bytes, part: bytes) -> bytes` | The transcript with one more part | both |
+| `add_array(transcript: bytes, part: [u8; N]) -> bytes` | The same for an array | both |
+| `add_integer(transcript: bytes, x: UInt<B>) -> bytes` | The same for the B / 8 big-endian bytes of `x` | both |
+
+Each part is its length in four big-endian bytes, then its bytes. So two lists of parts give the same bytes only if they are the same list, with the label as the first part. The kind of a part isn't recorded: the `u16` 258 and the array `[1, 2]` are the same part. Empty labels and parts are legal, but use a label of your own for each purpose, or a digest made for one can serve for another. A part of 2^32 bytes or more traps. The length of a part is public, even if its bytes are secret.
+
+| `std/protocol/envelope.mb` | Result | Accepts a secret as |
+|---|---|---|
+| `Header { session: [u8; 32], sequence: u64, sender: u64 }` | What a message claims about itself, 48 bytes | — |
+| `Envelope<T> { header: Header, body: T }` | A header with a payload, for `send` and `on receive` | — |
+| `check(header, session: [u8; 32], sender: u64, last: Option<u64>) -> Result<u64, Refusal>` | The sequence number, if the header names this session and this sender and its number follows `last`. `None` expects 0. Keep the result as the next `last`. | — |
+| `add_header(statement: bytes, header: Header) -> bytes` | A transcript with three more parts: the session, the number and the sender | both |
+
+`Refusal` names the first thing that is wrong, in this order: `OtherSession`, `OtherMember`, `Repeat` for a number up to `last`, `Skipped` for one that leaves a gap. `check` never traps, also at 2^64 - 1. Pass the sender index of the handler as `sender`. The header doesn't name the receiver or the kind of message. Add them to what you sign if they can vary.
+
+Gas of one call on the VM, for a small and a large size in bytes:
+
+| Call | Small | Large |
+|---|---:|---:|
+| `transcript::begin` | 3,942 (1) | 4,602 (480) |
+| `transcript::add` | 4,305 (1) | 5,186 (480) |
+| `transcript::add_array` | 5,517 (1) | 111,837 (480) |
+| `transcript::add_integer` | 6,152 (1) | 23,511 (32) |
+| `envelope::check` | 6,082 | |
+| `envelope::add_header` | 33,896 | |
+
+The cost grows linearly with the length of a part. On the `default` profile a part from an array has at most about 1,000 bytes.
+
 How a failure is reported depends on the module. Most fallible operations outside `unified/` return a struct with an `ok` flag, verification and comparison functions return `bool`, `chacha20_poly1305::dec` and `mb_sealed::open` return empty bytes, and the unified modules return `Option` or `Result`. The `mbs_` adapters return fixed arrays and drop `ok`. Each file has standalone self-tests, which `milkybar test lib/lang/sha256.mb` runs on the VM. On the reference interpreter (`--interpreter`) some tests of the curve, signature and `prims.mb` files need [more than its default fuel](../../docs/single-language/12a-known-limitations.md#interpreter-budget). CI runs these two with higher ceilings:
 
 ```sh

@@ -1,0 +1,95 @@
+import "transcript.mb" as transcript;
+
+pub struct Header { session: [u8; 32], sequence: u64, sender: u64 }
+
+pub struct Envelope<T> { header: Header, body: T }
+
+pub enum Refusal { OtherSession, OtherMember, Repeat, Skipped }
+
+pub fn check(
+    header: Header,
+    session: [u8; 32],
+    sender: u64,
+    last: Option<u64>
+) -> Result<u64, Refusal> {
+    if header.session != session {
+        return Result::Err(Refusal::OtherSession);
+    }
+    if header.sender != sender {
+        return Result::Err(Refusal::OtherMember);
+    }
+    let is_new = match last {
+        Option::Some(n) => header.sequence > n,
+        Option::None => true
+    };
+    if !is_new {
+        return Result::Err(Refusal::Repeat);
+    }
+    let skipped = match last {
+        Option::Some(n) => header.sequence - n - 1,
+        Option::None => header.sequence
+    };
+    if skipped != 0 {
+        return Result::Err(Refusal::Skipped);
+    }
+    return Result::Ok(header.sequence);
+}
+
+pub fn add_header(statement: bytes, header: Header) -> bytes {
+    let with_session = transcript::add_array(statement, header.session);
+    let with_sequence = transcript::add_integer(with_session, header.sequence);
+    return transcript::add_integer(with_sequence, header.sender);
+}
+
+const LAST: u64 = 18446744073709551615;
+
+fn header(sequence: u64) -> Header {
+    return Header { session: [1; 32], sequence: sequence, sender: 2 };
+}
+
+fn answers(sequence: u64, last: Option<u64>, expected: Result<u64, Refusal>) -> bool {
+    return check(header(sequence), [1; 32], 2, last) == expected;
+}
+
+test "each number is accepted once and in order" {
+    assert(answers(0, Option::None, Result::Ok(0)));
+    assert(answers(1, Option::Some(0), Result::Ok(1)));
+    assert(answers(2, Option::Some(1), Result::Ok(2)));
+    assert(answers(LAST - 1, Option::Some(LAST - 2), Result::Ok(LAST - 1)));
+    assert(answers(LAST, Option::Some(LAST - 1), Result::Ok(LAST)));
+}
+
+test "a number that was used is a repeat" {
+    assert(answers(0, Option::Some(0), Result::Err(Refusal::Repeat)));
+    assert(answers(0, Option::Some(1), Result::Err(Refusal::Repeat)));
+    assert(answers(0, Option::Some(LAST), Result::Err(Refusal::Repeat)));
+    assert(answers(LAST, Option::Some(LAST), Result::Err(Refusal::Repeat)));
+}
+
+test "a number that comes too early was skipped to" {
+    assert(answers(1, Option::None, Result::Err(Refusal::Skipped)));
+    assert(answers(LAST, Option::None, Result::Err(Refusal::Skipped)));
+    assert(answers(2, Option::Some(0), Result::Err(Refusal::Skipped)));
+    assert(answers(LAST, Option::Some(0), Result::Err(Refusal::Skipped)));
+}
+
+test "another session is named before another member and a repeat" {
+    let mut other = [1u8; 32];
+    other[31] = 0;
+    let seen = Option::Some(0u64);
+    assert(check(header(0), other, 3, seen) == Result::Err(Refusal::OtherSession));
+    assert(check(header(1), other, 2, seen) == Result::Err(Refusal::OtherSession));
+    other[31] = 1;
+    other[0] = 0;
+    assert(check(header(1), other, 2, seen) == Result::Err(Refusal::OtherSession));
+    assert(check(header(0), [1; 32], 3, seen) == Result::Err(Refusal::OtherMember));
+    assert(check(header(1), [1; 32], 0, seen) == Result::Err(Refusal::OtherMember));
+}
+
+test "a header adds its three parts" {
+    let parts = add_header(transcript::begin(b"vote"), header(258));
+    assert(len(parts) == 68 && parts[0..8] == b"\x00\x00\x00\x04vote");
+    assert(parts[8..13] == b"\x00\x00\x00\x20\x01" && parts[43] == 1);
+    assert(parts[44..56] == b"\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x01\x02");
+    assert(parts[56..68] == b"\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x02");
+}

@@ -1,0 +1,59 @@
+import "../bytes.mb" as wire;
+
+pub fn begin(label: bytes) -> bytes {
+    return wire::encode_prefixed_be::<32>(label);
+}
+
+pub fn add(transcript: bytes, part: bytes) -> bytes {
+    return transcript + wire::encode_prefixed_be::<32>(part);
+}
+
+pub fn add_array<const N: usize>(transcript: bytes, part: [u8; N]) -> bytes {
+    return add(transcript, wire::from_array(part));
+}
+
+pub fn add_integer<const B: usize>(transcript: bytes, x: UInt<B>) -> bytes {
+    return add(transcript, wire::encode_be(x));
+}
+
+test "a transcript has the length and the bytes of each part" {
+    assert(begin(b"vote") == b"\x00\x00\x00\x04vote");
+    let whole = add_integer(add_array(add(begin(b"vote"), b"date"), [7, 8]), 258u16);
+    assert(whole == b"\x00\x00\x00\x04vote\x00\x00\x00\x04date\x00\x00\x00\x02\x07\x08\x00\x00\x00\x02\x01\x02");
+}
+
+test "an empty label and an empty part count" {
+    assert(begin(b"") == b"\x00\x00\x00\x00");
+    assert(add(begin(b""), b"") == b"\x00\x00\x00\x00\x00\x00\x00\x00");
+    assert(add(begin(b"vote"), b"") != begin(b"vote"));
+    assert(add_array(begin(b"vote"), []) == add(begin(b"vote"), b""));
+}
+
+test "parts of 1, 255 and 256 bytes" {
+    let one = add_array(begin(b""), [9; 1]);
+    assert(len(one) == 9 && one[4..9] == b"\x00\x00\x00\x01\x09");
+    let most = add_array(begin(b""), [9; 255]);
+    assert(len(most) == 263 && most[4..8] == b"\x00\x00\x00\xff" && most[262] == 9);
+    let more = add_array(begin(b""), [9; 256]);
+    assert(len(more) == 264 && more[4..8] == b"\x00\x00\x01\x00" && more[263] == 9);
+}
+
+test "a byte that moves to another part changes the transcript" {
+    let whole: bytes = b"abc";
+    let start = begin(b"vote");
+    for i in 0..4 {
+        for j in 0..4 {
+            let first = add(add(start, whole[0..i]), whole[i..3]);
+            let second = add(add(start, whole[0..j]), whole[j..3]);
+            assert((first == second) == (i == j));
+        }
+    }
+    assert(add(start, b"abc") != add(add(start, b"ab"), b"c"));
+    assert(add(begin(b"vot"), b"e") != add(begin(b"vo"), b"te"));
+}
+
+test "a part that looks like a length stays inside its part" {
+    let start = begin(b"vote");
+    assert(add(start, b"\x00\x00\x00\x00") != add(add(start, b""), b""));
+    assert(add(start, b"a\x00\x00\x00\x01b") != add(add(start, b"a"), b"b"));
+}

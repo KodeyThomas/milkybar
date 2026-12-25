@@ -34,6 +34,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Convert `bytes`, or read a record from them | `std/bytes.mb` | [Bytes and records](#bytes-and-records) |
 | Prove that an entry is in a list, given one hash of the whole list | `std/merkle.mb` | [Merkle trees](#merkle-trees) |
 | Count, limit or refuse repeats in a `state` field | `std/state/…` | [Persistent state](#persistent-state) |
+| Number the messages of a session, or build the bytes to sign | `std/protocol/…` | [Messages](#messages) |
 | Hash, authenticate, derive keys, encrypt, agree on a key or sign | `std/crypto/…` | [Cryptography](#cryptography) |
 | Hash in several steps, or use SHAKE256 | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Do the same with keys and sizes that vary at run time | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
@@ -50,7 +51,7 @@ Being able to import a module doesn't make it a supported interface. Each one ha
 | Class | Modules | What to expect |
 |---|---|---|
 | Public, schemes | `crypto/aead/chacha20_poly1305`, `crypto/exchange/x25519`, `crypto/hash`, `crypto/kdf/hkdf_sha256`, `crypto/kem/dhkem_x25519_hkdf_sha256`, `crypto/mac/hmac_sha256`, `crypto/signature/bip340`, `crypto/signature/ecdsa_secp256k1`, `crypto/signature/ed25519` | [One interface](#cryptography) for each kind of scheme |
-| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `result`, `state/counter`, `state/quota`, `state/window`, `testing/laws` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, helpers for collections, options, results and bytes, and Merkle trees, and laws to test |
+| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `protocol/envelope`, `protocol/transcript`, `result`, `state/counter`, `state/quota`, `state/window`, `testing/laws` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, Merkle trees, laws to test, and helpers for collections, options, results, bytes, messages and persistent state |
 | Advanced, schemes | `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). Their names and [errors](#check-how-it-fails) differ from scheme to scheme. Prefer [`std/crypto/`](#cryptography), which calls them. |
 | Advanced, arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You have to get encodings, subgroup checks and variable-time functions right yourself. |
 | Internal | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs |
@@ -762,6 +763,43 @@ No failure says why. A wrong tag, a short ciphertext and a plaintext that isn't 
 
 `scan` has no theory for these calls. In a protocol with goals, use a [declared primitive](#declared-primitives-and-library-calls).
 
+## Messages
+
+`std/protocol/transcript.mb` and `std/protocol/envelope.mb` hold what most protocols write by hand.
+
+| Module | Exports | Failure and limits |
+|---|---|---|
+| `std/protocol/transcript.mb` | `begin(label)`, `add(transcript, part)`, `add_array(transcript, part)`, `add_integer(transcript, x)` | Bytes to hash or sign. Each part has its length in front, so different lists of parts never give the same bytes. |
+| `std/protocol/envelope.mb` | `Header` with `session`, `sequence` and `sender`; `Envelope<T>` with `header` and `body`; `check(header, session, sender, last) -> Result<u64, Refusal>`; `add_header(statement, header)` | `Refusal` is `OtherSession`, `OtherMember`, `Repeat` or `Skipped`. |
+
+The transcript functions and `add_header` take secrets, and the result is then secret. `check` branches on every argument, so it takes none. The digest of this statement is what a member would sign:
+
+```milkybar
+import "std/protocol/envelope.mb" as envelope;
+import "std/protocol/transcript.mb" as transcript;
+import "std/sha256.mb" as sha;
+
+fn statement(header: envelope::Header, meters: u64) -> [u8; 32] {
+    let named = envelope::add_header(transcript::begin(b"harbour/depth/1"), header);
+    return sha::sha256_msg(transcript::add_integer(named, meters));
+}
+
+test "a reading counts once and only in its session" {
+    let session = [7u8; 32];
+    let first = envelope::Header { session: session, sequence: 0, sender: 2 };
+    let second = envelope::Header { session: session, sequence: 1, sender: 2 };
+    assert(envelope::check(first, session, 2, Option::None) == Result::Ok(0));
+    assert(envelope::check(second, session, 2, Option::Some(0)) == Result::Ok(1));
+    let repeat = envelope::check(first, session, 2, Option::Some(0));
+    assert(repeat == Result::Err(envelope::Refusal::Repeat));
+    let elsewhere = envelope::check(first, [8; 32], 2, Option::None);
+    assert(elsewhere == Result::Err(envelope::Refusal::OtherSession));
+    assert(statement(first, 12) != statement(second, 12));
+}
+```
+
+The sender index is a claim, not an identity ([H10](SPEC.md#which-participant-is-this)). To authenticate a sender, sign the statement in your role ([H11](SPEC.md#which-participant-is-this)). The [library README](../../lib/lang/README.md) has the exact bytes, the cost and the limits.
+
 ## Hashes
 
 | Module | Exports |
@@ -917,6 +955,8 @@ Each entry links to its test or script. Hover over a link for the name to look f
 | `merkle` | Public | [both](../../crates/milkybar-proto/tests/merkle.rs "the_tests_of_the_module_and_of_the_release_log_agree_on_both_engines") | [its tests](../../crates/milkybar-proto/tests/merkle.rs "the_tests_of_the_module_and_of_the_release_log_agree_on_both_engines"), [trees of up to 30 entries](../../crates/milkybar-proto/tests/merkle.rs "trees_of_up_to_30_entries_have_the_roots_and_proofs_of_the_definition"), [proofs of up to 30 hashes](../../crates/milkybar-proto/tests/merkle.rs "a_proof_of_up_to_30_hashes_is_checked_at_any_64_bit_index") | [roots and proofs from Python](../../scripts/gen-merkle-vectors.py "root_from"), [others from Rust](../../crates/milkybar-proto/tests/merkle.rs "trees_of_up_to_30_entries_have_the_roots_and_proofs_of_the_definition") | [four entries: the proof of one is accepted for its own entry and index only](../../examples/unified/release_log.mb "property a_proof_is_for_one_entry_and_one_index") | checker: [an entry and a hash](../../crates/milkybar-proto/tests/merkle.rs "an_entry_and_a_hash_may_be_secret") | none |
 | `option` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | none | none | checker: [a fallback, a second option and an error](../../crates/milkybar-lang/tests/preview_library.rs "e10_an_option_or_a_result_is_public_and_what_replaces_it_may_be_secret") | none |
 | `polynomial` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [five pairs of capacities](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [arithmetic modulo 17 in Rust](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field"), [interpolation modulo a 61-bit prime in Rust](../../crates/milkybar-proto/tests/polynomial.rs "interpolation_agrees_with_the_formula_of_lagrange") | [interpolation through 1 to 3 points over a field of 5](../../crates/milkybar-proto/tests/polynomial.rs "every_polynomial_over_a_small_field_is_found_from_its_points") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
+| `protocol/envelope` | Public | [both](../../crates/milkybar-proto/tests/library_protocol.rs "the_tests_of_the_protocol_modules_agree_on_both_engines") | [its tests](../../crates/milkybar-proto/tests/library_protocol.rs "the_tests_of_the_protocol_modules_agree_on_both_engines") | [an encoder in Rust](../../crates/milkybar-proto/tests/library_protocol.rs "a_transcript_has_the_bytes_of_an_encoder_in_rust"), for `add_header` | none | checker: [`add_header`](../../crates/milkybar-proto/tests/library_protocol.rs "e10_a_transcript_takes_a_secret_and_keeps_its_label") | none |
+| `protocol/transcript` | Public | [both](../../crates/milkybar-proto/tests/library_protocol.rs "the_tests_of_the_protocol_modules_agree_on_both_engines") | [its tests](../../crates/milkybar-proto/tests/library_protocol.rs "the_tests_of_the_protocol_modules_agree_on_both_engines") | [an encoder in Rust](../../crates/milkybar-proto/tests/library_protocol.rs "a_transcript_has_the_bytes_of_an_encoder_in_rust") | [81 lists of parts, each compared with each](../../crates/milkybar-cli/tests/unified/transcripts.rs "property different_lists_give_different_bytes") | checker: [all four functions](../../crates/milkybar-proto/tests/library_protocol.rs "e10_a_transcript_takes_a_secret_and_keeps_its_label") | none |
 | `quotient` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [five degrees](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [polynomial arithmetic in Rust](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [inverses in 12 rings of at most 27 elements](../../crates/milkybar-proto/tests/quotient.rs "m18_an_element_has_an_inverse_exactly_when_it_shares_no_factor_with_the_modulus") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
 | `rational` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [81 pairs of `i8` fractions](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs") | [exact fractions in Rust](../../crates/milkybar-proto/tests/rational.rs "c31_a_result_is_exact_whatever_width_it_needs"), also for [`scale` and `is_less`](../../crates/milkybar-proto/tests/rational.rs "a_multiple_and_an_order_agree_with_exact_fractions") | none | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |
 | `residue` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm") | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [runtime moduli](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [integer arithmetic in Rust](../../crates/milkybar-proto/tests/residue.rs "a_runtime_modulus_agrees_with_integer_arithmetic") | [`+`, `-`, `*` and `==` on every pair modulo 2, 3, 12 and 16](../../crates/milkybar-proto/tests/residue.rs "a_ring_of_residues_agrees_with_integer_arithmetic") | checker: [every function](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") | none |

@@ -809,6 +809,37 @@ pub fn weights_at<T: algebra::Field, const N: usize>(xs: [T; N], x: T) -> Option
 pub fn interpolate_at<T: algebra::Field, const N: usize>(xs: [T; N], ys: [T; N], x: T) -> Option<T> where N >= 1;
 ```
 
+## `std/protocol/envelope.mb`
+
+Public, [source](../../lib/lang/unified/protocol/envelope.mb)
+
+```milkybar
+pub struct Header { session: [u8; 32], sequence: u64, sender: u64 }
+pub struct Envelope<T> { header: Header, body: T }
+
+pub enum Refusal { OtherSession, OtherMember, Repeat, Skipped }
+
+pub fn check(
+    header: Header,
+    session: [u8; 32],
+    sender: u64,
+    last: Option<u64>
+) -> Result<u64, Refusal>;
+
+pub fn add_header(statement: bytes, header: Header) -> bytes;
+```
+
+## `std/protocol/transcript.mb`
+
+Public, [source](../../lib/lang/unified/protocol/transcript.mb)
+
+```milkybar
+pub fn begin(label: bytes) -> bytes;
+pub fn add(transcript: bytes, part: bytes) -> bytes;
+pub fn add_array<const N: usize>(transcript: bytes, part: [u8; N]) -> bytes;
+pub fn add_integer<const B: usize>(transcript: bytes, x: UInt<B>) -> bytes;
+```
+
 ## `std/quotient.mb`
 
 Public, [source](../../lib/lang/unified/quotient.mb)

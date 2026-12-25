@@ -30,6 +30,8 @@ mod sessions;
 mod state;
 #[path = "common/stream.rs"]
 mod stream;
+#[path = "unified/transcripts.rs"]
+mod transcripts;
 
 use std::collections::BTreeMap;
 use std::fs;
