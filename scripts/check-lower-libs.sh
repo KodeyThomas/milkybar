@@ -287,7 +287,7 @@ while IFS='|' read -r target flags wrapper; do
     fi
 done < <(
     echo "$ct_entries"
-    sed 's/^/|/' <<<"$labelled_entries"
+    echo "|${labelled_entries//$'\n'/$'\n|'}"
 )
 
 if [ "$gas_report" = 1 ]; then
