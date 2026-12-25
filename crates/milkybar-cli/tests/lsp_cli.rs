@@ -1,7 +1,4 @@
 mod common;
-#[path = "../src/json.rs"]
-#[allow(dead_code)]
-mod json;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -9,8 +6,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 
+use milkybar_host::json::Json;
+
 use common::{discover, milkybar, repo_root, temp_path, text};
-use json::Json;
 
 struct Server {
     process: Child,

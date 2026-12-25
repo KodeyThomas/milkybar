@@ -79,7 +79,7 @@ The server selects `utf-8` if the client offers it, because this is the byte off
 
 1. **Names after an error.** `Loaded::checked` is an error as soon as one diagnostic exists, so one wrong type hides every definition in the program. Keep the items of each parsed module, and the resolved functions and call edges whenever all modules parsed and their names resolved.
 2. **One analysis.** The findings of a plain `check` are assembled in [unified.rs](../../crates/milkybar-cli/src/unified.rs), including the secrecy of role entries. Move that into a function that returns findings, and call it from both. A server with only `preview::check` would show no error where `check` reports a leak.
-3. **All of JSON.** The [reader of the CLI](../../crates/milkybar-cli/src/json.rs) accepts only unsigned integers and refuses the escape `\ud83d\ude00`, because manifests need neither. A client may send both. Add them for the server alone, so that the accepted manifests stay the same.
+3. **All of JSON.** The [reader of the host](../../crates/milkybar-host/src/json.rs) accepts only unsigned integers and refuses the escape `\ud83d\ude00`, because manifests need neither. A client may send both. Add them for the server alone, so that the accepted manifests stay the same.
 
 ## Implementation
 

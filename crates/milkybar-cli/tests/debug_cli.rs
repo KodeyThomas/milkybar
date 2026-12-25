@@ -4,12 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-#[allow(dead_code)]
-#[path = "../src/json.rs"]
-mod json;
+use milkybar_host::json::Json;
 
 use common::{repo_root, run_in, temp_path, text};
-use json::Json;
 
 struct Directory(PathBuf);
 

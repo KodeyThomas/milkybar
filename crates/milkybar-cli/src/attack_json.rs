@@ -2,10 +2,10 @@ use milkybar_core::attack::{
     AttackClaim, AttackTrace, GoalResult, HOLDS_ASSUMPTION, Verdict, WireAction,
 };
 use milkybar_core::term::Value;
+use milkybar_host::json::Json;
 
 use crate::confirm_vm::Replay;
 use crate::engine::{self, Disagreement, Engine};
-use crate::json::Json;
 
 const VERSION: u64 = 1;
 
@@ -184,10 +184,9 @@ fn trace(t: &AttackTrace) -> Json {
 mod tests {
     use milkybar_core::attack::{AttackOptions, attack};
     use milkybar_core::drbg::Sha256CtrDrbg;
+    use milkybar_host::json::Json;
     use milkybar_lang::{module, preview};
     use milkybar_proto::plan::Program;
-
-    use crate::json::Json;
 
     #[test]
     fn an_attack_carries_its_trace() {

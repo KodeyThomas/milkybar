@@ -11,9 +11,6 @@ mod event_declarations;
 mod events;
 #[path = "unified/goals.rs"]
 mod goals;
-#[path = "../src/json.rs"]
-#[allow(dead_code)]
-mod json;
 #[path = "unified/laws.rs"]
 mod laws;
 #[path = "unified/library.rs"]
@@ -44,6 +41,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use common::{repo_root, run_in, temp_path, text};
+use milkybar_host::json::Json;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
 use milkybar_proto::manifest::sha256_hex;
@@ -883,7 +881,7 @@ fn c143_an_unused_ecdsa_declaration_leaves_every_goal_of_a_scan_unknown() {
         let out = ws.run("scan p.mb --json");
         assert_eq!(out.status.code(), Some(code), "{source}: {}", text(&out));
         let goals: Vec<_> = (String::from_utf8(out.stdout).unwrap().lines())
-            .map(|goal| json::Json::parse(goal).unwrap())
+            .map(|goal| Json::parse(goal).unwrap())
             .collect();
         let field = |name| -> Vec<_> {
             (goals.iter())
@@ -3943,7 +3941,7 @@ fn a_false_contract_rejects_an_entry_of_a_run_and_of_its_build() {
     let mode = |build: &Path| {
         let manifest = fs::read_to_string(build.join("build.json")).unwrap();
         let manifest = assert_build_manifest(&manifest);
-        manifest.get("contracts").unwrap() == &json::Json::Bool(true)
+        manifest.get("contracts").unwrap() == &Json::Bool(true)
     };
     assert!(mode(&checking));
     ws.passes("build p.mb --out o");
@@ -5457,7 +5455,7 @@ fn a_build_shares_one_source_map_per_artifact() {
         .map(|file| (read(&file), file))
         .collect();
     for (role, entry) in ENTRIES {
-        let recorded = json::Json::parse(&read(&sidecar((role, entry)))).unwrap();
+        let recorded = Json::parse(&read(&sidecar((role, entry)))).unwrap();
         let shared = recorded.get("map_sha256").unwrap().str().unwrap();
         assert_eq!(shared, digest(&read(&map(role))));
         assert!(recorded.get("positions").is_err(), "{entry}");

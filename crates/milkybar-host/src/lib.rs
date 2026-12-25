@@ -1,3 +1,4 @@
+pub mod json;
 mod network;
 #[cfg(feature = "oracle")]
 pub mod oracle;

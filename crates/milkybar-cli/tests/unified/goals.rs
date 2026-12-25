@@ -1,8 +1,9 @@
 use std::fs;
 
+use milkybar_host::json::Json;
+
 use super::builds::alter;
 use super::common::text;
-use super::json::Json;
 use super::{ANALYSIS, TRANSCRIPT, Workspace, notice};
 
 /// The receiver learns the value that the goal keeps secret.

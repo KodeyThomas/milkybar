@@ -2,11 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[allow(dead_code)]
-#[path = "../src/json.rs"]
-mod json;
-
-use json::Json;
+use milkybar_host::json::Json;
 
 const SEED: &str = "0x0707070707070707070707070707070707070707070707070707070707070707";
 

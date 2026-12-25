@@ -7,9 +7,6 @@ mod frontend;
 mod frozen;
 #[path = "common/input.rs"]
 mod input;
-#[allow(dead_code)]
-#[path = "../src/json.rs"]
-mod json;
 #[path = "common/judge.rs"]
 mod judge;
 #[path = "common/meaning.rs"]
@@ -25,10 +22,10 @@ use std::path::PathBuf;
 use common::{protocol_files, repo_root, run_at_repo_root};
 use frontend::settle;
 use frozen::{Frozen, Record};
-use json::Json;
 use judge::judge_all;
 use meaning::{Difference, Legacy, compare};
 use milkybar_core::{ast, span};
+use milkybar_host::json::Json;
 use milkybar_proto::manifest::sha256_hex;
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];

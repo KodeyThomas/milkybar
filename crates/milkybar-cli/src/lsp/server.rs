@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+use milkybar_host::json::Json;
 use milkybar_lang::preview::{self, NameKind, Symbol, SymbolKind, Unformatted};
 use milkybar_lang::{Span, module};
 use milkybar_source::{Diagnostic, FileSpan};
@@ -10,7 +11,6 @@ use super::position::{Encoding, Lines};
 use super::root::{Root, is_embedded, severity};
 use super::uri::{path_of, uri_of};
 use super::wire::{Incoming, send};
-use crate::json::Json;
 use crate::root::{Unread, read_file};
 use crate::unified::project;
 

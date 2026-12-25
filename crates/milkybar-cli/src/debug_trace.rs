@@ -7,6 +7,7 @@ use std::path::Path;
 
 use milkybar_core::codes;
 use milkybar_core::runtime::OsRng;
+use milkybar_host::json::Json;
 use milkybar_lang::module::relative;
 use milkybar_lang::{Diagnostic, SourceMap, Span, preview};
 use milkybar_proto::artifact::Artifacts;
@@ -20,7 +21,6 @@ use milkybar_vm::precompile::XopOp;
 use rand_core::RngCore;
 
 use crate::diag::render_lang;
-use crate::json::Json;
 use crate::root::{logical_root, module_text};
 use crate::unified::plain_check;
 

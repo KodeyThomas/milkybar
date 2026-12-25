@@ -1,6 +1,6 @@
 use std::io::{self, ErrorKind, Read, Write};
 
-use crate::json::Json;
+use milkybar_host::json::Json;
 
 const CHUNK: usize = 1 << 20;
 const MAX_HEADER_LINE: usize = 1024;

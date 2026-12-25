@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use milkybar_host::json::{Json, escaped};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Claim, Compromise, Curve, HeldValue, MAX_SESSIONS, Name};
 use milkybar_lang::{SourceMap, Span, Type};
@@ -33,7 +34,6 @@ use super::session::{Entries, Entry as RunEntry, Runnable};
 use crate::exec::{
     Code, MapFile, MapLink, SharedCode, Sidecar, map_path, sidecar_path, verify_artifact,
 };
-use crate::json::{Json, escaped};
 
 const FORMAT: &str = "milkybar-build-1";
 const LANGUAGE: &str = "milkybar-0.1";

@@ -3,12 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
+use milkybar_host::json::Json;
 use milkybar_vm::Profile;
 
 use super::Request;
 use super::bundle::LANGUAGE_NAMES;
 use crate::flags::{Args, usage};
-use crate::json::Json;
 
 const FORMAT: &str = "milkybar-project-1";
 const DEFAULT_OUT: &str = "build";

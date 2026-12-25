@@ -1,7 +1,4 @@
 mod common;
-#[path = "../src/json.rs"]
-#[allow(dead_code)]
-mod json;
 #[path = "common/stream.rs"]
 #[allow(dead_code)]
 mod stream;
@@ -11,8 +8,9 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use milkybar_host::json::Json;
+
 use common::{discover, repo_root, temp_path, text};
-use json::Json;
 use stream::{Site, Stream};
 
 const TTY: (&str, &str) = ("MILKYBAR_TEST_FORCE_TTY", "1");

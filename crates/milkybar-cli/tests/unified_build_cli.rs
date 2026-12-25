@@ -1,7 +1,4 @@
 mod common;
-#[path = "../src/json.rs"]
-#[allow(dead_code)]
-mod json;
 #[path = "common/stream.rs"]
 #[allow(dead_code)]
 mod stream;
@@ -12,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use common::{repo_root, run_in, temp_path, text};
-use json::Json;
+use milkybar_host::json::Json;
 use milkybar_lang::{module, preview};
 use milkybar_lower::Lowerer;
 use milkybar_proto::manifest::{artifact_path, direct_to_json, sha256_hex};

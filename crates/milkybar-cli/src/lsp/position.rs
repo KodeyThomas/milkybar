@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::json::Json;
+use milkybar_host::json::Json;
 
 /// The unit that `character` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

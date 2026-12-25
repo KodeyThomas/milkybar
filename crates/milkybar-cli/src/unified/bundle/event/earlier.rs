@@ -1,7 +1,7 @@
+use milkybar_host::json::Json;
 use milkybar_proto::events::{Limits, Policy};
 
 use super::{ARTIFACT, DRAW, ENTRY, FIELD, IMPORT, LIMITS, MANIFEST, RECEIVE, ROLE, SEND};
-use crate::json::Json;
 
 /// The fields that came with role families.
 const FAMILIES: [&str; 6] = [

@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
+use milkybar_host::json::escaped;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{self, Checked, Loaded, group};
 use milkybar_lang::property::{Domain, Sampler, UNIFORM_V1};
@@ -42,7 +43,6 @@ use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
-use crate::json::escaped;
 use crate::lower::hex_of;
 use crate::options::{faults, named_profile};
 use crate::timing::{phase, work_counts};

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::json::Json;
+use milkybar_host::json::Json;
 
 const RECORD: &str =
     include_str!("../../../../docs/single-language/schemas/unified-jsonl-v2.schema.json");

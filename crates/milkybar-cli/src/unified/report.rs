@@ -1,13 +1,13 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Write};
 
+use milkybar_host::json::Json;
 use milkybar_lang::property::UNIFORM_V1;
 use milkybar_lang::{Diagnostic, Severity, SourceMap, Span};
 use milkybar_source::{FileSpan, SourceId, Stage, diagnostic_json_v2};
 
 use super::property::Sampling;
 use crate::diag::ascii;
-use crate::json::Json;
 use crate::lower::hex_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

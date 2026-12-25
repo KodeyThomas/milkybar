@@ -1,11 +1,13 @@
 use std::fs;
 use std::path::Path;
 
+use milkybar_host::json::Json;
 use milkybar_proto::manifest::sha256_hex;
 
 use super::common::text;
 use super::stream::is_event_file;
-use super::{Workspace, ZERO_SEED, example, json::Json, statuses};
+
+use super::{Workspace, ZERO_SEED, example, statuses};
 
 const EXECUTE: usize = 7;
 

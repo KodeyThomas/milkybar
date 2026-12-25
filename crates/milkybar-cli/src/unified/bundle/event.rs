@@ -1,6 +1,7 @@
 mod declared;
 mod earlier;
 
+use milkybar_host::json::Json;
 use milkybar_lang::preview::{Curve, Members};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::events::{
@@ -14,7 +15,6 @@ use super::{
     unsupported,
 };
 use crate::exec::sidecar_path;
-use crate::json::Json;
 use crate::lower::hex_of;
 
 const USED_LEN: usize = 8;

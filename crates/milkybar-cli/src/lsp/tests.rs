@@ -2,10 +2,11 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
+use milkybar_host::json::Json;
+
 use super::position::Encoding::{self, Utf8, Utf16};
 use super::server::serve;
 use super::uri::{path_of, uri_of};
-use crate::json::Json;
 
 fn framed(body: impl ToString) -> Vec<u8> {
     let body = body.to_string();

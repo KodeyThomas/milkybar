@@ -17,7 +17,6 @@ mod exec;
 mod flags;
 mod fmt;
 mod fuzz;
-mod json;
 mod lower;
 mod lsp;
 mod options;

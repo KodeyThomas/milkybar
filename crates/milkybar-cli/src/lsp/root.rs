@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 
+use milkybar_host::json::Json;
 use milkybar_lang::preview::{
     self, ModuleText, NameDeclaration, NameKind, ParsedFile, ParsedModule, ResolvedNames, Symbol,
 };
@@ -10,7 +11,6 @@ use milkybar_proto::plan::Program;
 use milkybar_source::{Column, Diagnostic, FileSpan, Severity, SourceId, Stage, line_col};
 
 use super::position::{Encoding, Lines};
-use crate::json::Json;
 use crate::root::Unread;
 use crate::unified::{plain_check, unread};
 

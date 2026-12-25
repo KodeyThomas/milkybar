@@ -94,7 +94,7 @@ An invalid project file is a usage error: a message with the file, and the field
 
 ## Implementation
 
-1. Read the file with the [JSON reader](../../crates/milkybar-cli/src/json.rs), which already refuses duplicate keys. Validate it completely, then build one request per target. Add no second reader.
+1. Read the file with the [JSON reader](../../crates/milkybar-host/src/json.rs), which already refuses duplicate keys. Validate it completely, then build one request per target. Add no second reader.
 2. Give [unified.rs](../../crates/milkybar-cli/src/unified.rs) a request value that both the flags and a target produce. Everything after it stays unchanged. Separate this refactor from the new option.
 3. Add `--project` to `check`, `test` and `build`, then to `run`, `audit` and `inspect`. Refuse the option on legacy commands.
 4. Add a project file for the roots in `examples/unified` and use it in [check-preview.sh](../../scripts/check-preview.sh).

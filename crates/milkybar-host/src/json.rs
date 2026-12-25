@@ -3,7 +3,7 @@ use std::fmt;
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Json {
+pub enum Json {
     Null,
     Bool(bool),
     Num(u64),
@@ -14,57 +14,56 @@ pub(crate) enum Json {
 }
 
 impl Json {
-    pub(crate) fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Self)>) -> Self {
+    pub fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Self)>) -> Self {
         Self::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
-    #[cfg(test)]
-    pub(crate) fn rendered(&self) -> Self {
+    pub fn rendered(&self) -> Self {
         Self::Rendered(self.to_string().into())
     }
 
-    pub(crate) fn get(&self, key: &str) -> Result<&Self, String> {
+    pub fn get(&self, key: &str) -> Result<&Self, String> {
         match self {
             Self::Obj(map) => map.get(key).ok_or_else(|| format!("missing field `{key}`")),
             _ => Err(format!("expected an object with field `{key}`")),
         }
     }
 
-    pub(crate) fn num(&self) -> Result<u64, String> {
+    pub fn num(&self) -> Result<u64, String> {
         match self {
             Self::Num(n) => Ok(*n),
             _ => Err(format!("expected a number, got {self}")),
         }
     }
 
-    pub(crate) fn str(&self) -> Result<&str, String> {
+    pub fn str(&self) -> Result<&str, String> {
         match self {
             Self::Str(s) => Ok(s),
             _ => Err(format!("expected a string, got {self}")),
         }
     }
 
-    pub(crate) fn arr(&self) -> Result<&[Self], String> {
+    pub fn arr(&self) -> Result<&[Self], String> {
         match self {
             Self::Arr(items) => Ok(items),
             _ => Err(format!("expected an array, got {self}")),
         }
     }
 
-    pub(crate) fn opt_num(&self) -> Result<Option<u64>, String> {
+    pub fn opt_num(&self) -> Result<Option<u64>, String> {
         match self {
             Self::Null => Ok(None),
             other => other.num().map(Some),
         }
     }
 
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, String> {
         Self::read(text, false)
     }
 
     /// Reads a file of a build. Its strings have every control character `escaped`, because a
     /// build may come from anybody and its names end up on a terminal.
-    pub(crate) fn parse_escaped(text: &str) -> Result<Self, String> {
+    pub fn parse_escaped(text: &str) -> Result<Self, String> {
         let mut json = Self::parse(text).map_err(|e| escaped(&e))?;
         json.escape();
         Ok(json)
@@ -81,7 +80,7 @@ impl Json {
 
     /// Reads any JSON. `parse` takes only what a manifest holds. A number that is not a `u64` is
     /// `Rendered` as it was written, and half a surrogate pair becomes U+FFFD.
-    pub(crate) fn parse_any(text: &str) -> Result<Self, String> {
+    pub fn parse_any(text: &str) -> Result<Self, String> {
         Self::read(text, true)
     }
 
@@ -131,7 +130,7 @@ impl<T: Into<Self>> FromIterator<T> for Json {
 }
 
 /// `text` with an escape in the place of each control character.
-pub(crate) fn escaped(text: &str) -> String {
+pub fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_control() {

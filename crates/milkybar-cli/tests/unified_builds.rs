@@ -1,9 +1,6 @@
 mod common;
 #[path = "common/frozen.rs"]
 mod frozen;
-#[path = "../src/json.rs"]
-#[allow(dead_code)]
-mod json;
 #[path = "common/judge.rs"]
 mod judge;
 #[path = "common/stream.rs"]
@@ -15,9 +12,9 @@ use std::path::{Path, PathBuf};
 
 use common::{protocol_files, repo_root, run_at_repo_root, temp_path, text};
 use frozen::{Frozen, Record};
-use json::Json;
 use judge::judge_all;
 use milkybar_core::ast::BindingKind;
+use milkybar_host::json::Json;
 use stream::{Site, Stream, assert_build_manifest};
 
 const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";

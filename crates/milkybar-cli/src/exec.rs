@@ -4,6 +4,7 @@ use std::process;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use milkybar_host::json::Json;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::module::relative;
 use milkybar_lang::{SourceMap, Span, Type};
@@ -12,7 +13,6 @@ use milkybar_lower::{
 };
 use milkybar_vm::{Profile, RejectReason, VerifiedArtifact};
 
-use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
 use crate::unified::{Invalid, unsupported};
 
@@ -831,6 +831,7 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
 mod tests {
     use std::rc::Rc;
 
+    use milkybar_host::json::Json;
     use milkybar_lang::{SourceMap, Span};
     use milkybar_lower::{LoweredSet, SourcePos};
     use milkybar_vm::VerifiedArtifact;
@@ -840,7 +841,6 @@ mod tests {
         SITE_FORMAT, SITE_MAP_FORMAT, Sidecar, parse_type, root_line, sha256_hex, sidecar_json,
         sorted_lines,
     };
-    use crate::json::Json;
     use crate::lower::ReportSites;
 
     struct Read {

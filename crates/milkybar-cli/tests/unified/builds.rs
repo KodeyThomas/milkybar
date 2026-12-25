@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use milkybar_host::json::Json;
 use milkybar_proto::manifest::sha256_hex;
 
 use super::common::{run_in, text};
 use super::diagnostics::{GUARDED, RATES, Report, expected, on_a_terminal, printed, recorded};
-use super::json::Json;
 use super::stream;
 use super::{Workspace, example};
 

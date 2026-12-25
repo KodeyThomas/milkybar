@@ -4,6 +4,7 @@ use std::fs;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
+use milkybar_host::json::Json;
 use milkybar_lang::SourceMap;
 use milkybar_proto::events::{
     self, DEFAULT_EVENT_LIMIT, End, Event, EventId, Halt, Host, Input, Machine, Message, Place,
@@ -16,7 +17,6 @@ use rand_core::RngCore;
 use super::project::Object;
 use super::report::{Finding, Status};
 use super::session::{Cause, Entries, Entry, call, is_exhausted};
-use crate::json::Json;
 use crate::lower::parse_hex_bytes;
 
 const FORMAT: &str = "milkybar-events-1";
