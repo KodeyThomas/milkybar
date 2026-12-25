@@ -148,6 +148,12 @@ test('the home page keeps the limits of the tool', () => {
   assert.doesNotMatch(text, CLAIMS);
 });
 
+test('the home page and the playground name nothing by its side of the screen', () => {
+  for (const path of ['index.html', 'playground.html']) {
+    assert.doesNotMatch(unescaped(page(plain, path)), /\b(on|to) the (right|left)\b/i, `${path} stacks its columns on a phone`);
+  }
+});
+
 test('the playground starts from files of the repository', () => {
   const script = page(plain, 'assets/programs.js');
   const programs = new Function(`const globalThis = {}; ${script}; return globalThis.milkybarPrograms;`)();

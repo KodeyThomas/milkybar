@@ -222,7 +222,7 @@ ${top({ here: 'home' })}
     <ul class="cmds">
         ${commands.join('\n        ')}
     </ul>
-    <p class="note">The text on the right is a line that the command printed for this file. <code>test</code> ran on <a href="${blob('lib/lang/sha256.mb')}">lib/lang/sha256.mb</a>, the SHA-256 of the standard library, because this file has no tests. There are nine more, among them commands to format, fuzz, audit, inspect and debug a program: <a href="docs/commands.html">see the command reference</a>.</p>
+    <p class="note">The last text of each row is a line that the command printed for this file. <code>test</code> ran on <a href="${blob('lib/lang/sha256.mb')}">lib/lang/sha256.mb</a>, the SHA-256 of the standard library, because this file has no tests. There are nine more, among them commands to format, fuzz, audit, inspect and debug a program: <a href="docs/commands.html">see the command reference</a>.</p>
   </div>
 </section>
 
