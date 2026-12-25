@@ -2,6 +2,8 @@
 mod api;
 #[path = "stdlib_manifest/docs.rs"]
 mod docs;
+#[path = "stdlib_manifest/entries.rs"]
+mod entries;
 #[path = "../build/manifest.rs"]
 mod manifest;
 

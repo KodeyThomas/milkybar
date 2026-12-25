@@ -20,7 +20,7 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn files(directory: &str, extension: &str) -> Vec<PathBuf> {
+pub fn files(directory: &str, extension: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut directories = vec![repository().join(directory)];
     while let Some(directory) = directories.pop() {
