@@ -818,6 +818,8 @@ pub(super) struct Expanded {
     pub funcs: Vec<FuncDef>,
     pub structs: Vec<StructDef>,
     pub errors: Vec<Diagnostic>,
+    /// The helpers and the fields that the code of a role can name, with the place of that code.
+    pub visible: Vec<(Span, Span)>,
 }
 
 /// Turns the helpers of each role into functions of the fields that they use, and their calls into
@@ -834,6 +836,7 @@ pub(super) fn expand(
     let first_template = bodies.len() - templates.len();
     let reads_time = !is_function(super::TIME);
     let mut roles: Vec<Vec<Helper>> = bodies.iter().map(|_| Vec::new()).collect();
+    let mut code: Vec<Vec<Span>> = vec![Vec::new(); bodies.len()];
     for helper in helpers {
         let (name, at) = (&helper.function.name, helper.function.span);
         let id = match helper.owner {
@@ -875,19 +878,23 @@ pub(super) fn expand(
     };
     if let Some(protocol) = protocol {
         for (role, item) in protocol.setup.iter_mut().flatten() {
+            code[*role].push(item.extent());
             rewriter(&all, errors, *role, Context::Setup).item(item);
         }
         for action in protocol.steps.iter_mut().flat_map(|step| &mut step.actions) {
             if let super::Action::Block(block) = action {
+                code[block.role.id].push(block.extent);
                 rewriter(&all, errors, block.role.id, Context::Step).step(&mut block.body);
             }
         }
         for handler in &mut protocol.handlers {
+            code[handler.role].push(handler.extent);
             rewriter(&all, errors, handler.role, Context::Handler)
                 .handler(&handler.trigger, &mut handler.body);
         }
         for verify in &mut protocol.verifies {
             if let Some(role) = verify.role {
+                code[role.id].push(verify.extent);
                 for stmt in &mut verify.asserts {
                     if let Stmt::Assert { cond, .. } = stmt {
                         rewriter(&all, errors, role.id, Context::Verify)
@@ -899,15 +906,24 @@ pub(super) fn expand(
     }
     for (id, template) in (first_template..).zip(templates) {
         for item in &mut template.items {
+            code[id].push(item.extent());
             rewriter(&all, errors, id, Context::Setup).item(item);
         }
         for handler in &mut template.handlers {
+            code[id].push(handler.extent);
             rewriter(&all, errors, id, Context::Handler)
                 .handler(&handler.trigger, &mut handler.body);
         }
     }
     for (id, helpers) in roles.into_iter().enumerate() {
         let body = &all.bodies[id];
+        code[id].extend(helpers.iter().map(|helper| helper.function.body.span));
+        for helper in &helpers {
+            let at = helper.function.span;
+            (expanded.visible).extend(code[id].iter().map(|code| (at, *code)));
+            let fields = body.bindings.values().flatten();
+            (expanded.visible).extend(fields.map(|f| (f.span, helper.function.body.span)));
+        }
         for Helper { mut function, .. } in helpers {
             let summary = &all.summaries[id][&function.name];
             let mut locals = function.params.iter().map(|p| p.name.clone()).collect();

@@ -404,6 +404,20 @@ fn d8_10_a_hover_shows_a_declaration_in_both_encodings() {
 }
 
 #[test]
+fn d8_11_an_alias_offers_the_items_of_its_module_in_both_encodings() {
+    let (_copy, _, program) = named();
+    for (encoding, start) in ENCODINGS {
+        let mut server = Server::offering(None, &announcing(encoding, "completion"));
+        server.open(&program);
+        let place = asked(&program, 1, start + 1);
+        let offered = server.request("textDocument/completion", &place);
+        let expected = r#"{"isIncomplete":false,"items":[{"label":"LIMIT","kind":12}]}"#;
+        assert_eq!(offered, Json::parse_any(expected).unwrap(), "{encoding}");
+        server.stop();
+    }
+}
+
+#[test]
 fn d8_7_a_malformed_header_ends_the_process() {
     for (input, status) in [("Content-Type: x\r\n\r\n{}", 2), ("", 1)] {
         let mut process = Command::new(env!("CARGO_BIN_EXE_milkybar"))

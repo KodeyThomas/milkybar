@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 use milkybar_source::scan::{Token, TokenKind, scan};
 
 use super::{
-    Action, Claim, HeldValue, Loader, Local, Lookup, Name, ParsedModule, Protocol, RoleRef, Scope,
-    SetupItem, Symbol, SymbolKind, Template, Trigger, parse,
+    Action, Claim, Group, HeldValue, Loader, Local, Lookup, Name, ParsedModule, Protocol, RoleRef,
+    Scope, SetupItem, Symbol, SymbolKind, Template, Trigger, parse,
 };
 use crate::ast::{Expr, Generics, Param, ParamKind, Stmt, Type};
 use crate::span::{SourceMap, Span};
@@ -132,6 +132,19 @@ pub(super) fn parameters(generics: &Generics, types: bool) -> Vec<Binding> {
     params.map(|p| Binding::named(&p.name, p.span)).collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Wanted {
+    Step,
+    Role,
+    Template,
+    Trait,
+    Type,
+    Local,
+    Call,
+    Value,
+    Constant,
+}
+
 type Source = Protocol<Stmt, Type, Expr>;
 type Item = SetupItem<Stmt, Type, Expr>;
 
@@ -148,8 +161,9 @@ pub(crate) struct Table {
     uses: Vec<(Site, Site)>,
     declared: Vec<(Site, NameKind, Span)>,
     visible: Vec<(Site, Span)>,
-    /// The structures whose fields the code at a place selects.
-    selected: Vec<(Site, Span)>,
+    code: Vec<Span>,
+    wanted: Vec<(Site, Wanted, Box<str>)>,
+    selected: Vec<(Site, Span, Box<str>)>,
     /// The type of each local that the checker declares, with the name of the local.
     types: Vec<(Site, String, String)>,
     values: Vec<(Site, String)>,
@@ -172,8 +186,13 @@ impl Table {
         self.values.push((constant, value));
     }
 
-    pub fn select(&mut self, at: Site, structure: Span) {
-        self.selected.push((at, structure));
+    pub fn select(&mut self, at: Site, field: &str, structure: Span) {
+        self.selected.push((at, structure, field.into()));
+    }
+
+    pub(super) fn show_helpers(&mut self, helpers: &[(Span, Span)]) {
+        let helpers = helpers.iter();
+        (self.visible).extend(helpers.map(|(name, code)| (Site::name(*name), *code)));
     }
 
     /// The names that a module declares outside the bodies of its functions and roles. No file has
@@ -235,17 +254,7 @@ impl Table {
 
     fn declare_symbols(&mut self, symbols: &[Symbol]) {
         for symbol in symbols {
-            let kind = match symbol.kind {
-                SymbolKind::Function => Some(NameKind::Function),
-                SymbolKind::Type => Some(NameKind::Type),
-                SymbolKind::Constant => Some(NameKind::Constant),
-                SymbolKind::Trait => Some(NameKind::Trait),
-                SymbolKind::Protocol => Some(NameKind::Protocol),
-                SymbolKind::Role => Some(NameKind::Role),
-                SymbolKind::Step => Some(NameKind::Step),
-                SymbolKind::Impl | SymbolKind::Test | SymbolKind::Property => None,
-            };
-            if let Some(kind) = kind {
+            if let Some(kind) = symbol.kind.name() {
                 self.declare(Site::name(symbol.span), kind, symbol.extent);
             }
             self.declare_symbols(&symbol.children);
@@ -273,12 +282,27 @@ impl Table {
         }
     }
 
-    fn show(&mut self, bindings: &[Binding], extent: Span) {
+    pub(super) fn show(&mut self, bindings: &[Binding], extent: Span) {
         let visible = bindings.iter().filter_map(|binding| {
             let start = binding.from.max(extent.start);
             Some((binding.site?, Span::new(start, extent.end.max(start))))
         });
         self.visible.extend(visible);
+    }
+}
+
+impl SymbolKind {
+    pub(super) fn name(self) -> Option<NameKind> {
+        match self {
+            Self::Function => Some(NameKind::Function),
+            Self::Type => Some(NameKind::Type),
+            Self::Constant => Some(NameKind::Constant),
+            Self::Trait => Some(NameKind::Trait),
+            Self::Protocol => Some(NameKind::Protocol),
+            Self::Role => Some(NameKind::Role),
+            Self::Step => Some(NameKind::Step),
+            Self::Impl | Self::Test | Self::Property => None,
+        }
     }
 }
 
@@ -316,6 +340,15 @@ pub(super) fn let_binding(name: &str, value: &Expr, stmt: Span, scope: &Scope) -
 }
 
 impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
+    pub(super) fn wants(&mut self, name: &str, at: Span, scope: &Scope, wanted: Wanted) {
+        if !scope.embedded {
+            let first = name.split(['.', ':']).next().unwrap_or(name);
+            self.names
+                .wanted
+                .push((Site::name(at), wanted, first.into()));
+        }
+    }
+
     /// Records that the path `name` in the construct `at` names `item`.
     pub(super) fn uses_item(&mut self, name: &str, at: Span, scope: &Scope, item: Span) {
         let import = name.split_once("::").and_then(|(a, _)| scope.import(a));
@@ -409,6 +442,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         };
         let party = scope.roles.iter().position(|role| role == name);
         if let Some(party) = party.and_then(|id| scope.parties.get(id)) {
+            self.wants(name, *span, scope, Wanted::Value);
             self.uses_name(Site::name(*span), scope, Some(Site::name(party.span)));
             self.uses_name(Site::last(at), scope, party.values.get(value).copied());
         }
@@ -477,6 +511,9 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
     }
 
     fn uses_role(&mut self, role: RoleRef, scope: &Scope) {
+        if let Some(name) = scope.roles.get(role.id) {
+            self.wants(name, role.span, scope, Wanted::Role);
+        }
         let declared = scope.parties.get(role.id);
         let declared = declared.map(|party| Site::name(party.span));
         self.uses_name(Site::name(role.span), scope, declared);
@@ -624,6 +661,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
             }
         }
         for step in steps {
+            self.wants(&step.text, step.span, scope, Wanted::Step);
             let declared = protocol.steps.iter().find(|known| known.name == step.text);
             let declared = declared.map(|known| Site::name(known.span));
             self.uses_name(Site::name(step.span), scope, declared);
@@ -635,6 +673,32 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         if !scope.embedded {
             self.names.show(&scope.locals[first..], extent);
         }
+    }
+
+    pub(super) fn show_code(&mut self, scope: &Scope, extent: Span) {
+        if !scope.embedded {
+            self.show_lines(scope, extent);
+            self.names.show(&scope.locals, extent);
+            self.names.code.push(extent);
+        }
+    }
+
+    pub(super) fn show_lines(&mut self, scope: &Scope, extent: Span) {
+        if scope.embedded {
+            return;
+        }
+        let generators = match &scope.group {
+            Some(Group::Declared { generators, .. }) => Some(generators.values()),
+            Some(Group::Failed) | None => None,
+        };
+        let generators = generators.into_iter().flatten().map(|(_, at)| *at);
+        let hash = scope.hash.iter().map(|(_, at)| *at);
+        let primitives = scope.primitives.iter().map(|((_, at), _)| *at);
+        let roles = scope.parties.iter().filter(|_| scope.global);
+        let roles = roles.map(|party| party.span);
+        let lines = generators.chain(hash).chain(primitives).chain(roles);
+        let lines = lines.map(|at| (Site::name(at), extent));
+        self.names.visible.extend(lines);
     }
 }
 
@@ -654,10 +718,10 @@ pub struct ResolvedNames {
     pub declarations: BTreeMap<usize, Declaration>,
     /// Each use with the start of its declaration, in the order of the text.
     pub uses: BTreeMap<usize, (Span, usize)>,
-    /// Where a declaration can be read by its name alone.
-    pub visible: Vec<(usize, Span)>,
-    /// Each selected field, whether it exists or not, with the declaration of the structure.
-    pub selected: BTreeMap<usize, (Span, usize)>,
+    pub(super) visible: Vec<(Span, Span)>,
+    pub(super) code: Vec<Span>,
+    pub(super) wanted: BTreeMap<usize, Wanted>,
+    pub(super) selected: BTreeMap<usize, usize>,
     /// The type of each local, or `None` if it has another each time the code is checked.
     pub(super) types: BTreeMap<usize, Option<String>>,
     pub(super) values: BTreeMap<usize, String>,
@@ -782,7 +846,10 @@ impl Table {
     /// has for the fields that it reads, is written nowhere and is left out.
     pub fn resolved(&self, sources: &SourceMap) -> ResolvedNames {
         let texts = Texts::new(sources);
-        let mut names = ResolvedNames::default();
+        let mut names = ResolvedNames {
+            code: self.code.clone(),
+            ..ResolvedNames::default()
+        };
         for &(site, kind, extent) in &self.declared {
             if let Some((_, span)) = texts.find(site) {
                 let declaration = Declaration { span, kind, extent };
@@ -801,12 +868,23 @@ impl Table {
         }
         for &(site, extent) in &self.visible {
             if let Some((_, span)) = texts.find(site) {
-                names.visible.push((span.start, extent));
+                names.visible.push((span, extent));
             }
         }
-        for &(at, structure) in self.selected.iter().filter(|(at, _)| is_written(*at)) {
-            if let Some((_, span)) = texts.find(at) {
-                names.selected.insert(span.start, (span, structure.start));
+        for (at, structure, field) in &self.selected {
+            if is_written(*at)
+                && let Some((found, span)) = texts.find(*at)
+                && *found == **field
+            {
+                names.selected.insert(span.start, structure.start);
+            }
+        }
+        for (at, wanted, name) in &self.wanted {
+            if let Some((found, span)) = texts.find(*at)
+                && *found == **name
+            {
+                let known = names.wanted.entry(span.start).or_insert(*wanted);
+                *known = (*known).max(*wanted);
             }
         }
         for (local, name, ty) in &self.types {

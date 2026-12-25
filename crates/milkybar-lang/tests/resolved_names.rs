@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,7 @@ use milkybar_lang::module::std_file;
 use milkybar_lang::preview::{
     self, Loaded, NameKind, ParsedFile, ResolvedNames, Symbol, TokenRole,
 };
-use milkybar_source::scan::{TokenKind, scan};
+use milkybar_source::scan::{Token, TokenKind, scan};
 
 /// The names that no source declares.
 const GIVEN: &str = "
@@ -431,4 +431,108 @@ fn a_declaration_is_shown_as_it_is_written() {
             "j: u64",
         ]
     );
+}
+
+fn offered(loaded: &Loaded, names: &ResolvedNames, at: usize) -> BTreeMap<String, usize> {
+    let file = ParsedFile::at(&loaded.sources, at).unwrap();
+    let offered = file.offered(names, &loaded.modules, at);
+    let offered = offered.iter().map(|o| (o.name.to_string(), o.start));
+    offered.collect()
+}
+
+fn is_left_out(tokens: &[Token], at: usize, kind: Option<NameKind>, after_import: bool) -> bool {
+    let goes_back = |token: &&Token| matches!(token.kind, TokenKind::Ident(_) | TokenKind::Comma);
+    let listed = tokens[..at].iter().rev().skip_while(goes_back);
+    let mut before = listed.take(2).map(|token| &token.kind);
+    let in_agreement = before.next() == Some(&TokenKind::LBrace)
+        && before.next() == Some(&TokenKind::Ident("on".into()));
+    match &tokens[at - 1].kind {
+        TokenKind::ColonColon => !after_import,
+        TokenKind::Dot => kind != Some(NameKind::Field),
+        before => match kind {
+            Some(NameKind::Field) => tokens[at + 1].kind == TokenKind::Colon,
+            Some(NameKind::Member) => matches!(before, TokenKind::Lt | TokenKind::Comma),
+            _ => in_agreement,
+        },
+    }
+}
+
+#[test]
+fn every_name_is_offered_where_it_is_used() {
+    let mut seen = 0;
+    for root in roots() {
+        let loaded = load(&root, &HashMap::new());
+        let names = loaded.names();
+        let files = loaded.sources.files();
+        for (base, path, text) in files.filter(|(_, path, _)| !path.starts_with("std/")) {
+            let Some(file) = ParsedFile::at(&loaded.sources, base) else {
+                continue;
+            };
+            let kind = |at| names.declarations.get(&at).map(|d| d.kind);
+            let tokens = scan(text).unwrap();
+            for (at, token) in tokens.iter().enumerate() {
+                let start = base + token.span.start;
+                let Some((span, declared)) = names.uses.get(&start) else {
+                    continue;
+                };
+                let line = text[..token.span.start].matches('\n').count() + 1;
+                let used = format!(
+                    "{} in {path}:{line}",
+                    &text[token.span.start..token.span.end]
+                );
+                let offered = file.offered(&names, &loaded.modules, span.end);
+                let head = at.checked_sub(2).map(|head| base + tokens[head].span.start);
+                let head = head.and_then(|head| names.uses.get(&head));
+                let after_import = head.is_some_and(|(_, of)| kind(*of) == Some(NameKind::Import));
+                let (file_start, declared_in, of) = loaded.sources.file(*declared);
+                let is_peer = of[..declared - file_start].ends_with("peer ")
+                    && tokens[at + 1].kind == TokenKind::Assign;
+                if kind(start).is_some()
+                    || is_peer
+                    || is_left_out(&tokens, at, kind(*declared), after_import)
+                {
+                    assert_eq!(offered, [], "{used}");
+                    continue;
+                }
+                let is_given = declared_in.starts_with("std/");
+                seen += 1;
+                let is_offered = offered.iter().any(|offered| offered.start == *declared);
+                assert!(is_offered || is_given, "{used}: {offered:?}");
+            }
+        }
+    }
+    assert!(seen > 80_000, "{seen}");
+}
+
+#[test]
+fn an_offered_name_resolves_to_its_declaration() {
+    let mut wrong = Vec::new();
+    for text in [PROGRAM, PROTOCOL, SHOWN] {
+        let loaded = program(text);
+        let names = loaded.names();
+        for token in scan(text).unwrap() {
+            let (start, end) = (token.span.start, token.span.end);
+            if !matches!(token.kind, TokenKind::Ident(_)) {
+                continue;
+            }
+            for (name, declared) in offered(&loaded, &names, start) {
+                let mut forms = ["", "()", "::x", ".x", ".x()", " {}"].into_iter();
+                let resolves = forms.any(|rest| {
+                    let changed = format!("{}{name}{rest}{}", &text[..start], &text[end..]);
+                    let moved = if declared > start {
+                        declared + changed.len() - text.len()
+                    } else {
+                        declared
+                    };
+                    let names = program(&changed).names();
+                    names.uses.get(&start).is_some_and(|(_, at)| *at == moved)
+                });
+                if !resolves {
+                    let line = text[..start].matches('\n').count() + 1;
+                    wrong.push(format!("{name} for {} in line {line}", &text[start..end]));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

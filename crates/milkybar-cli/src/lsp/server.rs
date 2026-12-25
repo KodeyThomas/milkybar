@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use milkybar_lang::preview::{self, Symbol, SymbolKind, Unformatted};
+use milkybar_lang::preview::{self, NameKind, Symbol, SymbolKind, Unformatted};
 use milkybar_lang::{Span, module};
 use milkybar_source::{Diagnostic, FileSpan};
 
@@ -149,6 +149,7 @@ struct Server<W> {
     nested_symbols: bool,
     /// The first format that the client reads in a hover, if it shows any.
     hover: Option<&'static str>,
+    completes: bool,
     documents: BTreeMap<String, Document>,
     roots: BTreeMap<String, Root>,
     /// The project files of the workspace folders, whether they exist or not.
@@ -172,6 +173,7 @@ pub fn serve(input: impl Read, output: impl Write) -> i32 {
         encoding: Encoding::Utf16,
         nested_symbols: false,
         hover: None,
+        completes: false,
         documents: BTreeMap::new(),
         roots: BTreeMap::new(),
         projects: Vec::new(),
@@ -273,6 +275,7 @@ impl<W: Write> Server<W> {
             "textDocument/definition" => Self::definition,
             "textDocument/references" => Self::references,
             "textDocument/hover" if self.hover.is_some() => Self::hover,
+            "textDocument/completion" if self.completes => Self::completion,
             _ => {
                 let message = format!("unknown request `{method}`");
                 return Ok(Err(Failure::new(METHOD_NOT_FOUND, message)));
@@ -311,12 +314,13 @@ impl<W: Write> Server<W> {
             };
             formats.filter_map(known).next().unwrap_or(PLAIN)
         });
+        self.completes = capability(&["textDocument", "completion"]).is_some();
         let synchronization = Json::obj([
             ("openClose", Json::Bool(true)),
             ("change", 1.into()),
             ("save", Json::Bool(true)),
         ]);
-        let capabilities = Json::obj([
+        let capabilities = [
             ("positionEncoding", self.encoding.name().into()),
             ("textDocumentSync", synchronization),
             ("documentSymbolProvider", Json::Bool(true)),
@@ -324,7 +328,13 @@ impl<W: Write> Server<W> {
             ("referencesProvider", Json::Bool(true)),
             ("documentFormattingProvider", Json::Bool(true)),
             ("hoverProvider", Json::Bool(self.hover.is_some())),
-        ]);
+        ];
+        let completion = self.completes.then(|| {
+            let characters = [".", ":"].map(Json::from).into_iter().collect();
+            let options = Json::obj([("triggerCharacters", characters)]);
+            ("completionProvider", options)
+        });
+        let capabilities = Json::obj(capabilities.into_iter().chain(completion));
         let server = Json::obj([
             ("name", "milkybar".into()),
             ("version", env!("CARGO_PKG_VERSION").into()),
@@ -663,6 +673,20 @@ impl<W: Write> Server<W> {
         Ok(shown.unwrap_or(Json::Null))
     }
 
+    fn completion(&self, params: &Json) -> Result<Json, String> {
+        let offered = self.name(params, Root::offered)?;
+        let offered = offered.map_or_else(Vec::new, |(_, offered)| offered);
+        let is_empty = offered.is_empty();
+        let items = offered.into_iter().map(|(name, kind)| {
+            let kind = completion_kind(kind).into();
+            Json::obj([("label", name.into()), ("kind", kind)])
+        });
+        Ok(Json::obj([
+            ("isIncomplete", Json::Bool(is_empty)),
+            ("items", items.collect()),
+        ]))
+    }
+
     fn span_location(&self, root: &Root, span: Span) -> Option<Json> {
         let (path, range) = root.range_of(span, self.encoding)?;
         Some(location(self.uri(path), range))
@@ -739,6 +763,19 @@ fn symbol_kind(kind: SymbolKind) -> u64 {
         SymbolKind::Constant => 14,
         SymbolKind::Type | SymbolKind::Impl => 23,
         SymbolKind::Step => 24,
+    }
+}
+
+fn completion_kind(kind: NameKind) -> u64 {
+    match kind {
+        NameKind::Function => 3,
+        NameKind::Field | NameKind::Variant | NameKind::Member => 5,
+        NameKind::Local | NameKind::Parameter => 6,
+        NameKind::Type | NameKind::TypeParameter | NameKind::Role => 7,
+        NameKind::Trait => 8,
+        NameKind::Import | NameKind::Protocol => 9,
+        NameKind::Constant | NameKind::Line => 12,
+        NameKind::Step => 18,
     }
 }
 

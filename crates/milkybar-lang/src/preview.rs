@@ -9,6 +9,7 @@ pub mod helper;
 mod layout;
 mod library;
 mod lint;
+mod offered;
 mod outline;
 mod parse;
 mod primitive;
@@ -52,6 +53,7 @@ pub use hash::{
     HashLine, Suite, encodes_operand, expand, hashing_functions, refuse_operand_of_another_group,
 };
 pub use layout::{Unformatted, format};
+pub use offered::Offered;
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub(crate) use primitive::{Linked, linked as linked_primitive, text};
 pub use primitive::{
@@ -66,6 +68,7 @@ pub use psk::Psk;
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 pub use traits::{DECODED, ENCODED};
+use uses::Wanted;
 use uses::{Binding, Party, let_binding};
 pub use uses::{Declaration as NameDeclaration, NameKind, ResolvedNames};
 pub(crate) use uses::{Site, Table};
@@ -661,6 +664,9 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             is_function,
         );
         self.errors.extend(expanded.errors);
+        if !embedded {
+            self.names.show_helpers(&expanded.visible);
+        }
         parsed.funcs.extend(expanded.funcs);
         parsed.structs.extend(expanded.structs);
         self.hashes |= parsed.hashes;
@@ -914,7 +920,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 self.link_type(&mut p.ty, p.span, scope, false);
             }
             self.bind_params(&property.params, scope);
-            self.show(scope, 0, property.body.span);
+            self.show_code(scope, property.body.span);
             self.link_block(&mut property.body, scope, caller.as_ref(), &mut Vec::new());
             scope.locals.clear();
             property.name = self.ir_name(&path, &property.name);
@@ -922,6 +928,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         }
         for mut test in parsed.tests {
             let caller = is_root.then(|| Caller::Test(test.name.clone()));
+            self.show_code(scope, test.body.span);
             self.link_block(&mut test.body, scope, caller.as_ref(), &mut Vec::new());
             self.program.tests.push(test);
         }
@@ -940,6 +947,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             for psk in &mut protocol.psks {
                 let (name, at) = &psk.name;
                 self.keep_generator(name, *at, scope);
+                self.show_lines(scope, psk.extent);
                 self.link_type(&mut psk.ty, psk.ty_span, scope, false);
                 for holder in &psk.holders {
                     bindings[holder.id].push(Binding::named(name, *at));
@@ -947,7 +955,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             }
             for (role, item) in protocol.setup.iter_mut().flatten() {
                 std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                self.show(scope, 0, item.extent());
+                self.show_code(scope, item.extent());
                 self.link_role_item(item, *role, scope, caller.as_ref());
                 std::mem::swap(&mut scope.locals, &mut bindings[*role]);
             }
@@ -979,7 +987,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                             (block.body).extend(draws.map(|(_, draw)| Local::Declare(draw)));
                             block.body.push(local);
                         }
-                        self.show(scope, 0, block.extent);
+                        self.show_code(scope, block.extent);
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
                     }
                     Action::Send(send) => {
@@ -992,6 +1000,10 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                                 )
                                 .with_help("every role knows the generators of the protocol"),
                             );
+                        }
+                        self.wants(&send.name, send.span, scope, Wanted::Local);
+                        if !scope.embedded {
+                            self.names.show(&bindings[send.from.id], send.span);
                         }
                         let received = &scope.parties[send.to.id].values;
                         bindings[send.to.id].push(match received.get(&send.name) {
@@ -1012,7 +1024,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 } else {
                     scope.locals.clear();
                 }
-                self.show(scope, 0, verify.extent);
+                self.show_code(scope, verify.extent);
                 let role = verify.role.map_or(0, |role| role.id);
                 for stmt in &mut verify.asserts {
                     self.link_computation(stmt, role, scope, caller.as_ref());
@@ -1022,6 +1034,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             scope.locals.clear();
             for goal in &mut protocol.goals {
                 if let Claim::Never(stmt) = &mut goal.claim {
+                    self.show_code(scope, stmt.span());
                     self.link_computation(stmt, 0, scope, caller.as_ref());
                 }
             }
@@ -1133,7 +1146,10 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
         self.link_type(&mut f.ret, f.span, scope, exported);
         let mut ops = Vec::new();
         self.bind_params(&f.params, scope);
-        self.show(scope, 0, f.span.merge(f.body.span));
+        let clauses = f.contract.requires.iter().chain(&f.contract.ensures);
+        let starts = clauses.map(|clause| clause.span.start);
+        let start = starts.min().unwrap_or(f.body.span.start);
+        self.show_code(scope, Span::new(start, f.body.span.end));
         self.link_contract(f, scope, &caller);
         self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
         scope.leave();
@@ -1396,6 +1412,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, message, *span));
             return;
         };
+        self.wants(name, *span, scope, Wanted::Role);
         let declared = scope.parties.get(id).map(|party| Site::name(party.span));
         self.uses_name(Site::name(*span), scope, declared);
         *role = Expr::Int {
@@ -1427,6 +1444,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
     ) {
         match place {
             Place::Local { name, span } => {
+                self.wants(name, *span, scope, Wanted::Local);
                 let declared = scope.local(name).and_then(|local| local.site);
                 self.uses_name(Site::name(*span), scope, declared);
             }
@@ -1578,6 +1596,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 args,
                 span,
             } if self.is_distinct(name, scope) => {
+                self.wants(name, *span, scope, Wanted::Call);
                 for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
@@ -1636,6 +1655,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 args,
                 span,
             } => {
+                self.wants(name, *span, scope, Wanted::Call);
                 self.uses_import(name, *span, scope);
                 let library = self.library_function(name, scope);
                 let item = match self.lookup(name, scope, |n| &n.functions) {
@@ -1800,7 +1820,12 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             } if constant::is_size_function(name, type_args, args) => {
                 self.link_constant(&mut args[0], scope);
             }
-            _ => self.link_expr(e, scope, None, &mut Vec::new()),
+            _ => {
+                if let Expr::Local { name, span } = e {
+                    self.wants(name, *span, scope, Wanted::Constant);
+                }
+                self.link_expr(e, scope, None, &mut Vec::new());
+            }
         }
     }
 
@@ -1842,6 +1867,7 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
             (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, reason, at));
             return;
         }
+        self.wants(name, at, scope, Wanted::Value);
         if let Some(local) = scope.local(name).or_else(|| scope.type_param(name)) {
             self.uses_name(Site::name(at), scope, local.site);
             return;
@@ -2058,6 +2084,9 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
 
     /// Links the name of a type, which starts at `written` if a source has it.
     fn link_name(&mut self, name: &mut String, at: Span, written: Option<Span>, scope: &Scope) {
+        if let Some(written) = written {
+            self.wants(name, written, scope, Wanted::Type);
+        }
         if self.link_declared_type(name, at, written, scope) {
             return;
         }

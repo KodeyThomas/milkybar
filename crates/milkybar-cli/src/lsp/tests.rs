@@ -1307,3 +1307,171 @@ fn d8_10_only_a_client_that_shows_hovers_is_offered_them() {
     let refused = session.0[session.index(1)].get("error").unwrap();
     assert_eq!(refused.get("code").unwrap().to_string(), "-32601");
 }
+
+const COMPLETION: &str = "textDocument/completion";
+
+fn completed(session: &Session, id: u64) -> Vec<(&str, u64)> {
+    let list = session.answer(id);
+    let items = list.get("items").unwrap().arr().unwrap();
+    let is_incomplete = Json::Bool(items.is_empty());
+    assert_eq!(list.get("isIncomplete"), Ok(&is_incomplete));
+    let items = items.iter();
+    items
+        .map(|item| {
+            (
+                text_of(item, "label"),
+                item.get("kind").unwrap().num().unwrap(),
+            )
+        })
+        .collect()
+}
+
+const OFFERING: &str = "pub const LIMIT: u8 = 2;
+const HIDDEN: u8 = 3;
+pub struct Pair { left: u8, right: u8 }
+pub fn first(p: Pair) -> u8 { return p.left ^ HIDDEN; }
+";
+
+const COMPLETED: &str = "import \"offering.mb\" as offering;
+const WIDTH: usize = 2;
+struct Own { half: u8, rest: u8 }
+fn inner(own: Own, items: [u8; WIDTH]) -> u8 {
+    for i in 0..WIDTH { let ended = items[i]; }
+    let first = items[0]; // no words
+    let last = offering::L ^ f;
+    return last;
+}
+fn pair(p: offering::P) -> u8 { return 1; }
+test \"\u{1d11e}\" { let seen = i;  let later = 1u8; assert later == 1; }
+";
+
+#[test]
+fn d8_11_completion_offers_the_names_in_scope() {
+    let (uri, library) = ("file:///d8/completed.mb", "file:///d8/offering.mb");
+    let items = [
+        ("Own", 7),
+        ("WIDTH", 12),
+        ("inner", 3),
+        ("offering", 9),
+        ("pair", 3),
+    ];
+    let with = |more: &[(&'static str, u64)]| {
+        let mut offered: Vec<_> = items.iter().chain(more).copied().collect();
+        offered.sort_unstable();
+        offered
+    };
+    let asked = [
+        ("^ ", "f", with(&[("first", 6), ("items", 6), ("own", 6)])),
+        (
+            "offering::",
+            "L",
+            vec![("LIMIT", 12), ("Pair", 7), ("first", 3)],
+        ),
+        ("p: offering::", "P", vec![("Pair", 7)]),
+        ("let seen = ", "i", with(&[])),
+        ("seen = i;", " ", with(&[("seen", 6)])),
+        ("let ", "last", vec![]),
+        ("// no ", "words", vec![]),
+        ("fn ", "pair", vec![]),
+        ("{ ", "half", vec![]),
+        ("", "return", vec![]),
+    ];
+    for encoding in [Utf8, Utf16] {
+        let requests = asked.iter().zip(1..).map(|((before, name, _), id)| {
+            let (line, start) = position(COMPLETED, &format!("{before}{name}"), encoding);
+            at(id, COMPLETION, uri, (line, start + before.len() as u64 + 1))
+        });
+        let opened = [open(library, OFFERING), open(uri, COMPLETED)];
+        let session = session_from(
+            announcing(encoding, r#"{"completion":{}}"#),
+            opened.into_iter().chain(requests),
+        );
+        let capabilities = session.answer(0).get("capabilities").unwrap();
+        let provider = capabilities.get("completionProvider").unwrap();
+        let characters = provider.get("triggerCharacters").unwrap();
+        assert_eq!(characters, &Json::Arr(vec![".".into(), ":".into()]));
+        for ((before, name, offered), id) in asked.iter().zip(1..) {
+            assert_eq!(&completed(&session, id), offered, "{before}{name}");
+        }
+    }
+}
+
+#[test]
+fn d8_11_a_value_offers_its_fields_and_only_of_the_text_on_screen() {
+    let uri = "file:///d8/fields.mb";
+    let text = "struct Own { half: u8, rest: u8 }
+struct Sealed { own: Own }
+fn f(sealed: Sealed, x: u8) -> u8 { return sealed.own.h ^ x.h; }
+";
+    let unfinished = &text.replace("own.h ", "own. ");
+    let renamed = &text.replace("rest", "later");
+    for encoding in [Utf8, Utf16] {
+        let ask = |id, before: &str| {
+            let (line, start) = position(text, before, encoding);
+            at(id, COMPLETION, uri, (line, start + before.len() as u64))
+        };
+        let session = session_from(
+            announcing(encoding, r#"{"completion":{}}"#),
+            [
+                open(uri, text),
+                ask(1, "sealed.own.h"),
+                ask(2, "sealed.o"),
+                ask(3, "x.h"),
+                change(uri, 2, unfinished),
+                ask(4, "sealed.own."),
+                ask(5, "return "),
+                change(uri, 3, renamed),
+                ask(6, "sealed.own.h"),
+            ],
+        );
+        assert_eq!(completed(&session, 1), [("half", 5), ("rest", 5)]);
+        assert_eq!(completed(&session, 2), [("own", 5)]);
+        assert_eq!(completed(&session, 3), []);
+        assert_eq!(completed(&session, 4), []);
+        assert_eq!(completed(&session, 5), []);
+        assert_eq!(completed(&session, 6), [("half", 5), ("later", 5)]);
+    }
+}
+
+#[test]
+fn d8_11_a_role_offers_what_it_knows_at_a_step() {
+    let uri = "file:///d8/exchange.mb";
+    let asked = [
+        ("Alice { let A = ", "a", vec![("B", 6), ("G", 12), ("a", 6)]),
+        ("Alice -> Bob: ", "A", vec![("A", 6), ("B", 6), ("a", 6)]),
+        ("Alice -> ", "Bob", vec![("Bob", 7)]),
+        (
+            "after step ",
+            "exchange",
+            vec![("derive", 18), ("exchange", 18)],
+        ),
+        (
+            "assert ",
+            "Alice",
+            vec![("Alice", 7), ("Bob", 7), ("G", 12)],
+        ),
+        ("assert Alice.", "k", vec![]),
+    ];
+    for encoding in [Utf8, Utf16] {
+        let requests = asked.iter().zip(1..).map(|((before, name, _), id)| {
+            let (line, start) = position(EXCHANGE, &format!("{before}{name}"), encoding);
+            at(id, COMPLETION, uri, (line, start + before.len() as u64))
+        });
+        let session = session_from(
+            announcing(encoding, r#"{"completion":{}}"#),
+            [open(uri, EXCHANGE)].into_iter().chain(requests),
+        );
+        for ((before, name, offered), id) in asked.iter().zip(1..) {
+            assert_eq!(&completed(&session, id), offered, "{before}{name}");
+        }
+    }
+}
+
+#[test]
+fn d8_11_only_a_client_that_completes_is_offered_names() {
+    let session = session(Utf8, [at(1, COMPLETION, "file:///d8/none.mb", (0, 0))]);
+    let capabilities = session.answer(0).get("capabilities").unwrap();
+    assert!(capabilities.get("completionProvider").is_err());
+    let refused = session.0[session.index(1)].get("error").unwrap();
+    assert_eq!(refused.get("code").unwrap().to_string(), "-32601");
+}

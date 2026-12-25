@@ -1,6 +1,6 @@
 use super::{
-    Binding, Caller, Handler, Loader, Lookup, Members, NameKind, RoleRef, Scope, SetupItem,
-    Trigger, private,
+    Binding, Caller, Handler, Loader, Lookup, Members, NameKind, RoleRef, Scope, SetupItem, Site,
+    Trigger, Wanted, private,
 };
 use crate::ast::{Expr, Generics, Stmt, Type};
 use crate::codes;
@@ -87,7 +87,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         }
         self.uses_of_template(&template, scope);
         for item in &mut template.items {
-            self.show(scope, 0, item.extent());
+            self.show_code(scope, item.extent());
             self.link_role_item(item, 0, scope, None);
         }
         let bound = scope.locals.clone();
@@ -175,17 +175,19 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
         {
             self.link_members(members, scope);
             self.link_type(ty, *ty_span, scope, false);
-            let binding = Binding::named(name, *name_span);
+            let body = handler.span.end;
+            let binding = Binding::new(name, Site::name(*name_span), body);
             self.bind(scope, binding, NameKind::Parameter, *name_span);
             if let Some((name, at)) = sender {
                 self.keep_value(name, *at, scope);
-                self.bind(scope, Binding::named(name, *at), NameKind::Parameter, *at);
+                let binding = Binding::new(name, Site::name(*at), body);
+                self.bind(scope, binding, NameKind::Parameter, *at);
             }
         }
         for stmt in &mut handler.body {
             self.link_computation(stmt, handler.role, scope, caller);
         }
-        self.show(scope, 0, handler.extent);
+        self.show_code(scope, handler.extent);
         scope.in_handler = false;
     }
 
@@ -202,6 +204,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
             self.link_members(&mut binding.members, scope);
         }
         let (name, at) = (&mut instance.template, instance.template_span);
+        self.wants(name, at, scope, Wanted::Template);
         self.uses_import(name, at, scope);
         let found = self.lookup(name, scope, |names| &names.templates);
         let Lookup::Found(id) = found else {

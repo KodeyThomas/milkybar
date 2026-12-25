@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::{
     Binding, CallEdge, Curve, Function, FunctionId, Item, ItemKind, Loader, Lookup, Names, Scope,
-    parse,
+    Wanted, parse,
 };
 use crate::ast::{
     Bound, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemRule, ModuleScope, ParamKind,
@@ -128,6 +128,7 @@ impl<R: FnMut(&str) -> super::ModuleText> Loader<R> {
     }
 
     fn link_trait_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        self.wants(name, at, scope, Wanted::Trait);
         self.uses_import(name, at, scope);
         if let Some(id) = self.find(name, scope, |n| &n.traits, "unknown trait", at) {
             self.link_item(name, id, |l| &l.traits, at, Some(at), scope);

@@ -1312,6 +1312,7 @@ An editor that adds an argument of its own, such as `--stdio`, has to be told no
 | `textDocument/definition` | the declaration of a name, or nothing if it is in `std/`, which has no file |
 | `textDocument/references` | the uses of a name in the roots that are checked |
 | `textDocument/hover` | the declaration of the name, as its source writes it |
+| `textDocument/completion` | the names in scope at the position, the public items of a module after its alias, or the fields of a value after `.` |
 | `textDocument/formatting` | one edit that gives the open document the layout of [`fmt`](#milkybar-fmt), or none if the layout is the same or the document does not parse |
 
 - The roots are the targets of the [project file](#project-files) `milkybar.json` in each
@@ -1335,8 +1336,13 @@ An editor that adds an argument of its own, such as `--stdio`, has to be told no
   sender declared. `x` in `x + y` has no definition if the operator calls a function of an `impl`.
 - A hover shows the signature of a function, without its body, and the type of a local. If the
   source writes no type for the local, it is the one that `check` finds, without a label. A hover
-  never shows what a local is set to, and adds the value of a constant that is computed. Only an
-  editor that announces hovers is offered them.
+  never shows what a local is set to, and adds the value of a constant that is computed.
+- Completion offers what can stand at the position: types where a type stands, functions where
+  one is called, roles after `corrupt`. It offers no word of the language, such as `u8` or
+  `Option`, and nothing for a label, for the items of a type or for a value after the name of a
+  role. It needs a text that parses, so `rules::` alone offers nothing, and `rules::a` in a
+  whole statement does. An empty list is marked incomplete, and the editor then asks again.
+- Only an editor that announces hovers or completion is offered them.
 - A document that does not parse has no symbols, no names and no formatting edit. A name that does
   not resolve hides no other, except the fields and the items of types in that root. A type error
   hides only what depends on that type.

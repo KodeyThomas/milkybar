@@ -12,12 +12,12 @@ const SHOWN: usize = 80;
 
 /// A file of a program that parses.
 pub struct ParsedFile<'s> {
-    sources: &'s SourceMap,
-    base: usize,
-    path: &'s str,
-    text: &'s str,
-    tokens: Vec<Token<'s>>,
-    roles: Vec<TokenRole>,
+    pub(super) sources: &'s SourceMap,
+    pub(super) base: usize,
+    pub(super) path: &'s str,
+    pub(super) text: &'s str,
+    pub(super) tokens: Vec<Token<'s>>,
+    pub(super) roles: Vec<TokenRole>,
 }
 
 impl<'s> ParsedFile<'s> {
@@ -39,11 +39,7 @@ impl<'s> ParsedFile<'s> {
     /// checker found, and a computed constant gets its value in a comment.
     pub fn declaration(&self, names: &ResolvedNames, start: usize) -> Option<String> {
         let declaration = names.declarations.get(&start)?;
-        let at = start.checked_sub(self.base)?;
-        let name = (self
-            .tokens
-            .binary_search_by_key(&at, |token| token.span.start))
-        .ok()?;
+        let name = self.token(start)?;
         let last = declaration.extent.end.checked_sub(self.base)?;
         let extent = self.extent(declaration.kind, last, name);
         let written = &self.text[extent.clone()];
@@ -59,7 +55,14 @@ impl<'s> ParsedFile<'s> {
         })
     }
 
-    fn word(&self, at: usize) -> Option<&str> {
+    pub(super) fn token(&self, start: usize) -> Option<usize> {
+        let at = start.checked_sub(self.base)?;
+        let tokens = &self.tokens;
+        let found = tokens.binary_search_by_key(&at, |token| token.span.start);
+        found.ok()
+    }
+
+    pub(super) fn word(&self, at: usize) -> Option<&str> {
         self.tokens.get(at).and_then(word)
     }
 
@@ -181,6 +184,14 @@ impl<'s> ParsedFile<'s> {
         match value {
             Some(value) if parts.count() > 1 => format!("{written}\n// = {value}"),
             _ => written.to_string(),
+        }
+    }
+
+    pub(super) fn imported(&self, start: usize) -> Option<String> {
+        let alias = self.token(start)?;
+        match &self.tokens.get(alias.checked_sub(2)?)?.kind {
+            TokenKind::Str(module) => canonical(self.path, module).ok(),
+            _ => None,
         }
     }
 

@@ -199,6 +199,14 @@ impl Root {
         ParsedFile::at(self.sources(), start)?.declaration(&self.names, start)
     }
 
+    /// The names that can be written at `offset`, if there are any.
+    pub fn offered(&self, offset: usize) -> Option<Vec<(String, NameKind)>> {
+        let file = ParsedFile::at(self.sources(), offset)?;
+        let offered = file.offered(&self.names, &self.modules, offset);
+        let offered = offered.iter().map(|o| (o.name.to_string(), o.kind));
+        Some(offered.collect()).filter(|offered: &Vec<_>| !offered.is_empty())
+    }
+
     pub fn declared_at(&self, offset: usize) -> Option<usize> {
         let (start, declared) = self.names.declarations.range(..=offset).next_back()?;
         touches(declared.span, offset).then_some(*start)

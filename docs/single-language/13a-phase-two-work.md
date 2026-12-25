@@ -131,7 +131,7 @@ Call chains, build sites, the formatter, projects and the language server are [d
 |---|---|---|---|---|
 | **2I1** Undecided goals | Done in [#564](https://github.com/KodeyThomas/milkybar/pull/564): `check`, `build` and `run` name each goal that they leave unchecked and point to `scan` | [CLI reference](../../crates/milkybar-cli/README.md#programs), [goals.rs](../../crates/milkybar-cli/tests/unified/goals.rs) | None, it's done | — |
 | **2I2** Explain a failure | A secrecy error does not show where the secret came from, or where a nonce was first used. Done: `test --samples` reports a smaller input that fails at the same site. | Audit, [CLI reference](../../crates/milkybar-cli/README.md#programs), [property_domain.rs](../../crates/milkybar-lang/tests/property_domain.rs) | Relate those places. The sampling half is done. | — |
-| **2I3** Editing | No hover, completion or rename ([11c](11c-language-server.md#first-version)) | Source | Record every resolved use first. Then hover and completion, and rename last. | — |
+| **2I3** Editing | Done except for rename: definitions, references and hovers cover every declared name, and completion the names in scope ([11c](11c-language-server.md#first-version)) | [resolved_names.rs](../../crates/milkybar-lang/tests/resolved_names.rs), [lsp](../../crates/milkybar-cli/src/lsp/tests.rs) | Rename, last | — |
 
 **Accept when**
 

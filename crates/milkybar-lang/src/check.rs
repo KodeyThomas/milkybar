@@ -558,7 +558,7 @@ impl<'a, N: Size> Checker<'a, N> {
             return;
         };
         let at = Site::last(span);
-        names.select(at, def.span);
+        names.select(at, field, def.span);
         if let Some((_, _, declared)) = def.fields.iter().find(|(name, ..)| name == field) {
             names.uses(at, Site::name(*declared));
         }

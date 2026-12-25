@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::helper::{Helper, Owner};
 use super::parse;
 use crate::span::Span;
@@ -21,6 +23,7 @@ pub enum SymbolKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Symbol {
     pub kind: SymbolKind,
+    pub public: bool,
     pub name: String,
     pub span: Span,
     pub extent: Span,
@@ -33,6 +36,7 @@ impl Symbol {
     fn new(kind: SymbolKind, name: &str, span: Span, extent: Span) -> Self {
         Self {
             kind,
+            public: false,
             name: name.to_string(),
             span,
             extent,
@@ -53,16 +57,37 @@ impl ParsedModule {
         use SymbolKind as Kind;
 
         let mut names: Vec<(Kind, &str, Span)> = Vec::with_capacity(module.extents.len());
-        names.extend((module.fields.iter()).map(|f| (Kind::Type, f.name.as_str(), f.span)));
-        names.extend((module.aliases.iter()).map(|a| (Kind::Type, a.name.as_str(), a.span)));
-        names.extend((module.structs.iter()).map(|s| (Kind::Type, s.name.as_str(), s.span)));
-        names.extend((module.consts.iter()).map(|c| (Kind::Constant, c.name.as_str(), c.span)));
-        names.extend((module.funcs.iter()).map(|f| (Kind::Function, f.name.as_str(), f.span)));
-        names.extend((module.traits.iter()).map(|t| (Kind::Trait, t.name.as_str(), t.span)));
+        let mut public = HashSet::new();
+        let mut add = |kind, name, span: Span, is_public| {
+            names.push((kind, name, span));
+            if is_public {
+                public.insert(span.start);
+            }
+        };
+        for f in &module.fields {
+            add(Kind::Type, f.name.as_str(), f.span, f.public);
+        }
+        for a in &module.aliases {
+            add(Kind::Type, &a.name, a.span, a.public);
+        }
+        for s in &module.structs {
+            add(Kind::Type, &s.name, s.span, s.public);
+        }
+        for c in &module.consts {
+            add(Kind::Constant, &c.name, c.span, c.public);
+        }
+        for f in &module.funcs {
+            add(Kind::Function, &f.name, f.span, f.public);
+        }
+        for t in &module.traits {
+            add(Kind::Trait, &t.name, t.span, t.public);
+        }
+        for t in &module.templates {
+            add(Kind::Role, &t.name, t.span, t.public);
+        }
         names.extend((module.impls.iter()).map(|i| (Kind::Impl, i.header.as_str(), i.def.span)));
         names.extend((module.properties.iter()).map(|p| (Kind::Property, p.name.as_str(), p.span)));
         names.extend((module.tests.iter()).map(|t| (Kind::Test, t.name.as_str(), t.span)));
-        names.extend((module.templates.iter()).map(|t| (Kind::Role, t.name.as_str(), t.span)));
         names.extend((module.protocol.iter()).map(|p| (Kind::Protocol, p.name.as_str(), p.span)));
         names.sort_unstable_by_key(|(_, _, span)| span.start);
         let helpers = |owner: Owner| -> Vec<Symbol> {
@@ -79,6 +104,7 @@ impl ParsedModule {
         };
         let items = (names.into_iter().zip(&module.extents)).map(|((kind, name, span), extent)| {
             let mut item = Symbol::new(kind, name, span, *extent);
+            item.public = public.contains(&span.start);
             if let (Kind::Protocol, Some(protocol)) = (kind, &module.protocol) {
                 let roles = protocol.roles.iter();
                 let steps = protocol.steps.iter();

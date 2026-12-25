@@ -473,7 +473,7 @@ const COMMANDS: &[Command] = &[
         operands: (0, 0),
         flags: &[],
         shared: &[],
-        notes: "Speak the Language Server Protocol 3.17 on standard input and output. The editor starts\nthis command. For the text on screen it shows what `check` reports, and it finds\ndocument symbols, definitions and references of names, shows a declaration under the pointer,\nand formats a document as `fmt` does. It checks the open files and the\ntargets of `milkybar.json` in the folder that the editor opens. No test, property or session\nruns, no file is written, and no protocol verdict is given. Exits 0 after `shutdown` and\n`exit`, 1 without `shutdown`, and 2 if a message header is malformed.",
+        notes: "Speak the Language Server Protocol 3.17 on standard input and output. The editor starts\nthis command. For the text on screen it shows what `check` reports, and it finds\ndocument symbols, definitions and references of names, shows a declaration under the\npointer, completes names, and formats a document as `fmt` does. It checks the open files and\nthe targets of `milkybar.json` in the folder that the editor opens. No test, property or session\nruns, no file is written, and no protocol verdict is given. Exits 0 after `shutdown` and\n`exit`, 1 without `shutdown`, and 2 if a message header is malformed.",
     },
     Command {
         group: Group::VmTools,
