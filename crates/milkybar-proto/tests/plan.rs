@@ -3,6 +3,7 @@ mod common;
 use common::expected::{Expected, lines};
 use common::replay::{self, Root};
 use common::{APPROVAL, RULES, imported};
+use milkybar_core::ast::GoalKind;
 use milkybar_lang::ir::Stmt;
 use milkybar_lang::{codes, preview};
 use milkybar_proto::plan::{Action, Lifetime, Plan, Program, Rejected, Sequence, compile};
@@ -296,7 +297,18 @@ fn unified_records_match_their_plans() {
             state.retain(|(binding, _)| !is_part_of_a_call(binding));
         }
         assert_eq!(planned(s), recorded, "{name}");
-        assert_eq!(plan.engine_input.goals.len(), g.goals.len(), "{name}");
+        let never = (plan.engine_input.goals.iter())
+            .filter(|goal| matches!(goal.kind, GoalKind::Never { .. }))
+            .count();
+        let kept = plan.engine_input.goals.len() - never;
+        assert_eq!(kept, g.goals.len(), "{name}");
+        if let Ok(direct) = root.0.direct() {
+            let direct = direct.expect("a protocol");
+            let refused = (direct.unrecorded().iter())
+                .filter(|d| d.message.ends_with("the expression of a `never` goal"))
+                .count();
+            assert_eq!(never, refused, "{name}");
+        }
         let declared = plan.engine_input.threat.is_some();
         assert_eq!(declared, g.threat.is_some(), "{name}");
         let reads = plan.global.as_ref().map(|global| global.roles(s));
