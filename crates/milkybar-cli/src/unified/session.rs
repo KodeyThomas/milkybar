@@ -6,12 +6,12 @@ use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::runtime::Fault;
 use milkybar_host::build::Bundle;
+use milkybar_host::build::sidecar::{Halt, execute};
 use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{counter::is_increment, encodes_operand, failing_operation};
-use milkybar_lang::value::Value;
-use milkybar_lang::{Diagnostic, SourceMap, Span, U256};
+use milkybar_lang::{Diagnostic, SourceMap, Span};
 use milkybar_lower::{Manifest, RejectTag, Sites, source_trap};
 use milkybar_proto::drive::{Abort, Host, Schedule, Session, Stop};
 use milkybar_proto::encoding::Encoding;
@@ -370,40 +370,25 @@ pub fn call(
     profile: &Profile,
     gas: &mut u64,
 ) -> Result<Vec<u8>, Cause> {
-    let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
     let Entry { manifest, code, .. } =
-        (entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
-    let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
-    let values: Vec<_> = (args.iter())
-        .map(|arg| Value::Array(arg.iter().map(byte).collect()))
-        .collect();
-    let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
-    let outcome = (code.artifact)
-        .execute(manifest.function_index, &words, profile)
-        .map_err(|e| fault(e.to_string()))?;
-    *gas = outcome.gas_used();
-    let stopped = |args| {
+        (entries.get(symbol)).ok_or_else(|| Cause::Fault(format!("`{symbol}`: no artifact")))?;
+    let called = |args| {
         Box::new(Call {
             symbol: symbol.to_string(),
             args,
         })
     };
-    match outcome {
-        Outcome::Success { output, .. } => Ok(output),
-        Outcome::Revert { output, origin, .. } => {
-            let tag = manifest
-                .rejection_tag_from_output(origin, &output)
-                .ok_or_else(|| fault("reverted without a rejection tag".into()))?;
-            Err(Cause::Rejected {
-                call: stopped(words),
-                tag: tag.clone(),
-            })
-        }
-        outcome => Err(Cause::Stopped {
-            call: stopped(words),
+    execute(manifest, code.artifact, args, profile, gas).map_err(|halt| match halt {
+        Halt::Rejected { args, tag } => Cause::Rejected {
+            call: called(args),
+            tag,
+        },
+        Halt::Stopped { args, outcome } => Cause::Stopped {
+            call: called(args),
             outcome,
-        }),
-    }
+        },
+        Halt::Fault(reason) => Cause::Fault(reason),
+    })
 }
 
 impl Runnable<'_> {

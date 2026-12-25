@@ -2,9 +2,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use milkybar_lang::ir::Blame;
+use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Span, Type};
 use milkybar_lower::{EntryShape, LoweredFunction, Manifest, RejectTag, Sites, SourcePos};
-use milkybar_vm::{Profile, RejectReason, VerifiedArtifact};
+use milkybar_vm::{Outcome, Profile, RejectReason, U256, VerifiedArtifact};
 
 use super::{Invalid, unsupported};
 use crate::json::Json;
@@ -414,6 +415,45 @@ impl Sidecar {
             sent,
             code,
         })
+    }
+}
+
+/// Why an entry did not finish. All but a fault have its arguments.
+#[derive(Clone, Debug)]
+pub enum Halt {
+    Rejected { args: Vec<U256>, tag: RejectTag },
+    Stopped { args: Vec<U256>, outcome: Outcome },
+    Fault(String),
+}
+
+/// Runs one entry on the VM and sets the gas it used.
+pub fn execute(
+    manifest: &Manifest,
+    artifact: &VerifiedArtifact,
+    args: &[&[u8]],
+    profile: &Profile,
+    gas: &mut u64,
+) -> Result<Vec<u8>, Halt> {
+    let fault = |reason: String| Halt::Fault(format!("`{}`: {reason}", manifest.symbol));
+    let byte = |&b: &u8| Value::Int(milkybar_lang::U256::from_u64(u64::from(b)));
+    let values: Vec<_> = (args.iter())
+        .map(|arg| Value::Array(arg.iter().map(byte).collect()))
+        .collect();
+    let args = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
+    let outcome = artifact
+        .execute(manifest.function_index, &args, profile)
+        .map_err(|e| fault(e.to_string()))?;
+    *gas = outcome.gas_used();
+    match outcome {
+        Outcome::Success { output, .. } => Ok(output),
+        Outcome::Revert { output, origin, .. } => {
+            let tag = manifest
+                .rejection_tag_from_output(origin, &output)
+                .ok_or_else(|| fault("reverted without a rejection tag".into()))?
+                .clone();
+            Err(Halt::Rejected { args, tag })
+        }
+        outcome => Err(Halt::Stopped { args, outcome }),
     }
 }
 
