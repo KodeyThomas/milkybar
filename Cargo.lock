@@ -239,6 +239,7 @@ dependencies = [
  "milkybar-lang",
  "milkybar-lower",
  "milkybar-proto",
+ "milkybar-role",
  "milkybar-source",
  "milkybar-symvm",
  "milkybar-vm",
@@ -339,6 +340,14 @@ dependencies = [
  "milkybar-proto",
  "rand_core",
  "sha2",
+]
+
+[[package]]
+name = "milkybar-role"
+version = "0.1.0"
+dependencies = [
+ "milkybar-host",
+ "milkybar-proto",
 ]
 
 [[package]]

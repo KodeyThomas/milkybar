@@ -1,0 +1,15 @@
+[package]
+name = "milkybar-role"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Runs one role of a Milkybar build inside another program"
+publish = false
+
+[dependencies]
+milkybar-host = { path = "../milkybar-host" }
+milkybar-proto = { path = "../milkybar-proto" }
+
+[lints]
+workspace = true

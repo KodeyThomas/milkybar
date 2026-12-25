@@ -73,6 +73,8 @@ For a function, `build --entry` also refuses a result that may be secret, a gene
 
 A function build has no session, so `run` refuses it. `lower exec` runs its entry.
 
+The crate [milkybar-role](../../crates/milkybar-role/README.md) runs one role of a build in a Rust program. It refuses a protocol with handlers and a function. It doesn't run a `verify { .. }` over all roles, and says so with `Build::has_joint_verification`.
+
 ### Unused imports and items
 
 `check` warns about an import that nothing uses (L0450), a private structure, enum, `distinct` type, constant or function of an imported module that nothing uses (L0451), and two imports of files with the same text (L0452). Two files with the same text stay two modules, and a value of a type from one is a type mismatch in the other.

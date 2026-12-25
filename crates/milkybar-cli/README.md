@@ -1403,7 +1403,7 @@ rejections and the messages are in the source, so a failure in a build has the m
 site and the related sites of a run from source. The paths are those in `sources` of
 `build.json`, relative to the directory of the root. The sources themselves are neither
 recorded nor read, so no line of code is shown. `milkybar lower exec` runs a single entry
-of a build.
+of a build, and the crate [milkybar-role](../milkybar-role/README.md) runs one role of it in a Rust program.
 
 `run` also reads builds with the older `milkybar-lower-manifest-3` and
 `milkybar-lower-map-1`, or `milkybar-lower-manifest-2`. They record only lines of the root:

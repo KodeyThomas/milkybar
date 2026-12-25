@@ -218,6 +218,15 @@ impl Bundle {
         })
     }
 
+    /// The manifest and the code of one entry.
+    pub fn part(&self, symbol: &str) -> Option<(&Sidecar, Sites<'_>)> {
+        let (artifact, sidecar) = self.parts.get(symbol)?;
+        Some((
+            sidecar,
+            sidecar.code.sites(&self.artifacts[artifact].verified),
+        ))
+    }
+
     pub fn message_encoding(&self, message: usize) -> Encoding {
         self.encodings[message].clone()
     }

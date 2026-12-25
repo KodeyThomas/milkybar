@@ -141,7 +141,7 @@ The [attack engine reference](crates/milkybar-core/src/attack/README.md#what-the
 
 ## Development
 
-Each crate under [crates](crates) has a README. Start with [milkybar-lang](crates/milkybar-lang/README.md), the language, and [milkybar-core](crates/milkybar-core/README.md), the attack engine. The checks to run before you push are in [AGENTS.md](AGENTS.md), and [CI](.github/workflows/ci.yml) runs the rest.
+Each crate under [crates](crates) has a README. Start with [milkybar-lang](crates/milkybar-lang/README.md), the language, and [milkybar-core](crates/milkybar-core/README.md), the attack engine. To run one role of a build in your own Rust program, use [milkybar-role](crates/milkybar-role/README.md), the only crate with a supported interface. The checks to run before you push are in [AGENTS.md](AGENTS.md), and [CI](.github/workflows/ci.yml) runs the rest.
 
 ## License
 

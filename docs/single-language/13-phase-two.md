@@ -35,7 +35,7 @@ The [standard library](13b-standard-library.md) runs through all four. Its found
 | Keep a vote going after one malformed ballot | **No** | The run stops | — | Leave the ballot out of the event list | [2F3](13a-phase-two-work.md#f-composition-and-many-parties) |
 | Give a role of a protocol with steps its own private input | **No** | — | — | A constant or a random draw | [2F4](13a-phase-two-work.md#f-composition-and-many-parties) |
 | Use a post-quantum key exchange (ML-KEM) | Yes | **No**, `M1001` | Partly, by `scan` | `dhkem_x25519_hkdf_sha256`, which is not post-quantum | [2H4](13a-phase-two-work.md#h-execution-and-runtime) |
-| Run one built role inside a service | Yes | Only with the `milkybar` command | — | Start the command from the service | [2H2](13a-phase-two-work.md#h-execution-and-runtime) |
+| Run one built role inside a service | Yes | Yes, with [milkybar-role](../../crates/milkybar-role/README.md), for a protocol with steps | — | None for steps | [2H2](13a-phase-two-work.md#h-execution-and-runtime) (done) |
 
 `HOLDS` always means within the printed bounds and assumptions. See [Analysis](12a-known-limitations.md#analysis) for what each verdict covers.
 
@@ -76,7 +76,7 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | | 2G5 persistent state | L | The sensor channel gets a verdict on repeated readings |
 | | 2K7 protocol and session helpers (done without primitives) | M | Two protocols share one voting role |
 | | 2J4 committee vote | M | The complete many-party program |
-| **4 · Use elsewhere** | 2H2 one role in a service, 2H3 event builds (done) | L + M | A build is usable without the command line tool |
+| **4 · Use elsewhere** | 2H2 one role in a service (done for steps), 2H3 event builds (done) | L + M | A build is usable without the command line tool |
 | | 2H4 ML-KEM measurement | M | A decision based on cost |
 | | 2E2, 2F4, 2G6, 2I2, 2I3 | M each | Shorter error handling, private inputs, wider properties, better editing |
 | | 2K10 iterators | M | Only if two real programs show that they help |

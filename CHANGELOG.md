@@ -37,6 +37,8 @@ This breaks no reader that ignores fields it does not know.
 
 - `build` accepts a protocol with handlers that has a `threat`, a `goal` or a declared primitive. Its protocol manifest is `milkybar-event-manifest-2`, which older compilers refuse. Other builds keep their format and their name.
 
+- The new crate [milkybar-role](crates/milkybar-role/README.md) runs one role of a build inside a Rust program. It has a version of its own.
+
 ### Specification
 
 These bring a rule in line with the compiler. No program is accepted or refused differently.

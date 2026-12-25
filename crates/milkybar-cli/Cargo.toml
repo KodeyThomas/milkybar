@@ -24,6 +24,7 @@ rand_core = "0.6.4"
 
 [dev-dependencies]
 milkybar-host = { path = "../milkybar-host", features = ["oracle"] }
+milkybar-role = { path = "../milkybar-role" }
 
 [lints]
 workspace = true
