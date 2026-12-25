@@ -67,14 +67,14 @@ Sizes are estimates: S is about one reviewable change, M a few, L a project with
 | **2 · One real channel** | 2G1 passive network | S | Honest-network goals are not given up for forged messages |
 | | 2G2 goals beside ordinary code | L | A price limit does not remove every verdict |
 | | 2G3 agreement and signed exchange | L | The two channel tasks above can get a verdict |
-| | 2K6 cryptographic interfaces, 2K8 state helpers | M each | Failures are unmistakable, and replay checks are not rewritten |
+| | 2K6 cryptographic interfaces, 2K8 state helpers (done) | M each | Failures are unmistakable, and replay checks are not rewritten |
 | | 2E3 hash in tests, 2J3 sensor channel | S + M | One program covers writing, running, testing and analysis |
-| | 2K5 mathematics (done), 2K9 testing, 2K11 API reference | M each | Every public function has a contract, an example and laws to test |
+| | 2K5 mathematics, 2K9 testing (done), 2K11 API reference | M each | Every public function has a contract, an example and laws to test |
 | **3 · Many parties** | 2F2 primitives in families | M | A committee can use `sig` and `mac` as two parties do |
 | | 2F3 contained rejection | M | A vote survives a bad ballot, and the run says so |
 | | 2G4 bounded event orders | L | More than one order is checked, with stated bounds |
 | | 2G5 persistent state | L | The sensor channel gets a verdict on repeated readings |
-| | 2K7 protocol and session helpers | M | Two protocols share one voting role |
+| | 2K7 protocol and session helpers (done without primitives) | M | Two protocols share one voting role |
 | | 2J4 committee vote | M | The complete many-party program |
 | **4 · Use elsewhere** | 2H2 one role in a service, 2H3 event builds (done) | L + M | A build is usable without the command line tool |
 | | 2H4 ML-KEM measurement | M | A decision based on cost |

@@ -8,7 +8,7 @@
 
 ## Goal
 
-An author should find an ordinary operation in `std/`, see its errors and cost, and use it without reading its source. The library already has strong mathematics and cryptography. It lacks everyday helpers, one way to report errors, and a line between what authors may use and what only the compiler needs.
+An author should find an ordinary operation in `std/`, see its errors and cost, and use it without reading its source. Helpers, error handling, module classes and one interface for the cryptography are in place. Every item still needs a description with an example, and the evidence has gaps.
 
 **Library first.** If Milkybar code can do it, do not change the compiler. What Milkybar code cannot do is listed under [language blockers](#language-blockers) and decided there, not inside a library change.
 

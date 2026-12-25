@@ -283,9 +283,9 @@ later sessions, `thermometer.mb`, whose display refuses a reading with an old co
 `jobs.mb`, whose roles have [handlers](#handlers-and-events),
 `packed.mb`, which sends field values in a byte order of its own, `parcel.mb`, which reads a
 record of several parts from bytes, `download.mb`, which compares a file with its published
-SHA-256 digest, and `reconstruct.mb`, `commit_reveal.mb`,
-`sign_up.mb`, `club_date.mb` and `club_budget.mb`, whose roles are [families](#role-families). `recipe.mb` scales a recipe with exact
-fractions, and `safe.mb` opens a safe by interpolating shares. `expenses.mb` splits bills with exact
+SHA-256 digest, and `reconstruct.mb`, `commit_reveal.mb`, `sign_up.mb`, `club_date.mb` and
+`club_budget.mb`, whose roles are [families](#role-families). `recipe.mb` scales a recipe with
+exact fractions, and `safe.mb` opens a safe by interpolating shares. `expenses.mb` splits bills with exact
 fractions and has [its own page](../../docs/reference/shared-expenses.md), and so does
 `release_log.mb`, which [looks a release up](../../docs/reference/release-log.md) in a Merkle tree.
 Three roots import the mathematics library, with parameters far too small to be secure:
