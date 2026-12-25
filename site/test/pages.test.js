@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, relative } from 'node:path';
 import { after, before, test } from 'node:test';
 import { build } from '../build.js';
 import { PROGRAMS } from '../pages/playground.js';
 import { RECORDED } from '../pages/record.js';
+import { serve } from '../serve.js';
 
 const recorded = JSON.parse(readFileSync(RECORDED, 'utf8'));
 const ADDRESS = 'https://site.test/below/';
@@ -172,6 +173,40 @@ test('a site with an address names it, and only then', () => {
   assert.match(lost, new RegExp(`href="${ADDRESS}index.html"`));
   assert.doesNotMatch(lost, /rel="canonical"/);
   assert.match(page(plain, '404.html'), /<link rel="stylesheet" href="assets\/site.css">/);
+});
+
+test('an engine is copied only from a folder that holds one', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'milkybar-site-test-'));
+  const out = join(folder, 'site');
+  const made = join(folder, 'made');
+  const record = '{"commit":"0123456789abcdef"}';
+  try {
+    mkdirSync(made);
+    await assert.rejects(build({ out, engine: made }), /holds no engine/);
+    writeFileSync(join(made, 'build.json'), record);
+    assert.equal((await build({ out, engine: made })).engine, '0123456789abcdef');
+    assert.equal((await build({ out, engine: join(out, 'engine') })).engine, '0123456789abcdef', 'the engine of the output is kept');
+    assert.equal(readFileSync(join(out, 'engine/build.json'), 'utf8'), record);
+    await assert.rejects(build({ out, engine: join(folder, 'missing') }), /holds no engine/);
+    assert.ok(existsSync(join(out, 'engine/build.json')), 'a refused folder removes nothing');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the preview server answers a malformed address with the page for a missing one', async () => {
+  const { server, port } = await serve({ folder: plain, prefix: '/below/' });
+  try {
+    const status = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`)).status;
+    assert.equal(await status('/below/%'), 404);
+    assert.equal(await status('/below/%E0%A4%A'), 404);
+    assert.equal(await status('/below/..%2f..%2fREADME.md'), 404);
+    assert.equal(await status('/elsewhere/index.html'), 404);
+    assert.equal(await status('/below/index.html'), 200);
+    assert.equal(await status('/below/'), 200);
+  } finally {
+    server.close();
+  }
 });
 
 test('a folder that holds something else is left alone', async () => {

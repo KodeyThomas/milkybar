@@ -37,7 +37,10 @@ export async function build({ out = join(root, 'target/site'), url, engine = 'bu
   if (engine === 'build') {
     const { build: buildEngine } = await import('./engine/build.js');
     buildEngine({ out: built });
-  } else if (engine !== 'keep') {
+  } else if (engine !== 'keep' && resolve(engine) !== resolve(built)) {
+    if (!existsSync(join(engine, 'build.json'))) {
+      throw new BuildError([`${engine} holds no engine: it has no build.json. Build one with 'node site/engine/build.js --out ${engine}'`]);
+    }
     rmSync(built, { recursive: true, force: true });
     cpSync(engine, built, { recursive: true });
   }

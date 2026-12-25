@@ -6,8 +6,9 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if [ ! -d site/docs/node_modules ]; then
+if ! node site/docs/installed.js; then
     (cd site/docs && npm ci --ignore-scripts)
+    node site/docs/installed.js
 fi
 
 node site/build.js "$@"

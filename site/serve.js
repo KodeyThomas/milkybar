@@ -45,11 +45,12 @@ export function serve({ folder, prefix = '/', port = 0, policy = POLICY }) {
   const headers = { ...HEADERS, 'content-security-policy': policy };
   const root = resolve(folder);
   const server = createServer(async (request, response) => {
-    const { pathname } = new URL(request.url, 'http://localhost');
-    const inside = pathname.startsWith(prefix) ? decodeURIComponent(pathname.slice(prefix.length)) : null;
-    const path = inside === null ? null : normalize(join(root, inside.endsWith('/') || inside === '' ? `${inside}index.html` : inside));
     try {
-      if (path === null || !(path === root || path.startsWith(root + sep))) throw new Error('outside');
+      const { pathname } = new URL(request.url, 'http://localhost');
+      if (!pathname.startsWith(prefix)) throw new Error('outside');
+      const inside = decodeURIComponent(pathname.slice(prefix.length));
+      const path = normalize(join(root, inside.endsWith('/') || inside === '' ? `${inside}index.html` : inside));
+      if (!(path === root || path.startsWith(root + sep))) throw new Error('outside');
       const body = await readFile(path);
       const open = OPEN.includes(extname(path)) ? { 'access-control-allow-origin': '*' } : {};
       response.writeHead(200, { ...headers, ...open, 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' });
