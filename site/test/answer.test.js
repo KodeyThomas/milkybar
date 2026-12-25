@@ -59,7 +59,8 @@ test('errors are read from the records when there are some', () => {
   const [error] = read.diagnosticsOf(records, 'error[X]: other');
   assert.deepEqual([error.code, error.line, error.start, error.end, error.related], ['V0002', 3, 82, 98, [{ message: 'declared here', line: 4 }]]);
   assert.deepEqual(read.stagesOf(records), [{ stage: 'parse', status: 'passed', reason: '' }]);
-  assert.deepEqual(read.summaryOf(records), { ok: false, unchecked: ['secrecy A.x'] });
+  assert.deepEqual(read.summaryOf(records), { ok: false, warnings: 0 });
+  assert.deepEqual(read.summaryOf([{ kind: 'summary', ok: true, warnings: 1 }]), { ok: true, warnings: 1 });
 });
 
 test('tests and properties are read with their detail', () => {
@@ -109,4 +110,59 @@ test('every verdict of the recorded scans is read', () => {
   assert.deepEqual(verdicts('vacuous'), ['VACUOUS', 'VACUOUS']);
   assert.deepEqual(verdicts('unsupported'), ['HOLDS', 'HOLDS', 'UNSUPPORTED', 'UNSUPPORTED']);
   assert.equal(read.scanOf(recorded.unknown.text, []).notes.length, 1);
+});
+
+test('a verification over all roles has no role', () => {
+  const printed = [
+    'protocol DiffieHellman',
+    '  [exchange] Alice -> Bob send A: 2ca908e3f4a28cec26493170915e378f5266a0998ac52c76a6ab2efc2a573506',
+    '  verify: PASS',
+  ].join('\n');
+  assert.deepEqual(read.runOf(printed).verifies, [{ role: '', word: 'PASS' }]);
+  assert.deepEqual(read.runOf('  verify: FAIL\n').verifies, [{ role: '', word: 'FAIL' }]);
+});
+
+test('what the tool leaves unchecked is read by its kind', () => {
+  const printed = [
+    'unchecked: goal secrecy Alice.shared_a',
+    'unchecked: goal secrecy Alice.shared_a forward',
+    'unchecked: property limit',
+    'unchecked: contract of available',
+    'ok: last available slot (gas 237)',
+  ].join('\n');
+  assert.deepEqual(read.uncheckedOf(printed), {
+    goals: ['secrecy Alice.shared_a', 'secrecy Alice.shared_a forward'],
+    properties: ['limit'],
+    contracts: ['available'],
+  });
+  assert.deepEqual(read.uncheckedOf(recorded.check.text).goals, ['soundness Verifier accepts => knows Prover.x']);
+});
+
+test('a revealed message stays in the trace with its values', () => {
+  const printed = [
+    'protocol CommitReveal',
+    '  line 27: secrecy Alice.choice  VIOLATED',
+    '      adversary derives Alice.choice: linear combination of {choice} (confirmed against concrete values)',
+    '        session 0 [commit] Alice -> Bob: commitment  <honest>',
+    '        session 0 [open] Alice -> Bob: choice (reveal)  <honest>',
+    '        session 0 [open] Alice -> Bob: blind (reveal)  <honest>',
+  ].join('\n');
+  const wire = (name, step, reveal, value) => ({ action: { kind: 'honest' }, delivered: `Scalar(${value})`, from: 'Alice', reveal, sent: `Scalar(${value})`, session: 0, step, to: 'Bob', var: name });
+  const record = {
+    line: 27,
+    verdict: 'VIOLATED',
+    derivation: [],
+    attack_trace: { sessions: 1, draws: [], wires: [wire('commitment', 'commit', false, 'ab'), wire('choice', 'open', true, '93'), wire('blind', 'open', true, 'bc')] },
+  };
+  const [goal] = read.scanOf(printed, [record]).goals;
+  assert.deepEqual(goal.wires.map(({ name, reveal, sent, kind }) => [name, reveal, sent, kind]), [
+    ['commitment', false, 'ab', 'honest'],
+    ['choice', true, '93', 'honest'],
+    ['blind', true, 'bc', 'honest'],
+  ]);
+});
+
+test('the kind of each wire says whether the trace shows the derivation', () => {
+  const [forged] = read.scanOf(recorded.scan.text, [recorded.goal]).goals;
+  assert.deepEqual(forged.wires.map(({ kind }) => kind), ['derived', 'identity']);
 });

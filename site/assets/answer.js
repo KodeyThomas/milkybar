@@ -1,9 +1,10 @@
 (() => {
   const SEND = /^\s*\[(.+?)\] (\S+) -> (\S+) send (.+?): (\S+|NOT SENT)(?:\s+\((\w+), sent (\S+)\))?\s*$/;
-  const VERIFY = /^\s*verify (.+?): (PASS|FAIL|NOT RUN)\s*$/;
+  const VERIFY = /^\s*verify(?: (.+?))?: (PASS|FAIL|NOT RUN)\s*$/;
   const TESTED = /^(ok:|FAIL) (.+?) \((.*)\)\s*$/;
   const GOAL = /^ {2}line (\d+): (.*?) {2}(HOLDS|VIOLATED|UNKNOWN|VACUOUS|UNSUPPORTED)\s*$/;
-  const TRACE = /^\s+session (\d+) \[(.+?)\] (\S+) -> (\S+): (\S+)\s+<(.*)>\s*$/;
+  const TRACE = /^\s+session (\d+) \[(.+?)\] (\S+) -> (\S+): (\S+?)( \(reveal\))? {2}<(.*)>\s*$/;
+  const UNCHECKED = /^unchecked: (goal|property|contract of) (.+?)\s*$/;
   const HEADER = /^ {2}(model|threat|note|engine): (.*)$/;
   const ERROR = /^(error|warning)(?:\[(\w+)\])?: (.*)$/;
   const WHERE = /^\s*--> (.*):(\d+):(\d+)\s*$/;
@@ -75,8 +76,19 @@
 
   function summaryOf(records) {
     const summary = records.find((record) => record && record.kind === 'summary');
-    const goals = summary && Array.isArray(summary.unchecked_goals) ? summary.unchecked_goals.map(String) : [];
-    return { ok: summary ? summary.ok === true : null, unchecked: goals };
+    return { ok: summary ? summary.ok === true : null, warnings: summary ? Number(summary.warnings) || 0 : 0 };
+  }
+
+  /** What the tool says it left unchecked: goals, properties and contracts, each as the tool named it. */
+  function uncheckedOf(printed) {
+    const left = { goals: [], properties: [], contracts: [] };
+    for (const line of linesOf(printed)) {
+      const [, kind, name] = line.match(UNCHECKED) ?? [];
+      if (kind === 'goal') left.goals.push(name);
+      else if (kind === 'property') left.properties.push(name);
+      else if (kind) left.contracts.push(name);
+    }
+    return left;
   }
 
   function runOf(printed) {
@@ -101,7 +113,7 @@
           delivered: fate === 'altered' || fate === 'delivered' ? value : '',
         });
       }
-      if (verify) verifies.push({ role: verify[1], word: verify[2] });
+      if (verify) verifies.push({ role: verify[1] ?? '', word: verify[2] });
     }
     return { protocol, messages, verifies };
   }
@@ -149,7 +161,7 @@
         if (noted[1] === 'note') header.notes.push(noted[2]);
         else header[noted[1]] = noted[2];
       } else if (goal && traced) {
-        goal.wires.push({ session: Number(traced[1]), step: traced[2], from: traced[3], to: traced[4], name: traced[5], label: traced[6], sent: null, delivered: null });
+        goal.wires.push({ session: Number(traced[1]), step: traced[2], from: traced[3], to: traced[4], name: traced[5], reveal: Boolean(traced[6]), label: traced[7], kind: '', sent: null, delivered: null });
       } else if (goal && line.startsWith('      ')) {
         if (!goal.reason) goal.reason = line.trim();
         else goal.lines.push(line.trim());
@@ -169,16 +181,19 @@
       if (!trace || !Array.isArray(trace.wires)) continue;
       mine.sessions = Number(trace.sessions);
       mine.draws = Array.isArray(trace.draws) ? trace.draws.map(({ name, value }) => ({ name: String(name), value: plain(value).text })) : [];
+      const taken = new Set();
       trace.wires.forEach((wire, index) => {
-        const shown = mine.wires[index];
-        if (!shown || shown.name !== wire.var || shown.session !== wire.session) return;
+        const same = (entry) => entry && !taken.has(entry) && entry.name === wire.var && entry.session === wire.session && entry.step === wire.step;
+        const shown = same(mine.wires[index]) ? mine.wires[index] : mine.wires.find(same);
+        if (!shown) return;
+        taken.add(shown);
         shown.sent = plain(wire.sent).text;
         shown.delivered = wire.delivered == null ? null : plain(wire.delivered).text;
-        shown.kind = wire.action && String(wire.action.kind);
+        shown.kind = wire.action ? String(wire.action.kind) : '';
       });
     }
     return { ...header, goals };
   }
 
-  globalThis.milkybarAnswer = { messagesOf, charOffset, diagnosticsOf, stagesOf, summaryOf, runOf, testsOf, scanOf };
+  globalThis.milkybarAnswer = { messagesOf, charOffset, diagnosticsOf, stagesOf, summaryOf, uncheckedOf, runOf, testsOf, scanOf };
 })();
