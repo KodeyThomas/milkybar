@@ -10,11 +10,9 @@ const inner = (value) => value.replace(/^\w+\((.*)\)$/, '$1');
 const short = (value) => `<span>${value.slice(0, 8)}</span><span class="tail">…${value.slice(-6)}</span>`;
 
 function changed(before, after) {
-  let same = 0;
-  while (same < 8 && before[same] === after[same]) same += 1;
-  if (same === 8) return short(after);
-  const head = `${after.slice(0, same)}<mark>${after[same]}</mark>${after.slice(same + 1, 8)}`;
-  return `<span>${head}</span><span class="tail">…${after.slice(-6)}</span>`;
+  const marked = (from, to) =>
+    [...after.slice(from, to)].map((digit, index) => (digit === before.slice(from, to)[index] ? digit : `<mark>${digit}</mark>`)).join('').replaceAll('</mark><mark>', '');
+  return `<span>${marked(0, 8)}</span><span class="tail">…${marked(-6)}</span>`;
 }
 
 function toolWords({ action }) {
@@ -43,16 +41,16 @@ function lane(name, recorded) {
 }
 
 const WHY = {
-  dd: 'The honest run. The Verifier checks one equation, and it balances.',
-  one: 'One altered value and the equation fails. The check looks strict.',
-  aa: 'Both altered, and it passes. <code>--tamper</code> adds the generator to a point and one to a scalar, so both sides grew by G. The Verifier accepted two values that the Prover never sent.',
-  dropped: 'The Verifier waits for a message that never comes. Dropping stops the run and convinces nobody.',
-  scan: 'X is public, and the 7 was known before R was chosen, so nobody needed x. <code>scan</code> replayed this forgery on the VM, and its <code>vm:</code> line says whether that confirmed it. <code>scan</code> makes its own random draws, so the sent values differ from those of <code>run</code>.',
+  dd: ['The honest run passes.', 'The Verifier checks one equation, and it balances.'],
+  one: ['One altered value fails.', 'The equation no longer balances. The check looks strict.'],
+  aa: ['A forged run passes too.', 'The Verifier accepted two values that the Prover never sent. <code>--tamper</code> adds the generator to a point and one to a scalar, so both sides grew by G.'],
+  dropped: ['Nothing arrives, nothing is checked.', 'The Verifier waits for a message that never comes. Dropping stops the run and convinces nobody.'],
+  scan: ['A forgery that never needed x.', 'X is public, and the 7 was known before R was chosen. The replay line below, which starts with <code>vm:</code> in a pipe, says whether a replay on the VM confirmed this forgery.'],
 };
 
 const why = (state) => {
-  if (WHY[state]) return WHY[state];
-  return state.includes('x') ? WHY.dropped : WHY.one;
+  const [lead, rest] = WHY[state] ?? (state.includes('x') ? WHY.dropped : WHY.one);
+  return { lead: `<p class="lead">${lead}</p>`, rest: `<p class="why">${rest}</p>` };
 };
 
 function check(state) {
@@ -76,13 +74,23 @@ function says(state, recorded) {
 
 const outcome = (state, recorded) => (state === 'scan' ? recorded.scan : recorded.runs[state]);
 
-function terminal({ args, text, exit }, extra = '') {
-  return `<div class="term-h"><span>What the tool printed. <span class="exit">exit ${exit}</span></span></div>
-        <pre data-copy="${escapeHtml(shellLine(args))}"${extra}>${commandLine(args)}\n${printed(text)}</pre>`;
+function terminal({ args, text, exit }, after = '') {
+  return `<div class="term-h"><span>What the tool printed in a pipe. <span class="exit">exit ${exit}</span></span></div>
+        <pre data-copy="${escapeHtml(shellLine(args))}">${commandLine(args)}\n${printed(text)}</pre>${after}`;
+}
+
+function wireValues({ attack_trace: trace }) {
+  const rows = trace.wires.flatMap(({ var: name, from, to, sent, delivered }) => [
+    `<dt>${escapeHtml(name)}, sent by ${escapeHtml(from)}</dt><dd>${escapeHtml(inner(sent))}</dd>`,
+    `<dt>${escapeHtml(name)}', received by ${escapeHtml(to)}</dt><dd>${escapeHtml(inner(delivered))}</dd>`,
+  ]);
+  return `
+        <details class="values"><summary>The whole values on the wire, from <code>scan --json</code></summary><dl>${rows.join('')}</dl></details>`;
 }
 
 function lineWith({ text }, pattern) {
-  return printed(text.split('\n').filter((line) => pattern.test(line)).pop().trim());
+  const line = text.split('\n').filter((entry) => pattern.test(entry)).pop().trim();
+  return printed(line).replace(/\/(?=[0-9a-f]{64}$)/, '/<wbr>');
 }
 
 function quote({ text }, pattern) {
@@ -118,6 +126,7 @@ function chart(recorded) {
         <p class="gap">No challenge is sent. <span>The file writes 7.</span></p>
         ${lane('s', recorded)}
         </div>
+        <p class="scan-note"><code>scan</code> makes its own random draws, so the sent values differ from those of <code>run</code>.</p>
         <p class="no-has">This browser cannot switch the chart, so it shows the honest run only. The commands further down give the other answers.</p>
       </div>
 
@@ -127,14 +136,14 @@ function chart(recorded) {
           ${STATES.map(check).join('\n          ')}
         </div>
         <div class="verdict" id="verdict">
-          ${STATES.map((state) => `<div class="st st-${state}"><p class="says">${says(state, recorded)}</p><p class="why">${why(state)}</p></div>`).join('\n          ')}
+          ${STATES.map((state) => `<div class="st st-${state}">${why(state).lead}<p class="says">${says(state, recorded)}</p>${why(state).rest}</div>`).join('\n          ')}
         </div>
       </section>
     </form>`;
 }
 
 const COMMANDS = [
-  ['check', 'Find mistakes without running anything.', 'check', /^secrecy/],
+  ['check', 'Find mistakes without running anything.', 'check', /^unchecked/],
   ['run', 'Play one session, honest or with a changed message.', 'honest', /verify/],
   ['scan', 'Search for attacks on your goals.', 'scan', /VIOLATED/],
   ['test', 'Run tests and check properties.', 'test', /^summary/],
@@ -142,7 +151,7 @@ const COMMANDS = [
 ];
 
 const VERDICTS = [
-  ['VIOLATED', '<strong>scan found a run that breaks the goal.</strong> It prints the messages and values. Read the <code>vm:</code> line: it says whether a replay on the VM confirmed the attack.', 'scan', 'examples/goals/unsound_no_challenge.mb'],
+  ['VIOLATED', '<strong>scan found a run that breaks the goal.</strong> It prints the messages and values. Read the replay line, which starts with <code>vm:</code> in a pipe: it says whether a replay on the VM confirmed the attack.', 'scan', 'examples/goals/unsound_no_challenge.mb'],
   ['HOLDS', '<strong>No attack within the printed bounds, or the named proof rule applies.</strong> It holds that far and no further.', 'scanSchnorr', 'examples/goals/schnorr.mb'],
   ['UNKNOWN', '<strong>Not decided.</strong> No assurance.', 'unknown', 'examples/goals/blind_schnorr.mb'],
   ['VACUOUS', '<strong>Your threat model already corrupts someone the goal relies on.</strong> No assurance.', 'vacuous', 'examples/corpus/vacuous_corrupt_goal.mb'],
@@ -181,15 +190,15 @@ ${top({ here: 'home' })}
 <section class="rig wrap" aria-labelledby="h">
   <div class="intro">
     <h1 id="h">You are the attacker on this wire.</h1>
-    <p><strong>${TAGLINE}</strong> Milkybar is a language and its tools. <span class="roomy">The roles, the messages, the goals and the cryptography go in one file.</span> This is a real run of one of its examples: change what the Verifier receives.</p>
+    <p><strong>${TAGLINE}</strong> Milkybar is a language and its tools. <span class="roomy">The roles, the messages, the goals and the cryptography go in one file.</span> These are recorded runs of one of its examples: change what the Verifier receives.</p>
   </div>
 
     ${chart(recorded)}
 
   <div class="term" id="printed">
-      ${STATES.map((state) => `<div class="st st-${state}">\n        ${terminal(outcome(state, recorded))}\n      </div>`).join('\n      ')}
+      ${STATES.map((state) => `<div class="st st-${state}">\n        ${terminal(outcome(state, recorded), state === 'scan' ? wireValues(recorded.goal) : '')}\n      </div>`).join('\n      ')}
   </div>
-  <p class="after-term"><span>The file is <a href="${blob(proof.path)}">${proof.path}</a>, one of the examples that CI scans.</span> <a class="tall" href="playground.html#no-challenge">Change the file itself in the playground</a></p>
+  <p class="after-term"><span>The file is <a href="${blob(proof.path)}">${proof.path}</a>, one of the examples that CI scans. A terminal draws the same answers as a chart and shortens the values.</span> <a class="tall" href="playground.html#no-challenge">Run the tool on this file in the playground</a></p>
   <p class="vh" aria-live="polite" id="live"></p>
 </section>
 
@@ -206,14 +215,14 @@ ${top({ here: 'home' })}
         <li><h3>Who takes part, and what each one holds</h3><p>The Prover draws a secret <code>x</code> and publishes <code>X</code>. The Verifier knows only <code>X</code>.</p><a href="#file-5">Lines 5 to 12</a></li>
         <li><h3>What they compute and send</h3><p>The Prover computes <code>R</code> and <code>s</code> and sends both. A real proof of knowledge would wait for a random challenge between the two. This one multiplies by 7.</p><a href="#file-14">Lines 14 to 21</a></li>
         <li><h3>What the receiver checks</h3><p>One equation. If it fails, the Verifier rejects and the run stops with an error that points at this line.</p><a href="#file-24">Line 24</a></li>
-        <li><h3>What you claim</h3><p>If the Verifier accepts, then somebody knew <code>x</code>. <code>run</code> does not test this claim, and says so. <code>scan</code> searches for a run that breaks it.</p><a href="#file-27">Line 27</a></li>
+        <li><h3>What you claim</h3><p>Whoever makes the Verifier accept knows <code>x</code>. <code>run</code> does not test this claim, and says so. <code>scan</code> searches for a run that breaks it.</p><a href="#file-27">Line 27</a></li>
       </ol>
     </div>
 
     <ul class="cmds">
         ${commands.join('\n        ')}
     </ul>
-    <p class="note">The text on the right is a line that the command printed for this file. <code>test</code> ran on <a href="${blob('lib/lang/sha256.mb')}">lib/lang/sha256.mb</a>, the SHA-256 of the standard library, because this file has no tests. Nine more commands format, fuzz, audit, inspect and debug a program: <a href="docs/commands.html">see the command reference</a>.</p>
+    <p class="note">The text on the right is a line that the command printed for this file. <code>test</code> ran on <a href="${blob('lib/lang/sha256.mb')}">lib/lang/sha256.mb</a>, the SHA-256 of the standard library, because this file has no tests. There are nine more, among them commands to format, fuzz, audit, inspect and debug a program: <a href="docs/commands.html">see the command reference</a>.</p>
   </div>
 </section>
 
@@ -230,7 +239,7 @@ ${top({ here: 'home' })}
       </div>
       <div>
         <ol class="three">
-          <li><h3>${mark.HOLDS}secrecy HOLDS</h3><p>A search found no attack in two sessions. The line lists everything the search tried, and the assumption it rests on. <a href="#schnorr-42">Line 42</a></p></li>
+          <li><h3>${mark.HOLDS}secrecy HOLDS</h3><p>A search found no attack in two sessions. The line gives the bounds of the search and the assumption it rests on. <a href="#schnorr-42">Line 42</a></p></li>
           <li><h3>${mark.HOLDS}soundness HOLDS</h3><p>By a named rule this time, special soundness, and not by a search. The rule applies because <code>c</code> is drawn after <code>R</code> arrived. <a href="#schnorr-43">Line 43</a></p></li>
           <li><h3>${mark.VIOLATED}agreement VIOLATED</h3><p>The Verifier accepted values that no Prover session sent. The output says so twice. Its trace marks <code>R</code> and <code>s</code> of the first session as <code>TAMPERED (+1 / +G)</code>, the shift that passed in the chart above. A separate derivation search reports a second forgery, <code>R' = R + Prover.X, c' = c + 1</code>. <a href="#schnorr-44">Line 44</a></p></li>
         </ol>
@@ -249,11 +258,11 @@ ${top({ here: 'home' })}
     <ul class="verdicts">
       ${verdicts.join('\n      ')}
     </ul>
-    <p class="ci">The project checks these words against itself. On the example folders, <a href="${blob('scripts/check-examples.sh')}">CI fails if a replay does not confirm a <code>VIOLATED</code></a>. In a set of protocols with known answers, <a href="${blob('scripts/check-corpus.sh')}">CI fails on a false <code>HOLDS</code></a>. A nightly job compares verdicts with <a href="${blob('.github/workflows/crosscheck.yml')}">ProVerif</a>, another with <a href="${blob('.github/workflows/crosscheck-tamarin.yml')}">Tamarin</a>.</p>
+    <p class="ci">The project tests its own verdicts. On the example folders, <a href="${blob('scripts/check-examples.sh')}">CI fails if a replay does not confirm a <code>VIOLATED</code></a>. In a set of protocols with known answers, <a href="${blob('scripts/check-corpus.sh')}">CI fails on a false <code>HOLDS</code></a>. A nightly job compares verdicts with <a href="${blob('.github/workflows/crosscheck.yml')}">ProVerif</a>, another with <a href="${blob('.github/workflows/crosscheck-tamarin.yml')}">Tamarin</a>.</p>
   </div>
 </section>
 
-<section class="band" id="limits" aria-labelledby="h-limits">
+<section class="band sunk follows" id="limits" aria-labelledby="h-limits">
   <div class="wrap">
     <h2 id="h-limits">It searches. It doesn't prove.</h2>
     <p class="lede">This is a bounded search, not a prover. <code>HOLDS</code> holds within the printed bounds, or by the named rule, and no further. Read the rest before you rely on an answer.</p>
@@ -268,11 +277,11 @@ ${top({ here: 'home' })}
   </div>
 </section>
 
-<section class="band sunk" id="try-it" aria-labelledby="h-try">
+<section class="band" id="try-it" aria-labelledby="h-try">
   <div class="wrap">
     <h2 id="h-try">Try it</h2>
     <div class="get">
-      <div class="in-browser">
+      <div>
         <h3>In your browser</h3>
         <p>The playground runs the same tool on a file that you can edit, with <code>check</code>, <code>run</code>, <code>scan</code> and <code>test</code>. The tool is downloaded when you open it. Your file stays on your machine.</p>
         <a class="go" href="playground.html">Open the playground</a>
@@ -287,20 +296,11 @@ ${top({ here: 'home' })}
         <p class="note">The last command exits with 2, because it finds the attack that this page showed.</p>
       </div>
     </div>
-  </div>
-</section>
-
-<section class="band" id="read-on" aria-labelledby="h-read">
-  <div class="wrap">
-    <h2 id="h-read">Where to go next</h2>
-    <ul class="more">
-      <li><a href="docs/tutorials/index.html">Tutorials</a><p>Six pages that teach the language a step at a time. CI runs every one of them.</p></li>
-      <li><a href="docs/grammar.html">The language</a><p>The grammar for looking up a spelling, and the <a href="docs/specification/index.html">specification</a> for what a program means.</p></li>
-      <li><a href="docs/library.html">The standard library</a><p>SHA-2, Keccak, HMAC, HKDF, ChaCha20-Poly1305, X25519, Ed25519 and secp256k1, written in Milkybar and checked in CI against published vectors.</p></li>
-      <li><a href="docs/choose-a-check.html">Choose how to check a program</a><p>Which command answers which question, and what each answer is worth.</p></li>
-      <li><a href="docs/commands.html">Commands</a><p>Every flag, exit code and JSON record of the <code>milkybar</code> command.</p></li>
-      <li><a href="${GITHUB}">GitHub</a><p>The source in Rust, the issues and the changelog.</p></li>
-    </ul>
+    <ol class="path" aria-label="After that">
+      <li><h3><a href="docs/tutorials/index.html">Then write your own</a></h3><p>Six tutorials teach the language a step at a time. CI runs every one of them.</p></li>
+      <li><h3><a href="docs/choose-a-check.html">Choose how to check it</a></h3><p>Which command answers which question, and what each answer is worth.</p></li>
+      <li><h3><a href="docs/index.html">Look things up</a></h3><p>The <a href="docs/commands.html">commands</a> with their flags, output, JSON records and exit codes. The <a href="docs/grammar.html">grammar</a> and the <a href="docs/specification/index.html">specification</a>. The <a href="docs/library.html">standard library</a>: SHA-2, Keccak, HMAC, HKDF, ChaCha20-Poly1305, X25519, Ed25519 and secp256k1, written in Milkybar and checked in CI against published vectors.</p></li>
+    </ol>
   </div>
 </section>
 </main>

@@ -52,21 +52,35 @@
     bar.append(copyButton(label, () => commands || code.textContent, code));
   }
 
+  const boxes = document.querySelectorAll('.code pre, .table, .term pre, .scrolls');
+  const cut = (box) => box.classList.toggle('cut', box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
   const scrollers = () => {
-    for (const box of document.querySelectorAll('.code pre, .table, .term pre, .scrolls')) {
+    for (const box of boxes) {
       if (box.scrollWidth > box.clientWidth + 1) box.tabIndex = 0;
       else box.removeAttribute('tabindex');
+      cut(box);
     }
   };
+  for (const box of boxes) box.addEventListener('scroll', () => cut(box), { passive: true });
   scrollers();
   window.addEventListener('resize', scrollers);
   if (document.fonts?.ready) document.fonts.ready.then(scrollers);
+
+  const bench = document.getElementById('bench');
+  const trouble = document.getElementById('trouble');
+  if (bench && trouble) {
+    window.addEventListener('load', () => {
+      if (!bench.hidden || !trouble.hidden) return;
+      trouble.textContent = 'A part of this page did not load, so the playground cannot start. Load the page again.';
+      trouble.hidden = false;
+    });
+  }
 
   const rig = document.querySelector('.rig');
   const live = document.getElementById('live');
   if (rig && live) {
     rig.addEventListener('change', () => {
-      const shown = [...rig.querySelectorAll('#verdict .st')].find((node) => node.offsetParent);
+      const shown = [...rig.querySelectorAll('#verdict .st')].find((node) => node.checkVisibility({ visibilityProperty: true }));
       if (shown) live.textContent = shown.querySelector('.says').textContent;
     });
   }
