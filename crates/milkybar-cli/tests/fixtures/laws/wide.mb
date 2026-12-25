@@ -1,0 +1,59 @@
+import "std/algebra.mb" as algebra;
+import "std/binary.mb" as binary;
+import "std/encoding.mb" as encoding;
+import "std/linear.mb" as linear;
+import "std/polynomial.mb" as polynomial;
+import "std/quotient.mb" as quotient;
+import "std/rational.mb" as rational;
+import "std/residue.mb" as residue;
+import "suites.mb" as suites;
+
+field F = 17u256;
+field P = 57896044618658097711785492504343953926634992332820282019728792003956564819949u256;
+struct RootOfThree {}
+
+type F289 = quotient::Quotient<RootOfThree>;
+type Byte = binary::Binary<283>;
+type Wide = residue::Residue<115792089237316195423570985008687907853269984665640564039457584007913129639936>;
+
+impl quotient::Modulus for RootOfThree {
+    type Base = F;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [-3, 0]; }
+}
+
+fn part(n: i16, d: u8) -> suites::Fraction<128> {
+    return suites::fraction(rational::Rational::new(n as i128, d as i128 + 1));
+}
+
+property named_field(a: P, b: P, c: P) {
+    assert suites::ring(a, b, c) && suites::inverses(a) && suites::codec(a, b);
+    assert suites::codec(encoding::BigEndian::new(a), encoding::BigEndian::new(b));
+    assert suites::codec(encoding::LittleEndian::new(a), encoding::LittleEndian::new(b));
+}
+property residues(a: u256, b: u256, c: u256) {
+    let x: Wide = residue::Residue::reduce(a);
+    let y: Wide = residue::Residue::reduce(b);
+    assert suites::ring(x, y, residue::Residue::reduce(c)) && suites::codec(x, y);
+}
+property fractions(a: i16, b: i16, c: i16, d: [u8; 3]) {
+    let x = part(a, d[0]);
+    assert suites::ring(x, part(b, d[1]), part(c, d[2])) && suites::inverses(x);
+}
+property matrices(a: linear::Matrix<F, 2, 3>, b: linear::Matrix<F, 2, 3>, c: linear::Matrix<F, 2, 3>, k: [F; 2]) {
+    assert suites::group(a, b, c) && suites::codec(a, b) && suites::module(k[0], k[1], a, b);
+}
+property vectors(a: linear::Vector<F, 5>, b: linear::Vector<F, 5>, c: linear::Vector<F, 5>, k: [F; 2]) {
+    assert suites::group(a, b, c) && suites::codec(a, b) && suites::module(k[0], k[1], a, b);
+}
+property polynomials(a: polynomial::Polynomial<F, 4>, b: polynomial::Polynomial<F, 4>, c: polynomial::Polynomial<F, 4>, k: [F; 2]) {
+    assert suites::group(a, b, c) && suites::codec(a, b) && suites::module(k[0], k[1], a, b);
+}
+property quotients(a: F289, b: F289, c: F289, k: [F; 2]) {
+    assert suites::ring(a, b, c) && suites::inverses(a) && suites::codec(a, b) && suites::module(k[0], k[1], a, b);
+}
+property binary_elements(a: u8, b: u8, c: u8) {
+    let x: Byte = binary::Binary::reduce(a);
+    let y: Byte = binary::Binary::reduce(b);
+    assert suites::ring(x, y, binary::Binary::reduce(c)) && suites::inverses(x) && suites::codec(x, y);
+}

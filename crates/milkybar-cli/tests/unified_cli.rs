@@ -12,6 +12,8 @@ mod goals;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
+#[path = "unified/laws.rs"]
+mod laws;
 #[path = "unified/project.rs"]
 mod project;
 #[path = "unified/records.rs"]

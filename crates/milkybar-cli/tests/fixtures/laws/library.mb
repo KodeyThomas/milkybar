@@ -1,0 +1,183 @@
+import "std/algebra.mb" as algebra;
+import "std/binary.mb" as binary;
+import "std/curve.mb" as curve;
+import "std/encoding.mb" as encoding;
+import "std/linear.mb" as linear;
+import "std/polynomial.mb" as polynomial;
+import "std/quotient.mb" as quotient;
+import "std/rational.mb" as rational;
+import "std/residue.mb" as residue;
+import "std/result.mb" as result;
+import "std/testing/laws.mb" as laws;
+import "suites.mb" as suites;
+
+field F3 = 3u256;
+field F5 = 5u256;
+field F7 = 7u256;
+field Q = 3329u256;
+field L = 3329u256 encoding little_endian;
+struct Irreducible {}
+struct Split {}
+struct Toy {}
+opaque struct Hour { a: Result<residue::Modular<8>, algebra::ArithmeticError> }
+
+type Mod6 = residue::Residue<6>;
+type F4 = binary::Binary<7>;
+type Doubled = binary::Binary<5>;
+type F9 = quotient::Quotient<Irreducible>;
+type Pairs = quotient::Quotient<Split>;
+type Point = curve::Point<Toy>;
+type Eighth = rational::Rational<i8>;
+
+impl quotient::Modulus for Irreducible {
+    type Base = F3;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0]; }
+}
+impl quotient::Modulus for Split {
+    type Base = F3;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [-1, 0]; }
+}
+impl curve::Curve for Toy {
+    type Base = F7;
+    type Scalar = F5;
+    const COFACTOR: nat = 1;
+    fn a() -> Self::Base { return 2; }
+    fn b() -> Self::Base { return 1; }
+    fn generator() -> curve::Coordinates<Self::Base> { return curve::Coordinates { x: 0, y: 1 }; }
+}
+
+fn hour(a: Result<residue::Modular<8>, algebra::ArithmeticError>) -> Hour {
+    assert(result::is_ok(a));
+    return Hour { a: a };
+}
+impl algebra::Equal for Hour {
+    fn equal(a: Self, b: Self) -> bool {
+        return match suites::both(a.a, b.a) {
+            Result::Ok(x) => residue::Modular::equal(x[0], x[1]) == Result::Ok(true),
+            Result::Err(e) => false
+        };
+    }
+}
+impl algebra::Additive for Hour {
+    fn zero() -> Self { return hour(residue::Modular::new(0, 6)); }
+    fn add(a: Self, b: Self) -> Self {
+        return hour(match suites::both(a.a, b.a) {
+            Result::Ok(x) => residue::Modular::add(x[0], x[1]),
+            Result::Err(e) => Result::Err(e)
+        });
+    }
+}
+impl algebra::AdditiveGroup for Hour {
+    fn neg(a: Self) -> Self {
+        return hour(match a.a {
+            Result::Ok(x) => Result::Ok(residue::Modular::neg(x)),
+            Result::Err(e) => Result::Err(e)
+        });
+    }
+}
+impl algebra::Semiring for Hour {
+    fn one() -> Self { return hour(residue::Modular::new(1, 6)); }
+    fn mul(a: Self, b: Self) -> Self {
+        return hour(match suites::both(a.a, b.a) {
+            Result::Ok(x) => residue::Modular::mul(x[0], x[1]),
+            Result::Err(e) => Result::Err(e)
+        });
+    }
+}
+impl algebra::Ring for Hour {}
+impl algebra::Field for Hour {
+    fn inverse(a: Self) -> Option<Self> {
+        let found = match a.a {
+            Result::Ok(x) => residue::Modular::inverse(x),
+            Result::Err(e) => Result::Err(e)
+        };
+        if result::is_err(found) { return Option::None; }
+        return Option::Some(hour(found));
+    }
+}
+
+fn signed(x: F5) -> i16 { return F5::value(x) as i16 - 2; }
+fn small(n: F5, halves: bool) -> suites::Fraction<16> {
+    return suites::fraction(rational::Rational::new(signed(n), halves as i16 + 1));
+}
+fn mod6(x: F7) -> Mod6 { return residue::Residue::reduce(F7::value(x)); }
+fn mod_runtime(x: F7) -> Hour { return hour(residue::Modular::reduce(F7::value(x) as u8, 6)); }
+fn bits<const F: nat>(b: [bool; 2]) -> binary::Binary<F> {
+    return binary::Binary::reduce(2 * (b[0] as u8) + b[1] as u8);
+}
+fn point(k: F5) -> Point { return algebra::multiply(F5::value(k) as u8, Point::generator()); }
+
+property unsigned_integers(a: F5, b: F5, c: F5) {
+    assert suites::semiring(F5::value(a) as u8, F5::value(b) as u8, F5::value(c) as u8);
+}
+property signed_integers(a: F5, b: F5, c: F5) {
+    assert suites::ring(signed(a), signed(b), signed(c));
+}
+property named_fields(a: F5, b: F5, c: F5) {
+    assert suites::ring(a, b, c) && suites::inverses(a) && suites::codec(a, b);
+}
+property residues(a: F7, b: F7, c: F7) {
+    assert suites::ring(mod6(a), mod6(b), mod6(c)) && suites::codec(mod6(a), mod6(b));
+}
+property runtime_residues(a: F7, b: F7, c: F7) {
+    assert suites::ring(mod_runtime(a), mod_runtime(b), mod_runtime(c)) && laws::inverse_is_exact(mod_runtime(a));
+}
+property fractions(a: F5, b: F5, c: F5, d: [bool; 3]) {
+    let x = small(a, d[0]);
+    assert suites::ring(x, small(b, d[1]), small(c, d[2])) && suites::inverses(x);
+}
+property vectors(a: linear::Vector<F3, 2>, b: linear::Vector<F3, 2>, c: linear::Vector<F3, 2>) {
+    assert suites::group(a, b, c) && suites::codec(a, b) && suites::module(c.coords[0], c.coords[1], a, b);
+}
+property matrices(a: linear::Matrix<F3, 1, 2>, b: linear::Matrix<F3, 1, 2>, c: linear::Matrix<F3, 1, 2>) {
+    assert suites::group(a, b, c) && suites::codec(a, b) && suites::module(c.rows[0][0], c.rows[0][1], a, b);
+}
+property polynomials(a: polynomial::Polynomial<F3, 2>, b: polynomial::Polynomial<F3, 2>, c: polynomial::Polynomial<F3, 2>) {
+    assert suites::group(a, b, c) && suites::codec(a, b) && suites::module(c.coeffs[0], c.coeffs[1], a, b);
+}
+property quotient_field(a: F9, b: F9, c: F9) {
+    assert suites::ring(a, b, c) && suites::inverses(a) && suites::codec(a, b) && suites::module(c.coeffs[0], c.coeffs[1], a, b);
+}
+property quotient_ring(a: Pairs, b: Pairs, c: Pairs) {
+    assert suites::ring(a, b, c) && laws::inverse_is_exact(a);
+}
+property binary_field(x: [bool; 2], y: [bool; 2], z: [bool; 2]) {
+    let a: F4 = bits(x);
+    let b: F4 = bits(y);
+    let c: F4 = bits(z);
+    assert suites::ring(a, b, c) && suites::inverses(a) && suites::codec(a, b);
+}
+property binary_ring(x: [bool; 2], y: [bool; 2], z: [bool; 2]) {
+    let a: Doubled = bits(x);
+    let b: Doubled = bits(y);
+    let c: Doubled = bits(z);
+    assert suites::ring(a, b, c) && laws::inverse_is_exact(a);
+}
+property points(a: F5, b: F5, c: F5) { assert suites::group(point(a), point(b), point(c)); }
+property scaled_points(j: F5, k: F5, a: F5, b: F5) {
+    assert suites::module(j, k, point(a), point(b));
+}
+property order_of_a_point(a: F5) {
+    assert laws::order_cancels(point(a)) && laws::generator_is_not_zero::<Point>();
+    assert laws::encoding_returns(point(a)) == (a != 0);
+}
+property bytes_of_points(first: bool, x: F7, y: F7) {
+    assert laws::decoding_is_canonical::<Point>([3 + first as u8, F7::value(x) as u8, F7::value(y) as u8]);
+}
+property one_byte(wire: [u8; 1]) {
+    assert laws::decoding_is_canonical::<bool>(wire) && laws::decoding_is_canonical::<i8>(wire)
+        && laws::decoding_is_canonical::<F5>(wire) && laws::decoding_is_canonical::<Mod6>(wire)
+        && laws::decoding_is_canonical::<F4>(wire);
+}
+property byte_orders(a: Q) {
+    let big: encoding::BigEndian<Q> = encoding::BigEndian::new(a);
+    let little: encoding::LittleEndian<Q> = encoding::LittleEndian::new(a);
+    assert suites::codec(big, encoding::BigEndian::new(1)) && suites::codec(little, encoding::LittleEndian::new(256));
+}
+property two_bytes(wire: [u8; 2]) {
+    assert laws::decoding_is_canonical::<Eighth>(wire) && laws::decoding_is_canonical::<F9>(wire);
+    assert laws::decoding_is_canonical::<encoding::BigEndian<L>>(wire)
+        && laws::decoding_is_canonical::<encoding::LittleEndian<Q>>(wire);
+}

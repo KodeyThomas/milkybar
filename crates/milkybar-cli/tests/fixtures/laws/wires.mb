@@ -1,0 +1,57 @@
+import "std/algebra.mb" as algebra;
+import "std/bytes.mb" as bits;
+import "std/groups/ristretto255.mb" as group;
+import "std/testing/laws.mb" as laws;
+import "suites.mb" as suites;
+
+const P: u256 = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
+
+opaque struct Reducing { at: group::Point }
+impl algebra::Codec for Reducing {
+    const SIZE: usize = 32;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> { return algebra::Codec::encode(value.at); }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let read: Option<group::Point> = algebra::Codec::decode(bits::to_le(bits::from_le::<256>(wire) % P));
+        return match read {
+            Option::Some(at) => Option::Some(Reducing { at: at }),
+            Option::None => Option::None
+        };
+    }
+}
+
+opaque struct Unsigned { at: group::Point }
+impl algebra::Codec for Unsigned {
+    const SIZE: usize = 32;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> { return algebra::Codec::encode(value.at); }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let s = bits::from_le::<256>(wire);
+        let mut even = s;
+        if s < P && s % 2 == 1 { even = P - s; }
+        let read: Option<group::Point> = algebra::Codec::decode(bits::to_le(even));
+        return match read {
+            Option::Some(at) => Option::Some(Unsigned { at: at }),
+            Option::None => Option::None
+        };
+    }
+}
+
+fn number(a: u8) -> u256 {
+    let wire: Option<[u8; 32]> = algebra::Codec::encode(algebra::multiply(a, group::Point::generator()));
+    return match wire { Option::Some(wire) => bits::from_le(wire), Option::None => P };
+}
+
+property itself(a: u8) {
+    assert suites::decodes_canonically::<group::Point>(Option::Some(bits::to_le(number(a))));
+}
+property plus_p(a: u8) {
+    assert laws::decoding_is_canonical::<group::Point>(bits::to_le(number(a) + P));
+}
+property negated(a: u8) {
+    assert laws::decoding_is_canonical::<group::Point>(bits::to_le(P - number(a)));
+}
+property reducing_plus_p(a: u8) {
+    assert laws::decoding_is_canonical::<Reducing>(bits::to_le(number(a) + P));
+}
+property unsigned_negated(a: u8) where a > 0 {
+    assert laws::decoding_is_canonical::<Unsigned>(bits::to_le(P - number(a)));
+}

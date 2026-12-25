@@ -1,0 +1,35 @@
+import "std/algebra.mb" as algebra;
+import "std/groups/ristretto255.mb" as group;
+import "std/testing/laws.mb" as laws;
+import "suites.mb" as suites;
+
+fn point(k: u8) -> group::Point { return algebra::multiply(k, group::Point::generator()); }
+
+property points(a: u8, b: u8, c: u8) {
+    assert suites::group(point(a), point(b), point(c)) && laws::order_cancels(point(a));
+    assert laws::generator_is_not_zero::<group::Point>();
+}
+property scaled_points(j: u256, k: u256, a: u8, b: u8) {
+    assert suites::module(group::Scalar::reduce(j), group::Scalar::reduce(k), point(a), point(b));
+}
+property encoded_points(a: u8, b: u8) where a > 0 { assert suites::codec(point(a), point(b)); }
+fn changed<const N: usize>(wire: [u8; N], at: u8, flip: u8) -> [u8; N] {
+    let mut out = wire;
+    let i = at as u64 % N as u64;
+    out[i] = out[i] ^ flip;
+    return out;
+}
+property changed_wires(a: u8, at: u8, flip: u8) where a > 0 {
+    let wire = algebra::Codec::encode(point(a));
+    assert suites::decodes_canonically::<group::Point>(wire);
+    assert match wire {
+        Option::Some(wire) => laws::decoding_is_canonical::<group::Point>(changed(wire, at, flip)),
+        Option::None => false
+    };
+}
+property decoded_bytes(tail: [u8; 32]) {
+    let mut wire = tail;
+    wire[0] = wire[0] & 254;
+    wire[31] = wire[31] & 127;
+    assert laws::decoding_is_canonical::<group::Point>(wire);
+}

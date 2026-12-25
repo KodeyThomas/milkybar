@@ -272,7 +272,7 @@ The cost is that of the operations of the type and of comparing the results. In 
 | `mul_is_associative` | 28,361 | 656,345 |
 | `mul_distributes` | 36,397 | 978,373 |
 
-`order_cancels` takes two additions for each bit of the scalar's storage, 1,188,009 gas for the generator of Ristretto255. The self-tests cover a field, a toy group with a pairing, an addition that breaks two laws and a decoder that isn't canonical.
+`order_cancels` takes two additions for each bit of the scalar's storage, 1,188,009 gas for the generator of Ristretto255. The self-tests cover a field, a toy group with a pairing, an addition that breaks two laws and a decoder that isn't canonical. `crates/milkybar-cli/tests/unified/laws.rs` plants a mistake for every law and tests the types of this library.
 
 How a failure is reported depends on the module. Most fallible operations outside `unified/` return a struct with an `ok` flag, verification and comparison functions return `bool`, `chacha20_poly1305::dec` and `mb_sealed::open` return empty bytes, and the unified modules return `Option` or `Result`. The `mbs_` adapters return fixed arrays and drop `ok`. Each file has standalone self-tests, which `milkybar test lib/lang/sha256.mb` runs on the VM. On the reference interpreter (`--interpreter`) some tests of the curve, signature and `prims.mb` files need [more than its default fuel](../../docs/single-language/12a-known-limitations.md#interpreter-budget). CI runs these two with higher ceilings:
 

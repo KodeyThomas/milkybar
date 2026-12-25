@@ -14,7 +14,7 @@ An author should find an ordinary operation in `std/`, see its errors and cost, 
 
 ## What exists today
 
-The [manifest](../../lib/lang/manifest.txt) lists 43 modules. About half of their exported items are in five low-level curve modules. The manifest gives each one a class, which the [library policy](14b-library-reference.md#library-policy) explains.
+The [manifest](../../lib/lang/manifest.txt) lists every module. About half of their exported items are in five low-level curve modules. The manifest gives each one a class, which the [library policy](14b-library-reference.md#library-policy) explains.
 
 | Modules in `std/` | What they offer | Class |
 |---|---|---|
@@ -26,6 +26,7 @@ The [manifest](../../lib/lang/manifest.txt) lists 43 modules. About half of thei
 | `bytes` | Conversions between `bytes`, arrays and integers, length-prefixed fields and a checked reader, added by 2K4 | Public |
 | `collections/count` | `count_true` and nothing else | Public |
 | `merkle` | The Merkle tree hash of RFC 9162 with inclusion proofs, added by 2K6 | Public |
+| `testing/laws` | The laws of the traits in `algebra`, to call in a property, added by 2K9 | Public |
 | `option`, `result` | Helpers for `Option` and `Result`, added by 2K2 | Public |
 | `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Advanced, public after 2K6 |
 | `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Schemes over `bytes` and arrays | Advanced, public after 2K6 |
@@ -73,7 +74,7 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | **2K6** Cryptographic interfaces | P1 | Names, sizes and errors differ by scheme | Thin, typed interfaces over the existing code. The Merkle part is done: [`std/merkle.mb`](14b-library-reference.md#merkle-trees), with tests in [merkle.rs](../../crates/milkybar-proto/tests/merkle.rs). It has no consistency proofs. | 2K2, 2K4, 2K12 |
 | **2K7** Protocols and sessions | P1 | Message envelopes and common roles are rewritten each time | Session and sequence fields, transcript helpers, a few role templates | 2K3, 2K4. 2F2 for templates with primitives. |
 | **2K8** Persistent state | P1 | None, it's done | Done: [`std/state/counter.mb`, `quota.mb` and `window.mb`](14b-library-reference.md#persistent-state). [thermometer.mb](../../examples/unified/thermometer.mb) uses the counter. Tests are in [library_state.rs](../../crates/milkybar-proto/tests/library_state.rs) and [state.rs](../../crates/milkybar-proto/tests/state.rs). | — |
-| **2K9** Testing | P1 | No shared laws or fixtures | Functions that state the laws of each trait, and fixed test inputs | 2K1. 2G6 for wider inputs. |
+| **2K9** Testing | P1 | None, it's done | Done: [`std/testing/laws.mb`](14b-library-reference.md#laws-for-your-own-types) states the laws of each trait, and [laws.rs](../../crates/milkybar-cli/tests/unified/laws.rs) tests the library's types with them. It has no fixed test inputs, since no two tests shared any. | — |
 | **2K10** Iterators | P2 | Loops use an index | Perhaps a bounded iterator trait, if it beats `for` in two real programs | 2K3, [blockers](#language-blockers) |
 | **2K11** API reference | P1 | [Signatures](14d-library-api.md) are generated. Limits are still prose in one long file. | A description and an example that CI runs for each item of that page | 2K1 |
 | **2K12** Conformance suite | P0 | The [table](14b-library-reference.md#what-the-tests-show) is done. Different scripts and tests still check the modules, some only by their own tests. | One run for every public module, and the [gaps](#gaps-in-the-evidence) closed | 2K1 |

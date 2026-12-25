@@ -1,0 +1,91 @@
+import "std/algebra.mb" as algebra;
+import "std/rational.mb" as rational;
+import "std/result.mb" as result;
+import "std/testing/laws.mb" as laws;
+
+pub struct Fraction<const B: usize> {
+    q: Result<rational::Rational<Int<B>>, algebra::ArithmeticError>
+}
+
+pub fn both<T, E>(a: Result<T, E>, b: Result<T, E>) -> Result<[T; 2], E> {
+    return match a {
+        Result::Ok(a) => match b {
+            Result::Ok(b) => Result::Ok([a, b]),
+            Result::Err(e) => Result::Err(e)
+        },
+        Result::Err(e) => Result::Err(e)
+    };
+}
+pub fn fraction<const B: usize>(q: Result<rational::Rational<Int<B>>, algebra::ArithmeticError>) -> Fraction<B> {
+    assert(result::is_ok(q));
+    return Fraction { q: q };
+}
+impl<const B: usize> algebra::Additive for Fraction<B> {
+    fn zero() -> Self { return fraction(rational::Rational::new(0, 1)); }
+    fn add(a: Self, b: Self) -> Self {
+        return fraction(match both(a.q, b.q) {
+            Result::Ok(q) => rational::Rational::add(q[0], q[1]),
+            Result::Err(e) => Result::Err(e)
+        });
+    }
+}
+impl<const B: usize> algebra::AdditiveGroup for Fraction<B> {
+    fn neg(a: Self) -> Self {
+        return fraction(match a.q {
+            Result::Ok(q) => rational::Rational::neg(q),
+            Result::Err(e) => Result::Err(e)
+        });
+    }
+}
+impl<const B: usize> algebra::Semiring for Fraction<B> {
+    fn one() -> Self { return fraction(rational::Rational::new(1, 1)); }
+    fn mul(a: Self, b: Self) -> Self {
+        return fraction(match both(a.q, b.q) {
+            Result::Ok(q) => rational::Rational::mul(q[0], q[1]),
+            Result::Err(e) => Result::Err(e)
+        });
+    }
+}
+impl<const B: usize> algebra::Ring for Fraction<B> {}
+impl<const B: usize> algebra::Field for Fraction<B> {
+    fn inverse(a: Self) -> Option<Self> {
+        let found = match both(Self::one().q, a.q) {
+            Result::Ok(q) => rational::Rational::div(q[0], q[1]),
+            Result::Err(e) => Result::Err(e)
+        };
+        if found == Result::Err(algebra::ArithmeticError::DivisionByZero) { return Option::None; }
+        return Option::Some(fraction(found));
+    }
+}
+
+pub fn group<T: algebra::AdditiveGroup + algebra::Equal>(a: T, b: T, c: T) -> bool {
+    return laws::equal_is_reflexive(a) && laws::equal_is_symmetric(a, b)
+        && laws::equal_is_transitive(a, b, c) && laws::add_is_commutative(a, b)
+        && laws::add_is_associative(a, b, c) && laws::zero_is_neutral(a) && laws::neg_is_inverse(a);
+}
+pub fn semiring<T: algebra::Semiring + algebra::Equal>(a: T, b: T, c: T) -> bool {
+    return laws::mul_is_commutative(a, b) && laws::mul_is_associative(a, b, c) && laws::one_is_neutral(a)
+        && laws::mul_distributes(a, b, c) && laws::zero_absorbs(a) && laws::one_is_not_zero::<T>();
+}
+pub fn ring<T: algebra::Ring + algebra::Equal>(a: T, b: T, c: T) -> bool {
+    return group(a, b, c) && semiring(a, b, c);
+}
+pub fn inverses<T: algebra::Field + algebra::Equal>(a: T) -> bool {
+    return laws::inverse_is_exact(a) && laws::only_zero_has_no_inverse(a);
+}
+pub fn module<T: algebra::Module + algebra::Equal>(j: T::Scalar, k: T::Scalar, x: T, y: T) -> bool {
+    return laws::scale_distributes(k, x, y) && laws::scale_adds(j, k, x)
+        && laws::scale_is_associative(j, k, x) && laws::scale_by_one_is_neutral(x);
+}
+pub fn codec<T: algebra::Codec + algebra::Equal>(a: T, b: T) -> bool {
+    return laws::encoding_returns(a) && laws::equal_matches_encoding(a, b);
+}
+pub fn decodes_canonically<T: algebra::Codec>(wire: Option<[u8; T::SIZE]>) -> bool {
+    return match wire {
+        Option::Some(wire) => match T::decode(wire) {
+            Option::Some(a) => laws::decoding_is_canonical::<T>(wire),
+            Option::None => false
+        },
+        Option::None => false
+    };
+}
