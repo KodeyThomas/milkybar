@@ -195,6 +195,7 @@
   "goal": "soundness Verifier accepts => knows Prover.x",
   "line": 27,
   "reason": "the challenge is known before the commitment, so a forger makes Verifier accept without knowing Prover.x (confirmed against concrete values)",
+  "v": 1,
   "verdict": "VIOLATED",
   "vm_replay": {
    "artifact_sha256": "f603f456664a8411926228effc734069e6a0817821f1232c968cbf480ffc5e67",
