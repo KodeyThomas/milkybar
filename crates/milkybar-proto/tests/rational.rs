@@ -169,8 +169,81 @@ fn c31_a_result_is_exact_whatever_width_it_needs() {
 }
 
 #[test]
+fn a_multiple_and_an_order_agree_with_exact_fractions() {
+    let fractions = [
+        [-128, 1],
+        [-128, 127],
+        [-1, 127],
+        [0, 1],
+        [3, 100],
+        [1, 6],
+        [126, 127],
+        [127, 126],
+        [127, 1],
+    ];
+    let mut multiples = Vec::new();
+    let mut orders = Vec::new();
+    for [a, b] in fractions {
+        for k in [-128, -100, -6, -1, 0, 1, 4, 12, 50, 127] {
+            multiples.push([&[k, a, b], &exact(k * a, b)[..]].concat());
+        }
+        for [c, d] in fractions {
+            orders.push(vec![a, b, c, d, i32::from(a * d < c * b)]);
+        }
+    }
+    for row in [[4, 3, 100, 0, 3, 25], [50, 1, 6, 0, 25, 3]] {
+        assert!(multiples.contains(&row.to_vec()), "{row:?}");
+    }
+    let laws = "fn multiple(
+    k: i8,
+    a: Result<rational::Rational<i8>, algebra::ArithmeticError>
+) -> Result<rational::Rational<i8>, algebra::ArithmeticError> {
+    return match a { Result::Ok(a) => rational::scale(k, a), Result::Err(e) => Result::Err(e) };
+}
+fn below(a: rational::Rational<i8>, b: Result<rational::Rational<i8>, algebra::ArithmeticError>) -> i8 {
+    return match b { Result::Ok(b) => rational::is_less(a, b) as i8, Result::Err(e) => -1 };
+}
+fn less(
+    a: Result<rational::Rational<i8>, algebra::ArithmeticError>,
+    b: Result<rational::Rational<i8>, algebra::ArithmeticError>
+) -> i8 {
+    return match a { Result::Ok(a) => below(a, b), Result::Err(e) => -1 };
+}
+test \"every multiple is a product\" {
+    for k in -128i8..127 {
+        let q = rational::Rational::new(k, 5);
+        assert(multiple(k, q) == both(2, rational::Rational::new(k, 1), q));
+        assert(multiple(127, q) == both(2, rational::Rational::new(127i8, 1), q));
+    }
+}
+";
+    let multiple =
+        "parts(multiple(c[0], rational::Rational::new(c[1], c[2]))) == [c[3], c[4], c[5]]";
+    let less =
+        "less(rational::Rational::new(c[0], c[1]), rational::Rational::new(c[2], c[3])) == c[4]";
+    passes(&format!(
+        "{laws}{}{}",
+        table("SCALE", 6, &multiples, multiple),
+        table("LESS", 5, &orders, less)
+    ));
+}
+
+#[test]
 fn every_width_has_exact_fractions() {
-    let mut tests = String::new();
+    let mut tests = "fn after<const B: usize>(
+    a: rational::Rational<Int<B>>,
+    b: Result<rational::Rational<Int<B>>, algebra::ArithmeticError>
+) -> bool {
+    return match b { Result::Ok(b) => rational::is_less(a, b), Result::Err(e) => false };
+}
+fn ordered<const B: usize>(
+    a: Result<rational::Rational<Int<B>>, algebra::ArithmeticError>,
+    b: Result<rational::Rational<Int<B>>, algebra::ArithmeticError>
+) -> bool {
+    return match a { Result::Ok(a) => after(a, b), Result::Err(e) => false };
+}
+"
+    .to_string();
     for bits in [8, 16, 32, 64, 128, 256, 512] {
         write!(
             tests,
@@ -188,6 +261,8 @@ fn every_width_has_exact_fractions() {
     assert(parts(rational::Rational::new(min, 1)) == [0, min, 1]);
     assert(parts(rational::Rational::new(min, min)) == [0, 1, 1]);
     assert(parts(rational::Rational::new(one, min)) == [3, 0, 0]);
+    assert(ordered(rational::Rational::new(min, 1), low) && ordered(low, top));
+    assert(!ordered(top, top) && !ordered(top, rational::Rational::new(min, 1)));
 }}\n"
         )
         .unwrap();

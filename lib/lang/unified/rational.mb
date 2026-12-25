@@ -150,6 +150,22 @@ impl<const B: usize> algebra::Equal for Rational<Int<B>> {
     }
 }
 
+pub fn scale<const B: usize>(k: Int<B>, a: Rational<Int<B>>) -> Result<Rational<Int<B>>, algebra::ArithmeticError> {
+    return product(
+        (k < 0) != (a.numerator < 0),
+        magnitude(k),
+        1,
+        magnitude(a.numerator),
+        a.denominator as UInt<B>
+    );
+}
+
+pub fn is_less<const B: usize>(a: Rational<Int<B>>, b: Rational<Int<B>>) -> bool {
+    let left = (a.numerator as Int<2 * B>) * (b.denominator as Int<2 * B>);
+    let right = (b.numerator as Int<2 * B>) * (a.denominator as Int<2 * B>);
+    return left < right;
+}
+
 fn from_terms<const B: usize>(terms: [Int<B>; 2]) -> Option<Rational<Int<B>>> {
     let lowest = match Rational::new(terms[0], terms[1]) {
         Result::Ok(q) => q.numerator == terms[0] && q.denominator == terms[1],
@@ -201,4 +217,20 @@ test "a fraction is stored in lowest terms" {
 test "a fraction outside its type is refused" {
     assert(fails(Rational::new(1, 0), algebra::ArithmeticError::ZeroDenominator));
     assert(fails(Rational::new(1, -128), algebra::ArithmeticError::OutOfRange));
+}
+
+test "a multiple is exact or out of range" {
+    let q: Rational<i8> = Rational { numerator: -3, denominator: 4 };
+    assert(holds(scale(6, q), -9, 2));
+    assert(holds(scale(0, q), 0, 1));
+    assert(holds(scale(-128, q), 96, 1));
+    assert(fails(scale(127, q), algebra::ArithmeticError::OutOfRange));
+}
+
+test "fractions are ordered by value" {
+    let low: Rational<i8> = Rational { numerator: -128, denominator: 1 };
+    let near: Rational<i8> = Rational { numerator: 126, denominator: 127 };
+    let one: Rational<i8> = Rational { numerator: 1, denominator: 1 };
+    assert(is_less(low, near) && is_less(near, one));
+    assert(!is_less(one, near) && !is_less(one, one));
 }

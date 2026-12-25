@@ -10,6 +10,7 @@ use milkybar_vm::Profile;
 
 const HEAD: &str = "import \"std/algebra.mb\" as algebra;
 import \"std/polynomial.mb\" as poly;
+import \"std/quotient.mb\" as quotient;
 field F = 17u256;
 ";
 
@@ -150,6 +151,148 @@ fn every_capacity_agrees_with_arithmetic_modulo_the_field() {
         .unwrap();
     }
     assert_eq!(ends(&tests), [None; 5]);
+}
+
+#[test]
+fn every_polynomial_over_a_small_field_is_found_from_its_points() {
+    let mut tests = "field Five = 5u256;
+fn five(x: u64) -> Five { return Five::reduce(x); }
+fn holds<const N: usize>(xs: [Five; N], ys: [Five; N]) -> bool {
+    let mut distinct = true;
+    for i in 0..N {
+        for j in 0..i { distinct = distinct && xs[i] != xs[j]; }
+    }
+    let found = poly::interpolate(xs, ys);
+    let mut right = match found { Option::Some(p) => distinct, Option::None => !distinct };
+    for at in 0..5 {
+        let x = five(at);
+        let value = match found {
+            Option::Some(p) => Option::Some(poly::Polynomial::evaluate(p, x)),
+            Option::None => Option::None,
+        };
+        right = right && poly::interpolate_at(xs, ys, x) == value;
+        for i in 0..N {
+            right = right && (xs[i] != x || !distinct || value == Option::Some(ys[i]));
+        }
+    }
+    return right;
+}
+test \"one point\" {
+    for x in 0..5 { for y in 0..5 { assert(holds([five(x)], [five(y)])); } }
+}
+"
+    .to_string();
+    for x in 0..5 {
+        write!(
+            tests,
+            "test \"two points from {x}\" {{
+    for i in 0..125 {{ assert(holds([{x}, five(i / 25)], [five(i / 5), five(i)])); }}
+}}\n"
+        )
+        .unwrap();
+        for y in 0..5 {
+            write!(
+                tests,
+                "test \"three points from {x} and {y}\" {{
+    for i in 0..625 {{ assert(holds([{x}, {y}, five(i / 125)], [five(i / 25), five(i / 5), five(i)])); }}
+}}\n"
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(ends(&tests), [None; 31]);
+}
+
+fn power(base: u128, exponent: u128, modulus: u128) -> u128 {
+    (0..128).rev().fold(1, |acc, bit| {
+        let square = acc * acc % modulus;
+        if exponent >> bit & 1 == 1 {
+            square * base % modulus
+        } else {
+            square
+        }
+    })
+}
+
+#[test]
+fn interpolation_agrees_with_the_formula_of_lagrange() {
+    const PRIME: u128 = (1 << 61) - 1;
+    let mut state = 7;
+    let mut next = || {
+        state = power(state + 3, 5, PRIME);
+        state
+    };
+    let mut tests = format!("field Wide = {PRIME}u256;\n");
+    for n in [1, 2, 7, 12] {
+        let coeffs: Vec<_> = (0..n).map(|_| next()).collect();
+        let xs: Vec<_> = (0..n).map(|_| next()).collect();
+        let value = |x| (coeffs.iter().rev()).fold(0, |acc, c| (acc * x + c) % PRIME);
+        let ys: Vec<_> = xs.iter().copied().map(value).collect();
+        write!(
+            tests,
+            "test \"{n}\" {{
+    let xs: [Wide; {n}] = {xs:?};
+    let ys: [Wide; {n}] = {ys:?};
+    let p: poly::Polynomial<Wide, {n}> = poly::Polynomial::from_coeffs({coeffs:?});
+    assert(poly::interpolate(xs, ys) == Option::Some(p));\n"
+        )
+        .unwrap();
+        for x in [0, xs[0], next()] {
+            let weights: Vec<_> = (0..n)
+                .map(|i| {
+                    let others = || (0..n).filter(move |j| *j != i);
+                    let above = others().fold(1, |acc, j| acc * (x + PRIME - xs[j]) % PRIME);
+                    let below = others().fold(1, |acc, j| acc * (xs[i] + PRIME - xs[j]) % PRIME);
+                    above * power(below, PRIME - 2, PRIME) % PRIME
+                })
+                .collect();
+            let sum = (weights.iter().zip(&ys)).fold(0, |acc, (w, y)| (acc + w * y) % PRIME);
+            assert_eq!(sum, value(x));
+            writeln!(
+                tests,
+                "    assert(poly::weights_at(xs, {x}) == Option::Some({weights:?}));
+    assert(poly::interpolate_at(xs, ys, {x}) == Option::Some({sum}));"
+            )
+            .unwrap();
+        }
+        tests += "}\n";
+    }
+    assert_eq!(ends(&tests), [None; 4]);
+}
+
+#[test]
+fn points_without_a_unique_polynomial_are_refused() {
+    let ended = ends(
+        "struct Split {}
+impl quotient::Modulus for Split {
+    type Base = F;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0]; }
+}
+type Pair = quotient::Quotient<Split>;
+test \"a difference without an inverse\" {
+    let xs = [Pair::from_coeffs([0, 1]), Pair::from_coeffs([4, 0])];
+    let ys = [Pair::one(), Pair::one()];
+    assert(xs[0] != xs[1] && poly::interpolate(xs, ys) == Option::None);
+    assert(poly::weights_at(xs, Pair::zero()) == Option::None);
+    assert(poly::interpolate_at(xs, ys, Pair::zero()) == Option::None);
+}
+test \"the last point is the first\" {
+    let xs: [F; 5] = [3, 1, 4, 16, 3];
+    assert(poly::interpolate(xs, [0; 5]) == Option::None);
+    assert(poly::interpolate_at(xs, [0; 5], 3) == Option::None);
+}",
+    );
+    assert_eq!(ended, [None, None]);
+    for call in [
+        "poly::interpolate::<F, 0>([], [])",
+        "poly::interpolate_at::<F, 0>([], [], 1)",
+        "poly::weights_at::<F, 0>([], 1)",
+    ] {
+        let (code, site, message) = refused(&format!("fn f() {{ let none = {call}; }}"));
+        assert_eq!((code, site.as_str()), (codes::UNSATISFIED, call));
+        assert_eq!(message, "a `where` predicate is false: 0 >= 1");
+    }
 }
 
 #[test]

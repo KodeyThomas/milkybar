@@ -685,6 +685,10 @@ impl<T: algebra::AdditiveGroup, const N: usize> algebra::AdditiveGroup for Polyn
 impl<T: algebra::Ring, const N: usize> algebra::Module for Polynomial<T, N> {
     type Scalar = T;
 }
+
+pub fn interpolate<T: algebra::Field, const N: usize>(xs: [T; N], ys: [T; N]) -> Option<Polynomial<T, N>>;
+pub fn weights_at<T: algebra::Field, const N: usize>(xs: [T; N], x: T) -> Option<[T; N]> where N >= 1;
+pub fn interpolate_at<T: algebra::Field, const N: usize>(xs: [T; N], ys: [T; N], x: T) -> Option<T> where N >= 1;
 ```
 
 ## `std/quotient.mb`
@@ -745,6 +749,9 @@ impl<const B: usize> Rational<Int<B>> {
 }
 
 impl<const B: usize> algebra::Equal for Rational<Int<B>>;
+
+pub fn scale<const B: usize>(k: Int<B>, a: Rational<Int<B>>) -> Result<Rational<Int<B>>, algebra::ArithmeticError>;
+pub fn is_less<const B: usize>(a: Rational<Int<B>>, b: Rational<Int<B>>) -> bool;
 
 impl<const B: usize> algebra::Codec for Rational<Int<B>> {
     const SIZE: usize = 2 * (B / 8);
