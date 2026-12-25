@@ -194,6 +194,37 @@ unified/crypto/signature/bip340.mb:public_key||import "std/crypto/signature/bip3
 unified/crypto/signature/bip340.mb:sign|--bytes-arg message=1|import "std/crypto/signature/bip340.mb" as sig; fn ct_crypto_bip340_sign(secret_key: secret [u8; 32], message: bytes, aux: secret [u8; 32]) -> [u8; 64] { return match declassify(sig::sign(secret_key, message, aux), "the signature is published") { Option::Some(a) => a, Option::None => [0; 64] }; }
 unified/crypto/signature/ecdsa_secp256k1.mb:public_key||import "std/crypto/signature/ecdsa_secp256k1.mb" as sig; fn ct_crypto_ecdsa_public_key(secret_key: secret [u8; 32]) -> [u8; 33] { return match declassify(sig::public_key(secret_key), "the public key is published") { Option::Some(a) => a, Option::None => [0; 33] }; }
 unified/crypto/signature/ecdsa_secp256k1.mb:sign|--bytes-arg message=1|import "std/algebra.mb" as algebra; import "std/crypto/signature/ecdsa_secp256k1.mb" as sig; fn ct_crypto_ecdsa_sign(secret_key: secret [u8; 32], message: bytes) -> [u8; 72] { return match sig::sign(secret_key, message) { Option::Some(a) => match algebra::Codec::encode(a) { Option::Some(wire) => wire, Option::None => [0; 72] }, Option::None => [0; 72] }; }'
+# Functions whose signature names no secret, but which the library page says accept one. The wrapper
+# gives them one, with a release where the page asks for it.
+# Fields: `lower ct` flags | wrapper.
+labelled_entries='|import "std/algebra.mb" as a; field F = 1000003u256; fn ct_library_algebra(x: secret u256, y: secret u256, k: u16) -> u256 { let xs = [F::reduce(x), F::reduce(y), 7]; return F::value(a::sum(xs) + a::multiply(k, xs[0]) + a::power(xs[1], k) - xs[0] * xs[1]); }
+|import "std/algebra.mb" as a; field F = 1000003u256; fn ct_library_encode(x: secret u256) -> [u8; 3] { return match declassify(a::Codec::encode(F::reduce(x)), "every field element has an encoding") { Option::Some(wire) => wire, Option::None => [0; 3] }; }
+|import "std/binary.mb" as binary; fn ct_library_binary(x: secret u256, y: secret u256) -> u256 { let a: binary::Binary<283> = binary::Binary::reduce(x); let b: binary::Binary<283> = binary::Binary::reduce(y); return binary::Binary::value(a * b + a - b); }
+|import "std/linear.mb" as linear; field F = 1000003u256; fn ct_library_linear(x: secret u256, y: secret u256) -> u256 { let m = linear::Matrix::from_rows([[F::reduce(x), 2], [3, F::reduce(y)]]); let v = linear::Vector::from_array([F::reduce(y), F::reduce(x)]); let w = linear::Matrix::apply(linear::Matrix::mul(m, linear::Matrix::transpose(m)) - m, v); return F::value(linear::Vector::dot(w, F::reduce(x) * v + w)); }
+|import "std/polynomial.mb" as poly; field F = 1000003u256; fn ct_library_polynomial(x: secret u256, y: secret u256) -> u256 { let p = poly::Polynomial::from_coeffs([F::reduce(x), F::reduce(y)]); return F::value(poly::Polynomial::evaluate(poly::Polynomial::mul(p, p), F::reduce(y))); }
+|import "std/polynomial.mb" as poly; field F = 1000003u256; fn ct_library_shares(x: secret u256, y: secret u256) -> u256 { return match declassify(poly::interpolate_at([1, 2], [F::reduce(x), F::reduce(y)], 0), "the points differ") { Option::Some(z) => F::value(z), Option::None => 0 }; }
+|import "std/quotient.mb" as quotient; field F = 1000003u256; struct Root {} impl quotient::Modulus for Root { type Base = F; const DEGREE: usize = 2; fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0]; } } fn ct_library_quotient(x: secret u256, y: secret u256) -> u256 { let a: quotient::Quotient<Root> = quotient::Quotient::from_coeffs([F::reduce(x), F::reduce(y)]); let b = F::reduce(y) * a - a * a; return F::value(b.coeffs[0] + b.coeffs[1]); }
+|import "std/residue.mb" as residue; fn ct_library_residue(x: secret u256, y: secret u256) -> u256 { let a: residue::Residue<3328> = residue::Residue::reduce(x); let b: residue::Residue<3328> = residue::Residue::reduce(y); return residue::Residue::value(a * b - a + b); }
+|import "std/algebra.mb" as a; import "std/encoding.mb" as encoding; field F = 1000003u256; fn ct_library_byte_orders(x: secret u256, y: secret u256) -> u8 { let big = declassify(a::Codec::encode(encoding::BigEndian::new(F::reduce(x))), "every field element has an encoding"); let little = declassify(a::Codec::encode(encoding::LittleEndian::new(F::reduce(y))), "every field element has an encoding"); return match big { Option::Some(b) => b[2], Option::None => 0 } ^ match little { Option::Some(b) => b[0], Option::None => 0 }; }
+|import "std/collections/array.mb" as array; fn ct_library_array(xs: secret [u8; 5], x: secret u8) -> [u8; 5] { let mut out = array::reverse(xs); out[0] = (array::count(xs, x) & 255) as u8; out[1] = array::contains(xs, x) as u8; return out; }
+|import "std/collections/array.mb" as array; fn ct_library_array_parts(xs: secret [u8; 5], x: secret u8) -> u8 { let part: Option<[u8; 2]> = declassify(array::copy_part(xs, 1), "the range is public"); let filled = declassify(array::fill(xs, 1, 3, x), "the range is public"); return match part { Option::Some(p) => p[0], Option::None => 0 } ^ match filled { Option::Some(p) => p[2] ^ p[4], Option::None => 0 }; }
+|import "std/collections/count.mb" as count; fn ct_library_count(x: secret u8) -> u64 { return count::count_true([x & 1 == 1, x & 2 == 2, x & 4 == 4, x & 8 == 8, x & 16 == 16]); }
+|import "std/collections/vec.mb" as vec; fn ct_library_vec(items: [u8; 5], x: secret u8) -> bool { let xs: Vec<u8, 8> = vec::from_array(items); return vec::contains(xs, x); }
+|import "std/testing/laws.mb" as laws; field F = 1000003u256; fn ct_library_laws(x: secret u256, y: secret u256) -> bool { return laws::add_is_commutative(F::reduce(x), F::reduce(y)); }
+--samples 8|import "std/algebra.mb" as a; import "std/groups/ristretto255.mb" as g; fn ct_library_ristretto(k: secret u256) -> [u8; 32] { let p = g::Scalar::reduce(k) * g::Point::generator(); return match declassify(a::Codec::encode(p), "the point is published") { Option::Some(b) => b, Option::None => [0; 32] }; }
+--samples 8|import "std/algebra.mb" as a; import "std/groups/secp256k1.mb" as g; fn ct_library_secp(k: secret u256) -> bool { return g::Scalar::reduce(k) * g::Point::generator() == g::Point::generator(); }
+--bytes-arg part=2|import "std/protocol/transcript.mb" as t; fn ct_library_transcript(part: secret bytes, key: secret [u8; 32], x: secret u64) -> [u8; 32] { let all = t::add_integer(t::add_array(t::add(t::begin(b"test"), part), key), x); let mut end = [0u8; 32]; for i in 0..32 { end[i] = all[len(all) - 32 + i]; } return end; }
+--bytes-arg message=5|import "std/crypto/hash.mb" as hash; fn ct_library_sha256(message: secret bytes) -> [u8; 32] { return hash::sha256(message); }
+--bytes-arg message=5|import "std/crypto/hash.mb" as hash; fn ct_library_sha512(message: secret bytes) -> [u8; 64] { return hash::sha512(message); }
+--bytes-arg message=5|import "std/crypto/hash.mb" as hash; fn ct_library_sha3_256(message: secret bytes) -> [u8; 32] { return hash::sha3_256(message); }
+--bytes-arg message=5|import "std/crypto/hash.mb" as hash; fn ct_library_keccak_256(message: secret bytes) -> [u8; 32] { return hash::keccak_256(message); }
+--bytes-arg message=5|import "std/sha512.mb" as sha; fn ct_library_sha512_msg(message: secret bytes) -> [u8; 64] { return sha::sha512_msg(message); }
+--bytes-arg message=5|import "std/keccak.mb" as keccak; fn ct_library_sha3(message: secret bytes) -> [u8; 32] { return keccak::sha3_256(message); }
+--bytes-arg entry=2|import "std/merkle.mb" as merkle; fn ct_library_merkle(entry: secret bytes, right: secret [u8; 32]) -> [u8; 32] { return merkle::node(merkle::leaf(entry), right); }
+|import "std/option.mb" as option; fn ct_library_option(present: bool, x: u8, fallback: secret u8) -> u8 { let mut value: Option<u8> = Option::None; if present { value = Option::Some(x); } return option::unwrap_or(value, fallback); }
+|import "std/result.mb" as result; fn ct_library_result(present: bool, x: u8, fallback: secret u8) -> u8 { let mut value: Result<u8, u8> = Result::Err(x); if present { value = Result::Ok(x); } return result::unwrap_or(value, fallback); }
+--bytes-arg message=2|import "std/protocol/envelope.mb" as envelope; fn ct_library_envelope(message: secret bytes, session: [u8; 32]) -> [u8; 32] { let all = envelope::add_header(message, envelope::Header { session: session, sequence: 1, sender: 2 }); let mut start = [0u8; 32]; for i in 0..32 { start[i] = all[i]; } return start; }
+|import "std/protocol/vote.mb" as vote; fn ct_library_session_of(fresh: secret [u8; 32]) -> [u8; 32] { return vote::session_of(b"topic", fresh); }'
 # Prints the `secret` parameters of a signature. A wrapper has the size 32 where its function has N.
 secret_params() { grep -oE '[a-z_0-9]+: secret [^,)]+' <<<"${1//; N]/; 32]}" | tr '\n' ' '; }
 # Prints library:function for each function that no wrapper among the entries $1 calls with the same
@@ -254,7 +285,10 @@ while IFS='|' read -r target flags wrapper; do
         grep -vE '^(profile|public) ' <<<"$out" || true
         failures=$((failures + 1))
     fi
-done <<<"$ct_entries"
+done < <(
+    echo "$ct_entries"
+    sed 's/^/|/' <<<"$labelled_entries"
+)
 
 if [ "$gas_report" = 1 ]; then
     # Small roots that import ed25519.mb and sha256.mb. Lowering emits only the functions an
