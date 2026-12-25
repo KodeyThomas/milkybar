@@ -114,7 +114,7 @@ A call that cannot run the tool rejects with an `EngineError`, whose `code` says
 
 - On any static file server, below any path, and from a file on disk. The type that the server gives to the tool does not matter, because the engine looks at the bytes.
 - In a frame with `sandbox="allow-scripts"`. Such a frame cannot fetch, so the engine loads `parts/*.js` instead.
-- Under a content security policy with `script-src 'self' 'wasm-unsafe-eval'`. It needs no `blob:` and no `unsafe-eval`.
+- Under a content security policy with `script-src 'self' 'wasm-unsafe-eval'`. It needs no `unsafe-eval`. In a sandboxed frame the worker starts from a `blob:`, so the policy must then have `worker-src 'self' blob:`.
 
 The browser must have `DecompressionStream`. The tests use Chromium only.
 

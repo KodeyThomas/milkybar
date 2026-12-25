@@ -22,6 +22,8 @@ export const EngineError = class extends Error {
   }
 };
 
+const bare = (message) => String(message).replace(/[.\s]+$/, '');
+
 const startsWith = (bytes, magic) => magic.every((byte, index) => bytes[index] === byte);
 
 /** Gives 32 random bytes in the form that `--seed` takes. */
@@ -107,7 +109,7 @@ async function download(base, build, progress) {
     try {
       return await unpacked(await fromScripts(base, build, progress), build);
     } catch (second) {
-      const message = `The engine could not be downloaded: ${first.message}, and ${second.message}.`;
+      const message = `The engine could not be downloaded: ${bare(first.message)}, and ${bare(second.message)}.`;
       throw new EngineError('download', message, { cause: first });
     }
   }
@@ -123,7 +125,7 @@ async function compiled(base, build, progress) {
   try {
     return await WebAssembly.compile(wasm);
   } catch (cause) {
-    throw new EngineError('blocked', `The browser refused the engine: ${cause.message}`, { cause });
+    throw new EngineError('blocked', `The browser refused the engine: ${bare(cause.message)}.`, { cause });
   }
 }
 
@@ -170,7 +172,7 @@ async function startedWorker(module, base, source) {
       try {
         return await answered(new Worker(url), module);
       } catch (error) {
-        failures.push(error.message);
+        failures.push(bare(error.message));
       }
     }
   } finally {
