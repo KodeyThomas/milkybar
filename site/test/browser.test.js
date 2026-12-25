@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { serve } from '../serve.js';
+import { POLICY, serve } from '../serve.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const folder = resolve(process.env.MILKYBAR_SITE ?? join(here, '../../target/site'));
@@ -198,6 +198,9 @@ function audit() {
     const style = getComputedStyle(node);
     const text = rgba(style.color);
     if (text[3] < 250) continue;
+    for (let at = node; at; at = at.parentElement) {
+      if (Number(getComputedStyle(at).opacity) < 1) problems.push(`dimmed by opacity: ${name(node)}`);
+    }
     const [light, dark] = [luminance(text), luminance(ground(node))].sort((a, b) => b - a);
     const ratio = (light + 0.05) / (dark + 0.05);
     const size = parseFloat(style.fontSize);
@@ -227,6 +230,39 @@ test('the chart of the home page switches without JavaScript', { skip: !built },
   assert.match(await page.locator('#printed .st:visible pre').innerText(), /^milkybar scan /);
   assert.equal(await overflow(page), 0);
   await context.close();
+});
+
+test('the chart keeps its controls in place and its parts apart', { skip: !built }, async () => {
+  const apart = (page) =>
+    page.evaluate(() => {
+      const box = (node) => node.getBoundingClientRect();
+      const meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+      const shown = (node) => node.checkVisibility({ visibilityProperty: true }) && box(node).width > 0;
+      const parts = [...document.querySelectorAll('.lane .end b, .lane .end code, .lane .tap, .lane .tap-scan, .role')].filter(shown);
+      const clashes = [];
+      parts.forEach((a, index) => {
+        for (const b of parts.slice(index + 1)) {
+          if (!a.contains(b) && !b.contains(a) && meet(box(a), box(b))) clashes.push(`${a.outerHTML.slice(0, 60)} over ${b.outerHTML.slice(0, 60)}`);
+        }
+      });
+      for (const pill of [...document.querySelectorAll('.tap-scan, .lane .end code')].filter(shown)) {
+        if (pill.scrollWidth > pill.clientWidth + 1) clashes.push(`cut: ${pill.outerHTML.slice(0, 60)}`);
+      }
+      return clashes;
+    });
+  for (const width of [320, 360, 390, 700, 768, 1000, 1024, 1100, 1180, 1200, 1280, 1300, 1440]) {
+    const { context, page } = await opened({ path: 'index.html', width });
+    const top = () => page.evaluate(() => document.querySelector('label[for=r-a]').getBoundingClientRect().top + window.scrollY);
+    const before = await top();
+    assert.deepEqual(await apart(page), [], `the honest run at ${width} px`);
+    await page.click('label[for=r-a]');
+    await page.click('label[for=s-a]');
+    assert.equal(await top(), before, `the switches moved at ${width} px`);
+    assert.deepEqual(await apart(page), [], `both altered at ${width} px`);
+    await page.click('label[for=m-scan]');
+    assert.deepEqual(await apart(page), [], `the scan at ${width} px`);
+    await context.close();
+  }
 });
 
 test('the chart follows the keyboard and tells a screen reader the result', { skip: !built }, async () => {
@@ -261,7 +297,8 @@ test('the host can set the theme against the system', { skip: !built }, async ()
 test('the search of the documentation works from the keyboard', { skip: !built }, async () => {
   const { context, page, problems } = await opened({ path: 'docs/tutorials/first-program.html' });
   await page.keyboard.press('/');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'q');
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'q', 'no key without a modifier moves the focus');
+  await page.focus('#q');
   await page.keyboard.type('tamper');
   await page.waitForSelector('#q-list [role=option]');
   assert.equal(await page.getAttribute('#q', 'aria-expanded'), 'true');
@@ -270,6 +307,11 @@ test('the search of the documentation works from the keyboard', { skip: !built }
   assert.equal(await page.getAttribute(`#${chosen}`, 'aria-selected'), 'true');
   await page.keyboard.press('Escape');
   assert.equal(await page.getAttribute('#q', 'aria-expanded'), 'false');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Tab');
+  assert.ok(await page.locator('#q-list').isHidden(), 'the results close when the focus leaves the search');
+  await page.focus('#q');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
@@ -288,25 +330,54 @@ test('a code block of the documentation can be copied', { skip: !built }, async 
 });
 
 const playground = { skip: built && hasEngine ? false : 'the site has no engine' };
+const ready = (page) => page.waitForFunction(() => document.getElementById('status').textContent === 'The tool is ready.');
 
 test('the playground finds the attack and draws it', playground, async () => {
   const { context, page, problems } = await opened({ path: 'playground.html' });
-  await page.click('#go');
+  assert.match(await page.locator('#idle').innerText(), /^No answer yet\.\s+scan answers each goal/);
+  await page.focus('#go');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'go', 'Ask keeps the focus while the tool runs');
   await page.waitForSelector('.goal', { timeout: 120_000 });
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'go', 'Ask keeps the focus after the answer');
+  assert.ok(await page.locator('#idle').isHidden());
   assert.equal(await page.locator('.goal .word').innerText(), 'VIOLATED');
   assert.match(await page.locator('.goal .replay').innerText(), /^Replayed on the VM: confirmed\./);
   assert.deepEqual(await page.locator('.goal .plate span:last-child').allInnerTexts(), ["DERIVED R' = -7*X", 'ATTACKER-CHOSEN zero/identity']);
+  assert.match(await page.locator('.goal .derived').innerText(), /^The attacker computes /);
   assert.match(await page.locator('.answer-h .exit').innerText(), /^exit 2: at least one goal is VIOLATED/);
   assert.match(await page.locator('.plain pre').textContent(), /line 27: soundness Verifier accepts => knows Prover\.x {2}VIOLATED/);
+  assert.match(await page.locator('#status').innerText(), /^milkybar scan ended with exit 2\. VIOLATED\.$/);
+  const values = await page.locator('.draws').first().locator('dd').allTextContents();
+  assert.equal(values.length, 4);
+  for (const value of values) assert.match(value, /^[0-9a-f]{64}$/, 'the whole values of the wire can be read');
   assert.ok(await page.locator('#stale').isHidden());
+  assert.ok(await page.locator('#reset').isHidden());
   await page.focus('#source');
   await page.evaluate(() => document.getElementById('source').setSelectionRange(0, 0));
   await page.keyboard.press('Tab');
   assert.ok((await page.inputValue('#source')).startsWith('    //'));
   assert.ok(await page.locator('#stale').isVisible());
+  assert.deepEqual(await page.evaluate(audit), [], 'an old answer keeps its contrast');
+  await page.click('label[for=c-run]');
+  await page.click('#reset');
+  assert.ok((await page.inputValue('#source')).startsWith('// Broken'));
+  assert.ok(await page.isChecked('#c-run'), 'undoing the changes keeps the command');
+  await page.keyboard.press('Control+z');
+  assert.ok((await page.inputValue('#source')).startsWith('    //'), 'the editor can undo the undoing');
+  await page.selectOption('#start', 'quota');
+  assert.equal(await page.locator('.goal').count(), 0, 'the answer of another file is not shown');
+  assert.ok(await page.locator('#idle').isVisible());
+  await page.selectOption('#start', 'no-challenge');
+  assert.equal(await page.locator('.goal .word').innerText(), 'VIOLATED');
+  await page.focus('#source');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Tab');
   assert.notEqual(await page.evaluate(() => document.activeElement.id), 'source');
+  const seed = await page.locator('#seed').innerText();
+  await page.click('label[for=c-scan]');
+  await page.click('#reseed');
+  assert.notEqual(await page.locator('#seed').innerText(), seed, 'a new seed can be seen');
   assert.deepEqual(problems, []);
   await context.close();
 });
@@ -324,6 +395,8 @@ test('the playground shows an error at its line and a tampered run', playground,
   assert.equal(await page.locator('.lane.is-altered .plate span:last-child').innerText(), 'TAMPERED');
   assert.equal(await page.locator('.diagnostics .where').first().innerText(), 'Line 37');
   assert.equal(await page.locator('.gutter .flagged').innerText(), '37');
+  assert.deepEqual(await page.locator('.stages li').allTextContents(), ['executefailed'], 'a run names only the stage that failed');
+  assert.match(await page.locator('.left').innerText(), /^Not checked: the goals secrecy Prover\.x, soundness .* run gives no verdict on a goal\./);
   await page.fill('#source', 'fn f(a: u8) -> u8 { return <b>; }\n');
   await page.click('label[for=c-check]');
   await page.click('#go');
@@ -336,13 +409,186 @@ test('the playground shows an error at its line and a tampered run', playground,
   await context.close();
 });
 
+test('the playground says what a test left unevaluated, and evaluates it when asked', playground, async () => {
+  const { context, page, problems } = await opened({ path: 'playground.html#quota' });
+  const source = await page.inputValue('#source');
+  assert.match(source, /ensures result == \(used < 2\)/);
+  await page.fill('#source', source.replace('ensures result == (used < 2)', 'ensures result == (used < 1)'));
+  await page.click('#go');
+  await page.waitForSelector('.tests', { timeout: 120_000 });
+  assert.match(await page.locator('.left').innerText(), /^Not evaluated: the contract of available\./);
+  await page.check('#contracts');
+  await page.click('#go');
+  await page.waitForFunction(() => /--contracts/.test(document.querySelector('.asked')?.textContent ?? ''), null, { timeout: 120_000 });
+  assert.match(await page.locator('.answer-h .exit').innerText(), /^exit 1: an error/);
+  assert.equal(await page.locator('.left').count(), 0);
+  await page.click('label[for=c-check]');
+  await page.click('#go');
+  await page.waitForFunction(() => /^milkybar check/.test(document.querySelector('.asked')?.textContent ?? ''), null, { timeout: 120_000 });
+  assert.match(await page.locator('.left').innerText(), /Not checked: the property limit\..*Not evaluated: the contract of available\./s);
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test('the playground shows a verification over all roles and a derivation apart from the trace', playground, async () => {
+  const { context, page, problems } = await opened({ path: 'playground.html#diffie-hellman' });
+  await page.click('label[for=c-run]');
+  await page.click('#go');
+  await page.waitForSelector('.answer .says', { timeout: 120_000 });
+  assert.equal(await page.locator('.answer .says').textContent(), 'verify: PASS');
+  await page.selectOption('#start', 'schnorr');
+  await page.click('#go');
+  await page.waitForSelector('.goal.is-violated', { timeout: 240_000 });
+  const violated = page.locator('.goal.is-violated');
+  assert.match(await violated.locator('.derived').innerText(), /^The tool also printed an attacker derivation, which the messages above do not show: /);
+  assert.ok(
+    await violated.evaluate((goal) => Boolean(goal.querySelector('.wires').compareDocumentPosition(goal.querySelector('.derived')) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    'the derivation follows the messages',
+  );
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
 test('a run in the playground can be stopped and then decides nothing', playground, async () => {
   const { context, page } = await opened({ path: 'playground.html#schnorr' });
   await page.click('#go');
   await page.waitForFunction(() => /is running/.test(document.getElementById('progress-text').textContent));
-  await page.click('#stop');
+  await page.focus('#stop');
+  await page.keyboard.press('Enter');
   await page.waitForSelector('.ended');
   assert.equal(await page.locator('.ended').innerText(), 'You stopped the run. It decided nothing.');
   assert.equal(await page.locator('.goal').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'go', 'the focus moves from Stop to Ask');
   await context.close();
+});
+
+test('Stop works while the tool is still on its way', playground, async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route(/milkybar\.wasm\.gz/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`${origin}${PREFIX}playground.html`);
+  await page.click('#go');
+  await page.click('#stop');
+  await page.waitForFunction(() => document.getElementById('stop').hidden);
+  assert.equal(await page.locator('#status').innerText(), 'You stopped before the tool had loaded. Nothing ran.');
+  assert.equal(await page.getAttribute('#go', 'aria-disabled'), null);
+  release();
+  await ready(page);
+  assert.equal(await page.locator('.answer-h').count(), 0, 'nothing runs after the stop');
+  await context.close();
+});
+
+test('a tool that cannot be loaded is reported beside the button, and Ask tries again', playground, async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  let broken = true;
+  await page.route(/engine\/(milkybar\.wasm\.gz|parts\/)/, (route) => (broken ? route.fulfill({ status: 503, body: 'no' }) : route.continue()));
+  await page.goto(`${origin}${PREFIX}playground.html`);
+  await page.waitForSelector('#refused:not([hidden])');
+  await page.click('#go');
+  await page.waitForFunction(() => document.getElementById('stop').hidden && !document.getElementById('refused').hidden);
+  assert.match(await page.locator('#refused p').first().innerText(), /^The tool could not be downloaded\. Press Ask to try again\.$/);
+  const seen = await page.evaluate(() => {
+    const { top, bottom } = document.getElementById('refused').getBoundingClientRect();
+    return top >= 0 && bottom <= window.innerHeight;
+  });
+  assert.ok(seen, 'the message is on the screen of a phone after Ask');
+  broken = false;
+  await page.click('#go');
+  await page.waitForSelector('.goal', { timeout: 120_000 });
+  assert.ok(await page.locator('#refused').isHidden());
+  await context.close();
+});
+
+test('the editor keeps its text under the caret with scrollbars that take room', playground, async () => {
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const other = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+  try {
+    const page = await other.newPage({ viewport: { width: 1366, height: 500 } });
+    await page.goto(`${origin}${PREFIX}playground.html#schnorr`);
+    await page.focus('#source');
+    await page.keyboard.press('Control+End');
+    const lines = await page.evaluate(() => {
+      const area = document.getElementById('source');
+      area.scrollLeft = 40;
+      area.dispatchEvent(new Event('scroll'));
+      const top = (node) => node.getBoundingClientRect().top;
+      const style = getComputedStyle(area);
+      const last = document.getElementById('gutter').lastElementChild;
+      const count = area.value.split('\n').length;
+      const paint = document.getElementById('paint').getBoundingClientRect();
+      return {
+        scrolled: area.scrollTop,
+        number: top(last),
+        text: top(area) + parseFloat(style.paddingTop) + (count - 1) * parseFloat(style.lineHeight) - area.scrollTop,
+        painted: paint.bottom - parseFloat(style.paddingBottom) - parseFloat(style.lineHeight),
+        left: paint.left - area.getBoundingClientRect().left + area.scrollLeft,
+      };
+    });
+    assert.ok(lines.scrolled > 0);
+    assert.ok(Math.abs(lines.number - lines.text) < 1, `the number of the last line is ${lines.number - lines.text} px off`);
+    assert.ok(Math.abs(lines.painted - lines.text) < 1, `the paint of the last line is ${lines.painted - lines.text} px off`);
+    assert.equal(lines.left, 0, 'the paint follows the text sideways');
+  } finally {
+    await other.close();
+  }
+});
+
+const FRAMED = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:";
+
+async function framed(policy, path) {
+  const started = await serve({ folder, prefix: PREFIX, policy });
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/outer.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><title>outer</title><iframe sandbox="allow-scripts" width="1100" height="800" src="http://127.0.0.1:${started.port}${PREFIX}${path}"></iframe>`,
+    }),
+  );
+  await page.goto(`http://127.0.0.1:${started.port}/outer.html`);
+  const frame = page.frames().find((entry) => entry !== page.mainFrame());
+  await frame.waitForLoadState('load');
+  return { frame, errors, close: () => context.close().then(() => started.server.close()) };
+}
+
+for (const [name, policy] of [['the policy of the README', POLICY], ['a policy with inline scripts and blob workers', FRAMED]]) {
+  test(`the playground scans in a sandboxed frame without an origin under ${name}`, playground, async () => {
+    const { frame, errors, close } = await framed(policy, 'playground.html');
+    assert.equal(await frame.evaluate(() => window.origin), 'null');
+    await frame.click('#go');
+    await frame.waitForSelector('.goal', { timeout: 180_000 });
+    assert.equal(await frame.locator('.goal .word').innerText(), 'VIOLATED');
+    assert.ok(await frame.locator('#refused').isHidden());
+    assert.deepEqual(errors, []);
+    await close();
+  });
+}
+
+test('a frame whose policy forbids WebAssembly says so in a sentence', playground, async () => {
+  const { frame, close } = await framed(FRAMED.replace(" 'wasm-unsafe-eval'", ''), 'playground.html');
+  await frame.waitForSelector('#refused:not([hidden])', { timeout: 120_000 });
+  assert.match(await frame.locator('#refused p').first().innerText(), /^The browser refused to run the tool on this page\. .* Open the playground in a tab of its own\.$/);
+  assert.match(await frame.locator('.said-more p').textContent(), /[a-z0-9)'"]\.$/);
+  assert.doesNotMatch(await frame.locator('.said-more p').textContent(), /\.\.$|\., /);
+  assert.ok((await frame.inputValue('#source')).length > 100, 'the programs can still be read');
+  await close();
+});
+
+test('the pages read in a sandboxed frame without an origin', { skip: !built }, async () => {
+  for (const path of ['index.html', 'docs/tutorials/first-program.html']) {
+    const { frame, errors, close } = await framed(FRAMED, path);
+    assert.ok(await frame.locator('h1').isVisible());
+    assert.deepEqual(errors, []);
+    await close();
+  }
 });

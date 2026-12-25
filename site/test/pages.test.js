@@ -104,7 +104,7 @@ test('the home page shows what the tool printed, whole', () => {
   const files = [...html.matchAll(/<pre class="numbered">([\s\S]*?)<\/pre>/g)].map(([, inside]) => unescaped(inside));
   assert.deepEqual(files, [recorded.proof.source, recorded.schnorr.source]);
   for (const key of ['check', 'test', 'build']) {
-    const line = recorded[key].text.trimEnd().split('\n').filter((text) => /^(secrecy|summary|built)/.test(text)).pop();
+    const line = recorded[key].text.trimEnd().split('\n').filter((text) => /^(unchecked|summary|built)/.test(text)).pop();
     assert.ok(unescaped(html).includes(line), `no line of ${key} is on the page`);
   }
   for (const key of ['unknown', 'vacuous', 'unsupported']) {
@@ -113,6 +113,27 @@ test('the home page shows what the tool printed, whole', () => {
     const at = lines.findIndex((line) => line.endsWith(`  ${word}`));
     assert.ok(unescaped(html).includes(`${lines[at].trim()}${lines[at + 1].trim()}`), `no ${word} quote is on the page`);
   }
+});
+
+test('the home page says how its output was made and where the whole values are', () => {
+  const html = page(plain, 'index.html');
+  const text = unescaped(html);
+  assert.match(text, /These are recorded runs of one of its examples/);
+  assert.match(text, /What the tool printed in a pipe\./);
+  assert.match(text, /A terminal draws the same answers as a chart and shortens the values\./);
+  assert.doesNotMatch(text, /secrecy: passed/, 'a stage of check is not shown as if it were a verdict');
+  for (const { sent, delivered } of recorded.goal.attack_trace.wires) {
+    for (const value of [sent, delivered]) assert.ok(html.includes(`<dd>${value.replace(/^\w+\((.*)\)$/, '$1')}</dd>`), 'a value of the attack is only in a tooltip');
+  }
+});
+
+test('the documentation carries the marks of the verdicts', () => {
+  const start = page(plain, 'docs/start.html');
+  for (const word of ['VIOLATED', 'HOLDS', 'UNKNOWN', 'VACUOUS', 'UNSUPPORTED']) {
+    assert.match(start, new RegExp(`<code class="word"><svg class="mk mk-${word.toLowerCase()}"[^>]*>.*?</svg>${word}</code>`), word);
+  }
+  assert.match(start, /<span class="acts"><a href="\.\.\/playground\.html#no-challenge">Open in the playground<\/a><\/span>/);
+  for (const from of htmlFiles(plain)) assert.doesNotMatch(page(plain, from), /<pre[^>]*>(?:(?!<\/pre>)[\s\S])*<code class="word">/, `${from} has a mark inside a code block`);
 });
 
 test('the home page keeps the limits of the tool', () => {
@@ -135,6 +156,9 @@ test('the playground starts from files of the repository', () => {
   const html = page(plain, 'playground.html');
   for (const { id } of PROGRAMS) assert.match(html, new RegExp(`<option id="${id}" value="${id}">`));
   assert.match(unescaped(html), /Your file is not sent anywhere\. Use test keys, not live ones\./);
+  assert.match(html, /<main id="content" class="wrap play" data-engine="(built|none)">/);
+  assert.equal(/data-engine="built"/.test(html), /<script src="engine\/engine\.js"/.test(html));
+  assert.doesNotMatch(unescaped(html), /Both secrecy goals break/);
 });
 
 test('a site with an address names it, and only then', () => {
