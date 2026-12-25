@@ -7,10 +7,12 @@
 
   const bench = $('bench');
   const trouble = $('trouble');
+  const editor = $('editor');
   const area = $('source');
   const paintBox = $('paint');
   const gutter = $('gutter');
   const start = $('start');
+  const reset = $('reset');
   const form = $('ask');
   const go = $('go');
   const stop = $('stop');
@@ -18,18 +20,20 @@
   const progress = $('progress');
   const progressText = $('progress-text');
   const status = $('status');
+  const refused = $('refused');
   const stale = $('stale');
   const answer = $('answer');
+  const idle = $('idle');
   const fault = $('fault');
   const message = $('message');
+  const contracts = $('contracts');
 
-  const fail = (text) => {
-    trouble.textContent = text;
-    trouble.hidden = false;
-  };
+  const BIG = 60000;
+  const PAUSE = 300;
 
   if (!programs.length || !highlighter || !read) {
-    fail('A part of this page did not load, so the playground cannot start. Load the page again.');
+    trouble.textContent = 'A part of this page did not load, so the playground cannot start. Load the page again.';
+    trouble.hidden = false;
     return;
   }
   bench.hidden = false;
@@ -45,9 +49,26 @@
     return parent;
   };
   const megabytes = (bytes) => (bytes / 1e6).toFixed(1);
-  const short = (value) => (value.length > 20 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value);
+  const sentence = (text) => text.replace(/[.\s]+$/, '');
+
+  /** Text of the tool in which a part between backticks is set as code. */
+  const worded = (tag, className, text) => {
+    const node = el(tag, className);
+    text.split('`').forEach((piece, index) => {
+      if (piece) node.append(index % 2 ? el('code', '', piece) : piece);
+    });
+    return node;
+  };
+
+  const shortened = (value) => {
+    const code = el('code');
+    if (value.length > 20) add(code, el('span', '', value.slice(0, 8)), el('span', 'tail', `…${value.slice(-6)}`));
+    else code.textContent = value;
+    return code;
+  };
 
   const texts = new Map(programs.map(({ id, source }) => [id, source]));
+  const kept = new Map();
   let program = programs.find(({ id }) => `#${id}` === window.location.hash) ?? programs[0];
   let seed = api ? api.randomSeed() : null;
   let running = null;
@@ -55,6 +76,8 @@
   let marks = [];
   let leaving = false;
   let painting = false;
+  let settled = true;
+  let pause = null;
 
   const command = () => form.elements.command.value;
   const fate = () => form.elements.fate.value;
@@ -76,7 +99,8 @@
       const span = el('span', [plain ? '' : `tok-${kind}`, marked ? 'marked' : ''].join(' ').trim(), text);
       fragment.append(span);
     };
-    for (const { kind, text } of highlighter.tokenize(source, 'milkybar')) {
+    const tokens = settled ? highlighter.tokenize(source, 'milkybar') : [{ kind: 'space', text: source }];
+    for (const { kind, text } of tokens) {
       let from = at;
       const end = at + text.length;
       for (const cut of cuts) {
@@ -96,7 +120,9 @@
     const flagged = new Set(fresh.map(({ line }) => line));
     while (gutter.childElementCount > count) gutter.lastElementChild.remove();
     while (gutter.childElementCount < count) gutter.append(el('span', '', String(gutter.childElementCount + 1)));
-    [...gutter.children].forEach((number, index) => number.classList.toggle('flagged', flagged.has(index + 1)));
+    for (const number of gutter.querySelectorAll('.flagged')) number.classList.remove('flagged');
+    for (const line of flagged) gutter.children[line - 1]?.classList.add('flagged');
+    editor.style.setProperty('--lines', String(count));
     scroll();
   }
 
@@ -106,10 +132,21 @@
     requestAnimationFrame(paint);
   }
 
+  function edited() {
+    clearTimeout(pause);
+    settled = area.value.length <= BIG;
+    if (!settled) {
+      pause = setTimeout(() => {
+        settled = true;
+        repaint();
+      }, PAUSE);
+    }
+    repaint();
+  }
+
   function scroll() {
-    paintBox.scrollTop = area.scrollTop;
-    paintBox.scrollLeft = area.scrollLeft;
-    gutter.scrollTop = area.scrollTop;
+    paintBox.style.transform = `translate(${-area.scrollLeft}px, ${-area.scrollTop}px)`;
+    gutter.style.transform = `translateY(${-area.scrollTop}px)`;
   }
 
   function insert(text) {
@@ -145,13 +182,13 @@
   area.addEventListener('scroll', scroll);
   area.addEventListener('input', () => {
     texts.set(program.id, area.value);
-    repaint();
+    edited();
     wires();
     freshness();
   });
 
   function wires() {
-    const names = read.messagesOf(highlighter.tokenize(area.value, 'milkybar'));
+    const names = area.value.length > BIG ? [] : read.messagesOf(highlighter.tokenize(area.value, 'milkybar'));
     const before = message.value;
     message.replaceChildren(...names.map((name) => el('option', '', name)));
     if (names.includes(before)) message.value = before;
@@ -164,12 +201,18 @@
   function freshness() {
     const old = Boolean(shown) && shown.source !== area.value;
     stale.hidden = !old;
-    answer.classList.toggle('old', old);
+    reset.hidden = area.value === program.source;
+    idle.hidden = Boolean(shown);
     if (shown) repaint();
   }
 
   function choose(next, focus) {
+    if (shown) kept.set(program.id, { shown, marks, nodes: [...answer.childNodes] });
     program = next;
+    const earlier = kept.get(program.id);
+    shown = earlier ? earlier.shown : null;
+    marks = earlier ? earlier.marks : [];
+    answer.replaceChildren(...(earlier ? earlier.nodes : []));
     start.value = program.id;
     area.value = texts.get(program.id);
     area.setAttribute('aria-label', `The program, ${program.file}`);
@@ -179,6 +222,7 @@
     area.scrollLeft = 0;
     describe();
     wires();
+    settled = true;
     paint();
     freshness();
     if (focus) start.focus();
@@ -187,20 +231,32 @@
   function describe() {
     const chosen = form.querySelector('input[name=command]:checked');
     $('what').textContent = chosen.dataset.what;
+    $('gives').textContent = chosen.dataset.gives;
+    $('legend').hidden = chosen.value !== 'scan';
     fault.hidden = chosen.value !== 'run';
-    $('reseed').hidden = chosen.value !== 'run' && chosen.value !== 'scan';
+    $('with-contracts').hidden = chosen.value !== 'test';
+    $('seeded').hidden = chosen.value !== 'run' && chosen.value !== 'scan';
     go.textContent = `Ask milkybar ${chosen.value}`;
   }
 
+  const showSeed = () => {
+    $('seed').textContent = seed ? `${seed.slice(0, 10)}…` : '';
+  };
+
   start.addEventListener('change', () => choose(programs.find(({ id }) => id === start.value)));
-  $('reset').addEventListener('click', () => {
-    texts.set(program.id, program.source);
-    choose(program);
-    status.textContent = `${program.file} is as it was at the start.`;
+  reset.addEventListener('click', () => {
+    area.focus();
+    area.select();
+    insert(program.source);
+    area.setSelectionRange(0, 0);
+    area.scrollTop = 0;
+    scroll();
+    status.textContent = `${program.file} is as it was at the start. Undo in the editor brings your text back.`;
   });
   form.addEventListener('change', describe);
   $('reseed').addEventListener('click', () => {
     if (api) seed = api.randomSeed();
+    showSeed();
     status.textContent = 'The next run draws from a new seed.';
   });
   window.addEventListener('hashchange', () => {
@@ -229,19 +285,17 @@
     return button;
   }
 
-  function lane({ from, to, name, label, state, sent, delivered, step }) {
+  function lane({ from, to, name, label, state, sent, delivered, step, reveal }) {
     const row = el('li', `lane is-${state}`);
     if (name === 'R' || name === 's') row.dataset.v = name;
     const end = (side, role, letter, value) => {
       const box = el('div', `end ${side}`);
       const head = add(el('span', 'whose'), el('span', '', role), el('b', '', letter));
-      const code = el('code', '', value ? short(value) : '');
-      if (value) code.title = value;
-      return add(box, head, code);
+      return add(box, head, shortened(value || ''));
     };
     const changed = state === 'altered';
     const got = state === 'dropped' || state === 'unsent' ? label : delivered;
-    const plate = add(el('p', `plate${state === 'delivered' ? '' : ' hot'}`), el('span', 'step', step), el('span', '', label || 'delivered'));
+    const plate = add(el('p', `plate${state === 'delivered' ? '' : ' hot'}`), el('span', 'step', reveal ? `${step} (reveal)` : step), el('span', '', label || 'delivered'));
     return add(row, end('sent', from, name, sent), plate, end('got', to, changed ? `${name}'` : name, got));
   }
 
@@ -257,7 +311,7 @@
     for (const { severity, code, message: text, line, from, to, related } of found) {
       const item = el('li', severity === 'error' ? 'is-error' : '');
       const head = add(el('p', 'd-head'), el('strong', '', code ? `${severity} ${code}` : severity), line ? jump(line, from, to) : null);
-      add(item, head, el('p', 'd-text', text));
+      add(item, head, worded('p', 'd-text', text));
       for (const note of related) add(item, add(el('p', 'd-note'), el('span', '', `${note.message}, `), jump(note.line, 0, 0)));
       list.append(item);
     }
@@ -267,6 +321,7 @@
   function stages(found) {
     if (!found.length) return null;
     const list = el('ol', 'stages');
+    list.setAttribute('aria-label', 'Stages of the tool');
     for (const { stage, status: state } of found) {
       add(list, add(el('li', `is-${state}`), el('span', '', stage), el('span', '', state)));
     }
@@ -293,6 +348,21 @@
     crashed: 'The tool failed inside the browser, for example for lack of memory. It decided nothing.',
     refused: 'This command does not work in a browser tab.',
   };
+  const REFUSALS = {
+    blocked:
+      'The browser refused to run the tool on this page. That happens to a page inside a frame or under a content security policy that forbids WebAssembly or web workers. Open the playground in a tab of its own.',
+    download: 'The tool could not be downloaded. Press Ask to try again.',
+    unsupported: 'This browser lacks a part that the tool needs, so the playground cannot run it here.',
+    busy: 'The tool is still at work on the last request. Stop it first.',
+  };
+
+  function refuse(error) {
+    const said = REFUSALS[error.code] ?? 'The tool could not run. Press Ask to try again.';
+    const detail = add(el('details', 'said-more'), el('summary', '', 'What the browser said'), el('p', '', `${sentence(String(error.message))}.`));
+    refused.replaceChildren(el('p', '', said), detail);
+    refused.hidden = false;
+    status.textContent = '';
+  }
 
   function replay(found) {
     if (!found) return null;
@@ -305,36 +375,48 @@
     return line;
   }
 
+  const folded = (className, title, list) => add(el('details', className), el('summary', '', title), list);
+
+  function derived(found, drawn) {
+    if (!found.derivation.length) return null;
+    const lead = drawn ? 'The attacker computes ' : 'The tool also printed an attacker derivation, which the messages above do not show: ';
+    return add(el('p', 'derived'), el('span', '', lead), ...found.derivation.flatMap((text, index) => [index ? el('span', '', ' and ') : null, el('code', 'alt', text)]));
+  }
+
   function goal(found) {
     const item = el('li', `goal is-${found.verdict.toLowerCase()}`);
     const head = add(el('h3', 'goal-h'), mark(found.verdict), el('span', 'word', found.verdict));
     add(item, head, add(el('p', 'goal-text'), el('code', '', found.goal), jump(found.line, 0, 0)));
-    add(item, el('p', 'reason', found.reason));
-    for (const line of found.lines) if (!/^(vm:|attacker derivation:)/.test(line)) add(item, el('p', 'reason', line));
+    add(item, worded('p', 'reason', found.reason));
+    for (const line of found.lines) if (!/^(vm:|attacker derivation:)/.test(line)) add(item, worded('p', 'reason', line));
     if (found.assumption) add(item, add(el('p', 'assumes'), el('strong', '', 'It assumes: '), el('span', '', found.assumption.replace(/^assumes /, ''))));
     if (REACH[found.verdict]) add(item, el('p', 'reach', REACH[found.verdict]));
     if (found.verdict !== 'VIOLATED') return item;
     add(item, replay(found.replay));
-    if (found.derivation.length) {
-      add(item, add(el('p', 'derived'), el('span', '', 'The attacker computes '), ...found.derivation.flatMap((text, index) => [index ? el('span', '', ' and ') : null, el('code', 'alt', text)])));
-    }
+    const drawn = found.wires.some(({ kind }) => kind === 'derived');
+    if (drawn) add(item, derived(found, true));
     const sessions = [...new Set(found.wires.map(({ session }) => session))];
+    const values = el('dl');
     for (const session of sessions) {
       if (sessions.length > 1) add(item, el('h4', 'session', `Session ${session}`));
       const rows = found.wires
         .filter((wire) => wire.session === session)
-        .map(({ from, to, name, label, sent, delivered, step }) => {
+        .map(({ from, to, name, label, sent, delivered, step, reveal }) => {
           const dropped = delivered === null && sent !== null;
           const state = label === 'honest' ? 'delivered' : dropped ? 'dropped' : 'altered';
-          return { from, to, name, step, label: label === 'honest' ? 'honest' : label, state, sent: sent ?? '', delivered: delivered ?? '' };
+          const where = sessions.length > 1 ? `session ${session}, ` : '';
+          if (sent !== null) add(values, el('dt', '', `${where}${name}, sent by ${from}`), el('dd', '', sent));
+          if (sent !== null) add(values, el('dt', '', `${where}${name}, received by ${to}`), el('dd', '', dropped ? 'nothing' : delivered));
+          return { from, to, name, step, reveal, label, state, sent: sent ?? '', delivered: delivered ?? '' };
         });
       add(item, chart(rows, `Messages of session ${session} in the attack`));
     }
+    if (!drawn) add(item, derived(found, false));
+    if (values.childElementCount) add(item, folded('draws', 'The whole values on the wire', values));
     if (found.draws && found.draws.length) {
-      const more = add(el('details', 'draws'), el('summary', '', 'The random draws of this attack'));
       const list = el('dl');
       for (const { name, value } of found.draws) add(list, el('dt', '', name), el('dd', '', value));
-      add(item, add(more, list));
+      add(item, folded('draws', 'The random draws of this attack', list));
     }
     return item;
   }
@@ -344,14 +426,31 @@
     const parts = [];
     if (found.model || found.threat) {
       const terms = el('dl', 'model');
-      if (found.threat) add(terms, el('dt', '', 'Threat'), el('dd', '', found.threat));
-      if (found.model) add(terms, el('dt', '', 'Model'), el('dd', '', found.model));
-      for (const note of found.notes) add(terms, el('dt', '', 'Note'), el('dd', '', note));
+      if (found.threat) add(terms, el('dt', '', 'Threat'), worded('dd', '', found.threat));
+      if (found.model) add(terms, el('dt', '', 'Model'), worded('dd', '', found.model));
+      for (const note of found.notes) add(terms, el('dt', '', 'Note'), worded('dd', '', note));
       parts.push(terms);
     }
     if (found.goals.length) parts.push(add(el('ol', 'goals'), ...found.goals.map(goal)));
     else if (report.text.code === 3) parts.push(el('p', 'plainly', 'This file has no goals, so nothing was searched. A goal is a line such as “goal secrecy Role.name;” in a protocol.'));
     return parts;
+  }
+
+  /** What the tool named as unchecked, with the command that would check it. */
+  function left(printed, asked) {
+    const { goals, properties, contracts: clauses } = read.uncheckedOf(printed);
+    const group = (names, lead, advice) => {
+      if (!names.length) return null;
+      const line = add(el('p', ''), el('strong', '', lead));
+      names.forEach((name, index) => add(line, index ? el('span', '', ', ') : null, el('code', '', name)));
+      return add(line, el('span', '', `. ${advice}`));
+    };
+    const parts = [
+      group(goals, goals.length === 1 ? 'Not checked: the goal ' : 'Not checked: the goals ', `${asked.command} gives no verdict on a goal. Ask scan to look for attacks.`),
+      group(properties, properties.length === 1 ? 'Not checked: the property ' : 'Not checked: the properties ', 'Ask test to check it.'),
+      group(clauses, clauses.length === 1 ? 'Not evaluated: the contract of ' : 'Not evaluated: the contracts of ', 'Choose test and tick “Evaluate the contracts too” to evaluate them.'),
+    ].filter(Boolean);
+    return parts.length ? add(el('div', 'left'), ...parts) : null;
   }
 
   function ran(report, printed) {
@@ -362,12 +461,7 @@
       parts.push(chart(rows, 'Messages of this session'));
     }
     for (const { role, word } of found.verifies) {
-      parts.push(add(el('p', 'says'), el('span', '', `verify ${role}: `), el('strong', '', word)));
-    }
-    const { unchecked } = read.summaryOf(report.records);
-    if (unchecked.length) {
-      const note = unchecked.length === 1 ? 'One goal was not checked' : `${unchecked.length} goals were not checked`;
-      parts.push(el('p', 'plainly', `${note}. A run plays one session and gives no verdict. Ask scan to look for attacks.`));
+      parts.push(add(el('p', 'says'), el('span', '', role ? `verify ${role}: ` : 'verify: '), el('strong', '', word)));
     }
     return parts;
   }
@@ -387,13 +481,10 @@
   }
 
   function checked(report) {
-    const { ok, unchecked } = read.summaryOf(report.records);
-    const parts = [];
-    if (ok) {
-      const more = unchecked.length ? ` ${unchecked.length === 1 ? 'One goal is' : `${unchecked.length} goals are`} not checked by this: ask scan.` : '';
-      parts.push(el('p', 'plainly', `No mistake was found. That is no verdict on a goal.${more}`));
-    }
-    return parts;
+    const { ok, warnings } = read.summaryOf(report.records);
+    if (!ok) return [];
+    const found = warnings === 0 ? 'No mistake was found.' : `No error was found, but the tool printed ${warnings === 1 ? 'a warning' : `${warnings} warnings`}.`;
+    return [el('p', 'plainly', `${found} That is no verdict on a goal.`)];
   }
 
   function render(report, asked) {
@@ -401,7 +492,7 @@
     const exited = text.end === 'exited' && json.end === 'exited';
     const printed = `${text.stdout}\n${text.stderr}`;
     const found = exited ? read.diagnosticsOf(report.records, text.stderr) : [];
-    marks = found
+    const marked = found
       .filter(({ line }) => line)
       .map((entry) => {
         entry.from = entry.start === null ? 0 : read.charOffset(asked.source, entry.start);
@@ -423,30 +514,52 @@
     const parts = [head];
     if (exited) {
       const body = { scan: scanned, run: ran, test: tested, check: checked }[asked.command](report, printed);
-      const steps = asked.command === 'scan' ? null : stages(read.stagesOf(report.records));
-      parts.push(steps, diagnostics(found), ...body);
+      const every = read.stagesOf(report.records);
+      const steps = asked.command === 'check' ? every : every.filter(({ status: state }) => state !== 'passed');
+      parts.push(asked.command === 'scan' ? null : stages(steps), diagnostics(found), ...body, asked.command === 'scan' ? null : left(printed, asked));
     }
     const plain = add(el('details', 'plain'), el('summary', '', 'Everything the tool printed'));
     const output = el('pre', 'scrolls');
     for (const { stream, text: piece } of text.output) add(output, el('span', stream === 'stderr' ? 'err' : '', piece));
     if (!text.output.length) output.textContent = 'Nothing.';
-    plain.open = !exited || parts.filter(Boolean).length < 2;
+    plain.open = true;
     parts.push(add(plain, output));
 
-    answer.replaceChildren(...parts.filter(Boolean));
-    shown = { source: asked.source };
-    freshness();
-    paint();
-    const verdicts = [...answer.querySelectorAll('.goal .word, .says strong')].map((node) => node.textContent);
-    status.textContent = exited
+    const nodes = parts.filter(Boolean);
+    const verdicts = nodes.flatMap((node) => [...node.querySelectorAll('.goal .word, .says strong')]).map((node) => node.textContent);
+    const ended = exited
       ? `milkybar ${asked.command} ended with exit ${text.code}.${verdicts.length ? ` ${verdicts.join(', ')}.` : ''}`
       : (ENDS[text.end] ?? 'The run did not end by itself.');
+    const answered = { source: asked.source };
+    if (asked.id !== program.id) {
+      kept.set(asked.id, { shown: answered, marks: marked, nodes });
+      status.textContent = `${ended} The answer is under ${asked.file}.`;
+      return;
+    }
+    answer.replaceChildren(...nodes);
+    shown = answered;
+    marks = marked;
+    freshness();
+    paint();
+    status.textContent = ended;
+    const { top } = answer.getBoundingClientRect();
+    if (top > window.innerHeight * 0.85) answer.scrollIntoView({ block: 'start' });
   }
 
-  if (!api) {
+  const without = (text) => {
     choose(program);
     go.disabled = true;
-    fail('This copy of the site was built without the tool, so the playground can show the programs but cannot run them.');
+    refused.replaceChildren(el('p', '', text));
+    refused.hidden = false;
+  };
+
+  if (!api) {
+    const built = document.querySelector('main').dataset.engine === 'built';
+    without(
+      built
+        ? 'The tool did not load, so the playground can show the programs but cannot run them. Load the page again.'
+        : 'This copy of the site was built without the tool, so the playground can show the programs but cannot run them.',
+    );
     return;
   }
 
@@ -462,9 +575,7 @@
       },
     });
   } catch (error) {
-    choose(program);
-    go.disabled = true;
-    fail(error.message);
+    without(`${sentence(String(error.message))}.`);
     return;
   }
 
@@ -474,40 +585,64 @@
     $('made').textContent = `The tool here is milkybar built from commit ${String(build.commit).slice(0, 12)}${changed}. Its download is ${megabytes(build.gzipSize)} MB.`;
   }
 
-  const ready = engine.load().then(
+  let download = null;
+  const load = () => {
+    download ??= engine.load().catch((error) => {
+      download = null;
+      throw error;
+    });
+    return download;
+  };
+
+  load().then(
     () => {
       if (!running) loading.hidden = true;
-      status.textContent = 'The tool is ready.';
-      return true;
+      if (!running) status.textContent = 'The tool is ready.';
     },
     (error) => {
-      if (!running) loading.hidden = true;
-      fail(error.message);
-      return false;
+      if (running) return;
+      loading.hidden = true;
+      refuse(error);
     },
   );
 
+  const idleAgain = () => {
+    running = null;
+    go.removeAttribute('aria-disabled');
+    if (document.activeElement === stop) go.focus();
+    stop.hidden = true;
+    loading.hidden = true;
+  };
+
   const ask = async () => {
     if (running) return;
-    const asked = { command: command(), source: area.value, file: program.file };
+    const asked = { command: command(), source: area.value, file: program.file, id: program.id, began: null };
     const flags = [];
     if (asked.command === 'run' && fate() !== 'd' && message.value) flags.push(fate() === 'a' ? '--tamper' : '--drop', message.value);
+    if (asked.command === 'test' && contracts.checked) flags.push('--contracts');
     const seeded = asked.command === 'run' || asked.command === 'scan';
+    const halted = new Promise((resolve) => {
+      asked.halt = () => resolve('halted');
+    });
     running = asked;
-    trouble.hidden = true;
-    go.disabled = true;
+    refused.hidden = true;
+    go.setAttribute('aria-disabled', 'true');
     stop.hidden = false;
     status.textContent = `Asking milkybar ${asked.command}.`;
-    await ready;
-    asked.began = Date.now();
-    loading.hidden = false;
-    progress.removeAttribute('value');
-    const tick = () => {
-      progressText.textContent = `milkybar ${asked.command} is running: ${Math.round((Date.now() - asked.began) / 1000)} s`;
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
     try {
+      const first = await Promise.race([load(), halted]);
+      if (first === 'halted') {
+        status.textContent = 'You stopped before the tool had loaded. Nothing ran.';
+        return;
+      }
+      asked.began = Date.now();
+      loading.hidden = false;
+      progress.removeAttribute('value');
+      const tick = () => {
+        progressText.textContent = `milkybar ${asked.command} is running: ${Math.round((Date.now() - asked.began) / 1000)} s`;
+      };
+      tick();
+      asked.timer = setInterval(tick, 1000);
       const report = await engine.report({
         command: asked.command,
         file: asked.file,
@@ -517,19 +652,19 @@
       });
       render(report, asked);
     } catch (error) {
-      fail(error.message);
-      status.textContent = error.message;
+      refuse(error);
     } finally {
-      clearInterval(timer);
-      running = null;
-      go.disabled = false;
-      stop.hidden = true;
-      loading.hidden = true;
+      clearInterval(asked.timer);
+      idleAgain();
     }
   };
   go.addEventListener('click', ask);
   form.addEventListener('submit', (event) => event.preventDefault());
-  stop.addEventListener('click', () => engine.stop());
+  stop.addEventListener('click', () => {
+    if (running && running.began === null) running.halt();
+    else engine.stop();
+  });
 
+  showSeed();
   choose(program);
 })();

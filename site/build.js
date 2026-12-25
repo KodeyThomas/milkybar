@@ -33,17 +33,6 @@ export async function build({ out = join(root, 'target/site'), url, engine = 'bu
   for (const name of OWN) rmSync(join(out, name), { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
-  const recorded = JSON.parse(readFileSync(RECORDED, 'utf8'));
-  const pages = {
-    'index.html': home({ recorded, url: base }),
-    'playground.html': playground({ url: base }),
-    '404.html': notFound({ url: base }),
-    'assets/programs.js': programsScript(root),
-  };
-  cpSync(join(here, 'assets'), join(out, 'assets'), { recursive: true });
-  for (const [path, content] of Object.entries(pages)) writeFileSync(join(out, path), content);
-  const docs = buildDocs({ out: join(out, 'docs'), template: docsTemplate({ url: base }) });
-
   const built = join(out, 'engine');
   if (engine === 'build') {
     const { build: buildEngine } = await import('./engine/build.js');
@@ -53,6 +42,17 @@ export async function build({ out = join(root, 'target/site'), url, engine = 'bu
     cpSync(engine, built, { recursive: true });
   }
   const record = join(built, 'build.json');
+
+  const recorded = JSON.parse(readFileSync(RECORDED, 'utf8'));
+  const pages = {
+    'index.html': home({ recorded, url: base }),
+    'playground.html': playground({ url: base, engine: existsSync(record) }),
+    '404.html': notFound({ url: base }),
+    'assets/programs.js': programsScript(root),
+  };
+  cpSync(join(here, 'assets'), join(out, 'assets'), { recursive: true });
+  for (const [path, content] of Object.entries(pages)) writeFileSync(join(out, path), content);
+  const docs = buildDocs({ out: join(out, 'docs'), template: docsTemplate({ url: base }) });
   const site = {
     url: base ?? null,
     engine: existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')).commit : null,
