@@ -308,7 +308,7 @@
 
   function place({ path, line, from = 0, to = 0 }, file) {
     if (!line) return null;
-    return inEditor(path, file) ? jump(line, from, to) : el('span', 'elsewhere', `${path}, line ${line}`);
+    return inEditor(path, file) ? jump(line, from, to) : add(el('span', 'elsewhere'), el('code', '', path), `, line ${line}`);
   }
 
   function diagnostics(found, file) {
