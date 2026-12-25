@@ -4,6 +4,7 @@ Small, complete programs that do something useful. Each one follows a published 
 
 | Program | What it does | Shows |
 |---|---|---|
+| [Release log](release-log.md) | A user checks that a download is listed in a public log | Merkle trees, signatures, exact bytes, properties |
 | [Shared expenses](shared-expenses.md) | Flatmates split bills and settle up without losing a cent | Fractions, distinct types, properties, messages |
 
 New to the language? Start with the [tutorials](../tutorials/README.md).

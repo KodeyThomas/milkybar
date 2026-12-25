@@ -425,7 +425,7 @@ test "milk is on the list, and salt is not" {
 - **Limits.** On the `default` profile, `root` and `prove` take up to 30 entries, and `verify` up to 30 hashes, which is enough for 2^30 entries.
 - **Not included.** There is no consistency proof (section 2.1.4) between two sizes of a list.
 
-[release_log.mb](../../examples/unified/release_log.mb) looks up a software release. The [library README](../../lib/lang/README.md) lists the gas.
+[release_log.mb](../../examples/unified/release_log.mb) looks up a software release and has [its own page](../reference/release-log.md). The [library README](../../lib/lang/README.md) lists the gas.
 
 ## MAC, key derivation and encryption
 
