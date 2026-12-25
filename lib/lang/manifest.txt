@@ -32,6 +32,7 @@ std/mb_sealed.mb                  mb_sealed.mb                      internal
 std/mb_wire.mb                    mb_wire.mb                        internal
 std/mbs_bip340.mb                 mbs_bip340.mb                     internal
 std/mbs_ed25519.mb                mbs_ed25519.mb                    internal
+std/merkle.mb                     merkle.mb                         public
 std/option.mb                     option.mb                         public
 std/polynomial.mb                 unified/polynomial.mb             public
 std/prims.mb                      prims.mb                          internal

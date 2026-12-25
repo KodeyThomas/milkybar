@@ -31,6 +31,7 @@ The library ships inside `milkybar`, so there's nothing to install. `std/` paths
 | Count, find or copy elements, or fill a list up to a limit | `std/collections/…` | [Collections](#collections) |
 | Test, replace or convert an `Option` or a `Result` | `std/option.mb`, `std/result.mb` | [Options and results](#options-and-results) |
 | Convert `bytes`, or read a record from them | `std/bytes.mb` | [Bytes and records](#bytes-and-records) |
+| Prove that an entry is in a list, given one hash of the whole list | `std/merkle.mb` | [Merkle trees](#merkle-trees) |
 | Hash | `std/sha256.mb`, `std/sha512.mb`, `std/keccak.mb` | [Hashes](#hashes) |
 | Authenticate, derive keys or encrypt | `std/hmac_sha256.mb`, `std/hkdf_sha256.mb`, `std/chacha20_poly1305.mb` | [MAC, key derivation and encryption](#mac-key-derivation-and-encryption) |
 | Agree on a key | `std/x25519.mb`, `std/dhkem_x25519_hkdf_sha256.mb`, `std/ecdh_secp256k1.mb` | [Key agreement](#key-agreement) |
@@ -44,7 +45,7 @@ Being able to import a module doesn't make it a supported interface. Each one ha
 
 | Class | Modules | What to expect |
 |---|---|---|
-| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `option`, `result` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, and helpers for collections, options, results and bytes |
+| Public | `algebra`, `linear`, `rational`, `residue`, `polynomial`, `quotient`, `binary`, `curve`, `encoding`, `groups/ristretto255`, `groups/secp256k1`, `bytes`, `collections/array`, `collections/count`, `collections/slots`, `collections/vec`, `merkle`, `option`, `result` | Mathematics, groups and encodings that the [specification](SPEC.md#supported-mathematical-domains) describes, helpers for collections, options, results and bytes, and Merkle trees |
 | Advanced, schemes | `sha256`, `sha512`, `keccak`, `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256`, `ecdh_secp256k1`, `ed25519_sig`, `bip340`, `ecdsa_secp256k1` | Written to be called and described in the [library README](../../lib/lang/README.md). Their names and [errors](#check-how-it-fails) differ from scheme to scheme until [2K6](13b-standard-library.md#work-items) settles them. |
 | Advanced, arithmetic | `ed25519`, `secp256k1`, `ristretto255` | You have to get encodings, subgroup checks and variable-time functions right yourself. |
 | Internal | `prims`, `mb_wire`, `mb_sealed`, `mb_ristretto255`, `mb_secp256k1`, `mbs_ed25519`, `mbs_bip340` | Importable, but shaped by what the compiler needs |
@@ -137,7 +138,7 @@ flowchart TB
     class mbsbip,prims support
 ```
 
-`mb_sealed` imports `chacha20_poly1305` and `mb_wire`. The mathematics modules build on `std/algebra.mb`. The two group modules also import the arithmetic for their curve and its `mb_` adapter.
+`merkle` imports `sha256` and `option`. `mb_sealed` imports `chacha20_poly1305` and `mb_wire`. The mathematics modules build on `std/algebra.mb`. The two group modules also import the arithmetic for their curve and its `mb_` adapter.
 
 ## Check how it fails
 
@@ -147,10 +148,10 @@ There isn't one error convention. Look up the operation.
 |---|---|---|
 | `Result<T, algebra::ArithmeticError>` | `rational`, `residue` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | `Result<T, CapacityError>` | `vec::append` | `match` on it. Nothing was added on `Full`. |
-| `Option<T>` | Inverses, curve points, codecs, `decode_bytes`, `to_array`, `decode_be`, `decode_le`, `Polynomial::degree`, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
+| `Option<T>` | `merkle::prove`, inverses, curve points, codecs, `decode_bytes`, `to_array`, `decode_be`, `decode_le`, `Polynomial::degree`, `array::find`, `fill` and `copy_part`, `vec::last`, `slots::first_free` | `match` on it, or use a [helper](#options-and-results). |
 | `Result<T, ReadError>` | The readers and `finish` of `std/bytes.mb` | `match` on it, or use a [helper](#options-and-results). The variant says why. |
 | A structure with `ok: bool` | Signatures, ECDH, DHKEM, low-level arithmetic | Test `ok` before you read any other field. |
-| `bool` | `…_verify` and `…_eq` functions | `false` doesn't say what was wrong. Assert it if the entry must reject. |
+| `bool` | `merkle::verify`, `…_verify` and `…_eq` functions | `false` doesn't say what was wrong. Assert it if the entry must reject. |
 | A trap or failed assertion | Checked integer overflow, `/` by an element with no inverse, `expand` above 8,160 bytes, `shake256` above 512 bytes, `fixed` for another length, `encode_prefixed_be` and `encode_prefixed_le` for a longer body | Check the bound first. You can't catch either. |
 | Empty `bytes` | `chacha20_poly1305::dec`, `mb_sealed::open` | See below. |
 
@@ -393,6 +394,39 @@ Treat the state structures as opaque: their fields are readable, but only the fu
 
 [commit_reveal.mb](../../examples/unified/commit_reveal.mb) builds a commitment with the streaming SHA-256 functions.
 
+## Merkle trees
+
+`std/merkle.mb` is the tree hash of [RFC 9162, section 2.1](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) over SHA-256. One root hash stands for a whole list, and a short proof shows that an entry is in it.
+
+| Export | Result |
+|---|---|
+| `leaf(entry: bytes) -> [u8; 32]` | The hash of an entry |
+| `node(left: [u8; 32], right: [u8; 32]) -> [u8; 32]` | The hash of two subtrees. Its prefix differs from the one of `leaf`. |
+| `root(leaves: Vec<[u8; 32], N>) -> [u8; 32]` | The root of a list of leaf hashes, which may be empty |
+| `prove(leaves: Vec<[u8; 32], N>, index: u64) -> Option<Vec<[u8; 32], bit_len(N - 1)>>` | The inclusion proof, or `None` if there is no entry at `index`. A capacity of 0 is a compile error. |
+| `verify(entry: bytes, index: u64, size: u64, proof: Vec<[u8; 32], D>, root_hash: [u8; 32]) -> bool` | Whether the proof leads from this entry at this index to the root. False for a size of 0, an index at or above the size, and a short or long proof. |
+
+```milkybar
+import "std/collections/vec.mb" as vec;
+import "std/merkle.mb" as merkle;
+import "std/option.mb" as option;
+
+test "milk is on the list, and salt is not" {
+    let leaves: Vec<[u8; 32], 2> = vec::from_array([merkle::leaf(b"tea"), merkle::leaf(b"milk")]);
+    let root = merkle::root(leaves);
+    let proof = option::unwrap_or(merkle::prove(leaves, 1), Vec::empty());
+    assert(merkle::verify(b"milk", 1, 2, proof, root));
+    assert(!merkle::verify(b"salt", 1, 2, proof, root));
+}
+```
+
+- **Get the root and the size from someone you trust, together.** A proof can fit a wrong size, because the root doesn't contain it.
+- **None of them traps.** The entry, the root and the two arguments of `node` may be secret. The list, the proof, the index and the size must be public.
+- **Limits.** On the `default` profile, `root` and `prove` take up to 30 entries, and `verify` up to 30 hashes, which is enough for 2^30 entries.
+- **Not included.** There is no consistency proof (section 2.1.4) between two sizes of a list.
+
+The [library README](../../lib/lang/README.md) lists the gas.
+
 ## MAC, key derivation and encryption
 
 | Module | Signature | Notes |
@@ -491,6 +525,7 @@ Each entry links to its test or script. Hover over a link for the name to look f
 | `groups/ristretto255` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), interpreter with [more fuel](12a-known-limitations.md#interpreter-budget) | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [protocols](../../crates/milkybar-proto/tests/group.rs "a_group_protocol_matches_the_kept_text_and_the_oracle") | [protocol runtime in Rust](../../crates/milkybar-proto/tests/group.rs "a_group_protocol_matches_the_kept_text_and_the_oracle") | none | checker: [products with a secret scalar](../../crates/milkybar-proto/tests/group.rs "secrecy_accepts_products_with_a_generator_and_refuses_to_send_other_secrets") | as a [`group` line](../../crates/milkybar-cli/tests/scan_cli.rs "c119_login_and_its_changes_have_the_verdicts_of_j7"), [not by import](../../crates/milkybar-cli/tests/scan_cli.rs "m19_no_goal_of_a_protocol_over_an_imported_group_is_decided") |
 | `groups/secp256k1` | Public | [both](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), interpreter with [more fuel](12a-known-limitations.md#interpreter-budget) | [its tests](../../crates/milkybar-proto/tests/curve.rs "every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm"), [protocols](../../crates/milkybar-proto/tests/group.rs "m21_a_secp256k1_protocol_matches_the_kept_text_and_the_oracle") | [protocol runtime in Rust](../../crates/milkybar-proto/tests/group.rs "m21_a_secp256k1_protocol_matches_the_kept_text_and_the_oracle") | none | checker: [products with a secret scalar](../../crates/milkybar-proto/tests/group.rs "e3_secrecy_judges_products_over_secp256k1_alike") | as a [`group` line](../../scripts/check-examples.sh "examples/primitives/expected.txt") |
 | `linear` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/linear.rs "products_and_transposition_keep_rows_and_columns_apart") | [products and shapes](../../crates/milkybar-proto/tests/linear.rs "products_and_transposition_keep_rows_and_columns_apart") | none | none | none | none |
+| `merkle` | Public | [both](../../crates/milkybar-proto/tests/merkle.rs "the_tests_of_the_module_agree_on_both_engines") | [its tests](../../crates/milkybar-proto/tests/merkle.rs "the_tests_of_the_module_agree_on_both_engines"), [trees of up to 30 entries](../../crates/milkybar-proto/tests/merkle.rs "trees_of_up_to_30_entries_have_the_roots_and_proofs_of_the_definition"), [proofs of up to 30 hashes](../../crates/milkybar-proto/tests/merkle.rs "a_proof_of_up_to_30_hashes_is_checked_at_any_64_bit_index") | [roots and proofs from Python](../../scripts/gen-merkle-vectors.py "root_from"), [others from Rust](../../crates/milkybar-proto/tests/merkle.rs "trees_of_up_to_30_entries_have_the_roots_and_proofs_of_the_definition") | none | checker: [an entry and a hash](../../crates/milkybar-proto/tests/merkle.rs "an_entry_and_a_hash_may_be_secret") | none |
 | `option` | Public | [both](../../scripts/check-lower-libs.sh) | [its tests](../../scripts/check-lower-libs.sh) | none | none | checker: [a fallback, a second option and an error](../../crates/milkybar-lang/tests/preview_library.rs "e10_an_option_or_a_result_is_public_and_what_replaces_it_may_be_secret") | none |
 | `polynomial` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [five pairs of capacities](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | [arithmetic modulo 17 in Rust](../../crates/milkybar-proto/tests/polynomial.rs "every_capacity_agrees_with_arithmetic_modulo_the_field") | none | checker: [`+`, scaling, `mul` and `evaluate`](../../crates/milkybar-proto/tests/polynomial.rs "only_the_degree_of_a_secret_needs_a_release") | none |
 | `quotient` | Public | [interpreter](../../crates/milkybar-lang/tests/preview_library.rs "a_module_with_traits_passes_its_tests"), [VM](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [five degrees](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [polynomial arithmetic in Rust](../../crates/milkybar-proto/tests/quotient.rs "m18_every_degree_agrees_with_arithmetic_modulo_the_polynomial") | [inverses in 12 rings of at most 27 elements](../../crates/milkybar-proto/tests/quotient.rs "m18_an_element_has_an_inverse_exactly_when_it_shares_no_factor_with_the_modulus") | checker: [`-`, `*` and scaling](../../crates/milkybar-proto/tests/quotient.rs "only_an_inverse_or_a_check_of_a_secret_needs_a_release") | none |
@@ -519,6 +554,6 @@ Each entry links to its test or script. Hover over a link for the name to look f
 
 ## Proposed, not available
 
-[13b](13b-standard-library.md) proposes a `std/crypto/` layer and Merkle trees. These are proposals. None of those paths exists, and an import of one fails.
+[13b](13b-standard-library.md) proposes a `std/crypto/` layer. This is a proposal. None of those paths exists, and an import of one fails.
 
 If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page and the [generated signatures](14d-library-api.md) in the same pull request.

@@ -39,6 +39,22 @@ lib/lang/keccak.mb: load_state/store_state round trip: 199095
 lib/lang/keccak.mb: sha3_256 135-byte message (suffix and 0x80 share a byte): 97491
 lib/lang/mb_sealed.mb: a sealed value opens under its own key, nonce, data and sort: 2481714
 lib/lang/mb_wire.mb: wire layout: 45782
+lib/lang/merkle.mb: root: no entry, one and a full tree of two: 869062
+lib/lang/merkle.mb: root: three, four and five entries: 2150838
+lib/lang/merkle.mb: root: six entries: 1175225
+lib/lang/merkle.mb: root: seven entries: 1361118
+lib/lang/merkle.mb: root: eight entries: 1550541
+lib/lang/merkle.mb: prove and verify: entry 0 of seven: 1770069
+lib/lang/merkle.mb: prove and verify: entry 3 of seven: 1770990
+lib/lang/merkle.mb: prove and verify: entry 4 of seven: 1771020
+lib/lang/merkle.mb: prove and verify: entry 6 of seven: 1645329
+lib/lang/merkle.mb: prove: an index at or above the size has no proof: 853019
+lib/lang/merkle.mb: verify: a tree of one entry has an empty proof: 327774
+lib/lang/merkle.mb: verify: a size of 0 and an index at or above the size are refused: 203169
+lib/lang/merkle.mb: verify: a short and a long proof are refused: 1107492
+lib/lang/merkle.mb: verify: another entry, index, order and root are refused: 1748352
+lib/lang/merkle.mb: verify: the two hashes below a node are no entry: 643039
+lib/lang/merkle.mb: verify: the last entry of a tree with more than 2^63: 388814
 lib/lang/option.mb: an option holds a value or does not: 873
 lib/lang/option.mb: zero, false and an empty payload are values: 2067
 lib/lang/option.mb: a fallback replaces only a missing value: 2171

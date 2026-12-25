@@ -14,7 +14,7 @@ An author should find an ordinary operation in `std/`, see its errors and cost, 
 
 ## What exists today
 
-The [manifest](../../lib/lang/manifest.txt) lists 42 modules. About half of their exported items are in five low-level curve modules. The manifest gives each one a class, which the [library policy](14b-library-reference.md#library-policy) explains.
+The [manifest](../../lib/lang/manifest.txt) lists 43 modules. About half of their exported items are in five low-level curve modules. The manifest gives each one a class, which the [library policy](14b-library-reference.md#library-policy) explains.
 
 | Modules in `std/` | What they offer | Class |
 |---|---|---|
@@ -25,6 +25,7 @@ The [manifest](../../lib/lang/manifest.txt) lists 42 modules. About half of thei
 | `collections/array`, `collections/vec`, `collections/slots` | Helpers for arrays, `Vec` and option slots, added by 2K3 | Public |
 | `bytes` | Conversions between `bytes`, arrays and integers, length-prefixed fields and a checked reader, added by 2K4 | Public |
 | `collections/count` | `count_true` and nothing else | Public |
+| `merkle` | The Merkle tree hash of RFC 9162 with inclusion proofs, added by 2K6 | Public |
 | `option`, `result` | Helpers for `Option` and `Result`, added by 2K2 | Public |
 | `sha256`, `sha512`, `keccak` | One-shot and streaming SHA-2. SHA3-256, Keccak-256, SHAKE256. | Advanced, public after 2K6 |
 | `hmac_sha256`, `hkdf_sha256`, `chacha20_poly1305`, `x25519`, `dhkem_x25519_hkdf_sha256` | Schemes over `bytes` and arrays | Advanced, public after 2K6 |
@@ -69,7 +70,7 @@ P0 comes first because the rest builds on it. P1 follows the reference programs.
 | **2K3** Arrays and bounded collections | P0 | [reconstruct.mb](../../examples/unified/reconstruct.mb) and [commit_reveal.mb](../../examples/unified/commit_reveal.mb) still define `filled`. `slots::count_filled` replaces it once 2K2 has changed the same lines. | Done: `std/collections/array.mb`, `vec.mb` and `slots.mb`. [Library reference](14b-library-reference.md#collections), [sign_up.mb](../../examples/unified/sign_up.mb), [collections.rs](../../crates/milkybar-proto/tests/collections.rs) | 2K2, for `filled` only |
 | **2K4** Bytes and serialization | P0 | None, it's done | Done in [`std/bytes.mb`](../../lib/lang/unified/bytes.mb): exact conversions, integers in both byte orders, length-prefixed fields and a checked reader. [parcel.mb](../../examples/unified/parcel.mb) reads a record with it. Tests are in [library_bytes.rs](../../crates/milkybar-proto/tests/library_bytes.rs) and [records.rs](../../crates/milkybar-cli/tests/unified/records.rs). | — |
 | **2K5** Mathematics | P1 | Error handling and secret support differ from module to module | One documented contract for the existing modules, plus missing common operations such as interpolation | 2K1, 2K12 |
-| **2K6** Cryptographic interfaces | P1 | Names, sizes and errors differ by scheme | Thin, typed interfaces over the existing code. A Merkle module after [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162#section-2.1). | 2K2, 2K4, 2K12 |
+| **2K6** Cryptographic interfaces | P1 | Names, sizes and errors differ by scheme | Thin, typed interfaces over the existing code. The Merkle part is done: [`std/merkle.mb`](14b-library-reference.md#merkle-trees), with tests in [merkle.rs](../../crates/milkybar-proto/tests/merkle.rs). It has no consistency proofs. | 2K2, 2K4, 2K12 |
 | **2K7** Protocols and sessions | P1 | Message envelopes and common roles are rewritten each time | Session and sequence fields, transcript helpers, a few role templates | 2K3, 2K4. 2F2 for templates with primitives. |
 | **2K8** Persistent state | P1 | Quotas and replay checks are rewritten each time | Pure update functions for counters, quotas and replay windows | 2K2. 2H1 to show them. |
 | **2K9** Testing | P1 | No shared laws or fixtures | Functions that state the laws of each trait, and fixed test inputs | 2K1. 2G6 for wider inputs. |

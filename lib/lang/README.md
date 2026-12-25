@@ -146,6 +146,33 @@ head = struct.pack(">Q5s?", 1842, b"10115", True)
 print((head + struct.pack("<I", 2350) + struct.pack(">B", 12) + b"Ada Lovelace").hex())'
 ```
 
+**Merkle trees.** `merkle.mb` is the tree hash of [RFC 9162, section 2.1](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) over `sha256.mb`. It imports as `std/merkle.mb`. None of its functions traps.
+
+| Function | Result | Accepts a secret as |
+|---|---|---|
+| `leaf(entry: bytes) -> [u8; 32]` | SHA-256 of a zero byte and the entry | `entry` |
+| `node(left: [u8; 32], right: [u8; 32]) -> [u8; 32]` | SHA-256 of a one byte and both hashes | `left`, `right` |
+| `root(leaves: Vec<[u8; 32], N>) -> [u8; 32]` | The root of the list, SHA-256 of nothing if it is empty | — |
+| `prove(leaves: Vec<[u8; 32], N>, index: u64) -> Option<Vec<[u8; 32], bit_len(N - 1)>>` | The inclusion proof, the lowest hash first. `None` for an index at or above the number of leaves. N = 0 is a compile error. | — |
+| `verify(entry: bytes, index: u64, size: u64, proof: Vec<[u8; 32], D>, root_hash: [u8; 32]) -> bool` | Whether the proof is valid (section 2.1.3.2). False for a size of 0, an index at or above the size, and a proof with a hash too few or too many. | `entry`, `root_hash` |
+
+A result is secret if a secret reaches it. `root` and `prove` take leaf hashes, because an array cannot hold a `bytes` on the VM. `verify` takes the entry itself and hashes it, so the hash of an inner node cannot pass for a leaf. The root does not contain the size: for some entries a proof is valid for two sizes. Whoever vouches for the root must vouch for the size as well.
+
+Gas of one call on the VM, for a full list or proof:
+
+| Call | Small | Large |
+|---|---:|---:|
+| `leaf` | 60,000 (1 byte) | 525,000 (900 bytes) |
+| `node` | 110,000 | |
+| `root`, `prove` | 17,000, 13,000 (1 entry) | 4,010,000, 4,020,000 (30 entries) |
+| `verify` | 82,000 (no hash) | 4,130,000 (30 hashes) |
+
+`root` and `prove` hash each node once, and `verify` one node for each hash of the proof. Reading one element copies the whole list, so for long lists the cost grows faster than their length. On the default profile 30 entries and a proof of 30 hashes, for 2^30 entries, are the most that fit a frame. A larger one is a compile error (V0004), and a caller that keeps other arrays has less room. In the default 64 MiB, one call on the interpreter takes up to 16 entries or a proof of 15 hashes.
+
+There is no consistency proof between two sizes of a list (section 2.1.4).
+
+The expected roots and proofs come from [gen-merkle-vectors.py](../../scripts/gen-merkle-vectors.py), which follows the recursive definitions in the text of the RFC, while the module works level by level. The RFC has no test vectors for them, and none from elsewhere was downloaded to compare. [merkle.rs](../../crates/milkybar-proto/tests/merkle.rs) has the same definitions in Rust, for trees of up to 30 entries and proofs for up to 2^63 + 2^20 + 1. Both were written for this repository.
+
 **Collections.** `collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`, the number of true flags in an array of any length, 0 for an empty one. It accepts every input, never traps, and has no branch on a flag, so its control flow depends only on N. The cost grows linearly with N, about 250 gas for each flag. The result is secret if a flag is. An array of `bool` has no entry layout, so call it from a role, a function or a test; it cannot be built as an entry. [`examples/unified/quorum.mb`](../../examples/unified/quorum.mb) imports it.
 
 `collections/array.mb`, `collections/vec.mb` and `collections/slots.mb` hold the common loops over an array `[T; N]`, a `Vec<T, N>` ([T5](../../docs/single-language/SPEC.md#constructing-and-inspecting-values)) and an array of options. N may be 0 and an element may have any type, but elements that are or contain `bytes` run [only on the interpreter](../../docs/single-language/12a-known-limitations.md#language). `count`, `find` and `contains` need `T: algebra::Equal`, which every type with `==` has, and compare opaque elements with their own `equal`. No function traps by itself.

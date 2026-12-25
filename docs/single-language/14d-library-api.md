@@ -628,6 +628,21 @@ impl<T: algebra::Ring, const R: usize, const C: usize> algebra::Module for Matri
 }
 ```
 
+## `std/merkle.mb`
+
+Public, [source](../../lib/lang/merkle.mb)
+
+```milkybar
+pub fn leaf(entry: bytes) -> [u8; 32];
+pub fn node(left: [u8; 32], right: [u8; 32]) -> [u8; 32];
+pub fn root<const N: usize>(leaves: Vec<[u8; 32], N>) -> [u8; 32];
+
+pub fn prove<const N: usize>(leaves: Vec<[u8; 32], N>, index: u64) -> Option<Vec<[u8; 32], bit_len(N - 1)>>
+    where N >= 1;
+
+pub fn verify<const D: usize>(entry: bytes, index: u64, size: u64, proof: Vec<[u8; 32], D>, root_hash: [u8; 32]) -> bool;
+```
+
 ## `std/option.mb`
 
 Public, [source](../../lib/lang/option.mb)
