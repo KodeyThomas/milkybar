@@ -523,9 +523,9 @@ fn a_changed_outcome_is_not_expected() {
     }
 }
 
-/// H8: three examples with handlers, the members that a timeout starts, and the dispatches of a
+/// H8: the examples with handlers, the members that a timeout starts, and the dispatches of a
 /// run that only replays those timeouts and of one that also delivers what is sent.
-const HANDLERS: [(&str, &[&str], [usize; 2]); 3] = [
+const HANDLERS: [(&str, &[&str], [usize; 2]); 4] = [
     (
         "unified/commit_reveal.mb",
         &["Party[0]", "Party[1]", "Party[2]"],
@@ -536,6 +536,25 @@ const HANDLERS: [(&str, &[&str], [usize; 2]); 3] = [
         "unified/reconstruct.mb",
         &["Holder[0]", "Holder[2]", "Holder[4]"],
         [3, 6],
+    ),
+    (
+        "unified/sign_up.mb",
+        &[
+            "Guest[0]",
+            "Guest[1]",
+            "Guest[2]",
+            "Guest[3]",
+            "Guest[4]",
+            "Guest[5]",
+            "Guest[6]",
+            "Guest[7]",
+            "Guest[8]",
+            "Guest[9]",
+            "Guest[10]",
+            "Guest[11]",
+            "Guest[12]",
+        ],
+        [13, 39],
     ),
 ];
 const POLICIES: [&str; 2] = ["replay-v1", "fifo-v1"];
@@ -585,6 +604,9 @@ fn check_handlers(name: &str) -> Result<(), String> {
         let is_delivered = policy == "fifo-v1";
         let ran = printed.lines().filter(|l| l.contains(". tick ")).count();
         let is_unmet = |(code, ..): &Failure| *code == "V0002";
+        let from_build: String = (printed.split_inclusive('\n'))
+            .filter(|line| !line.starts_with("unchecked: property "))
+            .collect();
         ensure(
             ran == *dispatches
                 && printed.contains(&format!("  policy {policy}, "))
@@ -594,15 +616,20 @@ fn check_handlers(name: &str) -> Result<(), String> {
         )?;
         for target in targets {
             let (loaded, reloaded) = run(target, &selected)?;
+            let expected = if target == file {
+                &printed
+            } else {
+                &from_build
+            };
             ensure(
-                reloaded == printed
+                reloaded == *expected
                     && loaded.status("execute") == source.status("execute")
                     && failures(&loaded) == failures(&source),
-                || format!("{policy}: {target} printed {reloaded}, not {printed}"),
+                || format!("{policy}: {target} printed {reloaded}, not {expected}"),
             )?;
             if !is_delivered {
                 let (_, unselected) = run(target, &[])?;
-                ensure(unselected == printed, || {
+                ensure(unselected == reloaded, || {
                     format!("the default is not {policy}: {unselected}")
                 })?;
             }
