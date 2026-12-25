@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use milkybar_lang::Span;
 use milkybar_lang::module::std_file;
 use milkybar_lang::preview::{
     self, Loaded, NameKind, ParsedFile, ResolvedNames, Symbol, TokenRole,
@@ -11,8 +13,8 @@ use milkybar_source::scan::{Token, TokenKind, scan};
 const GIVEN: &str = "
     Self Option Some None Result Ok Err Vec Checked Bytes Int UInt nat usize bool bytes result
     u8 u16 u32 u64 u128 u256 i8 i16 i32 i64 i128 i256
-    len push get set pop content inv try_inv pow table select ct_eq ct_select
-    checked_add checked_sub checked_mul checked_neg bit_len word_bits target_isa to_u256
+    CapacityError Full len push get set pop empty content inv try_inv pow table select ct_eq ct_select
+    checked_add checked_sub checked_mul checked_neg saturating_sub bit_len word_bits target_isa to_u256
     to_be_bytes to_le_bytes from_u256 from_be_bytes from_le_bytes
     reduce reduce_wide reduce_be_bytes reduce_le_bytes ok v value new
     Ristretto255 Secp256k1 ristretto255 sec1_compressed little_endian big_endian sha256
@@ -64,6 +66,18 @@ fn load(root: &str, changed: &HashMap<String, String>) -> Loaded {
     })
 }
 
+/// The values that the templates of a module know from a peer, whose role belongs to the caller.
+fn known_values(text: &str) -> Vec<Range<usize>> {
+    let tokens = scan(text).unwrap();
+    let values = tokens.windows(4).filter_map(|tokens| match tokens {
+        [knows, _, dot, value] if knows.kind == TokenKind::Ident("knows".into()) => {
+            (dot.kind == TokenKind::Dot).then_some(value.span.start..value.span.end)
+        }
+        _ => None,
+    });
+    values.collect()
+}
+
 fn renamed(loaded: &Loaded, names: &ResolvedNames) -> HashMap<String, String> {
     let is_embedded = |mut offset: usize| {
         while let Some((_, declared)) = names.uses.get(&offset) {
@@ -71,10 +85,21 @@ fn renamed(loaded: &Loaded, names: &ResolvedNames) -> HashMap<String, String> {
         }
         loaded.sources.file(offset).1.starts_with("std/")
     };
+    let library = loaded.sources.files();
+    let library = library.filter(|(_, path, _)| path.starts_with("std/"));
+    let known_there = library.flat_map(|(_, _, text)| {
+        let values = known_values(text).into_iter();
+        values.map(|value| &text[value])
+    });
+    let known_there: BTreeSet<_> = known_there.collect();
+    let text_at = |span: Span| {
+        let (base, _, text) = loaded.sources.file(span.start);
+        &text[span.start - base..span.end - base]
+    };
     let declared = names.declarations.values().map(|d| d.span);
     let used = names.uses.values().map(|(span, _)| *span);
     let ends: BTreeSet<_> = (declared.chain(used))
-        .filter(|span| !is_embedded(span.start))
+        .filter(|span| !is_embedded(span.start) && !known_there.contains(text_at(*span)))
         .map(|span| span.end)
         .collect();
     let files = loaded.sources.files();
@@ -145,6 +170,12 @@ fn every_name_in_a_checked_root_is_declared_used_or_given_by_the_language() {
         let files = loaded.sources.files();
         for (base, path, text) in files.filter(|(_, path, _)| !path.starts_with("std/")) {
             let roles = preview::token_roles(text).unwrap();
+            let of_peers: BTreeSet<_> =
+                if loaded.checked.as_ref().is_ok_and(|c| c.protocol.is_none()) {
+                    known_values(text).iter().map(|value| value.start).collect()
+                } else {
+                    BTreeSet::new()
+                };
             for (token, role) in scan(text).unwrap().iter().zip(roles) {
                 let at = base + token.span.start;
                 let TokenKind::Ident(name) = &token.kind else {
@@ -155,7 +186,10 @@ fn every_name_in_a_checked_root_is_declared_used_or_given_by_the_language() {
                 {
                     assert!(names.declarations.contains_key(declared), "{name}");
                 }
-                if role == TokenRole::Word || properties.contains(&at) {
+                if role == TokenRole::Word
+                    || properties.contains(&at)
+                    || of_peers.contains(&token.span.start)
+                {
                     continue;
                 }
                 names_seen += 1;

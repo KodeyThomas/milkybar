@@ -917,7 +917,13 @@ impl<R: FnMut(&str) -> ModuleText> Loader<R> {
                 self.link_type(&mut p.ty, p.span, scope, false);
             }
             self.bind_params(&property.params, scope);
-            self.show_code(scope, property.body.span);
+            let code = match property.body.stmts.first() {
+                Some(Stmt::If { cond, .. }) if property.ret == Type::Bool => {
+                    Span::new(cond.span().start, property.body.span.end)
+                }
+                _ => property.body.span,
+            };
+            self.show_code(scope, code);
             self.link_block(&mut property.body, scope, caller.as_ref(), &mut Vec::new());
             scope.locals.clear();
             property.name = self.ir_name(&path, &property.name);

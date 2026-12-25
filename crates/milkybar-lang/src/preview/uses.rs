@@ -7,7 +7,7 @@ use super::{
     Action, Claim, Group, HeldValue, Loader, Local, Lookup, Name, ParsedModule, Protocol, RoleRef,
     Scope, SetupItem, Symbol, SymbolKind, Template, Trigger, parse,
 };
-use crate::ast::{Expr, Generics, Param, ParamKind, Stmt, Type};
+use crate::ast::{Expr, Generics, Param, ParamKind, Stmt, StructDef, Type};
 use crate::span::{SourceMap, Span};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -201,7 +201,8 @@ impl Table {
     ) {
         self.declare_symbols(&module.items);
         let mut name = |at: Span, kind| self.declare(Site::name(at), kind, at);
-        for def in parsed.structs.iter().filter(|s| s.variants.is_empty()) {
+        let written = |s: &&StructDef| s.variants.is_empty() && !s.distinct;
+        for def in parsed.structs.iter().filter(written) {
             for (_, _, at) in &def.fields {
                 name(*at, NameKind::Field);
             }
