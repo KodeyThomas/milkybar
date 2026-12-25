@@ -14,6 +14,9 @@ is always the next argument. An unknown command or flag, a flag without its
 value, a missing or extra operand, and every other usage error print
 `error: ...` and the command's usage lines to stderr, and exit 1.
 
+If the reader of the output leaves, as in `milkybar test FILE | head -1`, the command ends without a
+message and with status 141, as a shell reports SIGPIPE. That says nothing about the result.
+
 ## Diagnostics
 
 Every diagnostic carries a code registered in [`crates/milkybar-core/src/codes.rs`](../milkybar-core/src/codes.rs):

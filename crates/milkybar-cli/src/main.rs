@@ -21,6 +21,7 @@ mod json;
 mod lower;
 mod lsp;
 mod options;
+mod pipe;
 mod root;
 mod run_view;
 mod scan;
@@ -30,6 +31,7 @@ mod tty;
 mod unified;
 
 fn main() {
+    pipe::exit_quietly_when_closed();
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
     match cmd {
