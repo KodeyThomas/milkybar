@@ -1090,28 +1090,40 @@ fn damaged_artifacts_from_earlier_compilers_never_run() {
     }
 }
 
-#[test]
-fn flatmates_settle_alike_from_source_and_from_a_build() {
-    let ws = Workspace::new("expenses");
-    ws.write("expenses.mb", &example("expenses.mb"));
-    ws.passes("build expenses.mb --out o");
+fn source_and_build_agree(root: &str, protocol: &str, accepted: usize, sent: &[&str]) {
+    let ws = Workspace::new(root);
+    let file = format!("{root}.mb");
+    ws.write(&file, &example(&file));
+    ws.passes(&format!("build {file} --out o"));
     let both = |fault: &str| {
-        let [source, build] = ["expenses.mb", "o/SettleUp"]
+        let [source, build] = [file.clone(), format!("o/{protocol}")]
             .map(|program| session(&ws, "", &format!("run {program} --seed {SEED}{fault}")));
         assert_eq!(build, source, "{fault}");
         source.0
     };
     let honest = both("");
-    assert_eq!(honest.matches(": PASS").count(), 3, "{honest}");
-    for sent in [
+    assert_eq!(honest.matches(": PASS").count(), accepted, "{honest}");
+    for value in sent {
+        let altered = both(&format!(" --tamper {value}"));
+        assert!(altered.contains(": FAIL"), "{value}: {altered}");
+    }
+}
+
+#[test]
+fn flatmates_settle_alike_from_source_and_from_a_build() {
+    let sent = [
         "groceries",
         "dinner",
         "power",
         "ana_says",
         "ben_says",
         "cem_says",
-    ] {
-        let altered = both(&format!(" --tamper {sent}"));
-        assert!(altered.contains(": FAIL"), "{sent}: {altered}");
-    }
+    ];
+    source_and_build_agree("expenses", "SettleUp", 3, &sent);
+}
+
+#[test]
+fn a_release_is_looked_up_alike_from_source_and_from_a_build() {
+    let sent = ["head", "signature", "file", "asked", "answer"];
+    source_and_build_agree("release_log", "ReleaseLog", 1, &sent);
 }

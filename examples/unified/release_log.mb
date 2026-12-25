@@ -1,0 +1,223 @@
+// Explained in docs/reference/release-log.md. scripts/gen-merkle-vectors.py computes the expected
+// record, tree head and proof.
+import "std/algebra.mb" as algebra;
+import "std/bytes.mb" as wire;
+import "std/collections/vec.mb" as vec;
+import "std/merkle.mb" as merkle;
+import "std/option.mb" as option;
+import "std/sha256.mb" as sha;
+
+const CAPACITY: usize = 8;
+const HEIGHT: usize = bit_len(CAPACITY - 1);
+
+type Hash = [u8; 32];
+
+struct TreeHead { size: u64, root: Hash }
+struct Inclusion { index: u64, proof: Vec<Hash, HEIGHT> }
+
+fn record(name: [u8; 8], version: [u8; 3], file: bytes) -> bytes {
+    return wire::from_array(name) + wire::from_array(version) + wire::from_array(sha::sha256_msg(file));
+}
+
+fn tree_head(log: Vec<Hash, CAPACITY>) -> TreeHead {
+    return TreeHead { size: vec::length(log), root: merkle::root(log) };
+}
+
+fn to_sign(head: TreeHead) -> Bytes<40> {
+    let encoded: Option<[u8; 40]> = algebra::Codec::encode(head);
+    let signed: Option<Bytes<40>> = match encoded {
+        Option::Some(sent) => algebra::Codec::decode(sent),
+        Option::None => Option::None
+    };
+    assert option::is_some(signed);
+    return option::unwrap_or(signed, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+}
+
+fn look_up(log: Vec<Hash, CAPACITY>, asked: Hash) -> Option<Inclusion> {
+    for i in 0..vec::length(log) {
+        if log[i] == asked {
+            return match merkle::prove(log, i) {
+                Option::Some(proof) => Option::Some(Inclusion { index: i, proof: proof }),
+                Option::None => Option::None
+            };
+        }
+    }
+    return Option::None;
+}
+
+fn is_listed(entry: bytes, head: TreeHead, answer: Option<Inclusion>) -> bool {
+    return match answer {
+        Option::Some(found) => merkle::verify(entry, found.index, head.size, found.proof, head.root),
+        Option::None => false
+    };
+}
+
+fn hello_file() -> bytes {
+    return b"print('hello, world')\x0a";
+}
+
+fn hello_record(file: bytes) -> bytes {
+    return record(b"hello   ", [1, 1, 0], file);
+}
+
+fn five_releases() -> Vec<Hash, CAPACITY> {
+    return vec::from_array([
+        merkle::leaf(record(b"hello   ", [1, 0, 0], b"print('hello')\x0a")),
+        merkle::leaf(record(b"calendar", [2, 4, 1], b"import calendar\x0a")),
+        merkle::leaf(hello_record(hello_file())),
+        merkle::leaf(record(b"tide    ", [0, 9, 0], b"print('low tide')\x0a")),
+        merkle::leaf(record(b"calendar", [2, 5, 0], b"import calendar, sys\x0a"))
+    ]);
+}
+
+protocol ReleaseLog {
+    sig S = ed25519;
+
+    role Log {
+        secret key = random(S.Sk);
+        public log_key = S.pk(key);
+        let log = five_releases();
+    }
+    role Mirror { let file: [u8; 22] = wire::fixed(hello_file()); }
+    role User { knows Log.log_key; }
+
+    step publish {
+        Log {
+            let head = tree_head(log);
+            let signature = S.sign(key, "tree head", to_sign(head));
+        }
+        Log -> User: head;
+        Log -> User: signature;
+    }
+
+    step download {
+        Mirror -> User: file;
+    }
+
+    step look_up {
+        User {
+            let entry: [u8; 43] = wire::fixed(hello_record(wire::from_array(file)));
+            let asked = merkle::leaf(wire::from_array(entry));
+        }
+        User -> Log: asked;
+        Log { let answer = look_up(log, asked); }
+        Log -> User: answer;
+    }
+
+    verify User {
+        assert S.verify(log_key, "tree head", to_sign(head), signature);
+        assert is_listed(wire::from_array(entry), head, answer);
+    }
+}
+
+fn answer_for(log: Vec<Hash, CAPACITY>, entry: bytes) -> Option<Inclusion> {
+    return look_up(log, merkle::leaf(entry));
+}
+
+test "the messages have the bytes of another implementation" {
+    let log = five_releases();
+    let entry = hello_record(hello_file());
+    assert entry == b"\x68\x65\x6c\x6c\x6f\x20\x20\x20\x01\x01\x00\x0d\x27\x60\x67\x5e\x55\x64\x1c\x8c\x52\x86\x61\xa1\xcc\x7c\x7b\xd2\xc2\xd5\x2b\x05\xc6\x7b\x8f\x5f\xf9\x91\x9c\x38\x1c\xd9\x9f";
+    assert merkle::leaf(entry) == b"\x4f\x76\x89\x5d\x2b\x34\x07\x2e\xeb\xb4\x38\x19\x4f\xda\x08\x3f\xa5\x99\x44\x05\x1c\x1d\x51\x38\x81\xcf\x45\x8e\x72\x8f\x71\xbb";
+    let head: [u8; 40] = b"\x00\x00\x00\x00\x00\x00\x00\x05\x6f\xde\xc9\x56\xda\xcb\x9a\xe5\x21\xc2\x80\x19\xd6\x1d\x31\x3c\x2d\x3a\xf2\x43\xfb\xb6\xcf\xd6\x3e\x88\x3c\x1c\x3f\x9d\xc8\x38";
+    assert algebra::Codec::encode(tree_head(log)) == Option::Some(head);
+    let hashes: [Hash; HEIGHT] = [b"\x8c\x5b\x16\x0e\xf7\x93\xd3\x9d\x55\x04\x4c\x83\xc6\xbd\x44\xa5\xec\xbb\x94\x55\x4f\x59\x10\xb6\x3d\x5c\xe1\xa7\x90\xf4\xe8\xe6", b"\xcd\x87\x0d\xd5\x7a\x34\xb4\x9b\x27\x65\x9c\xcf\x4c\xef\x26\xd3\x3d\x3d\x5c\xf6\x91\x50\x5a\x6e\xf6\xf3\xbe\xc5\x61\x04\x5c\xb8", b"\x79\x94\x80\xf8\x90\x4a\x2f\xeb\xba\x3e\x00\xdd\x0d\xcd\x65\xc2\x7c\x82\x18\xe6\xe3\x88\x3e\x55\xe4\x2a\x3f\xe9\xc8\x1f\xa1\x12"];
+    assert answer_for(log, entry) == Option::Some(Inclusion { index: 2, proof: vec::from_array(hashes) });
+}
+
+test "a release that is not in the log has no proof" {
+    let log = five_releases();
+    let entry = hello_record(b"print('hello, w0rld')\x0a");
+    let answer = answer_for(log, entry);
+    assert answer == Option::None && !is_listed(entry, tree_head(log), answer);
+    assert answer_for(Vec::empty(), hello_record(hello_file())) == Option::None;
+}
+
+test "another file and another version are refused" {
+    let file = hello_file();
+    let entry = hello_record(file);
+    let older = record(b"hello   ", [1, 0, 0], file);
+    let log: Vec<Hash, CAPACITY> = vec::from_array([merkle::leaf(older), merkle::leaf(entry)]);
+    let head = tree_head(log);
+    let answer = answer_for(log, entry);
+    assert is_listed(entry, head, answer);
+    assert !is_listed(hello_record(file + b"\x0a"), head, answer);
+    assert !is_listed(record(b"hello   ", [1, 1, 1], file), head, answer);
+    assert !is_listed(older, head, answer);
+}
+
+test "another index, size and root are refused" {
+    let log = small_log(3);
+    let head = tree_head(log);
+    let entry = wire::encode_be(2u8);
+    let answer = answer_for(log, entry);
+    assert is_listed(entry, head, answer);
+    assert !is_listed(entry, TreeHead { size: 0, root: head.root }, answer);
+    assert !is_listed(entry, TreeHead { size: 2, root: head.root }, answer);
+    assert !is_listed(entry, TreeHead { size: 4, root: head.root }, answer);
+    assert !is_listed(entry, TreeHead { size: 3, root: merkle::leaf(entry) }, answer);
+    let moved = match answer {
+        Option::Some(found) => Option::Some(Inclusion { index: 1, proof: found.proof }),
+        Option::None => answer
+    };
+    assert !is_listed(entry, head, moved);
+}
+
+test "a root can fit two sizes, so the log signs both" {
+    let log = small_log(3);
+    let head = tree_head(log);
+    let larger = TreeHead { size: 4, root: head.root };
+    let entry = wire::encode_be(0u8);
+    let answer = answer_for(log, entry);
+    assert is_listed(entry, head, answer) && is_listed(entry, larger, answer);
+    assert to_sign(larger) != to_sign(head);
+}
+
+test "a log that shows two users different releases goes unnoticed" {
+    let entry = hello_record(hello_file());
+    let other = hello_record(b"print('hello, w0rld')\x0a");
+    let one: Vec<Hash, CAPACITY> = vec::from_array([merkle::leaf(entry)]);
+    let two: Vec<Hash, CAPACITY> = vec::from_array([merkle::leaf(other)]);
+    assert is_listed(entry, tree_head(one), answer_for(one, entry));
+    assert is_listed(other, tree_head(two), answer_for(two, other));
+}
+
+enum Place { First, Second, Third, Fourth }
+
+fn number(place: Place) -> u8 {
+    return match place {
+        Place::First => 0,
+        Place::Second => 1,
+        Place::Third => 2,
+        Place::Fourth => 3
+    };
+}
+
+fn small_log(size: u8) -> Vec<Hash, CAPACITY> {
+    let mut log: Vec<Hash, CAPACITY> = Vec::empty();
+    for i in 0..size {
+        log = match push(log, merkle::leaf(wire::encode_be(i))) {
+            Result::Ok(longer) => longer,
+            Result::Err(full) => log
+        };
+    }
+    return log;
+}
+
+property a_proof_is_for_one_entry_and_one_index(proved: Place, offered: Place, index: u8)
+    where index < 8
+{
+    let log = small_log(4);
+    let answer = match merkle::prove(log, number(proved) as u64) {
+        Option::Some(proof) => Option::Some(Inclusion { index: index as u64, proof: proof }),
+        Option::None => Option::None
+    };
+    let accepted = is_listed(wire::encode_be(number(offered)), tree_head(log), answer);
+    assert accepted == (offered == proved && index == number(proved));
+}
+
+property exactly_the_logged_entries_are_listed(size: u8, entry: u8) where size < 6 && entry < 8 {
+    let log = small_log(size);
+    let offered = wire::encode_be(entry);
+    assert is_listed(offered, tree_head(log), answer_for(log, offered)) == (entry < size);
+}

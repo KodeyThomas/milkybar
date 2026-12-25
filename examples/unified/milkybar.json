@@ -16,6 +16,7 @@
     { "name": "quota", "root": "quota.mb" },
     { "name": "raffle", "root": "raffle.mb" },
     { "name": "reconstruct", "root": "reconstruct.mb" },
+    { "name": "release_log", "root": "release_log.mb" },
     { "name": "ring_lwe", "root": "ring_lwe.mb" },
     { "name": "schnorr", "root": "schnorr.mb" },
     { "name": "shares", "root": "shares.mb" },

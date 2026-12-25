@@ -11,6 +11,8 @@ use milkybar_lower::{
 use milkybar_vm::Profile;
 use sha2::{Digest, Sha256};
 
+const RELEASE_LOG: &str = include_str!("../../../examples/unified/release_log.mb");
+
 const HEAD: &str = "import \"std/bytes.mb\" as wire;
 import \"std/collections/vec.mb\" as vec;
 import \"std/merkle.mb\" as merkle;
@@ -130,10 +132,12 @@ fn proof_of(name: &str, capacity: usize, hashes: &[Hash]) -> String {
 }
 
 #[test]
-fn the_tests_of_the_module_agree_on_both_engines() {
+fn the_tests_of_the_module_and_of_the_release_log_agree_on_both_engines() {
     let module = preview::check("std/merkle.mb", std_file).checked.unwrap();
     assert_eq!(secrecy::check(&module.program), []);
-    all_pass(&module.program, &InterpOptions::default());
+    let options = InterpOptions::default();
+    all_pass(&module.program, &options);
+    all_pass(&program(RELEASE_LOG).checked().program, &options);
 }
 
 #[test]
