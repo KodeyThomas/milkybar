@@ -6,9 +6,11 @@ import { after, before, test } from 'node:test';
 import { build } from '../build.js';
 import { PROGRAMS } from '../pages/playground.js';
 import { RECORDED } from '../pages/record.js';
-import { serve } from '../serve.js';
+import { HEADERS, serve } from '../serve.js';
 
 const recorded = JSON.parse(readFileSync(RECORDED, 'utf8'));
+const site = join(dirname(RECORDED), '..');
+const CLAIMS = /proved secure|proven secure|guarantee/i;
 const ADDRESS = 'https://site.test/below/';
 let plain;
 let addressed;
@@ -143,7 +145,7 @@ test('the home page keeps the limits of the tool', () => {
   assert.match(text, /There is no package to install yet/);
   assert.match(text, /No attack within the printed bounds, or the named proof rule applies/);
   assert.match(text, /milkybar-0\.1/);
-  assert.doesNotMatch(text, /proved secure|proven secure|guarantee/i);
+  assert.doesNotMatch(text, CLAIMS);
 });
 
 test('the playground starts from files of the repository', () => {
@@ -160,6 +162,57 @@ test('the playground starts from files of the repository', () => {
   assert.match(html, /<main id="content" class="wrap play" data-engine="(built|none)">/);
   assert.equal(/data-engine="built"/.test(html), /<script src="engine\/engine\.js"/.test(html));
   assert.doesNotMatch(unescaped(html), /Both secrecy goals break/);
+});
+
+test('the playground claims no more than a verdict means', () => {
+  const html = unescaped(page(plain, 'playground.html'));
+  const script = page(plain, 'assets/playground.js');
+  for (const text of [html, script]) assert.doesNotMatch(text, CLAIMS);
+  assert.match(html, /HOLDSNo attack within the printed bounds, or the named proof rule applies\./);
+  assert.match(script, /HOLDS: 'It holds within these bounds, or by this rule, and no further\.'/);
+  for (const word of ['UNKNOWN', 'VACUOUS', 'UNSUPPORTED']) {
+    assert.match(html, new RegExp(`${word}[^.]*\\.(?: [^.]*\\.)? No assurance\\.`), word);
+    assert.match(script, new RegExp(`${word}: '[^']* This gives no assurance\\.'`), word);
+  }
+});
+
+test('the scripts of the site never read text as HTML', () => {
+  const sinks = /\.(innerHTML|outerHTML|insertAdjacentHTML|srcdoc|createContextualFragment|parseFromString|setHTMLUnsafe)\b|document\.write(ln)?\b|\beval\(|new Function\(/;
+  const scripts = ['assets', 'engine'].flatMap((folder) =>
+    readdirSync(join(site, folder))
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => join(folder, name)),
+  );
+  assert.ok(scripts.includes('assets/playground.js') && scripts.includes('engine/engine.js'));
+  for (const path of scripts) {
+    const found = readFileSync(join(site, path), 'utf8').split('\n').flatMap((line, index) => (sinks.test(line) ? [`${path}:${index + 1}`] : []));
+    assert.deepEqual(found, []);
+  }
+});
+
+test('every font of the built site has its licence beside it', () => {
+  const folder = join(plain, 'assets/fonts');
+  const plainName = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const licences = readdirSync(folder).filter((name) => name.endsWith('-OFL.txt'));
+  const fonts = readdirSync(folder).filter((name) => name.endsWith('.woff2'));
+  assert.ok(fonts.length >= 2);
+  for (const font of fonts) {
+    const licence = licences.find((name) => plainName(font).startsWith(plainName(name.slice(0, -'-OFL.txt'.length))));
+    assert.ok(licence, `${font} has no licence file`);
+    const text = readFileSync(join(folder, licence), 'utf8');
+    assert.match(text, /^Copyright /m, licence);
+    assert.match(text, /SIL OPEN FONT LICENSE Version 1\.1/, licence);
+  }
+  const css = page(plain, 'assets/site.css');
+  const used = [...css.matchAll(/url\(fonts\/([^)]+)\)/g)].map(([, name]) => name);
+  assert.deepEqual([...new Set(used)].sort(), fonts.sort(), 'the stylesheet and the folder name the same fonts');
+});
+
+test('the headers that the README asks a host for are the ones of the preview server', () => {
+  const readme = readFileSync(join(site, 'README.md'), 'utf8');
+  const [, block] = readme.match(/\*\*Policy\.\*\*[^\n]*\n\n```text\n([\s\S]*?)```/);
+  const asked = Object.fromEntries(block.trim().split('\n').map((line) => [line.slice(0, line.indexOf(': ')).toLowerCase(), line.slice(line.indexOf(': ') + 2)]));
+  assert.deepEqual(asked, HEADERS);
 });
 
 test('a site with an address names it, and only then', () => {

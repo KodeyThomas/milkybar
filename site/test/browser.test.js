@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -330,6 +330,8 @@ test('a code block of the documentation can be copied', { skip: !built }, async 
 });
 
 const playground = { skip: built && hasEngine ? false : 'the site has no engine' };
+const HELD = readFileSync(join(here, '../../examples/heldout/q10_challenge_resp_auth.mb'), 'utf8');
+const CLAIMS = /proved secure|proven secure|guarantee/i;
 const ready = (page) => page.waitForFunction(() => document.getElementById('status').textContent === 'The tool is ready.');
 
 test('the playground finds the attack and draws it', playground, async () => {
@@ -402,9 +404,99 @@ test('the playground shows an error at its line and a tampered run', playground,
   await page.click('#go');
   await page.waitForSelector('.stages');
   assert.ok((await page.locator('.diagnostics li').count()) >= 1);
-  assert.equal(await page.locator('.answer b').count(), 0, 'text of the tool is never read as HTML');
   await page.click('.diagnostics .where');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'source');
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+const MARKUP = '<img src=x onerror=alert(1)><script>document.title = 1</script>';
+const markupIn = (page) => page.evaluate(() => document.querySelectorAll('#answer :is(img, script, iframe, object, embed, link, style, [onerror])').length);
+
+test('text that the tool repeats from a hostile file is shown as text', playground, async () => {
+  const { context, page, problems } = await opened({ path: 'playground.html#quota' });
+  await page.fill('#source', `import "${MARKUP}.mb" as x;\n`);
+  await page.click('label[for=c-check]');
+  await page.click('#go');
+  await page.waitForSelector('.diagnostics', { timeout: 120_000 });
+  assert.ok((await page.locator('.diagnostics .d-text').innerText()).includes(MARKUP), 'the import path is shown as the tool printed it');
+  assert.ok((await page.locator('.plain pre').innerText()).includes(MARKUP));
+  assert.equal(await markupIn(page), 0, 'an import path became an element');
+  await page.fill('#source', `test "${MARKUP}" { assert false; }\n`);
+  await page.click('label[for=c-test]');
+  await page.click('#go');
+  await page.waitForSelector('.tests', { timeout: 120_000 });
+  assert.deepEqual(await page.locator('.tests li').evaluateAll((items) => items.map((item) => [...item.children].map((part) => part.textContent))), [['FAIL', MARKUP, 'the assertion is false']]);
+  assert.equal(await markupIn(page), 0, 'a test name became an element');
+  assert.notEqual(await page.title(), '1');
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test('two goals on one line keep their own verdict, bounds and evidence', playground, async () => {
+  const { context, page, problems } = await opened({ path: 'playground.html#diffie-hellman' });
+  const source = await page.inputValue('#source');
+  const joined = source.replace(/(goal secrecy Alice\.shared_a;)\s+(goal secrecy Alice\.shared_a forward;)/, '$1 $2');
+  assert.notEqual(joined, source);
+  await page.fill('#source', joined);
+  await page.click('#go');
+  await page.waitForSelector('.goal.is-violated', { timeout: 240_000 });
+  const printed = await page.locator('.plain pre').innerText();
+  const gas = [...printed.matchAll(/gas=(\d+)\)/g)].map(([, units]) => units);
+  const lines = [...printed.matchAll(/^ {2}line (\d+): /gm)].map(([, line]) => line);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], lines[1], 'both goals stand on one line');
+  const goals = await page.locator('.goal').evaluateAll((items) =>
+    items.map((item) => ({
+      replay: item.querySelector('.replay')?.textContent ?? '',
+      label: item.querySelector('.lane:last-child .plate span:last-child').textContent,
+      altered: item.querySelector('.lane:last-child').classList.contains('is-altered'),
+      values: [...item.querySelectorAll('.draws dd')].slice(2, 4).map((value) => value.textContent),
+    })),
+  );
+  assert.deepEqual(goals.map(({ replay }) => replay.match(/gas (\d+)$/)?.[1]), gas, 'each goal has the replay that the tool printed for it');
+  assert.deepEqual(goals.map(({ label, altered }) => [label, altered]), [['ATTACKER-CHOSEN value', true], ['honest', false]]);
+  assert.notEqual(goals[0].values[0], goals[0].values[1], 'the changed message has two values');
+  assert.equal(goals[1].values[0], goals[1].values[1], 'the honest message has one');
+
+  await page.fill('#source', HELD);
+  await page.click('#go');
+  await page.waitForSelector('.goal.is-holds', { timeout: 240_000 });
+  assert.equal(await page.locator('.goal').count(), 2);
+  for (const goal of await page.locator('.goal.is-holds').all()) {
+    assert.match(await goal.locator('.reason').first().innerText(), /^no attack found within bounds: 1 session\(s\)/);
+    assert.equal(await goal.locator('.assumes').innerText(), 'It assumes: independent random draws of at least 128 bits are uniform and unguessable');
+    assert.equal(await goal.locator('.reach').innerText(), 'It holds within these bounds, or by this rule, and no further.');
+    assert.equal(await goal.locator('.replay, .wires').count(), 0);
+  }
+  assert.doesNotMatch(await page.locator('main').innerText(), CLAIMS);
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test('a position in a library module is named with its file and marks nothing in the editor', playground, async () => {
+  const { context, page, problems } = await opened({ path: 'playground.html#quota' });
+  const lines = [
+    'import "std/binary.mb" as binary;',
+    '',
+    'test "divides (by zero)" {',
+    '    let a: binary::Binary<283> = binary::Binary::reduce(3u8);',
+    '    let z: binary::Binary<283> = binary::Binary::reduce(0u8);',
+    '    assert(a / z == a);',
+    '}',
+    'test "adds (mod 256)" { assert(1u8 + 1u8 == 2u8); }',
+  ];
+  await page.fill('#source', `${lines.join('\n')}\n`);
+  await page.click('#go');
+  await page.waitForSelector('.tests', { timeout: 120_000 });
+  const printed = await page.locator('.plain pre').innerText();
+  const [, path, line] = printed.match(/stopped here \((std\/[\w/.]+):(\d+):\d+\)/);
+  assert.equal(await page.locator('.d-note').innerText(), `the implementation of the operator stopped here, ${path}, line ${line}`);
+  assert.equal(await page.locator('.d-note button').count(), 0, 'no button leads to a line of another file');
+  assert.equal(await page.locator('.d-head .where').innerText(), 'Line 6');
+  assert.deepEqual(await page.locator('.gutter .flagged').allInnerTexts(), ['6']);
+  assert.deepEqual(await page.locator('.tests .t-name').allInnerTexts(), ['divides (by zero)', 'adds (mod 256)']);
+  assert.match(await page.locator('.tests li').last().innerText(), /gas \d+$/);
   assert.deepEqual(problems, []);
   await context.close();
 });
