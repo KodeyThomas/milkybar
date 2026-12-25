@@ -60,7 +60,7 @@ Being able to import a module doesn't make it a supported interface. Each one ha
 
 `Option`, `Result`, `Vec` and `Checked` belong to the language. You don't import them, only the [functions](#options-and-results) on the first two.
 
-Only items marked `pub` cross a module boundary. The tables below list every one. [Library signatures](14d-library-api.md) has the full declarations of the public and advanced modules.
+Only items marked `pub` cross a module boundary. The [library API](14d-library-api.md) has the declarations of the public and advanced modules, and for each public item its errors, the parameters that accept a secret and an example. This page helps you choose a module and says what to watch out for.
 
 ### Library policy
 
@@ -78,7 +78,7 @@ This policy has applied since revision 0.1 was signed off. The third column of t
 - **Gas may change.** Every change is reviewed. The bytecode of a module isn't promised.
 - **Moving a module is a breaking change.** Each file is its own module ([N1](SPEC.md#names)), so the path is part of a type's identity. Two files with the same text are still [two modules](12a-known-limitations.md#unused-imports-and-items), and values from an old and a new path don't mix. Paths stay unless a real problem outweighs this.
 
-A new public item documents all of the following. Older ones get there with [2K5, 2K6 and 2K11](13b-standard-library.md#work-items).
+A public item documents all of the following. The [library API](14d-library-api.md) has the meaning, the errors and the accepted secrets, and the test that makes it fails for an item without them. The rest is on this page and in the [library README](../../lib/lang/README.md).
 
 | Topic | Rule |
 |---|---|
@@ -248,57 +248,15 @@ A protocol can declare a primitive, or call the module behind it. They aren't in
 
 Associated functions are written through the type, as in `rational::Rational::add(a, b)`. `scale` and `is_less` of fractions and the three functions for [interpolation](#stdpolynomialmb) belong to the module, as in `rational::is_less(a, b)`. Shape and capacity mismatches are compile errors.
 
-### How to read the tables
-
-Every function of these modules has a row with its domain, its errors and the parameters that accept a secret. [Library signatures](14d-library-api.md) has the types.
-
-- **Domain.** The values that give a result. The type already excludes the rest where the row says "every value".
-- **Errors.** What you get outside the domain. "None" means that the function neither returns an error nor traps. No function returns a zero or an empty value in place of an error.
-- **Secrets.** A secret in a listed parameter makes the result secret, and all listed ones may be secret at once. In any other parameter it's an error at the call (L0402). A [test](../../crates/milkybar-proto/tests/mathematics.rs "the_library_page_says_which_parameters_accept_a_secret") compares the column with the checker. If the result is an `Option` or a `Result`, a `match` on it is a branch and needs a release too.
-- **Elements.** For vectors, matrices, polynomials and quotients the tables assume elements that compute without a trap or a branch, such as named fields, `Residue` and `Binary`. Checked integers are different: `+`, `-`, `*` and all functions that use them trap on overflow, and refuse a secret because of that check. `a - b` adds the negation of b, so it also traps if an element of b is the smallest value of its type.
+The [library API](14d-library-api.md) has every function with its errors, the parameters that accept a secret and an example. [How to read an entry](14d-library-api.md#how-to-read-an-entry) explains its tables.
 
 ### `std/algebra.mb`
 
-| Export | Contents |
-|---|---|
-| `Equal`, `Additive`, `AdditiveGroup` | `equal`; `zero`, `add`; `neg` |
-| `Semiring`, `Ring`, `Field` | `one`, `mul`; negation with multiplication; `inverse(a) -> Option<Self>` |
-| `PrimeField` | `MODULUS`, `value` |
-| `Module`, `Group`, `Pairing` | `Scalar`, `scale`; `generator`; `pair` |
-| `Codec` | `SIZE`, `encode(value) -> Option<[u8; SIZE]>`, `decode(wire) -> Option<Self>` |
-| `ArithmeticError` | `InvalidModulus`, `NotCanonical`, `ModulusMismatch`, `NotInvertible`, `ZeroDenominator`, `DivisionByZero`, `OutOfRange` |
-| `sum(xs)`, `multiply(k, x)`, `power(x, k)` | Array sum, repeated addition and exponentiation |
-| `bytes_of`, `integer_of` | Big-endian conversion between `UInt<B>` and `[u8; N]`, used by other modules |
+[`std/algebra.mb`](14d-library-api.md#stdalgebramb) has the traits, an implementation of them for the built-in types, and `sum`, `multiply` and `power`. Checked integers trap on overflow, and `multiply` and `power` compute one more step than you might expect: the [API](14d-library-api.md#stdalgebramb) says which value has to fit.
 
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `sum(xs)` of fields | Every value; an empty array gives zero | None | `xs` |
-| `sum(xs)` of integers | Every partial sum from the left fits | Traps on overflow | — |
-| `multiply(k, x)` of a field | Every value. k is an unsigned integer. | None | `x` |
-| `multiply(k, x)` of an integer | k·x fits, and (k + 1)·x too if k is even and not 0 | Traps on overflow | — |
-| `power(x, k)` of a field | Every value; k = 0 gives one | None | `x` |
-| `power(x, k)` of an integer | xᵏ fits, and xᵏ⁺¹ too if k is even | Traps on overflow | — |
-| `bytes_of(x)` | Every value. The N bytes are the lowest ones, with zeros in front if there are more than x has. | None | `x` |
-| `integer_of(bytes)` | Every value. Bytes above the width of the result are dropped. | None | `bytes` |
-| `add(a, b)` of fields | Every value | None | `a`, `b` |
-| `add(a, b)` of integers | The sum fits | Traps on overflow | — |
-| `mul(a, b)` of fields | Every value | None | `a`, `b` |
-| `mul(a, b)` of integers | The product fits | Traps on overflow | — |
-| `neg(a)` of a field | Every value | None | `a` |
-| `neg(a)` of an integer | Signed, and not the smallest value | Traps on overflow | — |
-| `equal(a, b)` | Every value | None | `a`, `b` |
-| `inverse(a)` | A field element other than zero | `None` for zero | — |
-| `value(a)` | Every field element | None | `a` |
-| `encode(value)` of `bool`, an unsigned integer, a field or `Bytes<N>` | Every value | None: always `Some` | `value` |
-| `encode(value)` of a signed integer | Every value | None: always `Some` | — |
-| `encode(value)` of an array, distinct type or transparent structure | Every part has an encoding | `None` | — |
-| `decode(wire)` of an integer or `Bytes<N>` | Every value | None: always `Some` | `wire` |
-| `decode(wire)` of a field or `bool` | A field element below the modulus, or a byte 0 or 1 | `None` | — |
-| `decode(wire)` of an array, distinct type or transparent structure | Every part decodes to a value with the same encoding | `None` | — |
+`equal` compares arrays, distinct types, structures and enums part by part.
 
-`equal` compares arrays, distinct types, structures and enums part by part. It refuses a secret if a part does, such as a `bytes` or a `Rational`.
-
-The module implements the traits for unsigned integers (`Semiring`), signed integers (`Ring`) and named fields (`PrimeField`), and `Codec` for the built-in types. No module implements `Pairing`; [pairing.mb](../../examples/unified/pairing.mb) shows your own. See [M13](SPEC.md#traits-and-associated-items) and [M16](SPEC.md#operators-on-user-types). `scale`, `generator` and `pair` depend on the type that implements them. `zero()` and `one()` have no parameters and can't fail.
+The module implements the traits for unsigned integers (`Semiring`), signed integers (`Ring`) and named fields (`PrimeField`), and `Codec` for the built-in types. No module implements `Pairing`; [pairing.mb](../../examples/unified/pairing.mb) shows your own. See [M13](SPEC.md#traits-and-associated-items) and [M16](SPEC.md#operators-on-user-types).
 
 ### Number and polynomial types
 
@@ -308,21 +266,7 @@ The [library README](../../lib/lang/README.md) gives costs for the large cases.
 
 `Rational<Int<B>>` is an exact fraction in lowest terms with a positive denominator ([M6](SPEC.md#rings-and-fractions)). Nothing traps. The other operators don't apply, since each operation can fail. The trait `SignedInteger` only says that the parts are signed integers.
 
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `new(n, d)` | d ≠ 0, and the lowest terms fit | `ZeroDenominator`, `OutOfRange` | — |
-| `numerator(a)` | Every value | None | `a` |
-| `denominator(a)` | Every value. The result is at least 1. | None | `a` |
-| `add(a, b)` | The result fits. 2B is at most `max_integer_bits`. | `OutOfRange`; a compile error for a wider B | — |
-| `sub(a, b)` | As `add` | As `add` | — |
-| `mul(a, b)` | The result fits | `OutOfRange` | — |
-| `div(a, b)` | b ≠ 0, and the result fits | `DivisionByZero`, `OutOfRange` | — |
-| `neg(a)` | The numerator isn't the smallest `Int<B>` | `OutOfRange` | — |
-| `scale(k, a)` | The integer k times a fits | `OutOfRange` | — |
-| `is_less(a, b)` | Every value. 2B is at most `max_integer_bits`. | None; a compile error for a wider B | — |
-| `a == b` | Every value | None | — |
-| `encode(value)` | Every value | None: always `Some` | — |
-| `decode(wire)` | Lowest terms, a denominator of at least 1, and zero as 0/1 | `None` | — |
+See the [functions](14d-library-api.md#stdrationalmb).
 
 A recipe for four, cooked for three, is scaled by 3/4. No amount is rounded:
 
@@ -349,66 +293,19 @@ test "three eighths of a litre are three quarters of a half" {
 
 `Residue<M>`, M ≥ 2, has its modulus in the type ([M5](SPEC.md#rings-and-fractions), [M22](SPEC.md#wide-moduli)). It has no division (case C29). `Modular<B>` carries a modulus that is known only at run time ([M23](SPEC.md#runtime-moduli)). It has no operators and no `Codec`, and a large `pow` can exceed the gas limit.
 
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `Residue::new(x)` | x < M | `NotCanonical` | — |
-| `Residue::reduce(x)` | Every unsigned integer | None | `x` |
-| `Residue::value(a)` | Every value | None | `a` |
-| `a + b` | Every value | None | `a`, `b` |
-| `a - b` | Every value | None | `a`, `b` |
-| `-a` | Every value | None | `a` |
-| `a * b` | Every value | None | `a`, `b` |
-| `a == b` | Every value | None | `a`, `b` |
-| `Residue::encode(value)` | Every value | None: always `Some` | `value` |
-| `Residue::decode(wire)` | Bytes of an integer below M | `None` | — |
-| `Modular::new(x, m)` | m ≥ 2 and x < m | `InvalidModulus`, then `NotCanonical` | — |
-| `Modular::reduce(x, m)` | m ≥ 2 | `InvalidModulus` | — |
-| `Modular::value(a)` | Every value | None | `a` |
-| `Modular::modulus(a)` | Every value | None | `a` |
-| `Modular::add(a, b)` | Equal moduli | `ModulusMismatch` | — |
-| `Modular::sub(a, b)` | Equal moduli | `ModulusMismatch` | — |
-| `Modular::mul(a, b)` | Equal moduli | `ModulusMismatch` | — |
-| `Modular::equal(a, b)` | Equal moduli | `ModulusMismatch` | — |
-| `Modular::neg(a)` | Every value | None | `a` |
-| `Modular::pow(a, e)` | Every value; e = 0 gives one | None | — |
-| `Modular::inverse(a)` | No common factor with the modulus | `NotInvertible` | — |
+See the [functions](14d-library-api.md#stdresiduemb).
 
 #### `std/linear.mb`
 
 `Vector<T, N>` has the field `coords` and `Matrix<T, R, C>` the field `rows` ([M8](SPEC.md#vectors-and-matrices)). `Vector::dot` is the dot product and `Matrix::apply` the product of a matrix and a vector. A dimension may be 0. With integers, sums start at zero and run in index order, and every partial sum has to fit.
 
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `Vector::from_array(coords)` | Any length and element type | None | `coords` |
-| `Vector::dot(a, b)` | Equal lengths; length 0 gives zero | None | `a`, `b` |
-| `Matrix::from_rows(rows)` | Any shape and element type | None | `rows` |
-| `Matrix::transpose(a)` | Any shape and element type | None | `a` |
-| `Matrix::apply(a, x)` | One coordinate for each column | None | `a`, `x` |
-| `Matrix::mul(a, b)` | As many rows in b as columns in a | None | `a`, `b` |
-| `a + b` | Equal shapes | None | `a`, `b` |
-| `a - b` | Equal shapes, elements with a negation | None | `a`, `b` |
-| `-a` | Elements with a negation | None | `a` |
-| `k * a` | k has the type of the elements, a `Ring` | None | `k`, `a` |
-| `a == b` | Equal shapes | None | `a`, `b` |
+See the [functions](14d-library-api.md#stdlinearmb).
 
 #### `std/polynomial.mb`
 
 `Polynomial<T, N>` has N coefficients in ascending order in the field `coeffs` ([M9](SPEC.md#polynomials)). With integers, `evaluate` starts at the highest coefficient, and every step has to fit.
 
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `from_coeffs(coeffs)` | N ≥ 1 | A compile error for N = 0 | `coeffs` |
-| `degree(a)` | Any polynomial but zero | `None` for zero | — |
-| `evaluate(a, x)` | Every value | None | `a`, `x` |
-| `mul(a, b)` | Any capacities N and M. The result has N + M − 1. | None | `a`, `b` |
-| `interpolate(xs, ys)` | N ≥ 1 different points | `None` for a repeated point | `ys` |
-| `interpolate_at(xs, ys, x)` | As `interpolate`, and any x | `None` for a repeated point | `ys` |
-| `weights_at(xs, x)` | As `interpolate`, and any x | `None` for a repeated point | `x` |
-| `a + b` | Equal capacities | None | `a`, `b` |
-| `a - b` | Equal capacities, coefficients with a negation | None | `a`, `b` |
-| `-a` | Coefficients with a negation | None | `a` |
-| `k * a` | k has the type of the coefficients, a `Ring` | None | `k`, `a` |
-| `a == b` | Equal capacities | None | `a`, `b` |
+See the [functions](14d-library-api.md#stdpolynomialmb).
 
 Interpolation needs a `Field`. N points with different `xs` belong to exactly one polynomial of capacity N, and its degree is below N:
 
@@ -445,77 +342,36 @@ test "three shares open the secret" {
 
 `Quotient<P>` is a ring of polynomials modulo the monic polynomial that P names through the trait `Modulus`: `Base`, `DEGREE` and `tail()`, the coefficients below the leading one ([M18](SPEC.md#quotient-rings-and-extension-fields)). An element has the field `coeffs`. Only an irreducible modulus gives a field, which nothing checks.
 
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `from_coeffs(coeffs)` | `DEGREE` coefficients, at least 1 | None | `coeffs` |
-| `a + b` | Every value | None | `a`, `b` |
-| `a - b` | Every value | None | `a`, `b` |
-| `-a` | Every value | None | `a` |
-| `a * b` | Every value | None | `a`, `b` |
-| `k * a` | k in `Base` | None | `k`, `a` |
-| `a / b` | `Base` is a `Field`, and b has an inverse | Traps | `a` |
-| `inverse(a)` | `Base` is a `Field`, and a shares no factor with the modulus | `None` | — |
-| `a == b` | Every value | None | `a`, `b` |
+See the [functions](14d-library-api.md#stdquotientmb).
 
 #### `std/binary.mb`
 
 `Binary<F>`, F ≥ 2, holds polynomials over GF(2) modulo the one whose coefficients are the bits of F ([M24](SPEC.md#binary-fields)). Only an irreducible F gives a field, which nothing checks.
 
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `new(x)` | x < 2ᵏ for degree k | `NotCanonical` | — |
-| `reduce(x)` | Every unsigned integer | None | `x` |
-| `value(a)` | Every value | None | `a` |
-| `a + b` | Every value | None | `a`, `b` |
-| `a - b` | Every value. The same as `a + b`. | None | `a`, `b` |
-| `-a` | Every value. The result is a. | None | `a` |
-| `a * b` | Every value | None | `a`, `b` |
-| `a / b` | b has an inverse | Traps | `a` |
-| `inverse(a)` | a shares no factor with F | `None` | — |
-| `a == b` | Every value | None | `a`, `b` |
-| `encode(value)` | Every value | None: always `Some` | `value` |
-| `decode(wire)` | Bytes of an integer below 2ᵏ | `None` | — |
+See the [functions](14d-library-api.md#stdbinarymb).
 
 ## Groups, curves and encodings
 
-| Module | Exports | Failure and limits |
-|---|---|---|
-| `std/groups/ristretto255.mb` | `Scalar`, opaque `Point` with `Group`, `Equal`, `Codec` | A point is 32 bytes; 32 zero bytes are the identity. |
-| `std/groups/secp256k1.mb` | `Scalar`, opaque `Point` with `Group`, `Equal`, `Codec` | A point is 33 bytes. The identity has no encoding, so `encode` gives `None`. |
-| `std/curve.mb` | trait `Curve`, `Coordinates<T>` (`x`, `y`), `Point<C>` with `new`, `coordinates`, `Group`, `Equal`, and `Codec` if the base field has it | `new` gives `None` off the curve or outside the subgroup. `coordinates` gives `None` for the identity. `generator()` traps if your coordinates aren't a point. [M19](SPEC.md#groups-and-curves) |
-| `std/encoding.mb` | `BigEndian<F>` and `LittleEndian<F>` with `new`, `value`, `Equal`, `Codec`; `decode_bytes<T>(wire)` | Decoding gives `None` for a wrong length or a non-canonical value. On the `default` profile a payload is limited to about 1,000 bytes. [M25](SPEC.md#canonical-encodings) |
+| Module | What to know |
+|---|---|
+| [`std/groups/ristretto255.mb`](14d-library-api.md#stdgroupsristretto255mb) | A point is 32 bytes; 32 zero bytes are the identity. |
+| [`std/groups/secp256k1.mb`](14d-library-api.md#stdgroupssecp256k1mb) | A point is 33 bytes. The identity has no encoding, so `encode` gives `None`. |
+| [`std/curve.mb`](14d-library-api.md#stdcurvemb) | Points of a curve that you name ([M19](SPEC.md#groups-and-curves)) |
+| [`std/encoding.mb`](14d-library-api.md#stdencodingmb) | Fields in a fixed byte order, and `decode_bytes` for any type with a `Codec` ([M25](SPEC.md#canonical-encodings)). On the `default` profile a payload is limited to about 1,000 bytes. |
 
 In a protocol with a `group` line you already have `Scalar` and `Point`. Elsewhere, import the group module and write `g::Scalar` ([M21](SPEC.md#legacy-group-declarations), case C73). `scan` doesn't model an imported group that no `group` line names. For encodings in use, see [packed.mb](../../examples/unified/packed.mb).
 
 ### `std/curve.mb`
 
-The columns are those of [Mathematics](#how-to-read-the-tables). The errors assume that `Base` is a field of a characteristic other than 2 and 3, in which every element but zero has an inverse. Nothing checks this. In characteristic 2, doubling a point with y ≠ 0 traps.
-
-| Function | Domain | Errors | Accepts a secret as |
-|---|---|---|---|
-| `new(x, y)` | A point on the curve and, unless the cofactor is 1, in the subgroup | `None` | — |
-| `coordinates(p)` | Every point but the identity | `None` for the identity | `p` |
-| `a + b` | Every point | None | — |
-| `a - b` | Every point | None | — |
-| `-a` | Every point | None | — |
-| `k * a` | k in `Scalar`, every point | None | — |
-| `a == b` | Every point | None | `a`, `b` |
-| `encode(value)` | Every point but the identity | `None` for the identity | — |
-| `decode(wire)` | The byte 4, then a valid point as for `new` | `None` | — |
+The [API](14d-library-api.md#stdcurvemb) assumes that `Base` is a field of a characteristic other than 2 and 3, in which every element but zero has an inverse. Nothing checks this. In characteristic 2, doubling a point with y ≠ 0 traps.
 
 ## Collections
 
-`std/collections/count.mb` exports `count_true<const N: usize>(flags: [bool; N]) -> u64`. It takes any length including zero, never traps and doesn't branch on a flag. It costs about 250 gas per flag, and a secret flag makes the count secret. You can't build it as an entry, since an array of `bool` has no entry layout.
+[`std/collections/count.mb`](14d-library-api.md#stdcollectionscountmb) has one function, `count_true`. It costs about 250 gas per flag. You can't build it as an entry, since an array of `bool` has no entry layout.
 
-The other three modules work for every element type `T` and every length N, including 0. If an element is or contains `bytes`, they run [only on the interpreter](12a-known-limitations.md#language). No function traps by itself.
+The other three modules work for every element type `T` and every length N, including 0: [`std/collections/array.mb`](14d-library-api.md#stdcollectionsarraymb) for `[T; N]`, [`std/collections/vec.mb`](14d-library-api.md#stdcollectionsvecmb) for `Vec<T, N>` and [`std/collections/slots.mb`](14d-library-api.md#stdcollectionsslotsmb) for `[Option<T>; N]`. If an element is or contains `bytes`, they run [only on the interpreter](12a-known-limitations.md#language). No function traps by itself.
 
-| Module | Exports | Failure and limits |
-|---|---|---|
-| `std/collections/array.mb`, for `[T; N]` | `count(xs, x)`, `contains(xs, x)`, `find(xs, x) -> Option<u64>`, `fill(xs, start, end, x) -> Option<[T; N]>`, `reverse(xs)`, `copy_part(xs, start) -> Option<[T; M]>` | `find` gives `None` if nothing equals `x`. `fill` and `copy_part` give `None` for a range that isn't inside the array. M must be at least 1. |
-| `std/collections/vec.mb`, for `Vec<T, N>` | `length(xs)`, `is_empty(xs)`, `last(xs) -> Option<T>`, `append(xs, ys) -> Result<Vec<T, N>, CapacityError>`, `from_array(items)`, `contains(xs, x)` | `append` adds every element of `ys` or none. An array longer than N is a compile error in `from_array`. |
-| `std/collections/slots.mb`, for `[Option<T>; N]` | `count_filled(slots)`, `first_free(slots) -> Option<u64>`, `all_filled(slots)` | `first_free` gives `None` if every slot is filled. |
-
-`array::count`, `contains`, `fill`, `reverse` and `copy_part` take secret elements, and `vec::contains` a secret `x`. The three that compare elements refuse a secret that is or contains `bytes`, as `==` does ([E10](SPEC.md#secrecy-labels)). Everything else is a branch on the elements, on the length or on which slots are filled, so a secret there is refused. The [library README](../../lib/lang/README.md) says so for each parameter and gives the gas. [sign_up.mb](../../examples/unified/sign_up.mb) keeps a list with twelve places:
+The functions that compare elements refuse a secret that is or contains `bytes`, as `==` does ([E10](SPEC.md#secrecy-labels)). A secret is also refused wherever the function would branch on it: on the length of a list, on which slots are filled, and on the elements in `find`. The [library README](../../lib/lang/README.md) gives the gas. [sign_up.mb](../../examples/unified/sign_up.mb) keeps a list with twelve places:
 
 ```milkybar
 import "std/collections/vec.mb" as vec;
@@ -533,21 +389,7 @@ test "the thirteenth is refused" {
 
 ## Options and results
 
-These work for any `T` and `E`, except that the VM doesn't support an option or a result that holds a `bytes`. None of them traps.
-
-| `std/option.mb` | Result |
-|---|---|
-| `is_some(value: Option<T>) -> bool`, `is_none(value: Option<T>) -> bool` | Whether there is a value |
-| `unwrap_or(value: Option<T>, fallback: T) -> T` | The value, or `fallback` for `None` |
-| `or(first: Option<T>, second: Option<T>) -> Option<T>` | `first` if it has a value, otherwise `second` |
-| `ok_or(value: Option<T>, error: E) -> Result<T, E>` | `Ok` with the value, or `Err(error)` for `None` |
-
-| `std/result.mb` | Result |
-|---|---|
-| `is_ok(value: Result<T, E>) -> bool`, `is_err(value: Result<T, E>) -> bool` | Whether it is a success |
-| `unwrap_or(value: Result<T, E>, fallback: T) -> T` | The value, or `fallback` for an error |
-| `ok(value: Result<T, E>) -> Option<T>` | The value, without the reason of an error |
-| `err(value: Result<T, E>) -> Option<E>` | The error, or `None` for a success |
+[`std/option.mb`](14d-library-api.md#stdoptionmb) and [`std/result.mb`](14d-library-api.md#stdresultmb) work for any `T` and `E`, except that the VM doesn't support an option or a result that holds a `bytes`. None of them traps.
 
 ```milkybar
 import "std/option.mb" as option;
@@ -568,19 +410,9 @@ test "a guest without a wish gets table 1" {
 
 ## Bytes and records
 
-`std/bytes.mb` moves values between `bytes`, `[u8; N]` and unsigned integers of any width. Import it under a name other than `bytes`, which is a type.
+[`std/bytes.mb`](14d-library-api.md#stdbytesmb) moves values between `bytes`, `[u8; N]` and unsigned integers of any width. Import it under a name other than `bytes`, which is a type.
 
-| Exports | Result |
-|---|---|
-| `from_array(a)`, `to_array::<N>(b)`, `fixed::<N>(b)` | `to_array` gives `None` for another length. `fixed` fails an assertion, so keep it for a length you have checked, or for a secret. |
-| `to_be(x)`, `to_le(x)`, `from_be(wire)`, `from_le(wire)` | An integer to and from `[u8; B / 8]`. These can't fail. |
-| `encode_be(x)`, `encode_le(x)`, `decode_be::<B>(b)`, `decode_le::<B>(b)` | An integer to and from a whole buffer. `None` for another length. |
-| `encode_prefixed_be::<B>(body)`, `encode_prefixed_le::<B>(body)` | A length of B ≤ 64 bits, then the body. Traps if the length doesn't fit. |
-| `read::<T>(b, at)`, `read_le::<B>(b, at)`, `read_array::<N>(b, at)` | `Result<Read<T>, ReadError>`. `Read` has the `value` and the `next` offset. |
-| `read_prefixed_be::<B>(b, at)`, `read_prefixed_le::<B>(b, at)` | `Result<Span, ReadError>`. The field is `b[start..next]`. |
-| `finish(b, at, value)` | `value` only if nothing is left after `at` |
-
-`ReadError` is `TooShort`, `NotCanonical` or `TrailingBytes`. A record of several parts passes the buffer and the offset from one reader to the next:
+A record of several parts passes the buffer and the offset from one reader to the next:
 
 ```milkybar
 import "std/bytes.mb" as wire;
@@ -603,19 +435,11 @@ test "a name is read to its end" {
 }
 ```
 
-The conversions accept a secret and have no branch on it. The readers need a public buffer, because their errors depend on its content. For a secret one, slice it at public offsets and use `fixed`. The [library README](../../lib/lang/README.md) has each signature and its cost, and [parcel.mb](../../examples/unified/parcel.mb) reads a complete record.
+The conversions accept a secret and have no branch on it. The readers that decode or look for a length need a public buffer, because their errors depend on its content. `to_array` and `read_array` accept a secret one, but you can't `match` on the result without a release. Slice such a buffer at public offsets and use `fixed` instead. The [library README](../../lib/lang/README.md) has the cost, and [parcel.mb](../../examples/unified/parcel.mb) reads a complete record.
 
 ## Persistent state
 
-A module can't own a `state` field. The role keeps it, and these pure functions compute its next value or refuse:
-
-| Function | Result |
-|---|---|
-| `counter::next(last)` | `last + 1`, or `None` at the highest value |
-| `counter::accept(last, value)` | `value` if it is greater than `last`, otherwise `None` |
-| `quota::take(used, amount, limit)` | `used + amount` if it is at most `limit`, otherwise `None` |
-| `window::empty()` | A `Window<W>` that has accepted nothing |
-| `window::accept(window, value)` | The window with `value` in it, `Err(Repeated)`, or `Err(TooOld)` if `value` is W or more below the highest one |
+A module can't own a `state` field. The role keeps it, and the pure functions of [`std/state/counter.mb`](14d-library-api.md#stdstatecountermb), [`std/state/quota.mb`](14d-library-api.md#stdstatequotamb) and [`std/state/window.mb`](14d-library-api.md#stdstatewindowmb) compute its next value or refuse.
 
 A counter and a quota have any unsigned width. With `last` at 0, the first number that `counter::accept` takes is 1. A window takes numbers of type `u64` from 0 on, in any order. W is the width of an unsigned integer, so 8, 16, 32, 64, 128 or a multiple of 256, up to 4,096 on the default profile.
 
@@ -655,7 +479,7 @@ test "a late number is accepted once" {
 
 ## Laws for your own types
 
-`std/testing/laws.mb` states what the [traits](#stdalgebramb) leave unsaid. A trait fixes the signature of `add`, not that `a + b` equals `b + a` ([M7](SPEC.md#which-laws-may-a-generic-function-assume)). Each function is one law. It returns whether the law holds for the values that you pass, and nothing about other values. Call it in a [property](SPEC.md#properties):
+[`std/testing/laws.mb`](14d-library-api.md#stdtestinglawsmb) states what the [traits](#stdalgebramb) leave unsaid. A trait fixes the signature of `add`, not that `a + b` equals `b + a` ([M7](SPEC.md#which-laws-may-a-generic-function-assume)). Each function is one law. It returns whether the law holds for the values that you pass, and nothing about other values. Call it in a [property](SPEC.md#properties):
 
 ```milkybar
 import "std/algebra.mb" as algebra;
@@ -673,41 +497,27 @@ property order_does_not_matter(a: u8, b: u8) {
 }
 ```
 
-| Trait | Law | True if |
-|---|---|---|
-| `Equal` | `equal_is_reflexive(a)` | `a == a` |
-| | `equal_is_symmetric(a, b)` | `a == b` and `b == a` give the same answer |
-| | `equal_is_transitive(a, b, c)` | `a == c`, or `a == b` and `b == c` aren't both true |
-| `Additive` | `add_is_associative(a, b, c)` | `(a + b) + c == a + (b + c)` |
-| | `zero_is_neutral(a)` | `zero + a == a` and `a + zero == a` |
-| `AdditiveGroup` | `neg_is_inverse(a)` | `-a + a == zero` and `a + -a == zero` |
-| `Semiring`, `Module` | `add_is_commutative(a, b)` | `a + b == b + a` |
-| `Semiring` | `mul_is_associative(a, b, c)` | `(a * b) * c == a * (b * c)` |
-| | `one_is_neutral(a)` | `one * a == a` and `a * one == a` |
-| | `mul_distributes(a, b, c)` | `a * (b + c) == a * b + a * c` and `(a + b) * c == a * c + b * c` |
-| | `zero_absorbs(a)` | `zero * a == zero` and `a * zero == zero` |
-| `Field` | `mul_is_commutative(a, b)` | `a * b == b * a` |
-| | `one_is_not_zero::<T>()` | `one != zero` |
-| | `inverse_is_exact(a)` | `inverse(a)` is `None`, or an `i` with `i * a == one` and `a * i == one` |
-| | `only_zero_has_no_inverse(a)` | `inverse(a)` is `None` exactly if `a == zero` |
-| `Module` | `scale_distributes(k, x, y)` | `k * (x + y) == k * x + k * y` |
-| | `scale_adds(j, k, x)` | `(j + k) * x == j * x + k * x` |
-| | `scale_is_associative(j, k, x)` | `(j * k) * x == j * (k * x)` |
-| | `scale_by_one_is_neutral(x)` | `one * x == x` for the `one` of the scalars |
-| `Group` | `order_cancels(x)` | Adding up `Scalar::MODULUS` copies of `x` gives `zero` |
-| | `generator_is_not_zero::<T>()` | `generator != zero` |
-| `Pairing` | `pair_is_bilinear::<E>(j, k, p, q)` | `pair(j * p, k * q) == (j * k) * pair(p, q)` |
-| | `pair_of_generators_is_not_zero::<E>()` | The pair of the two generators isn't `zero` |
-| `Codec` | `encoding_returns(a)` | `encode(a)` is `Some`, and `decode` of it gives `a` |
-| | `decoding_is_canonical::<T>(wire)` | `decode(wire)` is `None`, or a value that encodes to `wire` |
-| | `equal_matches_encoding(a, b)` | `a == b` exactly if `encode(a) == encode(b)` |
+The [API](14d-library-api.md#stdtestinglawsmb) has the equation of each law. These belong to each trait:
+
+| Trait | Laws |
+|---|---|
+| `Equal` | `equal_is_reflexive`, `equal_is_symmetric`, `equal_is_transitive` |
+| `Additive` | `add_is_associative`, `zero_is_neutral` |
+| `AdditiveGroup` | `neg_is_inverse` |
+| `Semiring`, `Module` | `add_is_commutative` |
+| `Semiring` | `mul_is_associative`, `one_is_neutral`, `mul_distributes`, `zero_absorbs` |
+| `Field` | `mul_is_commutative`, `one_is_not_zero`, `inverse_is_exact`, `only_zero_has_no_inverse` |
+| `Module` | `scale_distributes`, `scale_adds`, `scale_is_associative`, `scale_by_one_is_neutral` |
+| `Group` | `order_cancels`, `generator_is_not_zero` |
+| `Pairing` | `pair_is_bilinear`, `pair_of_generators_is_not_zero` |
+| `Codec` | `encoding_returns`, `decoding_is_canonical`, `equal_matches_encoding` |
 
 - **Which laws a type needs.** Those of its trait and of every trait that this one requires, as [M7](SPEC.md#which-laws-may-a-generic-function-assume) lists them. The bounds of a function ask for less: `add_is_commutative` accepts any `Additive`, but joining lists is an addition too, and its order matters.
 - **Some hold without saying much.** `equal_is_transitive` is true for any three different values, `inverse_is_exact` for `None` and `decoding_is_canonical` for refused bytes. Random samples of a large type hit little else, so add a small domain where you can. For a large encoding, encode a sampled value, change its bytes and pass them to `decoding_is_canonical`.
 - **Exact and partial types.** A checked integer or your own `assert` can stop inside a law, and then the property fails with that input. Keep the inputs in range. `Rational` and `Modular` return a `Result` and implement no trait of a ring. To test such a type, wrap it as [these fixtures](../../crates/milkybar-cli/tests/fixtures/laws/suites.mb) do.
 - **No encoding.** `encoding_returns` is false for a value without one, such as the identity of a curve. Leave it out with `where`.
 - **Opaque types.** A property can't sample one. Build it from sampled parts.
-- **Secrets.** A law takes a secret where the operations of the type do, except those that join two conditions: `equal_is_transitive`, `zero_is_neutral`, `neg_is_inverse`, `one_is_neutral`, `mul_distributes`, `zero_absorbs`, the two about `inverse`, `encoding_returns` and `decoding_is_canonical`. The answer is secret if an argument is.
+- **Secrets.** A law that joins two conditions, inverts or decodes refuses a secret. Another one accepts it if the operations of the type do, and then the answer is secret.
 
 A passing law is a test result, `exhaustive` or `sampled` as the [report](SPEC.md#reproducible-sampling) says. It is never a proof, and `scan` doesn't read it. [Check every input](../tutorials/04-properties.md#check-the-laws-of-a-type) finds a mistake with one.
 
@@ -740,23 +550,21 @@ test "an empty note is not a refused one" {
 }
 ```
 
-| Module | Exports | Failure |
-|---|---|---|
-| `crypto/hash` | `sha256`, `sha512`, `sha3_256`, `keccak_256`, each from `bytes` to `[u8; 32]` or `[u8; 64]` | None |
-| `crypto/mac/hmac_sha256` | `tag(key: [u8; N], message)`, `verify(key, message, expected: [u8; 32])` | `verify` is `false` |
-| `crypto/kdf/hkdf_sha256` | `extract(salt, input)`, `expand::<N>(key: [u8; 32], info)`, `derive::<N>(salt, input, info)` | An N that isn't 1 to 8,160 is a compile error. |
-| `crypto/aead/chacha20_poly1305` | `seal(key: [u8; 32], nonce: [u8; 12], ad, message)`; `can_open` and `open` with `sealed` in place of `message`; `open_array::<N>` with `opened(result)` and `message(result)` | `can_open` or `opened` is `false`. `open` and `message` then reject. |
-| `crypto/exchange/x25519` | `public_key(secret_key)`, `agree(secret_key, public_key)`, `agreed(result)`, `shared_secret(result)` | `agreed` is `false` for an all-zero secret. `shared_secret` then rejects. |
-| `crypto/kem/dhkem_x25519_hkdf_sha256` | `public_key(secret_key)`, `ciphertext(public_key, randomness)`, `encapsulate(public_key, randomness)`, `decapsulate(secret_key, ciphertext)`, `agreed(result)`, `key(result)` | As for the exchange, with `key` |
-| `crypto/signature/ed25519` | `public_key(secret_key)`, `sign(secret_key, message) -> [u8; 64]`, `verify(public_key, message, signature)` | `verify` is `false` |
-| `crypto/signature/bip340` | `public_key(secret_key) -> Option<[u8; 32]>`, `sign(secret_key, message, aux) -> Option<[u8; 64]>`, `verify` | `None` for a secret key of zero or at least the group order. `verify` is `false`. |
-| `crypto/signature/ecdsa_secp256k1` | `public_key(secret_key) -> Option<[u8; 33]>`, `sign(secret_key, message) -> Option<Signature>`, `der(signature) -> bytes`, `verify` with a `bytes` signature. `Signature` is opaque, with `==` and `Codec`. | As for BIP 340 |
+| Scheme | Module |
+|---|---|
+| Hash | [`std/crypto/hash.mb`](14d-library-api.md#stdcryptohashmb) |
+| MAC | [`std/crypto/mac/hmac_sha256.mb`](14d-library-api.md#stdcryptomachmac_sha256mb) |
+| Key derivation | [`std/crypto/kdf/hkdf_sha256.mb`](14d-library-api.md#stdcryptokdfhkdf_sha256mb) |
+| Encryption | [`std/crypto/aead/chacha20_poly1305.mb`](14d-library-api.md#stdcryptoaeadchacha20_poly1305mb) |
+| Key agreement | [`std/crypto/exchange/x25519.mb`](14d-library-api.md#stdcryptoexchangex25519mb) |
+| Key encapsulation | [`std/crypto/kem/dhkem_x25519_hkdf_sha256.mb`](14d-library-api.md#stdcryptokemdhkem_x25519_hkdf_sha256mb) |
+| Signature | [`std/crypto/signature/ed25519.mb`](14d-library-api.md#stdcryptosignatureed25519mb), [`std/crypto/signature/bip340.mb`](14d-library-api.md#stdcryptosignaturebip340mb), [`std/crypto/signature/ecdsa_secp256k1.mb`](14d-library-api.md#stdcryptosignatureecdsa_secp256k1mb) |
 
 No failure says why. A wrong tag, a short ciphertext and a plaintext that isn't N bytes long are all just "not opened".
 
 **Why a plaintext has no `Option`.** The VM can't hold `bytes` in an `Option` or a structure ([X10](SPEC.md#byte-buffers)), and an `Option` has one label for all of it, so you couldn't match on one with a secret inside without releasing the secret ([E10](SPEC.md#secrecy-labels)). For a plaintext of any length, ask `can_open` first and then call `open`. If you skip the question, a bad message rejects; it never gives you an empty buffer. Each call decrypts, so asking costs as much as opening. If you know the length, `open_array::<N>` decrypts once. Its result, like `Agreement`, is opaque: you can read the flag, and reading the secret without success rejects.
 
-**Secrets.** Keys, `randomness`, `aux`, and the inputs of `extract` and `derive` may be secret, and so may a message to hash, authenticate or encrypt. A secret message to BIP 340 or ECDSA signing, and any secret argument of a signature `verify`, is refused. Tags, derived keys, ciphertexts and plaintexts come back secret. A public key, a KEM ciphertext and an Ed25519 signature are secret if the key was labelled. So are BIP 340 signatures and ECDSA public keys, which you release before you `match`: `match declassify(bip340::sign(key, message, aux), "the signature is published")`. The new modules release three facts: whether a tag is right, whether a message opens and whether a public key is refused. The modules below them add their [own](../../lib/lang/README.md).
+**Secrets.** Tags, derived keys, ciphertexts and plaintexts are secret even if you label nothing. A public key, a KEM ciphertext and an Ed25519 signature are secret if the key was labelled. So are BIP 340 signatures and ECDSA public keys, which you release before you `match`: `match declassify(bip340::sign(key, message, aux), "the signature is published")`. The new modules release three facts: whether a tag is right, whether a message opens and whether a public key is refused. The modules below them add their [own](../../lib/lang/README.md).
 
 **Your part.** Never use a nonce twice with one key. Use fresh `randomness` for each encapsulation, and a fresh `aux` if you can. Derive a key from a `shared_secret` instead of using it directly. A digest shows that a file matches, not who published it. To send an ECDSA signature, send the `Option<Signature>` that `sign` gives, with `reveal`. A `Signature` travels as 72 bytes, the DER and then zeros. A delivery with another length or padding is rejected, and `verify(key, message, ecdsa::der(signature))` judges the rest. ECDSA accepts high S, so a valid signature can be changed into another valid one.
 
@@ -766,15 +574,13 @@ No failure says why. A wrong tag, a short ciphertext and a plaintext that isn't 
 
 ## Messages and votes
 
-`std/protocol/transcript.mb` and `std/protocol/envelope.mb` hold what most protocols write by hand. `std/protocol/vote.mb` is a role that uses both.
+[`std/protocol/transcript.mb`](14d-library-api.md#stdprotocoltranscriptmb) and [`std/protocol/envelope.mb`](14d-library-api.md#stdprotocolenvelopemb) hold what most protocols write by hand. `std/protocol/vote.mb` is a role that uses both.
 
-| Module | Exports | Failure and limits |
-|---|---|---|
-| `std/protocol/transcript.mb` | `begin(label)`, `add(transcript, part)`, `add_array(transcript, part)`, `add_integer(transcript, x)` | Bytes to hash or sign. Each part has its length in front, so different lists of parts never give the same bytes. |
-| `std/protocol/envelope.mb` | `Header` with `session`, `sequence` and `sender`; `Envelope<T>` with `header` and `body`; `check(header, session, sender, last) -> Result<u64, Refusal>`; `add_header(statement, header)` | `Refusal` is `OtherSession`, `OtherMember`, `Repeat` or `Skipped`. |
-| `std/protocol/vote.mb` | `role Voter<N, OPTIONS>(index me, peer host, peer group[N])`, `session_of(topic, fresh)`, `outcome(ballots) -> Result<u64, Undecided>` | `Undecided` is `Open` or `Tie`. The role rejects a repeated or misdirected ballot, which stops the run. Each vote needs a `host` of its own, because the session belongs to the host. |
+- **Transcripts** are bytes to hash or sign. Each part has its length in front, so different lists of parts never give the same bytes.
+- **Envelopes** are messages with a session, a number and a sender. `check` refuses a header that names another session or sender, repeats a number or skips one.
+- **`role Voter<N, OPTIONS>(index me, peer host, peer group[N])`** comes with `session_of(topic, fresh)` and `outcome(ballots) -> Result<u64, Undecided>`, where `Undecided` is `Open` or `Tie`. The role rejects a repeated or misdirected ballot, which stops the run. Each vote needs a `host` of its own, because the session belongs to the host.
 
-The transcript functions, `add_header` and `session_of` take secrets, and the result is then secret. `check` and `outcome` branch on every argument, so they take none. The digest of this statement is what a member would sign:
+`session_of` takes secrets, and the result is then secret. `outcome` branches on the ballots, so it takes none. The digest of this statement is what a member would sign:
 
 ```milkybar
 import "std/protocol/envelope.mb" as envelope;
@@ -818,15 +624,7 @@ Treat the state structures as opaque: their fields are readable, but only the fu
 
 ## Merkle trees
 
-`std/merkle.mb` is the tree hash of [RFC 9162, section 2.1](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) over SHA-256. One root hash stands for a whole list, and a short proof shows that an entry is in it.
-
-| Export | Result |
-|---|---|
-| `leaf(entry: bytes) -> [u8; 32]` | The hash of an entry |
-| `node(left: [u8; 32], right: [u8; 32]) -> [u8; 32]` | The hash of two subtrees. Its prefix differs from the one of `leaf`. |
-| `root(leaves: Vec<[u8; 32], N>) -> [u8; 32]` | The root of a list of leaf hashes, which may be empty |
-| `prove(leaves: Vec<[u8; 32], N>, index: u64) -> Option<Vec<[u8; 32], bit_len(N - 1)>>` | The inclusion proof, or `None` if there is no entry at `index`. A capacity of 0 is a compile error. |
-| `verify(entry: bytes, index: u64, size: u64, proof: Vec<[u8; 32], D>, root_hash: [u8; 32]) -> bool` | Whether the proof leads from this entry at this index to the root. False for a size of 0, an index at or above the size, and a short or long proof. |
+[`std/merkle.mb`](14d-library-api.md#stdmerklemb) is the tree hash of [RFC 9162, section 2.1](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) over SHA-256. One root hash stands for a whole list, and a short proof shows that an entry is in it.
 
 ```milkybar
 import "std/collections/vec.mb" as vec;
@@ -843,7 +641,6 @@ test "milk is on the list, and salt is not" {
 ```
 
 - **Get the root and the size from someone you trust, together.** A proof can fit a wrong size, because the root doesn't contain it.
-- **None of them traps.** The entry, the root and the two arguments of `node` may be secret. The list, the proof, the index and the size must be public.
 - **Limits.** On the `default` profile, `root` and `prove` take up to 30 entries, and `verify` up to 30 hashes, which is enough for 2^30 entries.
 - **Not included.** There is no consistency proof (section 2.1.4) between two sizes of a list.
 
@@ -994,4 +791,4 @@ Each entry links to its test or script. Hover over a link for the name to look f
 
 ## Missing operations
 
-If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item should update this page and the [generated signatures](14d-library-api.md) in the same pull request.
+If an operation is missing, you can [add a module](../../lib/lang/README.md#adding-a-module) in Milkybar. A change that adds, removes or changes a `pub` item updates its [entry and example](../../lib/lang/README.md#adding-a-module) in the same pull request.

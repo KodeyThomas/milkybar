@@ -54,7 +54,7 @@ The hash libraries need no `prims.mb`: each names its own compression as a prim,
 
 **Sealed values of a unified protocol.** `mb_sealed.mb` is the plaintext format of a declared `aead` (Y8): one sort byte, then the wire form of a value. `seal(key, nonce, ad, item)` takes the framed value and gives the ciphertext with its tag. `open(key, nonce, ad, c, sort)` gives the sort byte and the wire form, or the empty string if `c` is not authentic or holds another sort. `opened_scalar` and `opened_point` of the two group modules decode such a plaintext (`ok` is false for an empty one, a wrong length or an invalid encoding). They declassify only `ok` and, unlike `decode`, do not branch on the bytes, because a plaintext is secret.
 
-The [library reference](../../docs/single-language/14b-library-reference.md#mathematics) has a table with the domain, the errors and the secret parameters of every function of the mathematics modules below.
+The [library API](../../docs/single-language/14d-library-api.md) has the errors, the secret parameters and an example of every function of the public modules below.
 
 **Algebra.** `unified/algebra.mb` declares the traits `Equal`, `Additive`, `AdditiveGroup`, `Semiring`, `Ring`, `Field`, `PrimeField` and `Module` of M13 of the [specification](../../docs/single-language/SPEC.md#traits-and-associated-items) and implements them for the built-in types: `Semiring` for every unsigned integer, `Ring` for every signed one, both checked, and `PrimeField` for every named field. `Field::inverse` returns `None` for zero and branches on its argument, so a secret needs a release first. `PrimeField::MODULUS` is the modulus and `value` the canonical integer. `ArithmeticError` lists why an operation on a library number has no result. The operators `+ - * / == !=` on other types call these functions (M16). Only a unified module can import this file, and it runs only as `std/algebra.mb`, because `impl .. for field` has a meaning nowhere else.
 
@@ -120,7 +120,7 @@ The compiled functions pass arrays on the stack, so on the default profile a pay
 | `encode_prefixed_be::<B>(body: bytes) -> bytes`, `encode_prefixed_le` | The length of `body` as an integer of B bits, then `body`. B is at most 64. | Its precondition is `len(body) < 2^B`. A longer body is an arithmetic overflow. | Yes, `body` |
 | `read::<T>(b: bytes, at: u64) -> Result<Read<T>, ReadError>` | The value at offset `at`, for any `T` with a `Codec`. Integers are big-endian. | `TooShort`, `NotCanonical` | No |
 | `read_le::<B>(b, at) -> Result<Read<UInt<B>>, ReadError>` | A little-endian integer | `TooShort` | No |
-| `read_array::<N>(b, at) -> Result<Read<[u8; N]>, ReadError>` | N bytes, for a tenth of the gas of `read` | `TooShort` | No |
+| `read_array::<N>(b, at) -> Result<Read<[u8; N]>, ReadError>` | N bytes, for a tenth of the gas of `read` | `TooShort` | `b` not usefully, as for `to_array` |
 | `read_prefixed_be::<B>(b, at) -> Result<Span, ReadError>`, `read_prefixed_le` | Where a field with a length prefix of B bits lies. B is at most 64. | `TooShort` if the prefix or the field ends after the buffer | No |
 | `finish(b: bytes, at: u64, value: T) -> Result<T, ReadError>` | `value`, if `at` is the end of the buffer | `TrailingBytes` before the end, `TooShort` after it | `b` yes. `value` not usefully, as for `to_array`: pass a public one and keep the secret beside it. |
 
@@ -309,7 +309,7 @@ W is the width of an unsigned integer, so 8, 16, 32, 64, 128 or a multiple of 25
 
 [`examples/unified/thermometer.mb`](../../examples/unified/thermometer.mb) refuses a reading with an old counter after a restart.
 
-**Laws.** `unified/testing/laws.mb`, imported as `std/testing/laws.mb`, has one function for each law of the traits in `algebra.mb`. The [library reference](../../docs/single-language/14b-library-reference.md#laws-for-your-own-types) lists them with the exact equation, and says which parameters accept a secret. Each is pure and returns whether the law holds for the values given. None traps by itself, but an operation of the type can, such as a checked addition. A `true` says nothing about other values.
+**Laws.** `unified/testing/laws.mb`, imported as `std/testing/laws.mb`, has one function for each law of the traits in `algebra.mb`. The [library API](../../docs/single-language/14d-library-api.md#stdtestinglawsmb) lists them with the exact equation, and says which parameters accept a secret. Each is pure and returns whether the law holds for the values given. None traps by itself, but an operation of the type can, such as a checked addition. A `true` says nothing about other values.
 
 The cost is that of the operations of the type and of comparing the results. In gas, with building the operands included:
 
@@ -405,7 +405,8 @@ No Rust file changes.
 3. Document the module in this file: what it rejects and any resource limits. Add it to the class table of the [library reference](../../docs/single-language/14b-library-reference.md). If it is public or advanced, also give it a row in the evidence table there, with "none" for evidence that is missing.
 4. Put `test` blocks in the source file, covering accepted and rejected inputs, and run them with `milkybar test lib/lang/FILE.mb`. `scripts/check-lower-libs.sh` takes every module from the manifest, compares the interpreter with the VM on its default profile, prints one row for each and fails if a module has no test or a test did not run to the end. It pins each test's gas in `test-gas-isa2.txt`; add the new lines with `MILKYBAR_BLESS=1`. `scripts/check-lang-libs.sh` fails on a secrecy diagnostic.
 5. Format it with `milkybar fmt lib/lang/FILE.mb`. CI checks the layout of every module here and of `examples/unified`.
-6. Run `MILKYBAR_BLESS=1 cargo test -p milkybar-lang --test stdlib_manifest`. It adds the module to the [library signatures](../../docs/single-language/14d-library-api.md), and fails if a `.mb` file here is missing from the manifest or a module from a table of step 3. CI runs it without `MILKYBAR_BLESS`.
+6. If the module is public, describe it in `api/` under its import path, as in [`api/collections/count.md`](api/collections/count.md). The file has a table `| Item | Meaning |` for types, fields, variants, constants and traits, a table `| Function | Result | Errors | Accepts a secret as |`, and one program. The program needs a test for every item. Its tests are named after the items that they show, separated by commas, as in `test "Rational::add, Rational::sub"`. Write a function of a type as `Type::name`. An operator such as `a + b` may stand next to it. Add a case for each function to `crates/milkybar-proto/tests/library_page.rs`, or to `mathematics.rs` beside it, which compare the last column with the checker.
+7. Run `MILKYBAR_BLESS=1 cargo test -p milkybar-lang --test stdlib_manifest`. It writes the [library API](../../docs/single-language/14d-library-api.md), and fails if a public item has no entry or no example, a `.mb` file here is missing from the manifest or a module from a table of step 3. CI runs it without `MILKYBAR_BLESS`.
 
 ## Integer semantics
 
